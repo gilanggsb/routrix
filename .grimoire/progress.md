@@ -3,39 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261206-01-mvp0-contract-plan.md (in-progress — dokumentasi selesai; eksekusi menunggu otorisasi)
+Latest plan: .grimoire/plans/20261206-01-mvp0-contract-plan.md (FOUNDATION E2E done; broader MVP-0 remains out of scope)
 
-## Active: Rekam approval kebijakan MVP-0 (docs-only)
+## Done: FOUNDATION E2E static frontend and Rust serving
 
-**Started:** 2026-12-07 (WIB)
-**Goal:** Merekam keputusan kebijakan yang disetujui pengguna pada 2026-12-07 ke dokumen keputusan T0.2–T0.10, plan, dan checklist T0.11 — dokumentasi saja; tanpa membuat repo skeleton, source, lockfile, install, test/build/runtime/jaringan, secret/env, commit/merge/push.
-**Plan:** .grimoire/plans/20261206-01-mvp0-contract-plan.md
+**Completed:** 2026-12-07 (WIB) | **Started:** 2026-12-07
+**Summary:** Adopted the approved skeleton, retained declaration-only SQLx, locked dependencies, built and served the static frontend through loopback-only Rust, and passed production Playwright E2E plus independent review; changes remain uncommitted.
 
-### Steps
-
-- [x] Step 1: Inspeksi status branch (docs/approved-mvp-scope-2026-12-06 @ 3233786, dirty tree dipertahankan), plan/progress, dan seluruh dokumen keputusan T0.1–T0.11
-- [x] Step 2: Rekam approval kebijakan 2026-12-07 pada T0.2 (port kanonik **20127**, meng-override usulan 20128 yang dipertahankan sebagai catatan historical) dan T0.3 (commit `package-lock.json` sebagai **future execution policy**)
-- [x] Step 3: Rekam approval kebijakan pada T0.4 (re-auth validasi **nilai** CLI token), T0.5 (enkripsi credential/API-key at-rest dengan **external key**), T0.6 (GET/PATCH boolean-only; export `mitmSudoEncrypted` **opsi A redaksi penuh**; semantik import field yang dihilangkan), T0.7 (SSRF guard save+use, **default-deny** private/internal, proteksi redirect), T0.8 (0700 dir/0600 file + backup **fsync-consistent**)
-- [x] Step 4: Rekam approval kebijakan pada T0.9 (**restore/fix** dashboard basic-chat route) dan T0.10 (`setModelAlias(alias, model)`)
-- [x] Step 5: Update T0.11 (G1/G4 status, G7 tabel, ringkasan), plan (header + exit-gate status), dan progress ini; tanggal 2026-12-07
-- [x] Step 6: Verifikasi read-back/grep/git diff-status (docs-only); review independen sebelumnya **BLOCKED** dan tidak diklaim lulus
-
-### Decisions
-
-- Seluruh approval 2026-12-07 dicatat sebagai **approval kebijakan, bukan approval implementasi/eksekusi**: setiap dokumen menyatakan gate eksekusi tetap terbuka dan tidak ada edit source/lockfile dilakukan atau diotorisasi (2026-12-07).
-- Keputusan port 20127 **meng-override** rekomendasi PROPOSED 20128 di T0.2 §4; §4–§7 dipertahankan apa adanya sebagai catatan historical, bukan ditulis ulang (2026-12-07).
-- Detail eksekusi yang belum diputuskan (exact external key provider/envelope encoding T0.5; enumerasi final rentang IP/semantik redirect/anti-rebinding T0.7; remediasi legacy permission/mode legacy/WAL/Windows/fsync points T0.8; kontrak auth, JSON/SSE, dan fixture T0.9; field/shape test T0.10) dinyatakan eksplisit sebagai **implementation-time detail — UNDECIDED**, tidak di-invent (2026-12-07).
-- **Import semantics T0.6 tercatat:** `mitmSudoEncrypted` yang **dihilangkan** dari export terredaksi (opsi A) tidak meng-overwrite state target — DB target existing mempertahankan setting tersimpan; target baru/kosong tetap unconfigured. Export **umum** kredensial/API-key (T0.5) = opsi B encrypted-envelope; export `mitmSudoEncrypted` (T0.6) = **opsi A redaksi penuh** — dua keputusan export berbeda (2026-12-07).
-- Repo skeleton yang diminta user **tidak dibuat** karena user memilih docs-only untuk saat ini (2026-12-07).
-- Tidak ada commit; snapshot tetap di commit 3233786; working tree dirty dipertahankan (2026-12-07).
-
-### Blockers
-
-- Semua **gate eksekusi** (remediasi source, lockfile, fixture/test, migration contract, probe SSRF, kontrak auth basic-chat) menunggu otorisasi user yang eksplisit dan terpisah dari approval kebijakan. Detail implementation-time yang masih UNDECIDED (lihat Decisions) diputuskan saat fase eksekusi yang diotorisasi. MVP-0 exit gate (T0.11): NOT PASSED.
-
-### Log
-
-- 2026-12-07 (WIB): Approval kebijakan T0.2–T0.10 direkam ke dokumen keputusan + T0.11 + plan; T0.11 tetap NOT PASSED; MVP-0 belum dieksekusi; repo skeleton tidak dibuat (docs-only).
 
 ## Done: Eksekusi dokumentasi P2/P3 MVP-0
 

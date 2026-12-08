@@ -1,0 +1,12 @@
+# Rust
+/target/
+
+# SvelteKit / Node
+frontend/web/node_modules/
+frontend/web/.svelte-kit/
+frontend/web/build/
+frontend/web/test-results/
+frontend/web/playwright-report/
+
+# Local tooling
+.DS_Store
