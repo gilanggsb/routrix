@@ -11,7 +11,7 @@ export default defineConfig({
     browserName: 'chromium'
   },
   webServer: {
-    command: 'cargo build --release --manifest-path ../../Cargo.toml && exec ../../target/release/server',
+    command: 'npm run build && cargo build --release --offline --locked --features server/e2e-fixture --manifest-path ../../Cargo.toml && exec ../../target/release/server',
     cwd: '.',
     url: 'http://127.0.0.1:20127/health',
     reuseExistingServer: false,

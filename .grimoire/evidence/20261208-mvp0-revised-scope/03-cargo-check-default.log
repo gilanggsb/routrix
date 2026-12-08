@@ -1,0 +1,3 @@
+COMMAND: cargo check --workspace --offline --locked
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.11s
+EXIT_CODE=0

@@ -1,0 +1,307 @@
+INVOCATION: /bin/zsh /private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode/routrix-default-smoke.zsh
+SYNTAX_CHECK: /bin/zsh -n /private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode/routrix-default-smoke.zsh
+SYNTAX_CHECK_EXIT=0
+SCRIPT_BEGIN
+#!/bin/zsh
+set -u
+
+ROOT='/Users/gilangbudi/Documents/Workspace/frontend/routrix'
+PORT=20127
+BASE_URL="http://127.0.0.1:${PORT}"
+SERVER_LOG="$ROOT/.grimoire/evidence/20261208-mvp0-revised-scope/11-production-default-server-output.log"
+SERVER_BIN="$ROOT/target/release/server"
+MAX_LIFETIME_SECONDS=60
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP_BASE="${TMP_BASE%/}"
+WORK_DIR=''
+SUPERVISOR_PID=''
+
+cleanup_work_dir() {
+  # Only the unique mktemp directory this script created is ever removed.
+  if [[ -n "$WORK_DIR" && -d "$WORK_DIR" && "$WORK_DIR" == "${TMP_BASE}/routrix-default-smoke."* ]]; then
+    rm -rf -- "$WORK_DIR"
+  fi
+  WORK_DIR=''
+}
+
+supervisor_is_running() {
+  # Read-only liveness check. `ps` state is used instead of `kill -0` because
+  # kill -0 also succeeds for an unreaped zombie; no signal is ever sent here.
+  local stat_line
+  stat_line=$(ps -o stat= -p "$SUPERVISOR_PID" 2>/dev/null) || return 1
+  [[ -n "$stat_line" && "$stat_line" != *Z* ]]
+}
+
+stop_supervisor() {
+  # The smoke script never signals the server or the supervisor. It requests a
+  # cooperative stop through the STOP marker and then only polls liveness and
+  # reaps the supervisor with wait. The supervisor's bounded max lifetime is
+  # the safety backstop if this wait cannot complete.
+  local attempt
+  if [[ -z "$SUPERVISOR_PID" ]]; then
+    return 0
+  fi
+  : > "${WORK_DIR}/stop" 2>/dev/null || true
+  for attempt in {1..200}; do
+    supervisor_is_running || break
+    sleep 0.1
+  done
+  if supervisor_is_running; then
+    echo 'SUPERVISOR_EXIT_WAIT=FAILED_STILL_RUNNING_NO_SIGNAL_SENT'
+    return 1
+  fi
+  wait "$SUPERVISOR_PID"
+  local supervisor_exit=$?
+  SUPERVISOR_PID=''
+  echo "SUPERVISOR_EXIT_CODE=$supervisor_exit"
+  [[ "$supervisor_exit" -eq 0 ]]
+}
+
+on_exit() {
+  local original_exit=$?
+  trap - EXIT HUP INT TERM
+  if [[ -n "$SUPERVISOR_PID" ]]; then
+    stop_supervisor || original_exit=79
+  fi
+  cleanup_work_dir
+  exit "$original_exit"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cd "$ROOT" || exit 70
+if lsof -nP -iTCP:${PORT} -sTCP:LISTEN >/dev/null 2>&1; then
+  echo 'PRECHECK_PORT_20127=OCCUPIED_UNKNOWN_NOT_KILLED'
+  lsof -nP -iTCP:${PORT} -sTCP:LISTEN
+  exit 73
+fi
+echo 'PRECHECK_PORT_20127=FREE'
+
+cargo build --release --offline --locked
+build_exit=$?
+echo "DEFAULT_RELEASE_BUILD_EXIT=$build_exit"
+[[ "$build_exit" -eq 0 ]] || exit "$build_exit"
+
+WORK_DIR=$(mktemp -d "${TMP_BASE}/routrix-default-smoke.XXXXXX") || exit 71
+[[ -d "$WORK_DIR" && "$WORK_DIR" == "${TMP_BASE}/routrix-default-smoke."* ]] || exit 71
+echo "OWNED_WORK_DIR=$WORK_DIR"
+
+SUPERVISOR="${WORK_DIR}/supervisor.py"
+READY_FILE="${WORK_DIR}/ready"
+STOP_FILE="${WORK_DIR}/stop"
+cat > "$SUPERVISOR" <<'PY'
+#!/usr/bin/env python3
+"""Owned lifecycle supervisor for the default-release smoke server.
+
+This process starts the server as its direct child via subprocess.Popen and
+keeps the Popen object unreaped until it has finished signaling. A child PID
+cannot be reused while its parent has not reaped it, so terminate/kill target
+only this exact owned child object. No arbitrary PID is accepted or signaled.
+"""
+import os
+import signal
+import subprocess
+import sys
+import time
+
+if len(sys.argv) != 6:
+    print("SUPERVISOR_USAGE_ERROR=expected 5 arguments", file=sys.stderr)
+    sys.exit(64)
+
+server_bin, server_log, ready_file, stop_file, max_seconds_text = sys.argv[1:6]
+try:
+    max_seconds = float(max_seconds_text)
+except ValueError:
+    print("SUPERVISOR_ARGUMENT_ERROR=max_seconds", file=sys.stderr)
+    sys.exit(64)
+
+parent_pid = os.getppid()
+stop_signal = 0
+
+
+def on_signal(signum, _frame):
+    global stop_signal
+    stop_signal = signum
+
+
+for handled in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(handled, on_signal)
+
+
+def process_start_time(pid):
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+    except OSError:
+        return ""
+
+
+server_output = open(server_log, "wb", buffering=0)
+try:
+    child = subprocess.Popen(
+        [server_bin],
+        stdout=server_output,
+        stderr=subprocess.STDOUT,
+        close_fds=True,
+    )
+except OSError as error:
+    print(f"SUPERVISOR_SPAWN_ERROR={error}", file=sys.stderr)
+    server_output.close()
+    sys.exit(65)
+
+with open(ready_file, "w", encoding="utf-8") as ready:
+    ready.write(f"SERVER_PID={child.pid}\n")
+    ready.write(f"SERVER_START={process_start_time(child.pid)}\n")
+    ready.write(f"SUPERVISOR_PID={os.getpid()}\n")
+    ready.flush()
+    os.fsync(ready.fileno())
+
+
+def stop_owned_child():
+    # child.poll() reaps only if the child already exited; otherwise the child
+    # stays unreaped, so its PID cannot be reused before terminate/kill.
+    if child.poll() is not None:
+        return child.returncode
+    child.terminate()
+    try:
+        return child.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        return child.wait(timeout=10)
+
+
+deadline = time.monotonic() + max_seconds
+reason = "max_lifetime"
+while True:
+    if os.path.exists(stop_file):
+        reason = "stop_marker"
+        break
+    if stop_signal:
+        reason = f"signal_{stop_signal}"
+        break
+    if os.getppid() != parent_pid:
+        reason = "parent_exit"
+        break
+    if time.monotonic() >= deadline:
+        reason = "max_lifetime"
+        break
+    time.sleep(0.1)
+
+server_exit = stop_owned_child()
+server_output.close()
+print(f"SUPERVISOR_STOP_REASON={reason}")
+print(f"SUPERVISOR_SERVER_EXIT={server_exit}")
+print("SUPERVISOR_EXIT=0")
+sys.exit(0)
+PY
+
+echo "SUPERVISOR_PATH=$SUPERVISOR"
+python3 -m py_compile "$SUPERVISOR"
+supervisor_syntax_exit=$?
+echo "SUPERVISOR_SYNTAX_EXIT=$supervisor_syntax_exit"
+[[ "$supervisor_syntax_exit" -eq 0 ]] || exit 72
+
+: > "$SERVER_LOG" || exit 71
+python3 "$SUPERVISOR" "$SERVER_BIN" "$SERVER_LOG" "$READY_FILE" "$STOP_FILE" "$MAX_LIFETIME_SECONDS" &
+SUPERVISOR_PID=$!
+echo "SUPERVISOR_PID=$SUPERVISOR_PID"
+echo "SUPERVISOR_MAX_LIFETIME_SECONDS=$MAX_LIFETIME_SECONDS"
+
+ready_ok=0
+health_code='000'
+health_body=''
+for attempt in {1..100}; do
+  if [[ -f "$READY_FILE" ]]; then
+    ready_ok=1
+    health_code=$(curl --silent --show-error --max-time 2 --output "${WORK_DIR}/health.body" --write-out '%{http_code}' "$BASE_URL/health" 2>/dev/null || true)
+    if [[ "$health_code" == '200' ]]; then
+      health_body=$(cat "${WORK_DIR}/health.body")
+      break
+    fi
+  fi
+  sleep 0.1
+done
+echo "READY_FILE_PRESENT=$ready_ok"
+if [[ "$ready_ok" -eq 1 ]]; then
+  while IFS= read -r ready_line; do
+    echo "READY_$ready_line"
+  done < "$READY_FILE"
+fi
+echo "HEALTH_HTTP_STATUS=$health_code"
+echo "HEALTH_BODY=$health_body"
+[[ "$ready_ok" -eq 1 && "$health_code" == '200' && "$health_body" == 'ok' ]] || exit 74
+
+run_chat_case() {
+  local label="$1"
+  local credential="$2"
+  local body_file="${WORK_DIR}/${label}.body"
+  local http_code
+  if [[ -n "$credential" ]]; then
+    http_code=$(curl --silent --show-error --max-time 3 --output "$body_file" --write-out '%{http_code}' \
+      --request POST \
+      --header 'content-type: application/json' \
+      --header "x-routrix-dashboard-auth: $credential" \
+      --data '{"requireLogin":true}' \
+      "$BASE_URL/api/dashboard/chat/completions") || return 75
+  else
+    http_code=$(curl --silent --show-error --max-time 3 --output "$body_file" --write-out '%{http_code}' \
+      --request POST \
+      --header 'content-type: application/json' \
+      --data '{"requireLogin":true}' \
+      "$BASE_URL/api/dashboard/chat/completions") || return 75
+  fi
+  local marker_count
+  marker_count=$(grep -Ec '"synthetic"[[:space:]]*:[[:space:]]*true' "$body_file" || true)
+  echo "${label}_HTTP_STATUS=$http_code"
+  echo "${label}_FIXTURE_SUCCESS_MARKER_COUNT=$marker_count"
+  [[ "$http_code" == '503' && "$marker_count" -eq 0 ]] || return 76
+}
+
+run_chat_case anonymous '' || exit $?
+run_chat_case forged 'definitely-invalid-synthetic-value' || exit $?
+run_chat_case fixture_credential 'routrix-e2e-synthetic-dashboard' || exit $?
+
+stop_supervisor || exit 79
+if lsof -nP -iTCP:${PORT} -sTCP:LISTEN >/dev/null 2>&1; then
+  echo 'POST_CLEANUP_PORT_20127=OCCUPIED_NOT_KILLED'
+  lsof -nP -iTCP:${PORT} -sTCP:LISTEN
+  exit 78
+fi
+echo 'POST_CLEANUP_PORT_20127=FREE'
+exit 0
+SCRIPT_END
+EXECUTION_OUTPUT_BEGIN
+PRECHECK_PORT_20127=FREE
+    Finished `release` profile [optimized] target(s) in 0.53s
+DEFAULT_RELEASE_BUILD_EXIT=0
+OWNED_WORK_DIR=/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/routrix-default-smoke.S0nwuw
+SUPERVISOR_PATH=/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/routrix-default-smoke.S0nwuw/supervisor.py
+SUPERVISOR_SYNTAX_EXIT=0
+SUPERVISOR_PID=66753
+SUPERVISOR_MAX_LIFETIME_SECONDS=60
+READY_FILE_PRESENT=1
+READY_SERVER_PID=66755
+READY_SERVER_START=Tue Dec  8 14:35:39 2026
+READY_SUPERVISOR_PID=66753
+HEALTH_HTTP_STATUS=200
+HEALTH_BODY=ok
+anonymous_HTTP_STATUS=503
+anonymous_FIXTURE_SUCCESS_MARKER_COUNT=0
+forged_HTTP_STATUS=503
+forged_FIXTURE_SUCCESS_MARKER_COUNT=0
+fixture_credential_HTTP_STATUS=503
+fixture_credential_FIXTURE_SUCCESS_MARKER_COUNT=0
+SUPERVISOR_STOP_REASON=stop_marker
+SUPERVISOR_SERVER_EXIT=-15
+SUPERVISOR_EXIT=0
+SUPERVISOR_EXIT_CODE=0
+POST_CLEANUP_PORT_20127=FREE
+EXECUTION_OUTPUT_END
+EXIT_CODE=0

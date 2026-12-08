@@ -1,0 +1,9 @@
+COMMANDS: cargo --version; rustc --version; node --version; npm --version; frontend/web/node_modules/.bin/playwright --version; python3 --version; /bin/zsh --version
+cargo 1.99.1 (5f94df478 2026-08-27)
+rustc 1.99.1 (58cf8f9c3 2026-10-13)
+v26.14.0
+11.21.3
+Version 1.65.2
+Python 3.14.2
+zsh 5.9 (arm64-apple-darwin25.0)
+EXIT_CODE=0

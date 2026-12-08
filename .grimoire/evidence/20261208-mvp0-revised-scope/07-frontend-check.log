@@ -1,0 +1,11 @@
+COMMAND: npm run check
+CWD: frontend/web
+
+> check
+> svelte-kit sync && svelte-check --tsconfig ./tsconfig.json
+
+Loading svelte-check in workspace: /Users/gilangbudi/Documents/Workspace/frontend/routrix/frontend/web
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings
+EXIT_CODE=0

@@ -3,7 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261206-01-mvp0-contract-plan.md (FOUNDATION E2E done; broader MVP-0 remains out of scope)
+Latest plan: .grimoire/plans/20261208-01-security-compatibility-foundation.md (revised-scope closure complete; independent review APPROVED 2026-12-08)
+
+## Done: Security policy and minimal compatibility foundation
+
+**Completed:** 2026-12-08 (WIB) | **Started:** 2026-12-08
+**Summary:** Completed the local synthetic Rust/SvelteKit foundation and revised-scope closure; manifest aggregate `a15cd269fad5c771a759b5afb968d3c627ff0e60bbab2e6fd695dc8045881fa9`, Rust 48/48 default + 48/48 fixture, Playwright 2/2, frontend check/build, and default fail-closed smoke passed.
+**Note:** `PASSED (REVISED MVP-0 SCOPE)` and independent review **APPROVED 2026-12-08** after three bounded evidence-script fix rounds; original production/historical gate remains unmet/superseded and P1–P5 risks remain OPEN. Reviewer declared the complete task snapshot safe to stage/commit.
 
 ## Done: FOUNDATION E2E static frontend and Rust serving
 

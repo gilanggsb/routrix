@@ -1,0 +1,69 @@
+COMMAND: cargo test --workspace --offline --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.25s
+     Running unittests src/lib.rs (target/debug/deps/server-339e13731db899cb)
+
+running 47 tests
+test api::tests::dashboard_verifier_debug_does_not_echo_token ... ok
+test api::tests::invalid_encoding_and_duplicates_are_denied_through_routes ... ok
+test api::tests::unconfigured_and_cli_domain_fail_closed ... ok
+test api::tests::auth_precedes_malformed_or_unsupported_body ... ok
+test api::tests::fixture_chat_success_and_production_unavailable_are_route_level ... ok
+test api::tests::missing_invalid_and_duplicate_auth_are_401_routes ... ok
+test api::tests::alias_put_get_share_state_and_support_same_and_overwrite ... ok
+test api::tests::alias_auth_validation_and_unknown_are_route_level ... ok
+test api::tests::strict_chat_schema_rejects_invalid_shapes ... ok
+test security::tests::aead_envelope_rejects_reversioned_bytes ... ok
+test security::tests::aead_envelope_rejects_tampering_forgery_and_missing_key ... ok
+test security::tests::aead_envelope_round_trips_with_nonce_and_version ... ok
+test security::tests::cli_token_accepts_only_the_opaque_configured_value ... ok
+test security::tests::cli_token_rejects_missing_empty_forged_and_duplicate_values ... ok
+test security::tests::aead_envelope_public_seal_uses_distinct_nonces ... ok
+test security::tests::create_private_dir_rejects_existing_symlink ... ok
+test security::tests::private_file_write_rejects_parent_dir_component ... ok
+test security::tests::create_private_dir_rejects_symlinked_ancestor ... ok
+test security::tests::create_private_dir_enforces_0700_on_every_created_level ... ok
+test security::tests::redaction_does_not_emit_secret ... ok
+test security::tests::private_file_write_rejects_symlink_at_target ... ok
+test security::tests::private_file_write_rejects_traversal_through_symlinked_component ... ok
+test security::tests::private_file_write_rejects_symlink_parent ... ok
+test security::tests::private_file_write_rejects_nested_symlink_ancestor ... ok
+test security::tests::ssrf_policy_rejects_hostnames_resolving_to_internal_classes ... ok
+test security::tests::ssrf_policy_rejects_extended_non_public_ip_categories ... ok
+test security::tests::redirect_policy_rejects_relative_targets_and_redirect_loops ... ok
+test security::tests::ssrf_policy_rejects_resolving_hostnames_in_extended_categories ... ok
+test security::tests::ssrf_policy_accepts_controlled_public_fixture_at_save_and_use ... ok
+test security::tests::ssrf_policy_fails_closed_for_unresolved_hostnames ... ok
+test security::tests::ssrf_policy_rejects_extended_special_use_ipv6_categories ... ok
+test security::tests::ssrf_policy_rejects_private_classes_and_malformed_urls ... ok
+test security::tests::redirect_policy_revalidates_and_rejects_public_to_internal ... ok
+test storage::tests::authenticated_malformed_payloads_fail_atomically ... ok
+test storage::tests::byte_import_failures_are_atomic_for_envelope_and_key_errors ... ok
+test storage::tests::debug_output_redacts_state_credentials_keys_and_exports ... ok
+test storage::tests::encrypted_export_import_roundtrips_delimiter_like_input ... ok
+test security::tests::restrictive_filesystem_helpers_set_modes_on_supported_platforms ... ok
+test storage::tests::export_omits_plaintext_secret_and_mitm_field ... ok
+test storage::tests::export_rejects_empty_account_or_credential ... ok
+test storage::tests::normal_public_import_always_preserves_target_mitm_state ... ok
+test storage::tests::response_projection_is_boolean_only ... ok
+test storage::tests::backup_is_private_atomic_durable_and_cleans_owned_temp ... ok
+test storage::tests::backup_collision_does_not_overwrite_unrelated_file ... ok
+test storage::tests::set_private_file_mode_enforces_0600_regardless_of_initial_mode ... ok
+test storage::tests::backup_parent_sync_failure_reports_durability_uncertain_with_replacement ... ok
+test storage::tests::backup_post_create_failures_clean_owned_temp_and_preserve_destination ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/main.rs (target/debug/deps/server-cbaec8921e5340b3)
+
+running 1 test
+test tests::default_address_is_loopback_only ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT_CODE=0

@@ -1,0 +1,22 @@
+COMMAND: npm run test:e2e
+CWD: frontend/web
+NOTE: Playwright webServer runs npm build, cargo release build --offline --locked with server/e2e-fixture, then compiled Rust server
+
+> test:e2e
+> playwright test
+
+[WebServer]     Blocking waiting for file lock on package cache
+
+[WebServer]     Blocking waiting for file lock on package cache
+
+[WebServer]     Blocking waiting for file lock on package cache
+
+[WebServer]     Finished `release` profile [optimized] target(s) in 2.34s
+
+
+Running 2 tests using 1 worker
+
+[1/2] tests/foundation.spec.ts:3:1 › serves the production static frontend and deterministic 404s
+[2/2] tests/security-compatibility.spec.ts:5:1 › dashboard chat is denied by default and succeeds only with the local synthetic fixture
+  2 passed (46.7s)
+EXIT_CODE=0

@@ -1,0 +1,132 @@
+INVOCATION: CHECK_VALIDATION_LOGS=1 /bin/zsh /private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode/routrix-evidence-check.zsh
+SYNTAX_CHECK: /bin/zsh -n /private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode/routrix-evidence-check.zsh
+SYNTAX_CHECK_EXIT=0
+SCRIPT_BEGIN
+#!/bin/zsh
+set -u
+
+ROOT='/Users/gilangbudi/Documents/Workspace/frontend/routrix'
+EVIDENCE="$ROOT/.grimoire/evidence/20261208-mvp0-revised-scope"
+EXPECTED_AGGREGATE='a15cd269fad5c771a759b5afb968d3c627ff0e60bbab2e6fd695dc8045881fa9'
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP_BASE="${TMP_BASE%/}"
+WORK_DIR=''
+
+cleanup_work_dir() {
+  # Exactly one EXIT trap removes exactly the unique mktemp directory this
+  # script created. WORK_DIR stays empty until mktemp succeeds and its path is
+  # validated, so no fixed or pre-existing path can be removed.
+  if [[ -n "$WORK_DIR" && -d "$WORK_DIR" && "$WORK_DIR" == "${TMP_BASE}/routrix-evidence-check."* ]]; then
+    rm -rf -- "$WORK_DIR"
+  fi
+  WORK_DIR=''
+}
+
+# Signals terminate immediately with the conventional nonzero status; only the
+# EXIT trap performs cleanup, so a signal can never continue with an empty
+# WORK_DIR or a half-validated path.
+trap 'cleanup_work_dir' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cd "$ROOT" || exit 71
+WORK_DIR=$(mktemp -d "${TMP_BASE}/routrix-evidence-check.XXXXXX") || exit 70
+if [[ ! -d "$WORK_DIR" || "$WORK_DIR" != "${TMP_BASE}/routrix-evidence-check."* ]]; then
+  echo 'WORK_DIR_VALIDATION=FAILED'
+  exit 70
+fi
+echo "OWNED_WORK_DIR=$WORK_DIR"
+
+for check_path in \
+  "$EVIDENCE/closure-report.md" \
+  "$EVIDENCE/snapshot-manifest.md" \
+  "$ROOT/.grimoire/plans/20261206-01-mvp0-contract-plan.md" \
+  "$ROOT/.grimoire/plans/20261208-01-security-compatibility-foundation.md" \
+  "$ROOT/.grimoire/plans/decisions/T0.1-baseline-contract.md" \
+  "$ROOT/.grimoire/plans/decisions/T0.3-reproducibility-lockfile-policy.md" \
+  "$ROOT/.grimoire/plans/decisions/T0.11-mvp0-exit-gate.md"; do
+  [[ -f "$check_path" ]] || { echo "MISSING_PATH=$check_path"; exit 72; }
+done
+for check_link in \
+  "$ROOT/.grimoire/evidence/20261208-mvp0-revised-scope/closure-report.md" \
+  "$ROOT/.grimoire/evidence/20261208-mvp0-revised-scope/snapshot-manifest.md"; do
+  [[ -f "$check_link" ]] || { echo "UNRESOLVED_LINK=$check_link"; exit 73; }
+done
+echo 'PATHS_AND_LINKS=OK'
+
+files=(Cargo.toml Cargo.lock apps/server/Cargo.toml)
+while IFS= read -r check_file; do files+=("$check_file"); done < <(find apps/server/src -type f -print | sort)
+files+=(frontend/web/package.json frontend/web/package-lock.json frontend/web/playwright.config.ts frontend/web/vite.config.ts frontend/web/tsconfig.json)
+while IFS= read -r check_file; do files+=("$check_file"); done < <(find frontend/web/src frontend/web/tests -type f -print | sort)
+for check_file in "${files[@]}"; do
+  shasum -a 256 "$check_file"
+done | LC_ALL=C sort -k2 > "$WORK_DIR/actual-hashes"
+awk '/^## Included file SHA-256$/{section=1; next} section && /^```text$/{code=1; next} section && code && /^```$/{exit} section && code {print}' "$EVIDENCE/snapshot-manifest.md" | LC_ALL=C sort -k2 > "$WORK_DIR/manifest-hashes"
+cmp -s "$WORK_DIR/actual-hashes" "$WORK_DIR/manifest-hashes" || { echo 'INCLUDED_FILE_HASHES=MISMATCH'; exit 74; }
+aggregate=$(shasum -a 256 "$WORK_DIR/actual-hashes" | awk '{print $1}')
+echo "MANIFEST_AGGREGATE=$aggregate"
+[[ "$aggregate" == "$EXPECTED_AGGREGATE" ]] || { echo 'MANIFEST_AGGREGATE=MISMATCH'; exit 75; }
+echo 'INCLUDED_FILE_HASHES_AND_AGGREGATE=OK'
+
+primary_logs=(
+  01-git-diff-check.log
+  02-cargo-fmt-check.log
+  03-cargo-check-default.log
+  04-cargo-test-default.log
+  05-cargo-check-fixture.log
+  06-cargo-test-fixture.log
+  07-frontend-check.log
+  08-frontend-build.log
+  09-playwright-release.log
+  10-tool-versions.log
+  11-production-default-release-smoke.log
+)
+if [[ "${CHECK_VALIDATION_LOGS:-0}" == '1' ]]; then
+  # The running final log cannot contain its trailing EXIT_CODE until this
+  # checker returns; validate the completed post-edit validation log here.
+  primary_logs+=(12-post-edit-validation.log)
+fi
+for filename in "${primary_logs[@]}"; do
+  check_path="$EVIDENCE/$filename"
+  [[ -f "$check_path" ]] || { echo "MISSING_PRIMARY_LOG=$filename"; exit 76; }
+  grep -q '^EXIT_CODE=[0-9][0-9]*$' "$check_path" || { echo "MISSING_EXPLICIT_EXIT_CODE=$filename"; exit 77; }
+done
+echo 'PRIMARY_LOG_EXIT_CODES=OK'
+
+if find "$EVIDENCE" -type f \( -name '*.bin' -o -name '*.exe' -o -name '*.dylib' -o -name '*.so' -o -name '*.pdb' \) -print -quit | grep -q .; then
+  echo 'GENERATED_BINARY_IN_EVIDENCE=FOUND'
+  exit 78
+fi
+echo 'GENERATED_ARTIFACTS_IN_EVIDENCE=NONE'
+
+if git status --short -- audit | grep -q .; then
+  echo 'AUDIT_STATUS=DIRTY'
+  git status --short -- audit
+  exit 79
+fi
+echo 'AUDIT_STATUS=CLEAN'
+
+git diff --check || exit 80
+echo 'GIT_DIFF_CHECK=OK'
+
+if lsof -nP -iTCP:20127 -sTCP:LISTEN >/dev/null 2>&1; then
+  echo 'PORT_20127=OCCUPIED_UNKNOWN_NOT_KILLED'
+  lsof -nP -iTCP:20127 -sTCP:LISTEN
+  exit 81
+fi
+echo 'PORT_20127=FREE'
+exit 0
+SCRIPT_END
+EXECUTION_OUTPUT_BEGIN
+OWNED_WORK_DIR=/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/routrix-evidence-check.k7GB0k
+PATHS_AND_LINKS=OK
+MANIFEST_AGGREGATE=a15cd269fad5c771a759b5afb968d3c627ff0e60bbab2e6fd695dc8045881fa9
+INCLUDED_FILE_HASHES_AND_AGGREGATE=OK
+PRIMARY_LOG_EXIT_CODES=OK
+GENERATED_ARTIFACTS_IN_EVIDENCE=NONE
+AUDIT_STATUS=CLEAN
+GIT_DIFF_CHECK=OK
+PORT_20127=FREE
+EXECUTION_OUTPUT_END
+EXIT_CODE=0
