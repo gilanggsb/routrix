@@ -21,15 +21,22 @@ use axum::{
         header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE},
     },
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, patch, post, put},
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
-use crate::auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims};
+use crate::{
+    auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims},
+    db::{Database, DbError},
+    keys::{ExternalKeyProvider, KeyError},
+};
 
 pub const DASHBOARD_AUTH_HEADER: &str = "x-routrix-dashboard-auth";
+pub const CLI_TOKEN_HEADER: &str = "x-routrix-cli-token";
+pub const REAUTH_PASSWORD_HEADER: &str = "x-routrix-reauth-password";
 const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_DATABASE_IMPORT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
 pub const PBKDF2_MAX_CONCURRENCY: usize = 8;
 pub const LOGIN_FAILURE_THRESHOLD: u32 = 5;
@@ -236,12 +243,16 @@ fn require_json(headers: &HeaderMap) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn request_json(request: Request) -> Result<Value, ApiError> {
+async fn request_json_limited(request: Request, max_bytes: usize) -> Result<Value, ApiError> {
     require_json(request.headers())?;
-    let bytes = to_bytes(request.into_body(), MAX_BODY_BYTES)
+    let bytes = to_bytes(request.into_body(), max_bytes)
         .await
         .map_err(|_| ApiError::InvalidInput)?;
     serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidInput)
+}
+
+async fn request_json(request: Request) -> Result<Value, ApiError> {
+    request_json_limited(request, MAX_BODY_BYTES).await
 }
 
 async fn chat_route(
@@ -359,6 +370,8 @@ impl Clock for ManualClock {
 #[derive(Clone)]
 struct ProductionState {
     config: Option<Arc<AuthConfig>>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
     aliases: AliasService,
     clock: Arc<dyn Clock>,
     active: Arc<Mutex<HashMap<[u8; 16], u64>>>,
@@ -381,6 +394,13 @@ struct Authenticated {
 impl ProductionState {
     fn config(&self) -> Result<Arc<AuthConfig>, ApiError> {
         self.config.clone().ok_or(ApiError::Unavailable)
+    }
+
+    fn persistence(&self) -> Result<(Arc<Database>, Arc<dyn ExternalKeyProvider>), ApiError> {
+        match (self.db.as_ref(), self.keys.as_ref()) {
+            (Some(db), Some(keys)) => Ok((db.clone(), keys.clone())),
+            _ => Err(ApiError::Unavailable),
+        }
     }
 
     fn precheck_login(&self, peer: IpAddr, now: u64) -> Result<(), ApiError> {
@@ -439,9 +459,21 @@ impl ProductionState {
     }
 }
 
+#[cfg(test)]
 fn production_state(config: Option<AuthConfig>, clock: Arc<dyn Clock>) -> ProductionState {
+    production_state_with_persistence(config, None, None, clock)
+}
+
+fn production_state_with_persistence(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+) -> ProductionState {
     ProductionState {
         config: config.map(Arc::new),
+        db,
+        keys,
         aliases: AliasService::new(),
         clock,
         active: Arc::new(Mutex::new(HashMap::new())),
@@ -463,11 +495,24 @@ fn production_router_from_state(state: ProductionState) -> Router {
         )
         .route("/api/models/alias", put(production_alias_put_route))
         .route("/api/models/alias/{alias}", get(production_alias_get_route))
+        .route("/api/settings", get(settings_get_route))
+        .route("/api/settings", patch(settings_patch_route))
+        .route("/api/settings/database", get(database_export_route))
+        .route("/api/settings/database", post(database_import_route))
         .with_state(state)
 }
 
 pub fn production_router(config: Option<AuthConfig>, clock: Arc<dyn Clock>) -> Router {
-    production_router_from_state(production_state(config, clock))
+    production_router_with_persistence(config, None, None, clock)
+}
+
+pub fn production_router_with_persistence(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+) -> Router {
+    production_router_from_state(production_state_with_persistence(config, db, keys, clock))
 }
 
 /// Test/embedded use without a real listener supplies a deterministic peer.
@@ -477,6 +522,17 @@ pub fn production_router_with_mock_peer(
     peer: SocketAddr,
 ) -> Router {
     production_router(config, clock).layer(axum::extract::connect_info::MockConnectInfo(peer))
+}
+
+pub fn production_router_with_persistence_and_mock_peer(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    peer: SocketAddr,
+) -> Router {
+    production_router_with_persistence(config, db, keys, clock)
+        .layer(axum::extract::connect_info::MockConnectInfo(peer))
 }
 
 fn exact_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, ApiError> {
@@ -787,6 +843,17 @@ async fn production_alias_get_route(
         Ok(Path(alias)) => alias,
         Err(_) => return ApiError::InvalidInput.into_response(),
     };
+    if let Some(db) = state.db.as_ref() {
+        return match db.get_alias(&alias).await {
+            Ok(Some(model)) => (
+                StatusCode::OK,
+                Json(json!({"alias": alias, "model": model})),
+            )
+                .into_response(),
+            Ok(None) => ApiError::NotFound.into_response(),
+            Err(error) => map_db_error(error).into_response(),
+        };
+    }
     match state.aliases.resolve_alias(&alias) {
         Ok(model) => (
             StatusCode::OK,
@@ -816,7 +883,11 @@ async fn production_alias_put_route(
             .get("model")
             .and_then(Value::as_str)
             .ok_or(ApiError::InvalidInput)?;
-        state.aliases.set_model_alias(alias, model)?;
+        if let Some(db) = state.db.as_ref() {
+            db.set_alias(alias, model).await.map_err(map_db_error)?;
+        } else {
+            state.aliases.set_model_alias(alias, model)?;
+        }
         Ok::<Response, ApiError>(
             (
                 StatusCode::OK,
@@ -840,10 +911,129 @@ async fn production_chat_route(
     ApiError::Unavailable.into_response()
 }
 
-/// Sensitive-operation re-authentication contract. Historical database
-/// export/import routes are absent. A future real sensitive route must first
-/// authenticate an active session, then call this verifier before parsing its
-/// action body or performing the operation.
+fn map_db_error(error: DbError) -> ApiError {
+    match error {
+        DbError::InvalidInput | DbError::UnsupportedVersion => ApiError::InvalidInput,
+        DbError::Key(KeyError::MissingKey) => ApiError::Unavailable,
+        DbError::Key(_) => ApiError::InvalidInput,
+        DbError::Storage(storage_error) => match storage_error {
+            crate::storage::StorageError::InvalidInput
+            | crate::storage::StorageError::UnsupportedFormat
+            | crate::storage::StorageError::AuthenticationFailed => ApiError::InvalidInput,
+            crate::storage::StorageError::MissingKey
+            | crate::storage::StorageError::Io
+            | crate::storage::StorageError::DurabilityUncertain => ApiError::Unavailable,
+        },
+        DbError::Permission | DbError::Sqlx | DbError::Io => ApiError::Unavailable,
+    }
+}
+
+async fn reauth_header_gate(
+    state: &ProductionState,
+    authenticated: &Authenticated,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    let password_values: Vec<&[u8]> = headers
+        .get_all(REAUTH_PASSWORD_HEADER)
+        .iter()
+        .map(HeaderValue::as_bytes)
+        .collect();
+    let cli_values: Vec<&[u8]> = headers
+        .get_all(CLI_TOKEN_HEADER)
+        .iter()
+        .map(HeaderValue::as_bytes)
+        .collect();
+    let credential = strict_reauth_credential(&password_values, &cli_values)?;
+    verify_sensitive_reauth(state, authenticated, credential).await
+}
+
+async fn settings_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.get_settings_projected().await {
+        Ok(projected) => (StatusCode::OK, Json(projected)).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn settings_patch_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let object = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let projected = db.patch_settings(object).await.map_err(map_db_error)?;
+        Ok::<Response, ApiError>((StatusCode::OK, Json(projected)).into_response())
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn database_export_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    let authenticated = match authenticate_production(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return clear_cookie_on_denied(&state, &headers, error),
+    };
+    if let Err(error) = reauth_header_gate(&state, &authenticated, &headers).await {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.export_database(keys.as_ref()).await {
+        Ok(exported) => (StatusCode::OK, Json(exported)).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn database_import_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = reauth_header_gate(&state, &authenticated, &headers).await {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let payload = request_json_limited(request, MAX_DATABASE_IMPORT_BYTES).await?;
+        db.import_database(keys.as_ref(), &payload)
+            .await
+            .map_err(map_db_error)?;
+        Ok::<Response, ApiError>((StatusCode::OK, Json(json!({"imported": true}))).into_response())
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+/// Sensitive-operation re-authentication contract. Real database export/import
+/// routes authenticate an active session (plus CSRF on mutations), then call
+/// this verifier before parsing the action body or touching durable state.
 pub enum ReauthCredential {
     Password(Vec<u8>),
     CliToken(Vec<u8>),
@@ -864,7 +1054,6 @@ pub fn strict_reauth_credential(
     }
 }
 
-#[allow(dead_code)]
 async fn verify_sensitive_reauth(
     state: &ProductionState,
     _active_session: &Authenticated,
@@ -873,7 +1062,6 @@ async fn verify_sensitive_reauth(
     verify_reauth_credential(state.config()?, state.blocking.clone(), credential).await
 }
 
-#[allow(dead_code)]
 async fn verify_reauth_credential(
     config: Arc<AuthConfig>,
     semaphore: Arc<Semaphore>,
@@ -2102,5 +2290,278 @@ mod tests {
             .await
             .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn database_routes_enforce_reauth_csrf_redaction_and_atomic_import() {
+        use crate::keys::InMemoryKeyProvider;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "routrix-api-db-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        db.set_mitm_sudo_encrypted_for_test("iv:tag:secret")
+            .await
+            .unwrap();
+        let keys = Arc::new(InMemoryKeyProvider::single(1, [42u8; 32]).unwrap());
+        db.insert_api_key(
+            keys.as_ref(),
+            "k1",
+            "issued-secret-api-key",
+            "primary",
+            "2026-12-09T00:00:00Z",
+        )
+        .await
+        .unwrap();
+
+        let clock = Arc::new(ManualClock::new(10_000));
+        let router = production_router_with_persistence_and_mock_peer(
+            Some(auth_config(CookieTransport::LoopbackHttp)),
+            Some(db.clone()),
+            Some(keys.clone()),
+            clock,
+            "127.0.0.1:3010".parse().unwrap(),
+        );
+        let login_res = login(&router, PASSWORD).await;
+        assert_eq!(login_res.status(), StatusCode::OK);
+        let cookie = cookie_from(&login_res);
+        let csrf = csrf_for(&router, &cookie).await;
+
+        // Settings GET projects boolean only; PATCH rejects raw mitm fields and updates safely.
+        let settings_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/settings")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(settings_res.status(), StatusCode::OK);
+        let settings_body = response_json(settings_res).await;
+        assert_eq!(settings_body["mitmSudoConfigured"], true);
+        assert!(settings_body.get("mitmSudoEncrypted").is_none());
+
+        let bad_patch = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri("/api/settings")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"mitmSudoEncrypted":"forged"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_patch.status(), StatusCode::BAD_REQUEST);
+
+        // Database GET export rejects anonymous, missing reauth, CLI-only without session,
+        // wrong/duplicate/mixed reauth, and succeeds with session + valid CLI token or password.
+        for req in [
+            Request::builder()
+                .uri("/api/settings/database")
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .uri("/api/settings/database")
+                .header(CLI_TOKEN_HEADER, CLI_TOKEN)
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .uri("/api/settings/database")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .uri("/api/settings/database")
+                .header("cookie", &cookie)
+                .header(CLI_TOKEN_HEADER, "")
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .uri("/api/settings/database")
+                .header("cookie", &cookie)
+                .header(CLI_TOKEN_HEADER, "wrong-cli-token")
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .uri("/api/settings/database")
+                .header("cookie", &cookie)
+                .header(CLI_TOKEN_HEADER, CLI_TOKEN)
+                .header(CLI_TOKEN_HEADER, CLI_TOKEN)
+                .body(Body::empty())
+                .unwrap(),
+            Request::builder()
+                .uri("/api/settings/database")
+                .header("cookie", &cookie)
+                .header(CLI_TOKEN_HEADER, CLI_TOKEN)
+                .header(REAUTH_PASSWORD_HEADER, PASSWORD)
+                .body(Body::empty())
+                .unwrap(),
+        ] {
+            let res = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        let export_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/settings/database")
+                    .header("cookie", &cookie)
+                    .header(CLI_TOKEN_HEADER, CLI_TOKEN)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(export_res.status(), StatusCode::OK);
+        let exported = response_json(export_res).await;
+        let export_text = serde_json::to_string(&exported).unwrap();
+        assert!(!export_text.contains("issued-secret-api-key"));
+        assert!(!export_text.contains("iv:tag:secret"));
+        assert!(!export_text.contains("mitmSudoEncrypted"));
+
+        // POST import requires CSRF and re-auth BEFORE body parsing.
+        let malformed_no_reauth = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/settings/database")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "text/plain")
+                    .body(Body::from("{"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(malformed_no_reauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Tampered export fails atomically and leaves live DB unchanged.
+        let mut tampered = exported.clone();
+        tampered["apiKeys"][0]["key"] = Value::String("rtxe:v1:00000001:deadbeef".to_owned());
+        let tampered_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/settings/database")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header(REAUTH_PASSWORD_HEADER, PASSWORD)
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&tampered).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tampered_res.status(), StatusCode::BAD_REQUEST);
+
+        // Tampered providerConnection ciphertext also returns 400 (not 503) and leaves DB unchanged.
+        let mut tampered_conn = exported.clone();
+        tampered_conn["providerConnections"] = json!([{
+            "id": "c-bad",
+            "provider": "openai",
+            "authType": "apikey",
+            "name": "bad",
+            "data": {"apiKey": "rtxe:v1:00000001:deadbeef"},
+            "createdAt": "2026-12-09T00:00:00Z",
+            "updatedAt": "2026-12-09T00:00:00Z"
+        }]);
+        let tampered_conn_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/settings/database")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header(REAUTH_PASSWORD_HEADER, PASSWORD)
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&tampered_conn).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tampered_conn_res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            db.get_api_key_decrypted(keys.as_ref(), "k1", false)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("issued-secret-api-key")
+        );
+
+        // Valid POST import succeeds and preserves target mitmSudoConfigured.
+        let import_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/settings/database")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header(CLI_TOKEN_HEADER, CLI_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&exported).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(import_res.status(), StatusCode::OK);
+        let settings_after = db.get_settings_projected().await.unwrap();
+        assert_eq!(settings_after["mitmSudoConfigured"], true);
+
+        // Alias persists durably via SQLite.
+        let put_alias = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/models/alias")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"alias":"fast","model":"model-a"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(put_alias.status(), StatusCode::OK);
+        assert_eq!(
+            db.get_alias("fast").await.unwrap().as_deref(),
+            Some("model-a")
+        );
+
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1,9 +1,8 @@
-//! Synthetic in-memory storage contract for T2.
+//! Storage encryption, projection/redaction, and fsync-consistent backup helpers.
 //!
-//! Limitations: no deployed DB/schema/migration compatibility is claimed or
-//! implemented; no production key provider, environment/secret reads, network,
-//! or provider traffic. Backups are local synthetic-file helpers only, never
-//! live-state backups.
+//! Includes both the synthetic `StorageState` contract and shared P2 JSON
+//! secret-field encryption/redaction, `settings` projection (`T0.6`), and
+//! staged atomic backup commit helpers (`T0.8`).
 
 use std::{
     fmt,
@@ -13,7 +12,14 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::security::{SecretEnvelope, SecurityError, create_private_dir};
+use serde_json::{Map, Value};
+
+use crate::{
+    keys::{ExternalKeyProvider, KeyError, KeyMaterial, open_string, seal_string},
+    security::{
+        SecretEnvelope, SecurityError, create_private_dir, set_file_mode, validate_private_path,
+    },
+};
 
 const PAYLOAD_TAG: &str = "RTXC";
 const PAYLOAD_VERSION: &str = "01";
@@ -81,6 +87,166 @@ impl From<SecurityError> for StorageError {
             SecurityError::Io => Self::Io,
         }
     }
+}
+
+impl From<KeyError> for StorageError {
+    fn from(error: KeyError) -> Self {
+        match error {
+            KeyError::InvalidKey => Self::InvalidInput,
+            KeyError::MissingKey => Self::MissingKey,
+            KeyError::AuthenticationFailed => Self::AuthenticationFailed,
+            KeyError::UnsupportedFormat => Self::UnsupportedFormat,
+            KeyError::Io => Self::Io,
+        }
+    }
+}
+
+const SENSITIVE_FIELD_NAMES: &[&str] = &[
+    "apikey",
+    "api_key",
+    "accesstoken",
+    "access_token",
+    "refreshtoken",
+    "refresh_token",
+    "idtoken",
+    "id_token",
+    "sessiontoken",
+    "session_token",
+    "opendesigncontrolkey",
+    "secretaccesskey",
+    "awssecretaccesskey",
+    "clientsecret",
+    "client_secret",
+    "privatekey",
+    "private_key",
+    "password",
+    "token",
+];
+
+fn is_sensitive_field(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    SENSITIVE_FIELD_NAMES.contains(&lower.as_str())
+}
+
+pub fn seal_sensitive_json_fields(
+    value: &mut Value,
+    key: &KeyMaterial,
+) -> Result<(), StorageError> {
+    match value {
+        Value::Object(map) => {
+            for (field, inner) in map.iter_mut() {
+                if is_sensitive_field(field) {
+                    if let Value::String(text) = inner {
+                        if !text.is_empty() {
+                            *text = seal_string(key, text)?;
+                        }
+                    } else {
+                        seal_sensitive_json_fields(inner, key)?;
+                    }
+                } else {
+                    seal_sensitive_json_fields(inner, key)?;
+                }
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for item in items {
+                seal_sensitive_json_fields(item, key)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn open_sensitive_json_fields(
+    value: &mut Value,
+    provider: &dyn ExternalKeyProvider,
+    allow_legacy_plaintext: bool,
+) -> Result<bool, StorageError> {
+    let mut saw_plaintext = false;
+    match value {
+        Value::Object(map) => {
+            for (field, inner) in map.iter_mut() {
+                if is_sensitive_field(field) {
+                    if let Value::String(text) = inner {
+                        if !text.is_empty() {
+                            let (plaintext, was_plain) =
+                                open_string(provider, text, allow_legacy_plaintext)?;
+                            *text = plaintext;
+                            saw_plaintext |= was_plain;
+                        }
+                    } else {
+                        saw_plaintext |=
+                            open_sensitive_json_fields(inner, provider, allow_legacy_plaintext)?;
+                    }
+                } else {
+                    saw_plaintext |=
+                        open_sensitive_json_fields(inner, provider, allow_legacy_plaintext)?;
+                }
+            }
+            Ok(saw_plaintext)
+        }
+        Value::Array(items) => {
+            for item in items {
+                saw_plaintext |=
+                    open_sensitive_json_fields(item, provider, allow_legacy_plaintext)?;
+            }
+            Ok(saw_plaintext)
+        }
+        _ => Ok(false),
+    }
+}
+
+pub fn redact_sensitive_json_fields(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (field, inner) in map.iter_mut() {
+                if is_sensitive_field(field) {
+                    if let Value::String(text) = inner {
+                        if !text.is_empty() {
+                            *text = "[REDACTED]".to_owned();
+                        }
+                    } else {
+                        redact_sensitive_json_fields(inner);
+                    }
+                } else {
+                    redact_sensitive_json_fields(inner);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_sensitive_json_fields(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn project_settings_json(raw: Option<&str>) -> Result<Value, StorageError> {
+    let mut object = match raw {
+        Some(text) if !text.trim().is_empty() => {
+            match serde_json::from_str::<Value>(text)
+                .map_err(|_| StorageError::UnsupportedFormat)?
+            {
+                Value::Object(map) => map,
+                _ => return Err(StorageError::UnsupportedFormat),
+            }
+        }
+        _ => Map::new(),
+    };
+    let configured = object
+        .remove("mitmSudoEncrypted")
+        .and_then(|value| match value {
+            Value::String(s) => Some(!s.is_empty()),
+            _ => None,
+        })
+        .unwrap_or(false);
+    object.remove("password");
+    object.remove("oidcClientSecret");
+    object.insert("mitmSudoConfigured".to_owned(), Value::Bool(configured));
+    Ok(Value::Object(object))
 }
 
 /// Ciphertext-only credential export. The authenticated payload contains only
@@ -297,18 +463,6 @@ fn temp_path(destination: &Path, operation: u64, attempt: u64) -> PathBuf {
     destination.with_file_name(format!(".{base}.routrix-tmp-{operation}-{attempt}"))
 }
 
-fn set_private_file_mode(file: &File) -> Result<(), StorageError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|_| StorageError::Io)?;
-    }
-    // Non-Unix platforms do not expose Unix mode bits; create_new ownership
-    // and platform ACLs remain the applicable portable controls.
-    Ok(())
-}
-
 fn create_owned_temp(
     destination: &Path,
     operation: u64,
@@ -325,7 +479,7 @@ fn create_owned_temp(
         match options.open(&path) {
             Ok(file) => {
                 let owned = OwnedTemp { path, armed: true };
-                set_private_file_mode(&file)?;
+                set_file_mode(&file)?;
                 return Ok((owned, file));
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -336,11 +490,51 @@ fn create_owned_temp(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum BackupFailpoint {
+pub(crate) enum BackupFailpoint {
     None,
     AfterWrite,
     Rename,
     ParentSync,
+}
+
+pub(crate) fn commit_staged_file(
+    staged_path: &Path,
+    destination: &Path,
+    failpoint: BackupFailpoint,
+) -> Result<(), StorageError> {
+    validate_private_path(staged_path)?;
+    validate_private_path(destination)?;
+    let parent = destination.parent().ok_or(StorageError::InvalidInput)?;
+    create_private_dir(parent)?;
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(staged_path)
+            .map_err(|_| StorageError::Io)?
+    };
+    #[cfg(not(unix))]
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(staged_path)
+        .map_err(|_| StorageError::Io)?;
+    set_file_mode(&file)?;
+    file.sync_all().map_err(|_| StorageError::Io)?;
+    drop(file);
+    if failpoint == BackupFailpoint::AfterWrite {
+        return Err(StorageError::Io);
+    }
+    if failpoint == BackupFailpoint::Rename || fs::rename(staged_path, destination).is_err() {
+        return Err(StorageError::Io);
+    }
+    if failpoint == BackupFailpoint::ParentSync {
+        return Err(StorageError::DurabilityUncertain);
+    }
+    sync_parent_directory(parent).map_err(|_| StorageError::DurabilityUncertain)
 }
 
 pub fn write_backup(destination: &Path, contents: &[u8]) -> Result<(), StorageError> {
@@ -671,7 +865,7 @@ mod tests {
                 0o666
             );
         }
-        set_private_file_mode(&file).unwrap();
+        set_file_mode(&file).unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(

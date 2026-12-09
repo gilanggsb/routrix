@@ -3,7 +3,34 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261208-02-production-trust-boundary.md (completed; T1, T2, and T3 independently APPROVED)
+Latest plan: .grimoire/plans/20261209-01-durable-persistence-and-keys.md (completed; T1–T4 independently APPROVED)
+
+## Done: P2 Durable Persistence, Keys, Migrations, and Backup
+
+**Completed:** 2026-12-09 (WIB) | **Started:** 2026-12-09 (WIB)
+**Goal:** Replace synthetic in-memory storage with SQLite + SQLx durable persistence, external key management, schema v2 migrations, `0700`/`0600` permissions, fsync-consistent live backup/restore, and re-authenticated DB export/import routes.
+**Plan:** `.grimoire/plans/20261209-01-durable-persistence-and-keys.md`
+
+### Steps
+
+- [x] T1: SQLite/SQLx pool, Schema v2 migrations, and legacy JSON import
+- [x] T2: External key provider, at-rest secret encryption, and rotation
+- [x] T3: Sensitive DB export/import, settings routes, and fsync-consistent backup/restore
+- [x] T4: Server CLI wiring, alternate-umask permission verification, and E2E integration
+
+### Decisions
+
+- User authorized executing all P2 tasks (`2026-12-09`), resolving the 4 open gates with the recommended options: `sqlx` `sqlite` (`sqlx-sqlite 0.9.1`, `libsqlite3-sys 0.40.0`) locked in `Cargo.lock`; explicit `--key-file <path>` (`ROUKEY01`, `0600`, `O_NOFOLLOW`, volatile zeroization on drop) for `FileExternalKeyProvider`; `routrix-encrypted-export-v1` encrypted-envelope DB export format; fail-closed rejection on pre-existing permissive DB/WAL/SHM/key/restore files (`0600` enforced on Unix).
+
+### Blockers
+
+- None for P2 (T1–T4 implemented, verified, and independently re-reviewed **APPROVED**; changes remain uncommitted in working tree pending user commit instruction). Next phase: P3 (Provider Outbound Transport and SSRF Enforcement).
+
+### Log
+
+- 2026-12-09 (WIB): Enabled `sqlx` `sqlite` feature (`sqlx-sqlite 0.9.1`, `libsqlite3-sys 0.40.0`) in `Cargo.lock`; implemented `keys.rs`, `db.rs`, shared `security.rs` file/zeroize helpers, `storage.rs` nested secret encryption/redaction & staged backup commit, `api.rs` `/api/settings` + `/api/settings/database` + durable aliases, `main.rs` `--data-dir`/`--key-file` fail-closed CLI flags, and isolated child-process `umask 0002`/`0077` integration tests in `apps/server/tests/persistence_permissions.rs`.
+- 2026-12-09 (WIB): Independent P2 review returned `NEEDS_CHANGES` (5 findings: `rtxe:`-prefix skip in `seal_sensitive_json_fields` & unauthenticated `rtxe:` in legacy import, skipped recursion under sensitive-named objects/arrays, pre-commit plaintext `legacy-db.json` backup, `password`/`oidcClientSecret` projection in `settings`, and hardening items for `zeroize_bytes`, `map_db_error`, bounded legacy read, sidecar verification on restore, and stale doc comment). Addressed all 5 findings and added regression tests.
+- 2026-12-09 (WIB): Final verification after all code edits: `cargo fmt --check`, `cargo test --workspace --offline --locked` (93 lib + 4 bin + 2 umask integration = 99 passed), `cargo test --workspace --features server/e2e-fixture --offline --locked` (93 lib + 6 bin + 2 umask integration = 101 passed), `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (0 errors/warnings), `npm --prefix frontend/web run test:e2e` (2/2 passed), `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed). Independent re-review verdict: **APPROVED**.
 
 ## Done: P1 Production Trust Boundary
 

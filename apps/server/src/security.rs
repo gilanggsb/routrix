@@ -549,7 +549,75 @@ fn set_directory_mode(path: &Path) -> Result<(), SecurityError> {
     Ok(())
 }
 
-fn set_file_mode(file: &File) -> Result<(), SecurityError> {
+pub fn zeroize_bytes(bytes: &mut [u8]) {
+    let ptr = bytes.as_mut_ptr();
+    for offset in 0..bytes.len() {
+        // Volatile write prevents the compiler from eliding secret zeroization.
+        unsafe {
+            ptr.add(offset).write_volatile(0);
+        }
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Validates and opens an existing private file read-only without following
+/// symlinks. On Unix, enforces exact `0600` permissions.
+pub fn open_private_file_readonly(path: &Path) -> Result<File, SecurityError> {
+    validate_private_path(path)?;
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|_| SecurityError::Io)?
+    };
+    #[cfg(not(unix))]
+    let file = OpenOptions::new()
+        .read(true)
+        .open(path)
+        .map_err(|_| SecurityError::Io)?;
+
+    let metadata = file.metadata().map_err(|_| SecurityError::Io)?;
+    if !metadata.is_file() {
+        return Err(SecurityError::Io);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o777 != 0o600 {
+            return Err(SecurityError::Io);
+        }
+    }
+    Ok(file)
+}
+
+/// Checks an optional private file path: returns `Ok(false)` when absent,
+/// `Ok(true)` when present as a regular file with exact `0600` permissions on
+/// Unix, and `Err(SecurityError::Io)` on symlinks, non-files, or loose modes.
+pub fn verify_existing_private_file(path: &Path) -> Result<bool, SecurityError> {
+    validate_private_path(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(SecurityError::Io);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if metadata.permissions().mode() & 0o777 != 0o600 {
+                    return Err(SecurityError::Io);
+                }
+            }
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(SecurityError::Io),
+    }
+}
+
+pub fn set_file_mode(file: &File) -> Result<(), SecurityError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
