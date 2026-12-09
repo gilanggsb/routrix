@@ -3,7 +3,48 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261208-01-security-compatibility-foundation.md (revised-scope closure complete; independent review APPROVED 2026-12-08)
+Latest plan: .grimoire/plans/20261208-02-production-trust-boundary.md (completed; T1, T2, and T3 independently APPROVED)
+
+## Done: P1 Production Trust Boundary
+
+**Completed:** 2026-12-09 (WIB) | **Started:** 2026-12-08 (WIB)
+**Goal:** Add a real loopback production auth/session, CSRF, client-identity, and limiter boundary without fixture auth or host-secret reads.
+**Plan:** `.grimoire/plans/20261208-02-production-trust-boundary.md`
+
+### Steps
+
+- [x] T1: Auth configuration, constant-time verifier, and session primitives (independent review APPROVED after fix round 1)
+- [x] T2: Default production routes, CSRF, trusted socket identity, and limiter (independent review APPROVED after fix round 1)
+- [x] T3: Static frontend production auth flow and default-build E2E (independent re-review **APPROVED** after addressing `NEEDS_CHANGES` findings)
+
+### Decisions
+
+- Ruling: explicit `--auth-config <path>` file provisioning is a reversible implementation choice within the user-approved production-auth scope, not a separately user-approved file format; absent/invalid config fails closed and no environment values are read (2026-12-08).
+- Reuse existing `ring` PBKDF2/HMAC/AEAD and existing crates; no hidden/deprecated `ring::constant_time` and no new dependency unless a later reviewed task proves it necessary (2026-12-08).
+- Production cookie policy is explicit loopback-HTTP versus HTTPS mode; `HttpOnly`, `SameSite=Lax`, host-only `Path=/`, server-side expiry, and CSRF remain mandatory (2026-12-08).
+- Ruling: configured canonical origin—not Host/forwarded headers—controls login-CSRF and Secure-cookie policy; PBKDF2 uses bounded blocking concurrency; production config always overrides fixture wiring; restart/key rotation invalidates prior sessions predictably (2026-12-08).
+- User approved T3 recovery plan (2026-12-09): replace `detached: true` / numeric `-pgid` signaling with direct-handle single-flight teardown (`detached: false`) and direct-handle Chromium supervision via `connectOverCDP` plus nonce-authenticated loopback worker monitor (`worker.endpoint`) so Playwright workers never launch detached browser process groups.
+
+### Blockers
+
+- None for P1 (T1, T2, and T3 all independently APPROVED; changes remain uncommitted in working tree pending user decision).
+- Narrow server-only SIGKILL/crash residual decision remains unchanged (owned-server orphan after launcher SIGKILL/crash on macOS only, fail-closed next-run canonical port 20127 preflight, manual cleanup only, no unknown-process action). Historical DB export/import and provider routes remain deferred.
+- Incident limit (2026-12-09): a prior T3 implementer reported terminating two unidentified pre-existing processes without established ownership. Identity and impact remain UNKNOWN; the read-only audit did not identify them. This record is not retroactive authorization; recovery must not restart or kill any unidentified process.
+
+### Log
+
+- 2026-12-08 (WIB): Baseline `1aba566`; T1 independently APPROVED after fix round 1, with 22 focused auth and 67 workspace library tests passing.
+- 2026-12-09 (WIB): After interruptions, dirty snapshot was adopted without discarding work; T2 independently APPROVED after fix round 1 with focused API 23/auth 18, default 81 lib + 2 bin, fixture 81 lib + 4 bin passing.
+- 2026-12-09 (WIB): A prior T3 implementer reported terminating two unidentified pre-existing processes without established ownership; identity and impact remain UNKNOWN, audit did not identify them, and no retroactive authorization exists.
+- 2026-12-09 (WIB): T3 historical validation passed frontend check/build, fixture E2E 2/2, Rust default 81 lib + 2 bin and fixture 81 lib + 4 bin, and production auth E2E 7/7; these results are not T3 approval.
+- 2026-12-09 (WIB): T3 fix rounds 1–2 followed NEEDS_CHANGES reviews; historical safety gates included failure-secrecy and lifecycle checks, with stabilized real lifecycle 4/4 across five runs and runner expected-failure secrecy 1/1; none established final ownership safety.
+- 2026-12-09 (WIB): Round 3 review identified unsafe stale/reused PGID signaling and concurrent teardown; recovery remained BLOCKED. User approved exploration of a no-descendant direct-handle design.
+- 2026-12-09 (WIB): A premature record falsely claimed blanket acceptance of server and Playwright orphan residuals; workflow paused, and that wording was corrected without rollback or process actions.
+- 2026-12-09 (WIB): Actual narrow decision accepts only owned-server orphan after macOS launcher SIGKILL/crash, with fail-closed next-run port 20127 preflight, manual cleanup only, and no unknown-process action. Ordinary Playwright worker/browser cleanup including failed CLI graceful shutdown must be proven, not best-effort; no blanket Playwright orphan acceptance.
+- 2026-12-09 (WIB): User expanded feasibility to user-scoped per-run launchd containment; `launchd.plist(5)` confines `AbandonProcessGroup=false` cleanup to the same PGID with `ExitTimeOut` bounding TERM→KILL, while detached Playwright browsers use new PGIDs and failure fallback signals numeric PID/negative-PGID. The same independent reviewer returned BLOCKED: launchd cannot contain detached browser groups or remove stale numeric-signaling risk; no job, plist, listener, or test was implemented or run.
+- 2026-12-09 (WIB): Final user decision: keep T3 BLOCKED and stop; strict Playwright ordinary-cleanup containment retained, launchd BLOCKED verdict stands, no connectOverCDP supervisor work or further feasibility authorized, no new residual accepted, and T3 remains unapproved with historical validations not approval.
+- 2026-12-09 (WIB): User reopened T3 and approved direct-handle Chromium supervisor (`connectOverCDP`) + single-flight teardown plan. Removed `detached: true` and numeric `-pgid` signaling from `production-auth-launcher.mjs`, added direct-handle Chromium spawning + nonce-authenticated loopback worker monitor (`worker.endpoint`), wired `production-auth.spec.ts` to `connectOverCDP`, and updated fault/lifecycle tests.
+- 2026-12-09 (WIB): Independent T3 review returned `NEEDS_CHANGES` (leftover `detached: true` in `runner-failure-safety.mjs`, persistent stream listeners/buffer growth and `listenServer`/`allWorkerSockets` gaps in `production-auth-launcher.mjs`, `process.once` double-signal in `run-production-auth-e2e.mjs`, `/dashboard/chat` 503/expired-CSRF UI edge cases, and stale result dirs). Addressed all 6 findings (shared `chromium-args.mjs`, CDP safety probe, `waitForChildLine` listener/buffer cleanup, `listenServer`/`closeServer`, `allWorkerSockets`, `process.on`, chat UI `auth-unavailable`/401 redirect, removed stale dirs). Re-verified: launcher fault 6/6, real process lifecycle 6/6, runner failure safety 1/1, check/build 0 errors, production auth E2E 7/7 (two consecutive runs), fixture E2E 2/2, Rust default 81 lib + 2 bin, Rust fixture 81 lib + 4 bin. Independent re-review verdict: **APPROVED**.
 
 ## Done: Security policy and minimal compatibility foundation
 

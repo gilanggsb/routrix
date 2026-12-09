@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
+  testIgnore: ['production-auth.spec.ts', 'failure-safety.spec.ts'],
   fullyParallel: false,
   workers: 1,
   retries: 0,

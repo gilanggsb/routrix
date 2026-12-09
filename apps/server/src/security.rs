@@ -383,6 +383,54 @@ pub fn create_private_dir(path: &Path) -> Result<(), SecurityError> {
     set_directory_mode(path)
 }
 
+/// Validates that `path` contains no explicit traversal or symlinked component.
+///
+/// This std-based component walk is not atomic against concurrent ancestor
+/// replacement. The final open performed by callers must still use
+/// `O_NOFOLLOW` on Unix. Platforms without equivalent flags retain this check
+/// but cannot provide the same final-component race resistance.
+pub fn validate_private_path(path: &Path) -> Result<(), SecurityError> {
+    reject_symlink(path)?;
+    reject_symlink_ancestors(path)
+}
+
+/// Creates a new private file and refuses to reuse an existing destination.
+/// On Unix, `create_new` plus mode `0600` and `O_NOFOLLOW` make the inode private
+/// at creation before any bytes are written. On non-Unix platforms, `create_new`
+/// still prevents reuse, but Unix permission bits and `O_NOFOLLOW` are not
+/// available through the portable std API.
+pub fn create_new_private_file(path: &Path, contents: &[u8]) -> Result<(), SecurityError> {
+    validate_private_path(path)?;
+    if let Some(parent) = path.parent() {
+        if !parent.exists() {
+            create_private_dir(parent)?;
+        }
+        validate_private_path(parent)?;
+    }
+
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|_| SecurityError::Io)?
+    };
+
+    #[cfg(not(unix))]
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)
+        .map_err(|_| SecurityError::Io)?;
+
+    file.write_all(contents).map_err(|_| SecurityError::Io)?;
+    file.sync_all().map_err(|_| SecurityError::Io)
+}
+
 /// Writes without following symlinks: an existing symlink at `path` or any
 /// symlinked ancestor is rejected instead of being followed. The ancestor scan
 /// and the open are not a single atomic step, so this is not race-free under
@@ -411,6 +459,7 @@ pub fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), SecurityEr
             .create(true)
             .truncate(true)
             .write(true)
+            .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(path)
             .map_err(|_| SecurityError::Io)?
@@ -827,6 +876,57 @@ mod tests {
         })();
         let _ = fs::remove_file(&file);
         let _ = fs::remove_dir(&root);
+        result.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_new_private_file_is_private_at_creation_and_rejects_existing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = unique_test_path("security-create-new-private");
+        let file = root.join("secret.bin");
+        let result = (|| {
+            create_private_dir(&root)?;
+            create_new_private_file(&file, b"fixture")?;
+            assert_eq!(
+                fs::metadata(&file)
+                    .map_err(|_| SecurityError::Io)?
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            assert!(create_new_private_file(&file, b"replacement").is_err());
+            assert_eq!(fs::read(&file).map_err(|_| SecurityError::Io)?, b"fixture");
+            Ok::<(), SecurityError>(())
+        })();
+        let _ = fs::remove_file(&file);
+        let _ = fs::remove_dir(&root);
+        result.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_new_private_file_rejects_intermediate_symlink_and_traversal() {
+        let root = unique_test_path("security-create-new-path");
+        let real = root.join("real");
+        let linked = root.join("linked");
+        let result = (|| {
+            create_private_dir(&real)?;
+            unix::fs::symlink(&real, &linked).map_err(|_| SecurityError::Io)?;
+            assert!(create_new_private_file(&linked.join("secret.bin"), b"fixture").is_err());
+            assert!(
+                create_new_private_file(
+                    &real.join("..").join("real").join("secret.bin"),
+                    b"fixture"
+                )
+                .is_err()
+            );
+            assert!(!real.join("secret.bin").exists());
+            Ok::<(), SecurityError>(())
+        })();
+        let _ = fs::remove_dir_all(&root);
         result.unwrap();
     }
 
