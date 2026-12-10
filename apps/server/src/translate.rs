@@ -66,6 +66,7 @@ pub struct NormalizedTool {
 pub struct StreamTranslatorState {
     pub response_id: Option<String>,
     pub model: Option<String>,
+    pub input_tokens: i64,
     pub started: bool,
     pub sent_done: bool,
     pub tool_ids_by_index: Vec<(usize, String, String)>,
@@ -1007,6 +1008,13 @@ fn claude_sse_to_openai(frame: &SseFrame, state: &mut StreamTranslatorState) -> 
         if let Some(mdl) = m.get("model").and_then(Value::as_str) {
             state.model = Some(mdl.to_owned());
         }
+        if let Some(in_tok) = m
+            .get("usage")
+            .and_then(|u| u.get("input_tokens"))
+            .and_then(Value::as_i64)
+        {
+            state.input_tokens = in_tok.max(0);
+        }
     }
     let id = state
         .response_id
@@ -1127,7 +1135,11 @@ fn claude_sse_to_openai(frame: &SseFrame, state: &mut StreamTranslatorState) -> 
                 _ => "stop",
             };
             let usage = val.get("usage").and_then(Value::as_object).map(|u| {
-                let in_tok = u.get("input_tokens").and_then(Value::as_i64).unwrap_or(0);
+                let in_tok = u
+                    .get("input_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(state.input_tokens)
+                    .max(state.input_tokens);
                 let out_tok = u.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
                 json!({
                     "prompt_tokens": in_tok,
@@ -1195,6 +1207,42 @@ fn responses_sse_to_openai(frame: &SseFrame, state: &mut StreamTranslatorState) 
                 None,
                 None,
             )]
+        }
+        "response.output_item.added" => {
+            let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0) as usize;
+            if let Some(item) = val.get("item").and_then(Value::as_object)
+                && item.get("type").and_then(Value::as_str) == Some("function_call")
+            {
+                let tc_id = item
+                    .get("call_id")
+                    .or_else(|| item.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("call_0")
+                    .to_owned();
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                state
+                    .tool_ids_by_index
+                    .push((idx, tc_id.clone(), name.clone()));
+                return vec![openai_chunk_frame(
+                    &id,
+                    &model,
+                    json!({
+                        "tool_calls": [{
+                            "index": idx,
+                            "id": tc_id,
+                            "type": "function",
+                            "function": { "name": name, "arguments": "" }
+                        }]
+                    }),
+                    None,
+                    None,
+                )];
+            }
+            Vec::new()
         }
         "response.output_text.delta" => {
             let delta = val.get("delta").and_then(Value::as_str).unwrap_or("");
@@ -1378,6 +1426,108 @@ fn openai_sse_to_responses(oa: &SseFrame, state: &mut StreamTranslatorState) -> 
         });
     }
     out
+}
+
+pub fn render_json_as_sse_frames(client_format: FormatLabel, client_json: &Value) -> Vec<SseFrame> {
+    let openai =
+        response_to_openai(client_format, client_json).unwrap_or_else(|_| client_json.clone());
+    let id = openai
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("chatcmpl-single");
+    let model = openai.get("model").and_then(Value::as_str).unwrap_or("");
+    let choice = openai
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|c| c.first());
+    let text = choice
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let finish = choice
+        .and_then(|c| c.get("finish_reason"))
+        .and_then(Value::as_str)
+        .unwrap_or("stop");
+    let usage = openai.get("usage").cloned();
+
+    match client_format {
+        FormatLabel::OpenAi => vec![
+            openai_chunk_frame(
+                id,
+                model,
+                json!({ "role": "assistant", "content": text }),
+                Some(finish),
+                usage,
+            ),
+            done_frame(),
+        ],
+        FormatLabel::Claude => {
+            let (in_tok, out_tok) = extract_usage_tokens(FormatLabel::Claude, client_json);
+            vec![
+                SseFrame {
+                    event: Some("message_start".to_owned()),
+                    data: json!({
+                        "type": "message_start",
+                        "message": { "id": id, "type": "message", "role": "assistant", "model": model, "usage": { "input_tokens": in_tok, "output_tokens": 0 } }
+                    })
+                    .to_string(),
+                    id: None,
+                    retry: None,
+                },
+                SseFrame {
+                    event: Some("content_block_delta".to_owned()),
+                    data: json!({
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": { "type": "text_delta", "text": text }
+                    })
+                    .to_string(),
+                    id: None,
+                    retry: None,
+                },
+                SseFrame {
+                    event: Some("message_delta".to_owned()),
+                    data: json!({
+                        "type": "message_delta",
+                        "delta": { "stop_reason": if finish == "tool_calls" { "tool_use" } else { "end_turn" } },
+                        "usage": { "output_tokens": out_tok }
+                    })
+                    .to_string(),
+                    id: None,
+                    retry: None,
+                },
+                SseFrame {
+                    event: Some("message_stop".to_owned()),
+                    data: json!({ "type": "message_stop" }).to_string(),
+                    id: None,
+                    retry: None,
+                },
+            ]
+        }
+        FormatLabel::OpenAiResponses => vec![
+            SseFrame {
+                event: Some("response.created".to_owned()),
+                data:
+                    json!({ "type": "response.created", "response": { "id": id, "model": model } })
+                        .to_string(),
+                id: None,
+                retry: None,
+            },
+            SseFrame {
+                event: Some("response.output_text.delta".to_owned()),
+                data: json!({ "type": "response.output_text.delta", "delta": text }).to_string(),
+                id: None,
+                retry: None,
+            },
+            SseFrame {
+                event: Some("response.completed".to_owned()),
+                data: json!({ "type": "response.completed", "response": client_json }).to_string(),
+                id: None,
+                retry: None,
+            },
+        ],
+    }
 }
 
 fn finish_frames_for(to: FormatLabel, state: &StreamTranslatorState) -> Vec<SseFrame> {
@@ -1671,6 +1821,12 @@ mod tests {
                 .any(|f| { f.data.contains("toolu_s1") && f.data.contains("get_weather") })
         );
         assert!(openai_frames.iter().any(|f| f.is_done()));
+        assert!(openai_frames.iter().any(|f| {
+            serde_json::from_str::<Value>(&f.data)
+                .ok()
+                .and_then(|v| v.get("usage")?.get("prompt_tokens")?.as_i64())
+                == Some(4)
+        }));
 
         let aggregated =
             aggregate_sse_to_client_json(FormatLabel::Claude, FormatLabel::OpenAi, &claude_frames)

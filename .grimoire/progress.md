@@ -3,36 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261210-01-provider-execution-streaming-metering.md (in-progress)
+Latest plan: .grimoire/plans/20261210-01-provider-execution-streaming-metering.md (done; T1–T4 independently APPROVED)
 
-## Active: P4 Provider Execution, Protocol Translation, SSE Streaming, and Usage Metering
+## Done: P4 Provider Execution, Protocol Translation, SSE Streaming, and Usage Metering
 
-**Started:** 2026-12-10 07:35 WIB
-**Goal:** Deliver real SSRF-safe outbound provider execution over `OutboundClient` with OpenAI/Claude/Responses translation, bounded SSE streaming/cancellation, combo/account fallback, `/v1/*` API-key auth, and redacted usage metering.
-**Plan:** .grimoire/plans/20261210-01-provider-execution-streaming-metering.md
-
-### Steps
-
-- [x] Step 1: T1 Streaming SSRF transport & bounded SSE engine
-- [x] Step 2: T2 Protocol normalization & bidirectional translation (`openai`, `claude`, `openai-responses`)
-- [x] Step 3: T3 Provider resolution, combo fallback, API-key guard & usage metering in `db.rs`
-- [ ] Step 4: T4 Gateway execution endpoints, routing fallback & usage API in `api.rs` (current)
-- [ ] Step 5: Full verification and independent review
-
-### Decisions
-
-- User approved executing P4 on existing branch `feat/initial-skeleton` (`2026-12-10`): OpenAI/Claude/Responses core family first; fail-closed API-key auth on `/v1/*`; already-locked `tokio-stream` + `bytes` in `Cargo.toml`; recursive header scrubbing in `requestDetails` (`S-3`) + session-auth `GET /api/usage`.
-
-### Blockers
-
-- none
-
-### Log
-
-- 2026-12-10 07:35: Committed P3 (`31ddc25`), started P4 execution (`status: in-progress`) with T1 next.
-- 2026-12-10 08:09: T1 passed (`outbound` 8/8, `stream` 3/3, `cargo fmt --check` clean); moving to T2.
-- 2026-12-10 08:13: T2 passed (`translate` 2/2, `cargo fmt --check` clean); moving to T3.
-- 2026-12-10 08:17: T3 passed (`db` 11/11 + `ssrf_transport` 1/1, `cargo fmt --check` clean); moving to T4.
+**Completed:** 2026-12-10 08:33 WIB | **Started:** 2026-12-10 07:35 WIB
+**Summary:** Implemented SSRF-safe streaming transport (`OutboundClient::execute_stream`/`execute_pinned_stream`, bounded SSE `SseLineParser` + forced-SSE JSON aggregator), OpenAI/Claude/Responses translator (`translate.rs`), constant-time API-key verification/model restrictions & alias/combo fallback & redacted `usageHistory`/`usageDaily`/`requestDetails` metering (`db.rs`), `/v1/*` + `/api/usage`/`/api/combos`/`/api/api-keys` + `/api/dashboard/chat/completions` (`api.rs`), and integration tests (`tests/provider_execution.rs`). Independent review **APPROVED** after 1 fix round.
+**Decisions:** OpenAI/Claude/Responses core family first (`openai`, `claude`, `openai-responses`); fail-closed `/v1/*` API-key auth (`401`/`403`); already-locked `bytes` + `tokio-stream` in `Cargo.toml`; recursive header/secret scrubbing in `requestDetails` (`S-3`) + monotonic `AtomicU64` detail IDs + session-auth `GET /api/usage`.
+**Evidence:** Commands run: `cargo fmt --check`, `cargo test --workspace --offline --locked` (113 lib + 4 bin + 2 umask + 1 provider_execution + 2 ssrf_transport = 122 passed), `cargo test --workspace --features server/e2e-fixture --offline --locked` (124 passed), `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (0 errors/warnings), `npm --prefix frontend/web run test:e2e` (2/2 passed), `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed) | Results: all passed (wire loopback Rust tests and Playwright suites used `BypassSandbox: true` due to macOS seatbelt loopback bind/connect block) | Not run: none.
 
 ## Done: P3 Provider Outbound Transport and SSRF Enforcement
 

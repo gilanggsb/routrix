@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: P4 Provider Execution, Protocol Translation, SSE Streaming, and Usage Metering
@@ -17,7 +17,7 @@ _User approved plan & Gates #1–#4 on branch `feat/initial-skeleton` (`2026-12-
 - Plaintext secret leakage in `requestDetails`, usage logs, or upstream error passthrough -> covered by T3 (`sanitize_request_details_json`).
 **Previous phase:** `.grimoire/plans/20261209-02-provider-outbound-ssrf.md` (committed at `31ddc25`)
 **Created:** 2026-12-10 07:35 (WIB)
-**Updated:** 2026-12-10 07:35 (WIB)
+**Updated:** 2026-12-10 08:33 (WIB)
 
 ## Open approval gates before execution
 
@@ -72,7 +72,7 @@ _User approved plan & Gates #1–#4 on branch `feat/initial-skeleton` (`2026-12-
   - Nested `response.headers.authorization` / `request.headers.x-api-key` -> recursively scrubbed before SQLite write.
 - Verify: `cargo fmt --check && cargo test -p server db --offline --locked`
 
-### [ ] T4. Gateway execution endpoints, routing fallback & usage API in `api.rs`
+### [x] T4. Gateway execution endpoints, routing fallback & usage API in `api.rs`
 
 - Waits on: T1, T2, T3, Gates #1, #2, #4
 - Files: `apps/server/src/api.rs` (edit), `apps/server/tests/provider_execution.rs` (new)

@@ -1143,6 +1143,47 @@ impl Database {
         Ok(Some(plaintext))
     }
 
+    pub async fn list_api_key_metadata(&self) -> Result<Vec<Value>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow FROM apiKeys ORDER BY createdAt, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                json!({
+                    "id": row.get::<String, _>("id"),
+                    "name": row.get::<String, _>("name"),
+                    "machineId": row.get::<Option<String>, _>("machineId"),
+                    "isActive": row.get::<i64, _>("isActive") != 0,
+                    "createdAt": row.get::<String, _>("createdAt"),
+                    "accessRestricted": row.get::<i64, _>("accessRestricted") != 0,
+                    "accessAllow": row.get::<Option<String>, _>("accessAllow"),
+                })
+            })
+            .collect())
+    }
+
+    pub async fn list_available_model_ids(&self) -> Result<Vec<String>, DbError> {
+        let mut models = Vec::new();
+        for combo in self.list_combos().await? {
+            if !models.contains(&combo.name) {
+                models.push(combo.name);
+            }
+        }
+        let aliases: Vec<String> =
+            sqlx::query_scalar("SELECT key FROM kv WHERE scope = 'model_aliases' ORDER BY key")
+                .fetch_all(&self.pool)
+                .await?;
+        for alias in aliases {
+            if !models.contains(&alias) {
+                models.push(alias);
+            }
+        }
+        Ok(models)
+    }
+
     pub async fn upsert_api_key(
         &self,
         key_provider: &dyn ExternalKeyProvider,

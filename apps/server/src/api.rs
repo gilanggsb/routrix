@@ -14,23 +14,39 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::to_bytes,
+    body::{Body, to_bytes},
     extract::{ConnectInfo, FromRequestParts, Path, Request, State},
     http::{
         HeaderMap, HeaderValue, StatusCode,
-        header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE},
+        header::{
+            AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, COOKIE, ORIGIN, RETRY_AFTER,
+            SET_COOKIE,
+        },
     },
     response::{IntoResponse, Response},
     routing::{get, patch, post, put},
 };
+use bytes::Bytes;
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
+use tokio_stream::wrappers::ReceiverStream;
 
 use crate::{
     auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims},
-    db::{Database, DbError, ProviderNodeInput},
+    db::{
+        ApiKeyAccessRecord, ApiKeyInput, ComboInput, Database, DbError, ProviderNodeInput,
+        UsageRecordInput,
+    },
     keys::{ExternalKeyProvider, KeyError},
-    outbound::{OutboundClient, OutboundError, OutboundRequest, PinnedTarget, SystemDnsResolver},
+    outbound::{
+        OutboundByteStream, OutboundClient, OutboundError, OutboundRequest, PinnedTarget,
+        SystemDnsResolver,
+    },
+    stream::{SseLineParser, collect_sse_frames},
+    translate::{
+        FormatLabel, StreamTranslatorState, aggregate_sse_to_client_json, extract_usage_tokens,
+        render_json_as_sse_frames, translate_request, translate_response, translate_sse_event,
+    },
 };
 
 pub const DASHBOARD_AUTH_HEADER: &str = "x-routrix-dashboard-auth";
@@ -45,6 +61,12 @@ pub const LOGIN_FAILURE_WINDOW_SECS: u64 = 60;
 pub const LOGIN_LOCKOUT_SECS: u64 = 120;
 const CSRF_HEADER: &str = "x-csrf-token";
 const SEC_FETCH_SITE: &str = "sec-fetch-site";
+static NEXT_REQUEST_DETAIL_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_detail_id(prefix: &str, now_secs: u64) -> String {
+    let seq = NEXT_REQUEST_DETAIL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{prefix}-{now_secs}-{seq}")
+}
 
 #[derive(Clone)]
 pub struct DashboardAuthVerifier {
@@ -91,6 +113,7 @@ impl DashboardAuthVerifier {
 pub enum ApiError {
     Unavailable,
     Denied,
+    Forbidden,
     InvalidInput,
     TooLarge,
     Limited,
@@ -104,6 +127,7 @@ impl ApiError {
         match self {
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Denied => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
             Self::InvalidInput => StatusCode::BAD_REQUEST,
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Limited => StatusCode::TOO_MANY_REQUESTS,
@@ -119,6 +143,7 @@ impl IntoResponse for ApiError {
         let message = match self {
             Self::Unavailable => "dashboard auth unavailable",
             Self::Denied => "dashboard auth denied",
+            Self::Forbidden => "model access denied",
             Self::InvalidInput => "invalid request",
             Self::TooLarge => "request too large",
             Self::Limited => "request limited",
@@ -528,6 +553,19 @@ fn production_router_from_state(state: ProductionState) -> Router {
             post(provider_nodes_validate_route),
         )
         .route("/api/providers/validate", post(providers_validate_route))
+        .route("/v1/chat/completions", post(v1_chat_completions_route))
+        .route("/api/v1/chat/completions", post(v1_chat_completions_route))
+        .route("/v1/messages", post(v1_messages_route))
+        .route("/api/v1/messages", post(v1_messages_route))
+        .route("/v1/responses", post(v1_responses_route))
+        .route("/api/v1/responses", post(v1_responses_route))
+        .route("/v1/models", get(v1_models_route))
+        .route("/api/v1/models", get(v1_models_route))
+        .route("/api/usage", get(usage_get_route))
+        .route("/api/combos", get(combos_get_route))
+        .route("/api/combos", post(combos_post_route))
+        .route("/api/api-keys", get(api_keys_get_route))
+        .route("/api/api-keys", post(api_keys_post_route))
         .with_state(state)
 }
 
@@ -944,12 +982,37 @@ async fn production_alias_put_route(
 async fn production_chat_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
-    _request: Request,
+    request: Request,
 ) -> Response {
     if let Err(error) = authorize_mutation(&state, &headers) {
         return error.into_response();
     }
-    ApiError::Unavailable.into_response()
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let value = match request_json(request).await {
+        Ok(val) => val,
+        Err(error) => return error.into_response(),
+    };
+    let Some(obj) = value.as_object() else {
+        return ApiError::InvalidInput.into_response();
+    };
+    if !obj.contains_key("messages") {
+        // Synthetic dashboard smoke payload (`{requireLogin, modelAlias}`) stays fail-closed 503 when unconfigured.
+        return ApiError::Unavailable.into_response();
+    }
+    execute_gateway_chat(
+        &state,
+        &db,
+        keys.as_ref(),
+        None,
+        FormatLabel::OpenAi,
+        &headers,
+        value,
+        "/api/dashboard/chat/completions",
+    )
+    .await
 }
 
 fn map_db_error(error: DbError) -> ApiError {
@@ -1356,6 +1419,859 @@ fn extract_provider_node_data(object: &Map<String, Value>) -> Result<Value, ApiE
     }
     let base_url = req_json_str(object, "baseUrl")?;
     Ok(json!({ "baseUrl": base_url }))
+}
+
+async fn authenticate_v1_api_key(
+    state: &ProductionState,
+    headers: &HeaderMap,
+) -> Result<
+    (
+        Arc<Database>,
+        Arc<dyn ExternalKeyProvider>,
+        ApiKeyAccessRecord,
+    ),
+    ApiError,
+> {
+    let raw_key = extract_v1_api_key(headers)?;
+    let (db, keys) = state.persistence()?;
+    let record = db
+        .resolve_api_key_for_request(keys.as_ref(), raw_key)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::Denied)?;
+    Ok((db, keys, record))
+}
+
+fn extract_v1_api_key(headers: &HeaderMap) -> Result<&str, ApiError> {
+    let auth_values: Vec<&HeaderValue> = headers.get_all(AUTHORIZATION).iter().collect();
+    let x_api_values: Vec<&HeaderValue> = headers.get_all("x-api-key").iter().collect();
+
+    match (auth_values.as_slice(), x_api_values.as_slice()) {
+        ([auth], []) => {
+            let text = auth.to_str().map_err(|_| ApiError::Denied)?;
+            let mut parts = text.splitn(2, ' ');
+            let scheme = parts.next().unwrap_or("");
+            let token = parts.next().unwrap_or("").trim();
+            if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
+                return Err(ApiError::Denied);
+            }
+            Ok(token)
+        }
+        ([], [key]) => {
+            let text = key.to_str().map_err(|_| ApiError::Denied)?.trim();
+            if text.is_empty() {
+                return Err(ApiError::Denied);
+            }
+            Ok(text)
+        }
+        _ => Err(ApiError::Denied),
+    }
+}
+
+async fn v1_chat_completions_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    v1_dispatch_route(
+        state,
+        headers,
+        request,
+        FormatLabel::OpenAi,
+        "/v1/chat/completions",
+    )
+    .await
+}
+
+async fn v1_messages_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    v1_dispatch_route(state, headers, request, FormatLabel::Claude, "/v1/messages").await
+}
+
+async fn v1_responses_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    v1_dispatch_route(
+        state,
+        headers,
+        request,
+        FormatLabel::OpenAiResponses,
+        "/v1/responses",
+    )
+    .await
+}
+
+async fn v1_dispatch_route(
+    state: ProductionState,
+    headers: HeaderMap,
+    request: Request,
+    client_format: FormatLabel,
+    endpoint: &'static str,
+) -> Response {
+    let (db, keys, key_record) = match authenticate_v1_api_key(&state, &headers).await {
+        Ok(tuple) => tuple,
+        Err(error) => return error.into_response(),
+    };
+    let body = match request_json(request).await {
+        Ok(val) => val,
+        Err(error) => return error.into_response(),
+    };
+    execute_gateway_chat(
+        &state,
+        &db,
+        keys.as_ref(),
+        Some(&key_record),
+        client_format,
+        &headers,
+        body,
+        endpoint,
+    )
+    .await
+}
+
+async fn v1_models_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    let (db, _, key_record) = match authenticate_v1_api_key(&state, &headers).await {
+        Ok(tuple) => tuple,
+        Err(error) => return error.into_response(),
+    };
+    let models = match db.list_available_model_ids().await {
+        Ok(list) => list,
+        Err(error) => return map_db_error(error).into_response(),
+    };
+    let data: Vec<Value> = models
+        .into_iter()
+        .filter(|id| key_record.allows_model(id))
+        .map(|id| json!({ "id": id, "object": "model" }))
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({ "object": "list", "data": data })),
+    )
+        .into_response()
+}
+
+async fn usage_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.query_usage_summary().await {
+        Ok(summary) => {
+            let daily: Vec<Value> = summary
+                .daily
+                .into_iter()
+                .map(|d| json!({ "dateKey": d.date_key, "data": d.data }))
+                .collect();
+            let history: Vec<Value> = summary
+                .history
+                .into_iter()
+                .map(|h| {
+                    json!({
+                        "id": h.id,
+                        "timestamp": h.timestamp,
+                        "provider": h.provider,
+                        "model": h.model,
+                        "connectionId": h.connection_id,
+                        "apiKeyId": h.api_key_id,
+                        "endpoint": h.endpoint,
+                        "promptTokens": h.prompt_tokens,
+                        "completionTokens": h.completion_tokens,
+                        "cost": h.cost,
+                    })
+                })
+                .collect();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "totalRequests": summary.total_requests,
+                    "totalPromptTokens": summary.total_prompt_tokens,
+                    "totalCompletionTokens": summary.total_completion_tokens,
+                    "totalCost": summary.total_cost,
+                    "daily": daily,
+                    "history": history,
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn combos_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_combos().await {
+        Ok(combos) => {
+            let list: Vec<Value> = combos
+                .into_iter()
+                .map(|c| {
+                    json!({
+                        "id": c.id,
+                        "name": c.name,
+                        "kind": c.kind,
+                        "models": c.models,
+                        "createdAt": c.created_at,
+                        "updatedAt": c.updated_at,
+                    })
+                })
+                .collect();
+            (StatusCode::OK, Json(json!({ "combos": list }))).into_response()
+        }
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn combos_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let id = req_json_str(obj, "id")?.to_owned();
+        let name = req_json_str(obj, "name")?.to_owned();
+        let kind = obj
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("fallback")
+            .to_owned();
+        let models = obj.get("models").cloned().ok_or(ApiError::InvalidInput)?;
+        if !models.is_array() {
+            return Err(ApiError::InvalidInput);
+        }
+        let (_, timestamp) = format_epoch_utc(state.clock.now());
+        db.upsert_combo(&ComboInput {
+            id: id.clone(),
+            name: name.clone(),
+            kind: kind.clone(),
+            models: models.clone(),
+            created_at: timestamp.clone(),
+            updated_at: timestamp,
+        })
+        .await
+        .map_err(map_db_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::CREATED,
+                Json(
+                    json!({ "combo": { "id": id, "name": name, "kind": kind, "models": models } }),
+                ),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn api_keys_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_api_key_metadata().await {
+        Ok(keys) => (StatusCode::OK, Json(json!({ "apiKeys": keys }))).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn api_keys_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let id = req_json_str(obj, "id")?.to_owned();
+        let name = req_json_str(obj, "name")?.to_owned();
+        let plaintext_key = req_json_str(obj, "plaintextKey")?.to_owned();
+        let is_active = obj.get("isActive").and_then(Value::as_bool).unwrap_or(true);
+        let access_restricted = obj
+            .get("accessRestricted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let access_allow = match obj.get("accessAllow") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(Value::Array(arr)) => {
+                Some(serde_json::to_string(arr).map_err(|_| ApiError::InvalidInput)?)
+            }
+            _ => return Err(ApiError::InvalidInput),
+        };
+        let (_, timestamp) = format_epoch_utc(state.clock.now());
+        db.upsert_api_key(
+            keys.as_ref(),
+            &ApiKeyInput {
+                id: id.clone(),
+                plaintext_key,
+                name: name.clone(),
+                machine_id: None,
+                is_active,
+                created_at: timestamp.clone(),
+                access_restricted,
+                access_allow: access_allow.clone(),
+            },
+        )
+        .await
+        .map_err(map_db_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "apiKey": {
+                        "id": id,
+                        "name": name,
+                        "isActive": is_active,
+                        "accessRestricted": access_restricted,
+                        "accessAllow": access_allow,
+                        "createdAt": timestamp,
+                    }
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_gateway_chat(
+    state: &ProductionState,
+    db: &Arc<Database>,
+    keys: &dyn ExternalKeyProvider,
+    api_key: Option<&ApiKeyAccessRecord>,
+    client_format: FormatLabel,
+    client_headers: &HeaderMap,
+    request_body: Value,
+    endpoint: &'static str,
+) -> Response {
+    let Some(body_obj) = request_body.as_object() else {
+        return ApiError::InvalidInput.into_response();
+    };
+    let Some(requested_model) = body_obj
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)
+    else {
+        return ApiError::InvalidInput.into_response();
+    };
+
+    if let Some(record) = api_key
+        && !record.allows_model(&requested_model)
+    {
+        return ApiError::Forbidden.into_response();
+    }
+
+    if translate_request(client_format, client_format, &request_body).is_err() {
+        return ApiError::InvalidInput.into_response();
+    }
+
+    let candidates = match db
+        .resolve_execution_candidates(keys, &requested_model)
+        .await
+    {
+        Ok(list) => list,
+        Err(error) => return map_db_error(error).into_response(),
+    };
+    if candidates.is_empty() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no active provider credentials"})),
+        )
+            .into_response();
+    }
+
+    let client_wants_stream = body_obj
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let now_secs = state.clock.now();
+    let (date_key, timestamp) = format_epoch_utc(now_secs);
+    let req_headers_json = headers_to_json(client_headers);
+    let mut saw_rate_limit = false;
+
+    for candidate in candidates {
+        let upstream_url = provider_endpoint_url(&candidate.base_url, candidate.format);
+        let pinned = match state.outbound.validate_target(&upstream_url).await {
+            Ok(target) => target,
+            Err(error) => return map_outbound_error(error).into_response(),
+        };
+
+        let mut prepared_req = request_body.clone();
+        if let Some(obj) = prepared_req.as_object_mut() {
+            obj.insert(
+                "model".to_owned(),
+                Value::String(candidate.upstream_model.clone()),
+            );
+        }
+        let Ok(translated_req) = translate_request(client_format, candidate.format, &prepared_req)
+        else {
+            return ApiError::InvalidInput.into_response();
+        };
+        let Ok(encoded_body) = serde_json::to_vec(&translated_req) else {
+            return ApiError::InvalidInput.into_response();
+        };
+
+        let mut upstream_headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+        if let Some(key) = &candidate.api_key {
+            if candidate.format == FormatLabel::Claude {
+                upstream_headers.push(("x-api-key".to_owned(), key.clone()));
+                upstream_headers.push(("anthropic-version".to_owned(), "2023-06-01".to_owned()));
+            } else {
+                upstream_headers.push(("Authorization".to_owned(), format!("Bearer {key}")));
+            }
+        }
+
+        let upstream_req =
+            OutboundRequest::post(upstream_url, encoded_body).with_headers(upstream_headers);
+        let byte_stream = match state
+            .outbound
+            .execute_pinned_stream(pinned, upstream_req, None)
+            .await
+        {
+            Ok(stream) => stream,
+            Err(OutboundError::UnsafeUrl) => return ApiError::InvalidInput.into_response(),
+            Err(_) => continue,
+        };
+
+        let status = byte_stream.status;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            saw_rate_limit = true;
+            drop(byte_stream);
+            continue;
+        }
+        if status.is_server_error() {
+            drop(byte_stream);
+            continue;
+        }
+        if status.is_client_error() {
+            let detail_id = next_detail_id("req", now_secs);
+            let _ = db
+                .record_usage_and_detail(&UsageRecordInput {
+                    timestamp,
+                    date_key,
+                    provider: Some(candidate.provider),
+                    model: Some(requested_model),
+                    connection_id: Some(candidate.connection_id),
+                    api_key_id: api_key.map(|k| k.id.clone()),
+                    endpoint: Some(endpoint.to_owned()),
+                    prompt_tokens: 0,
+                    completion_tokens: 0,
+                    cost: 0.0,
+                    detail_id,
+                    status: i64::from(status.as_u16()),
+                    detail_data: json!({
+                        "request": { "headers": req_headers_json },
+                        "provider": { "response": { "headers": headers_to_json(&byte_stream.headers), "status": status.as_u16() } }
+                    }),
+                })
+                .await;
+            return (status, Json(json!({"error": "upstream request rejected"}))).into_response();
+        }
+        if !status.is_success() {
+            drop(byte_stream);
+            continue;
+        }
+
+        let upstream_is_sse = byte_stream
+            .headers
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+        let resp_headers_json = headers_to_json(&byte_stream.headers);
+
+        if client_wants_stream {
+            return stream_gateway_response(
+                Arc::clone(db),
+                byte_stream,
+                client_format,
+                candidate.format,
+                candidate.provider,
+                candidate.connection_id,
+                requested_model,
+                api_key.map(|k| k.id.clone()),
+                endpoint,
+                now_secs,
+                timestamp,
+                date_key,
+                req_headers_json,
+                resp_headers_json,
+                upstream_is_sse,
+            );
+        }
+
+        let client_json = if upstream_is_sse {
+            let Ok(frames) = collect_sse_frames(byte_stream).await else {
+                return ApiError::BadGateway.into_response();
+            };
+            let Ok(val) = aggregate_sse_to_client_json(candidate.format, client_format, &frames)
+            else {
+                return ApiError::BadGateway.into_response();
+            };
+            val
+        } else {
+            let Ok(raw_body) = collect_stream_bytes(byte_stream, 4 * 1024 * 1024).await else {
+                return ApiError::BadGateway.into_response();
+            };
+            let Ok(upstream_json) = serde_json::from_slice::<Value>(&raw_body) else {
+                return ApiError::BadGateway.into_response();
+            };
+            let Ok(val) = translate_response(candidate.format, client_format, &upstream_json)
+            else {
+                return ApiError::BadGateway.into_response();
+            };
+            val
+        };
+
+        let (prompt_tokens, completion_tokens) = extract_usage_tokens(client_format, &client_json);
+        let detail_id = next_detail_id("req", now_secs);
+        let _ = db
+            .record_usage_and_detail(&UsageRecordInput {
+                timestamp,
+                date_key,
+                provider: Some(candidate.provider),
+                model: Some(requested_model),
+                connection_id: Some(candidate.connection_id),
+                api_key_id: api_key.map(|k| k.id.clone()),
+                endpoint: Some(endpoint.to_owned()),
+                prompt_tokens,
+                completion_tokens,
+                cost: 0.0,
+                detail_id,
+                status: 200,
+                detail_data: json!({
+                    "request": { "headers": req_headers_json },
+                    "provider": { "response": { "headers": resp_headers_json, "status": 200 } }
+                }),
+            })
+            .await;
+
+        return (StatusCode::OK, Json(client_json)).into_response();
+    }
+
+    if saw_rate_limit {
+        let mut resp = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "all provider accounts rate-limited"})),
+        )
+            .into_response();
+        resp.headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from_static("60"));
+        resp
+    } else {
+        ApiError::BadGateway.into_response()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_gateway_response(
+    db: Arc<Database>,
+    mut upstream_stream: OutboundByteStream,
+    client_format: FormatLabel,
+    upstream_format: FormatLabel,
+    provider: String,
+    connection_id: String,
+    requested_model: String,
+    api_key_id: Option<String>,
+    endpoint: &'static str,
+    now_secs: u64,
+    timestamp: String,
+    date_key: String,
+    req_headers_json: Value,
+    resp_headers_json: Value,
+    upstream_is_sse: bool,
+) -> Response {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::convert::Infallible>>(32);
+    tokio::spawn(async move {
+        let mut parser = SseLineParser::new();
+        let mut translator_state = StreamTranslatorState::default();
+        let mut prompt_tokens = 0i64;
+        let mut completion_tokens = 0i64;
+        let mut disconnected = false;
+        let mut stream_error_status: Option<i64> = None;
+        let mut raw_json_buf = Vec::new();
+
+        loop {
+            let next = tokio::select! {
+                _ = tx.closed() => {
+                    disconnected = true;
+                    break;
+                }
+                chunk = upstream_stream.rx.recv() => chunk,
+            };
+            let Some(item) = next else {
+                break;
+            };
+            let chunk = match item {
+                Ok(c) => c,
+                Err(OutboundError::Timeout) => {
+                    stream_error_status = Some(504);
+                    break;
+                }
+                Err(_) => {
+                    stream_error_status = Some(502);
+                    break;
+                }
+            };
+            if !upstream_is_sse {
+                raw_json_buf.extend_from_slice(&chunk);
+                if raw_json_buf.len() > 2 * 1024 * 1024 {
+                    stream_error_status = Some(502);
+                    break;
+                }
+                continue;
+            }
+            let Ok(frames) = parser.feed(&chunk) else {
+                stream_error_status = Some(502);
+                break;
+            };
+            if !emit_translated_sse_frames(
+                &tx,
+                frames,
+                upstream_format,
+                client_format,
+                &mut translator_state,
+                &mut prompt_tokens,
+                &mut completion_tokens,
+            )
+            .await
+            {
+                disconnected = true;
+                break;
+            }
+        }
+
+        if !disconnected && stream_error_status.is_none() {
+            if upstream_is_sse {
+                match parser.finish() {
+                    Ok(tail_frames) => {
+                        if !tail_frames.is_empty()
+                            && !emit_translated_sse_frames(
+                                &tx,
+                                tail_frames,
+                                upstream_format,
+                                client_format,
+                                &mut translator_state,
+                                &mut prompt_tokens,
+                                &mut completion_tokens,
+                            )
+                            .await
+                        {
+                            disconnected = true;
+                        }
+                    }
+                    Err(_) => {
+                        stream_error_status = Some(502);
+                    }
+                }
+            } else if let Ok(up_json) = serde_json::from_slice::<Value>(&raw_json_buf)
+                && let Ok(client_json) =
+                    translate_response(upstream_format, client_format, &up_json)
+            {
+                let (p, c) = extract_usage_tokens(client_format, &client_json);
+                prompt_tokens = p;
+                completion_tokens = c;
+                for frame in render_json_as_sse_frames(client_format, &client_json) {
+                    if tx
+                        .send(Ok(Bytes::from(frame.to_sse_bytes())))
+                        .await
+                        .is_err()
+                    {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            } else {
+                stream_error_status = Some(502);
+            }
+        }
+
+        drop(upstream_stream);
+        let final_status = if disconnected {
+            499
+        } else {
+            stream_error_status.unwrap_or(200)
+        };
+        let detail_id = next_detail_id("stream", now_secs);
+        let _ = db
+            .record_usage_and_detail(&UsageRecordInput {
+                timestamp,
+                date_key,
+                provider: Some(provider),
+                model: Some(requested_model),
+                connection_id: Some(connection_id),
+                api_key_id,
+                endpoint: Some(endpoint.to_owned()),
+                prompt_tokens,
+                completion_tokens,
+                cost: 0.0,
+                detail_id,
+                status: final_status,
+                detail_data: json!({
+                    "request": { "headers": req_headers_json },
+                    "provider": { "response": { "headers": resp_headers_json, "disconnected": disconnected } }
+                }),
+            })
+            .await;
+    });
+
+    let mut resp = Response::new(Body::from_stream(ReceiverStream::new(rx)));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    resp.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp.headers_mut()
+        .insert(CONNECTION, HeaderValue::from_static("keep-alive"));
+    resp
+}
+
+async fn emit_translated_sse_frames(
+    tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::convert::Infallible>>,
+    frames: Vec<crate::stream::SseFrame>,
+    upstream_format: FormatLabel,
+    client_format: FormatLabel,
+    translator_state: &mut StreamTranslatorState,
+    prompt_tokens: &mut i64,
+    completion_tokens: &mut i64,
+) -> bool {
+    for frame in frames {
+        for out_frame in
+            translate_sse_event(upstream_format, client_format, &frame, translator_state)
+        {
+            if !out_frame.is_done()
+                && let Ok(val) = serde_json::from_str::<Value>(&out_frame.data)
+            {
+                let (p, c) = extract_usage_tokens(client_format, &val);
+                if p > 0 {
+                    *prompt_tokens = p;
+                }
+                if c > 0 {
+                    *completion_tokens = c;
+                }
+            }
+            if tx
+                .send(Ok(Bytes::from(out_frame.to_sse_bytes())))
+                .await
+                .is_err()
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+async fn collect_stream_bytes(
+    mut stream: OutboundByteStream,
+    max_bytes: usize,
+) -> Result<Vec<u8>, OutboundError> {
+    let mut out = Vec::new();
+    while let Some(item) = stream.rx.recv().await {
+        let chunk = item?;
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(OutboundError::ResponseTooLarge);
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+fn provider_endpoint_url(base_url: &str, format: FormatLabel) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    match format {
+        FormatLabel::OpenAi => {
+            if trimmed.ends_with("/chat/completions") {
+                trimmed.to_owned()
+            } else {
+                format!("{trimmed}/chat/completions")
+            }
+        }
+        FormatLabel::Claude => {
+            if trimmed.ends_with("/messages") {
+                trimmed.to_owned()
+            } else {
+                format!("{trimmed}/messages")
+            }
+        }
+        FormatLabel::OpenAiResponses => {
+            if trimmed.ends_with("/responses") {
+                trimmed.to_owned()
+            } else {
+                format!("{trimmed}/responses")
+            }
+        }
+    }
+}
+
+fn headers_to_json(headers: &HeaderMap) -> Value {
+    let mut map = Map::new();
+    for (name, value) in headers {
+        if let Ok(text) = value.to_str() {
+            map.insert(name.as_str().to_owned(), Value::String(text.to_owned()));
+        }
+    }
+    Value::Object(map)
+}
+
+fn format_epoch_utc(secs: u64) -> (String, String) {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+
+    let date = format!("{year:04}-{m:02}-{d:02}");
+    let iso = format!("{date}T{hour:02}:{minute:02}:{second:02}Z");
+    (date, iso)
 }
 
 /// Sensitive-operation re-authentication contract. Real database export/import
@@ -3271,6 +4187,645 @@ mod tests {
 
         trap_handle.abort();
         ok_handle.abort();
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn v1_execution_streaming_translation_fallback_metering_and_ssrf() {
+        use crate::db::{ApiKeyInput, ComboInput, ProviderConnectionInput};
+        use crate::outbound::{OutboundClientConfig, StaticDnsResolver};
+        use std::net::Ipv4Addr;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-api-p4-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        let keys: Arc<dyn ExternalKeyProvider> =
+            Arc::new(crate::keys::InMemoryKeyProvider::single(1, [88u8; 32]).unwrap());
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let clock = Arc::new(ManualClock::new(1_765_324_800));
+
+        // 1. Primary 429 rate-limited server.
+        let (rl_port, rl_hits, rl_handle) = spawn_http_script_server(vec![
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+        ])
+        .await;
+
+        // 2. Fallback Claude server supporting JSON -> OpenAI, SSE -> OpenAI SSE, and forced SSE -> JSON.
+        let claude_json_body = json!({
+            "id": "msg_claude_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet",
+            "stop_reason": "end_turn",
+            "content": [{ "type": "text", "text": "Hello from Claude fallback!" }],
+            "usage": { "input_tokens": 14, "output_tokens": 6 }
+        })
+        .to_string();
+        let claude_sse_body = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s9\",\"model\":\"claude-sonnet\",\"usage\":{\"input_tokens\":8,\"output_tokens\":0}}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"streamed\"}}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        );
+        let (cl_port, cl_captured, cl_handle) = spawn_http_script_server(vec![
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: upstream=secret-cookie\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                claude_json_body.len(),
+                claude_json_body
+            ),
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                claude_sse_body.len(),
+                claude_sse_body
+            ),
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                claude_sse_body.len(),
+                claude_sse_body
+            ),
+        ])
+        .await;
+
+        async fn spawn_http_script_server(
+            responses: Vec<String>,
+        ) -> (u16, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let captured = Arc::new(Mutex::new(Vec::new()));
+            let captured_clone = Arc::clone(&captured);
+            let handle = tokio::spawn(async move {
+                for response in responses {
+                    let Ok((mut socket, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let mut buf = [0u8; 4096];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    captured_clone
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&buf[..n]).to_string());
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                }
+            });
+            (port, captured, handle)
+        }
+
+        let resolver = Arc::new(StaticDnsResolver::new(vec![
+            (
+                "rl.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+            (
+                "cl.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+        ]));
+        let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+            resolver,
+            OutboundClientConfig::default(),
+            vec![rl_port, cl_port],
+        ));
+        let router = production_router_with_outbound(
+            Some(config),
+            Some(db.clone()),
+            Some(keys.clone()),
+            outbound,
+            clock,
+        )
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            "127.0.0.1:4300".parse::<SocketAddr>().unwrap(),
+        ));
+
+        db.upsert_api_key(
+            keys.as_ref(),
+            &ApiKeyInput {
+                id: "k-pub".to_owned(),
+                plaintext_key: "sk-live-wire".to_owned(),
+                name: "Wire Key".to_owned(),
+                machine_id: None,
+                is_active: true,
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                access_restricted: false,
+                access_allow: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        db.upsert_combo(&ComboInput {
+            id: "combo-main".to_owned(),
+            name: "smart".to_owned(),
+            kind: "fallback".to_owned(),
+            models: json!(["openai/gpt-primary", "claude/claude-sonnet"]),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+
+        db.upsert_provider_connection(
+            keys.as_ref(),
+            &ProviderConnectionInput {
+                id: "conn-rl".to_owned(),
+                provider: "openai".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "RL".to_owned(),
+                email: None,
+                priority: 20,
+                is_active: true,
+                data: json!({ "baseUrl": format!("http://rl.example:{rl_port}/v1"), "apiKey": "rl-secret" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        db.upsert_provider_connection(
+            keys.as_ref(),
+            &ProviderConnectionInput {
+                id: "conn-cl".to_owned(),
+                provider: "claude".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "CL".to_owned(),
+                email: None,
+                priority: 10,
+                is_active: true,
+                data: json!({ "baseUrl": format!("http://cl.example:{cl_port}/v1"), "apiKey": "cl-secret" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        // A. OpenAI JSON request falls back from 429 primary to Claude and translates back to OpenAI JSON.
+        let chat_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/chat/completions")
+                    .header(AUTHORIZATION, "Bearer sk-live-wire")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "smart",
+                            "messages": [{ "role": "user", "content": "Hi Claude" }]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chat_res.status(), StatusCode::OK);
+        let chat_json = response_json(chat_res).await;
+        assert_eq!(
+            chat_json["choices"][0]["message"]["content"],
+            "Hello from Claude fallback!"
+        );
+        assert_eq!(chat_json["usage"]["prompt_tokens"], 14);
+        assert_eq!(chat_json["usage"]["completion_tokens"], 6);
+        assert_eq!(rl_hits.lock().unwrap().len(), 1);
+        assert!(
+            cl_captured.lock().unwrap()[0]
+                .to_ascii_lowercase()
+                .contains("x-api-key: cl-secret")
+        );
+
+        // B. Streaming SSE OpenAI -> Claude -> OpenAI SSE chunks + [DONE].
+        let sse_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/chat/completions")
+                    .header(AUTHORIZATION, "Bearer sk-live-wire")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "claude/claude-sonnet",
+                            "stream": true,
+                            "messages": [{ "role": "user", "content": "Stream please" }]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sse_res.status(), StatusCode::OK);
+        let sse_bytes = to_bytes(sse_res.into_body(), 1024 * 128).await.unwrap();
+        let sse_text = String::from_utf8(sse_bytes.to_vec()).unwrap();
+        assert!(sse_text.contains("streamed"));
+        assert!(sse_text.contains("[DONE]"));
+
+        // C. Forced SSE from upstream aggregated to JSON when client requests JSON (`Accept: application/json`).
+        let forced_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/chat/completions")
+                    .header(AUTHORIZATION, "Bearer sk-live-wire")
+                    .header(axum::http::header::ACCEPT, "application/json")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "claude/claude-sonnet",
+                            "messages": [{ "role": "user", "content": "JSON only" }]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forced_res.status(), StatusCode::OK);
+        let forced_json = response_json(forced_res).await;
+        assert_eq!(forced_json["choices"][0]["message"]["content"], "streamed");
+
+        // D. All-rate-limited target returns 503 + Retry-After: 60.
+        let all_rl = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/chat/completions")
+                    .header(AUTHORIZATION, "Bearer sk-live-wire")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "openai/gpt-primary",
+                            "messages": [{ "role": "user", "content": "RL" }]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(all_rl.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            all_rl.headers().get(RETRY_AFTER).unwrap().to_str().unwrap(),
+            "60"
+        );
+
+        // E. Usage API & scrubbed requestDetails verification.
+        let login_res = login(&router, PASSWORD).await;
+        let cookie = cookie_from(&login_res);
+        let usage_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/usage")
+                    .header(COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(usage_res.status(), StatusCode::OK);
+        let usage_json = response_json(usage_res).await;
+        assert_eq!(usage_json["totalRequests"].as_i64(), Some(3));
+        // Ensures streamed Claude input_tokens (8) + JSON (14) + forced SSE (8) are all accounted without overwriting same-second details.
+        assert_eq!(usage_json["totalPromptTokens"].as_i64(), Some(30));
+        assert_eq!(usage_json["totalCompletionTokens"].as_i64(), Some(14));
+
+        // Exported DB details preserve all 3 rows and contain zero API key or upstream cookie secrets.
+        let exported = db.export_database(keys.as_ref()).await.unwrap();
+        assert_eq!(exported["requestDetails"].as_array().unwrap().len(), 3);
+        let details_str = serde_json::to_string(&exported["requestDetails"]).unwrap();
+        assert!(!details_str.contains("sk-live-wire"));
+        assert!(!details_str.contains("secret-cookie"));
+        assert!(!details_str.contains("cl-secret"));
+
+        // F. Legacy unsafe connection URL inserted raw fails closed 400 (SSRF).
+        db.insert_raw_provider_connection_for_test(
+            keys.as_ref(),
+            &ProviderConnectionInput {
+                id: "conn-evil-raw".to_owned(),
+                provider: "openai-responses".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "Evil Raw".to_owned(),
+                email: None,
+                priority: 99,
+                is_active: true,
+                data: json!({ "baseUrl": "http://169.254.169.254/v1", "apiKey": "k" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        let ssrf_err = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/responses")
+                    .header(AUTHORIZATION, "Bearer sk-live-wire")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "openai-responses/gpt-4.1",
+                            "input": "blocked"
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ssrf_err.status(), StatusCode::BAD_REQUEST);
+
+        rl_handle.abort();
+        cl_handle.abort();
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn stream_gateway_handles_trailing_eof_frame_disconnect_499_and_non_sse_claude_stream() {
+        use crate::db::{ApiKeyInput, ProviderConnectionInput};
+        use crate::outbound::{OutboundClientConfig, StaticDnsResolver};
+        use http_body_util::BodyExt as _;
+        use std::net::Ipv4Addr;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-api-p4-edge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        let keys: Arc<dyn ExternalKeyProvider> =
+            Arc::new(crate::keys::InMemoryKeyProvider::single(1, [89u8; 32]).unwrap());
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let clock = Arc::new(ManualClock::new(1_765_325_000));
+
+        // Server 1: non-SSE JSON OpenAI upstream + trailing SSE without blank line.
+        let json_body = json!({
+            "id": "chatcmpl-non-sse",
+            "object": "chat.completion",
+            "model": "gpt-4o",
+            "choices": [{ "index": 0, "message": { "role": "assistant", "content": "plain-reply" }, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8 }
+        })
+        .to_string();
+        let tail_sse = "data: {\"id\":\"tail\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tail-ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]";
+        let listener1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port1 = listener1.local_addr().unwrap().port();
+        let h1 = tokio::spawn(async move {
+            let responses = [
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                ),
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    tail_sse.len(),
+                    tail_sse
+                ),
+            ];
+            for resp in responses {
+                let Ok((mut sock, _)) = listener1.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        // Server 2: hangs mid-stream until downstream client drops connection.
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port2 = listener2.local_addr().unwrap().port();
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel::<()>();
+        let h2 = tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener2.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"first\"}}\n\n")
+                .await;
+            let mut drain = [0u8; 64];
+            while let Ok(n) = sock.read(&mut drain).await {
+                if n == 0 {
+                    break;
+                }
+            }
+            let _ = closed_tx.send(());
+        });
+
+        let resolver = Arc::new(StaticDnsResolver::new(vec![
+            (
+                "edge1.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+            (
+                "edge2.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+        ]));
+        let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+            resolver,
+            OutboundClientConfig::default(),
+            vec![port1, port2],
+        ));
+        let router = production_router_with_outbound(
+            Some(config),
+            Some(db.clone()),
+            Some(keys.clone()),
+            outbound,
+            clock,
+        )
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            "127.0.0.1:4310".parse::<SocketAddr>().unwrap(),
+        ));
+
+        db.upsert_api_key(
+            keys.as_ref(),
+            &ApiKeyInput {
+                id: "k-edge".to_owned(),
+                plaintext_key: "sk-edge".to_owned(),
+                name: "Edge Key".to_owned(),
+                machine_id: None,
+                is_active: true,
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                access_restricted: false,
+                access_allow: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        db.upsert_provider_connection(
+            keys.as_ref(),
+            &ProviderConnectionInput {
+                id: "conn-edge1".to_owned(),
+                provider: "openai".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "Edge 1".to_owned(),
+                email: None,
+                priority: 10,
+                is_active: true,
+                data: json!({ "baseUrl": format!("http://edge1.example:{port1}/v1"), "apiKey": "edge1-key" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        db.upsert_provider_connection(
+            keys.as_ref(),
+            &ProviderConnectionInput {
+                id: "conn-edge2".to_owned(),
+                provider: "claude".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "Edge 2".to_owned(),
+                email: None,
+                priority: 10,
+                is_active: true,
+                data: json!({ "baseUrl": format!("http://edge2.example:{port2}/v1"), "apiKey": "edge2-key" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        // 1. /v1/messages (Claude) with stream=true against non-SSE JSON OpenAI upstream emits Claude SSE events.
+        let claude_stream_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/messages")
+                    .header("x-api-key", "sk-edge")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "openai/gpt-4o",
+                            "stream": true,
+                            "messages": [{ "role": "user", "content": "hi" }]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(claude_stream_res.status(), StatusCode::OK);
+        let cl_text = String::from_utf8(
+            to_bytes(claude_stream_res.into_body(), 1024 * 64)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(cl_text.contains("event: message_start"));
+        assert!(cl_text.contains("plain-reply"));
+        assert!(cl_text.contains("event: message_stop"));
+
+        // 2. Trailing SSE frame without final blank line (`[DONE]`) is flushed via parser.finish().
+        let tail_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/chat/completions")
+                    .header(AUTHORIZATION, "Bearer sk-edge")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "openai/gpt-4o",
+                            "stream": true,
+                            "messages": [{ "role": "user", "content": "tail" }]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tail_res.status(), StatusCode::OK);
+        let tail_text = String::from_utf8(
+            to_bytes(tail_res.into_body(), 1024 * 64)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(tail_text.contains("tail-ok"));
+        assert!(tail_text.contains("[DONE]"));
+
+        // 3. Downstream client drop mid-stream closes upstream socket cleanly and records 499 in requestDetails.
+        let hang_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/chat/completions")
+                    .header(AUTHORIZATION, "Bearer sk-edge")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "model": "claude/claude-sonnet",
+                            "stream": true,
+                            "messages": [{ "role": "user", "content": "hang" }]
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hang_res.status(), StatusCode::OK);
+        let mut hang_body = hang_res.into_body();
+        let first_frame = hang_body.frame().await.unwrap().unwrap();
+        assert!(!first_frame.data_ref().unwrap().is_empty());
+        drop(hang_body);
+        tokio::time::timeout(std::time::Duration::from_millis(500), closed_rx)
+            .await
+            .expect("client drop should abort upstream socket")
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let exported = db.export_database(keys.as_ref()).await.unwrap();
+        assert!(
+            exported["requestDetails"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["status"] == 499)
+        );
+
+        h1.abort();
+        h2.abort();
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
     }

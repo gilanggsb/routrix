@@ -396,11 +396,17 @@ impl OutboundClient {
         idle_timeout: Option<Duration>,
     ) -> Result<OutboundByteStream, OutboundError> {
         let handshake_timeout = request.timeout.unwrap_or(self.config.request_timeout);
-        let initial_target = timeout(handshake_timeout, self.validate_target(&request.url))
-            .await
-            .map_err(|_| OutboundError::Timeout)??;
-        self.execute_pinned_stream(initial_target, request, idle_timeout)
-            .await
+        let max_bytes = request
+            .max_response_bytes
+            .unwrap_or(DEFAULT_MAX_STREAM_BYTES);
+        let chunk_idle = idle_timeout.unwrap_or(DEFAULT_STREAM_IDLE_TIMEOUT);
+        let (response, conn_handle, final_url) = timeout(handshake_timeout, async move {
+            let initial_target = self.validate_target(&request.url).await?;
+            self.open_final_response(initial_target, request).await
+        })
+        .await
+        .map_err(|_| OutboundError::Timeout)??;
+        Ok(self.spawn_stream_pump(response, conn_handle, final_url, max_bytes, chunk_idle)?)
     }
 
     pub async fn execute_pinned_stream(
@@ -422,6 +428,17 @@ impl OutboundClient {
         .await
         .map_err(|_| OutboundError::Timeout)??;
 
+        self.spawn_stream_pump(response, conn_handle, final_url, max_bytes, chunk_idle)
+    }
+
+    fn spawn_stream_pump(
+        &self,
+        response: hyper::Response<hyper::body::Incoming>,
+        conn_handle: tokio::task::JoinHandle<()>,
+        final_url: String,
+        max_bytes: usize,
+        chunk_idle: Duration,
+    ) -> Result<OutboundByteStream, OutboundError> {
         let status = response.status();
         let headers = response.headers().clone();
         if declared_content_length(&headers).is_some_and(|len| len > max_bytes) {

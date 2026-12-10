@@ -10,6 +10,7 @@ _All 4 open approval gates were approved by the user (`gas jalan`); T1–T3 are 
 **Branch:** feat/initial-skeleton
 **Approach:** Build a pinned outbound client in `apps/server/src/outbound.rs` reusing `security.rs` (`is_non_public_ip`, `Resolver`, `MAX_REDIRECTS`) and locked `hyper` (`1.13.1`) / `hyper-util` (`0.1.21`) / `http-body-util` (`0.1.5`) (plus `tokio-rustls`/`rustls`/`webpki-roots` if HTTPS TLS is approved in Gate #1). Unify URL validation across `db.rs` save paths (`providerNodes`, `proxyPools`) and `api.rs` use paths (`/api/provider-nodes/validate`, `/api/providers/validate`) so every DNS lookup feeds directly into `TcpStream::connect` on the validated `SocketAddr` (`peer_addr` verified).
 **Previous phase:** `.grimoire/plans/20261209-01-durable-persistence-and-keys.md` (committed at `b9edb4d`)
+**Next phase:** `.grimoire/plans/20261210-01-provider-execution-streaming-metering.md`
 **Created:** 2026-12-09 (WIB)
 **Updated:** 2026-12-09 (WIB)
 
