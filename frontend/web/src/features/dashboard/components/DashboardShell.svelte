@@ -1,7 +1,13 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount, type Component, type Snippet } from 'svelte';
   import { page } from '$app/state';
   import { endSession, requireSession, type DashboardState } from '../../auth/logic/session';
+  import {
+    DASHBOARD_NAV_ITEMS,
+    healthStatusText,
+    probeHealth,
+    type NavIconKey
+  } from '../logic/shell';
   import {
     Activity,
     Cpu,
@@ -21,29 +27,24 @@
     children: Snippet<[DashboardState]>;
   }
 
+  const NAV_ICONS: Record<NavIconKey, Component> = {
+    overview: LayoutDashboard,
+    providers: Globe,
+    keys: KeyRound,
+    models: Cpu,
+    'proxy-pools': Network,
+    usage: Activity,
+    settings: Settings,
+    chat: MessageSquare
+  };
+
   let { title, subtitle, children }: Props = $props();
   let sessionState: DashboardState = $state('checking');
   let healthOk: boolean | null = $state(null);
 
-  const navItems = [
-    { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
-    { href: '/dashboard/providers', label: 'Providers', icon: Globe },
-    { href: '/dashboard/keys', label: 'API Keys', icon: KeyRound },
-    { href: '/dashboard/models', label: 'Models & Combos', icon: Cpu },
-    { href: '/dashboard/proxy-pools', label: 'Proxy Pools', icon: Network },
-    { href: '/dashboard/usage', label: 'Usage', icon: Activity },
-    { href: '/dashboard/settings', label: 'Settings', icon: Settings },
-    { href: '/dashboard/chat', label: 'Local Chat', icon: MessageSquare }
-  ];
-
   onMount(async () => {
     sessionState = await requireSession();
-    try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
-      healthOk = res.status === 204;
-    } catch {
-      healthOk = false;
-    }
+    healthOk = await probeHealth();
   });
 
   async function signOut() {
@@ -59,13 +60,13 @@
       <strong>Core Control</strong>
       <div class="rx-health">
         <span class="rx-dot" class:ok={healthOk === true} class:down={healthOk === false}></span>
-        <span>{healthOk === true ? 'API Healthy (204)' : healthOk === false ? 'Health Unreachable' : 'Checking…'}</span>
+        <span>{healthStatusText(healthOk)}</span>
       </div>
     </div>
 
     <nav class="rx-nav">
-      {#each navItems as item}
-        {@const Icon = item.icon}
+      {#each DASHBOARD_NAV_ITEMS as item}
+        {@const Icon = NAV_ICONS[item.iconKey]}
         <a
           href={item.href}
           class="rx-nav-link"

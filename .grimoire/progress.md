@@ -3,7 +3,16 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261210-04-feature-sliced-ui-refactor.md (done; T1–T4 independently APPROVED)
+Latest plan: .grimoire/plans/20261210-05-extract-feature-logic.md (in-progress)
+
+## Active: P8 Ekstraksi Script Logic ke `features/*/logic/*.ts` & Unit Test
+
+**Started:** 2026-12-10 12:17 WIB
+**Tasks:**
+- [x] T1: Action runner + `features/dashboard/logic/shell.ts` + `features/auth/logic/fixture.ts`
+- [ ] T2: `features/providers/logic/providers.ts` + `features/keys/logic/keys.ts`
+- [ ] T3: `features/{models,proxy-pools,usage,settings}/logic/*.ts`
+- [ ] T4: `tests/feature-logic.test.ts` (`test:unit`) + full E2E verification + independent review
 
 ## Done: P7 Thin Routes & Componentized Feature-Sliced UI Architecture
 

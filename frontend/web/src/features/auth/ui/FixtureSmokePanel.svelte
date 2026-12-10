@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { fixtureChat } from '../services/fixture-auth';
+  import { runFixtureSmoke, type FixtureState } from '../logic/fixture';
   import './FixtureSmokePanel.css';
 
-  let state: 'ready' | 'submitting' | 'synthetic' | 'denied' | 'unavailable' = $state('ready');
+  let state: FixtureState = $state('ready');
 
   async function run() {
     state = 'submitting';
-    state = await fixtureChat();
+    state = await runFixtureSmoke();
   }
 </script>
 
