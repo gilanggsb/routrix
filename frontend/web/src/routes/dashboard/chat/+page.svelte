@@ -37,6 +37,15 @@
     <p>Requests use same-origin cookie authentication and CSRF protection. Provider chat remains disabled.</p>
 
     {#if state === 'authenticated' || state === 'submitting' || state === 'chat-unavailable'}
+      <nav class="chat-nav" aria-label="Core workspace">
+        <a href="/dashboard">Overview</a>
+        <a href="/dashboard/providers">Providers</a>
+        <a href="/dashboard/keys">API Keys</a>
+        <a href="/dashboard/models">Models &amp; Combos</a>
+        <a href="/dashboard/proxy-pools">Proxy Pools</a>
+        <a href="/dashboard/usage">Usage</a>
+        <a href="/dashboard/settings">Settings</a>
+      </nav>
       <div class="actions">
         <button type="button" onclick={runChat} disabled={state === 'submitting'}>Try local chat</button>
         <button class="secondary" type="button" onclick={signOut} disabled={state === 'submitting'}>Sign out</button>

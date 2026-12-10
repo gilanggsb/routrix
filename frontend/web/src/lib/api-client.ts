@@ -1,0 +1,155 @@
+import { authenticatedGet, authenticatedMutation } from '../features/auth/services/auth-api';
+
+export interface ProviderConnection {
+  id: string;
+  provider: string;
+  authType: string;
+  name: string;
+  email: string | null;
+  priority: number;
+  isActive: boolean;
+  data: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderNode {
+  id: string;
+  type: string;
+  name: string;
+  data: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiKeyMeta {
+  id: string;
+  name: string;
+  machineId: string | null;
+  isActive: boolean;
+  createdAt: string;
+  accessRestricted: boolean;
+  accessAllow: string | null;
+}
+
+export interface ComboItem {
+  id: string;
+  name: string;
+  kind: string;
+  models: unknown[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProxyPool {
+  id: string;
+  isActive: boolean;
+  testStatus: string | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UsageHistoryItem {
+  id: number;
+  timestamp: string;
+  provider: string | null;
+  model: string | null;
+  connectionId: string | null;
+  apiKeyId: string | null;
+  endpoint: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  cost: number;
+}
+
+export interface UsageDailyItem {
+  dateKey: string;
+  data: Record<string, unknown>;
+}
+
+export interface UsageStatsResponse {
+  totalRequests: number;
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+  totalCost: number;
+  daily: UsageDailyItem[];
+  history: UsageHistoryItem[];
+}
+
+export interface RequestDetailItem {
+  id: string;
+  timestamp: string;
+  provider: string | null;
+  model: string | null;
+  connectionId: string | null;
+  status: number;
+  data: Record<string, unknown>;
+}
+
+export type ApiCallResult<T> =
+  | { ok: true; status: number; data: T }
+  | { ok: false; status: number; error: string };
+
+export async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    extraHeaders?: Record<string, string>;
+    allowReauthDenied?: boolean;
+  } = {}
+): Promise<ApiCallResult<T>> {
+  const method = options.method ?? 'GET';
+  const raw =
+    method === 'GET'
+      ? await authenticatedGet(path, options.extraHeaders)
+      : await authenticatedMutation(path, method, options.body, options.extraHeaders);
+
+  if (raw.kind !== 'response') {
+    if (raw.kind === 'unavailable') {
+      return { ok: false, status: 503, error: 'Server is unavailable.' };
+    }
+    if (!options.allowReauthDenied && typeof window !== 'undefined') {
+      window.location.replace('/dashboard/login');
+    }
+    return { ok: false, status: 401, error: 'Authentication required.' };
+  }
+
+  const { response } = raw;
+  if (response.status === 401 && !options.allowReauthDenied) {
+    if (typeof window !== 'undefined') {
+      window.location.replace('/dashboard/login');
+    }
+    return { ok: false, status: 401, error: 'Session expired. Please sign in again.' };
+  }
+
+  let parsed: unknown = null;
+  if (response.status !== 204) {
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const serverError =
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'error' in parsed &&
+      typeof (parsed as { error: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : `Request failed with status ${response.status}`;
+    return { ok: false, status: response.status, error: serverError };
+  }
+
+  return { ok: true, status: response.status, data: parsed as T };
+}
+
+export function formatApiError(result: { status: number; error: string }): string {
+  if (result.status === 400 && /ssrf|unsafe|url/i.test(result.error)) {
+    return `Blocked by SSRF / input validation policy: ${result.error}`;
+  }
+  return result.error;
+}

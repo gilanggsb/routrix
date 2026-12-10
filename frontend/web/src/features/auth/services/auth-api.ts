@@ -61,21 +61,44 @@ async function csrfToken(): Promise<{ status: 'ok'; token: string } | { status: 
   }
 }
 
+export async function authenticatedGet(
+  path: string,
+  extraHeaders?: Record<string, string>
+): Promise<MutationResult> {
+  try {
+    const response = await fetch(path, {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: extraHeaders
+    });
+    if (response.status === 503) return { kind: 'unavailable' };
+    return { kind: 'response', response };
+  } catch {
+    return { kind: 'unavailable' };
+  }
+}
+
 export async function authenticatedMutation(
   path: string,
-  method: 'POST' | 'PUT',
-  body?: unknown
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  body?: unknown,
+  extraHeaders?: Record<string, string>
 ): Promise<MutationResult> {
   try {
     const csrf = await csrfToken();
     if (csrf.status !== 'ok') return { kind: csrf.status };
+    const headers: Record<string, string> = {
+      'x-csrf-token': csrf.token,
+      ...extraHeaders
+    };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+    }
     const response = await fetch(path, {
       method,
       credentials: 'same-origin',
-      headers: {
-        'content-type': 'application/json',
-        'x-csrf-token': csrf.token
-      },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body)
     });
     return { kind: 'response', response };

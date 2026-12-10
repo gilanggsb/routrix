@@ -37,7 +37,25 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin: 2rem 0 1.25rem;
+  margin: 1.25rem 0 1.25rem;
+}
+
+.chat-shell .chat-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+}
+
+.chat-shell .chat-nav a {
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--rx-border);
+  background: var(--rx-surface-muted);
+  color: var(--rx-accent);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
 }
 
 .chat-shell button {

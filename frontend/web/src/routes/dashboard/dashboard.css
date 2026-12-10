@@ -1,0 +1,20 @@
+.overview-metrics .metric-card {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.overview-metrics .metric-card strong {
+  font-size: 1.85rem;
+  color: #fff;
+}
+
+.overview-metrics .metric-card a {
+  color: var(--rx-accent);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.overview-metrics .metric-card a:hover {
+  text-decoration: underline;
+}
