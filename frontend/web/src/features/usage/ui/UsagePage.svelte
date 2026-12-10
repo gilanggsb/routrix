@@ -6,7 +6,7 @@
     UsageStatsResponse
   } from '../../../lib/api-client';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import { fetchUsageAll } from '../services/usage-api';
+  import { loadUsageData } from '../logic/usage';
   import UsageStatsCards from './UsageStatsCards.svelte';
   import UsageHistoryTable from './UsageHistoryTable.svelte';
   import RequestDetailsPanel from './RequestDetailsPanel.svelte';
@@ -18,10 +18,10 @@
   let loading = $state(true);
   let errorMsg = $state('');
 
-  async function loadUsage() {
+  async function refresh() {
     loading = true;
     errorMsg = '';
-    const res = await fetchUsageAll();
+    const res = await loadUsageData();
     loading = false;
     stats = res.stats;
     history = res.history;
@@ -30,13 +30,13 @@
   }
 
   onMount(() => {
-    void loadUsage();
+    void refresh();
   });
 </script>
 
 <div class="usage-page">
   <StatusBanner {errorMsg} />
   <UsageStatsCards {stats} {loading} />
-  <UsageHistoryTable {history} {loading} onrefresh={() => void loadUsage()} />
+  <UsageHistoryTable {history} {loading} onrefresh={() => void refresh()} />
   <RequestDetailsPanel {details} {loading} />
 </div>

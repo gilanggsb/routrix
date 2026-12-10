@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { DEFAULT_ALIAS_TARGET } from '../logic/models-pure';
+
   interface Props {
     busy: boolean;
     onsubmitAlias: (alias: string, model: string) => Promise<boolean>;
@@ -6,7 +8,7 @@
 
   let { busy, onsubmitAlias }: Props = $props();
   let aliasName = $state('');
-  let aliasTarget = $state('openai/gpt-4o');
+  let aliasTarget = $state(DEFAULT_ALIAS_TARGET);
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();

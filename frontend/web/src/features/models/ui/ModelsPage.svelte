@@ -1,15 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { formatApiError, type ComboItem } from '../../../lib/api-client';
+  import type { ComboItem } from '../../../lib/api-client';
+  import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
-    deleteCombo,
-    deleteModelAlias,
-    fetchModelsAndCombos,
-    saveCombo,
-    saveModelAlias,
-    type ComboPayload
-  } from '../services/models-api';
+    deleteAliasAction,
+    deleteComboAction,
+    saveAliasAction,
+    saveComboAction
+  } from '../logic/models';
+  import { fetchModelsAndCombos, type ComboPayload } from '../services/models-api';
   import ModelAliasForm from './ModelAliasForm.svelte';
   import ModelAliasTable from './ModelAliasTable.svelte';
   import ComboForm from './ComboForm.svelte';
@@ -20,9 +20,7 @@
   let combos: ComboItem[] = $state([]);
   let editingCombo: ComboItem | null = $state(null);
   let loading = $state(true);
-  let busy = $state(false);
-  let errorMsg = $state('');
-  let notice = $state('');
+  let ui = $state(createActionState());
 
   async function loadAll() {
     loading = true;
@@ -30,7 +28,7 @@
     loading = false;
     aliases = result.aliases;
     combos = result.combos;
-    if (result.error) errorMsg = result.error;
+    if (result.error) ui.errorMsg = result.error;
   }
 
   onMount(() => {
@@ -38,76 +36,37 @@
   });
 
   async function handleSaveAlias(alias: string, model: string): Promise<boolean> {
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const res = await saveModelAlias(alias, model);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return false;
-    }
-    notice = `Mapped alias "${res.data.alias}" -> "${res.data.model}".`;
-    await loadAll();
-    return true;
+    const res = await saveAliasAction(ui, alias, model, loadAll);
+    return res.ok;
   }
 
   async function handleDeleteAlias(alias: string) {
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const res = await deleteModelAlias(alias);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    notice = `Deleted alias "${alias}".`;
-    await loadAll();
+    await deleteAliasAction(ui, alias, loadAll);
   }
 
   async function handleSaveCombo(payload: ComboPayload) {
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const editingId = editingCombo?.id ?? null;
-    const res = await saveCombo(editingId, payload);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    notice = editingId
-      ? `Updated combo "${res.data.combo.name}".`
-      : `Created combo "${res.data.combo.name}".`;
-    editingCombo = null;
-    await loadAll();
+    await saveComboAction(ui, editingCombo?.id ?? null, payload, async () => {
+      editingCombo = null;
+      await loadAll();
+    });
   }
 
   async function handleDeleteCombo(id: string) {
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const res = await deleteCombo(id);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    notice = `Deleted combo "${id}".`;
-    if (editingCombo?.id === id) editingCombo = null;
-    await loadAll();
+    await deleteComboAction(ui, id, async () => {
+      if (editingCombo?.id === id) editingCombo = null;
+      await loadAll();
+    });
   }
 </script>
 
 <div class="models-page">
-  <StatusBanner {errorMsg} {notice} />
+  <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
 
   <div class="rx-grid cols-2">
-    <ModelAliasForm {busy} onsubmitAlias={handleSaveAlias} />
+    <ModelAliasForm busy={ui.busy} onsubmitAlias={handleSaveAlias} />
     <ComboForm
       editing={editingCombo}
-      {busy}
+      busy={ui.busy}
       onsubmitCombo={handleSaveCombo}
       oncancel={() => (editingCombo = null)}
     />

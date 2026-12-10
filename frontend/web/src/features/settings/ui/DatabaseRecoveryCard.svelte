@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { DATABASE_EXPORT_FILENAME, downloadJsonFile } from '../logic/settings-pure';
+
   interface Props {
     busy: boolean;
     exportSummary: Record<string, unknown> | null;
@@ -14,17 +16,6 @@
     const pwd = reauthPassword;
     reauthPassword = '';
     void onexport(pwd);
-  }
-
-  function downloadExport() {
-    if (!importJsonText) return;
-    const blob = new Blob([importJsonText], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'routrix-database-export.json';
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   async function handleImport(event: SubmitEvent) {
@@ -52,7 +43,11 @@
         Export Database
       </button>
       {#if importJsonText}
-        <button class="rx-btn secondary" type="button" onclick={downloadExport}>
+        <button
+          class="rx-btn secondary"
+          type="button"
+          onclick={() => downloadJsonFile(DATABASE_EXPORT_FILENAME, importJsonText)}
+        >
           Download JSON
         </button>
       {/if}

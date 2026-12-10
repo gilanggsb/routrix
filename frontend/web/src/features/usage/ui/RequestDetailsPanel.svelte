@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { RequestDetailItem } from '../../../lib/api-client';
+  import { formatDetailJson, toggleSelectedDetail } from '../logic/usage-pure';
 
   interface Props {
     details: RequestDetailItem[];
@@ -39,7 +40,7 @@
                 <button
                   class="rx-btn secondary small"
                   type="button"
-                  onclick={() => (selectedDetail = selectedDetail?.id === det.id ? null : det)}
+                  onclick={() => (selectedDetail = toggleSelectedDetail(selectedDetail, det))}
                 >
                   {selectedDetail?.id === det.id ? 'Hide JSON' : 'Inspect JSON'}
                 </button>
@@ -51,7 +52,7 @@
     </div>
 
     {#if selectedDetail}
-      <pre class="detail-json">{JSON.stringify(selectedDetail.data, null, 2)}</pre>
+      <pre class="detail-json">{formatDetailJson(selectedDetail)}</pre>
     {/if}
   {/if}
 </section>

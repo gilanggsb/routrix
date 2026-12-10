@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { formatApiError } from '../../../lib/api-client';
+  import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
-    exportDatabaseSnapshot,
-    fetchProjectedSettings,
-    importDatabaseSnapshot,
-    patchSettings
-  } from '../services/settings-api';
+    exportDatabaseAction,
+    importDatabaseAction,
+    saveSettingsAction
+  } from '../logic/settings';
+  import { fetchProjectedSettings } from '../services/settings-api';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import './SettingsPage.css';
@@ -18,19 +18,17 @@
   let importJsonText = $state('');
   let exportSummary: Record<string, unknown> | null = $state(null);
   let loading = $state(true);
-  let busy = $state(false);
-  let errorMsg = $state('');
-  let notice = $state('');
+  let ui = $state(createActionState());
 
   async function loadSettings() {
     loading = true;
-    errorMsg = '';
+    ui.errorMsg = '';
     const res = await fetchProjectedSettings();
     loading = false;
     requireLogin = res.requireLogin;
     mitmSudoConfigured = res.mitmSudoConfigured;
     settingsJsonText = JSON.stringify(res.settingsBody, null, 2);
-    if (res.error) errorMsg = res.error;
+    if (res.error) ui.errorMsg = res.error;
   }
 
   onMount(() => {
@@ -38,100 +36,33 @@
   });
 
   async function handleSaveSettings(nextJsonText: string) {
-    busy = true;
-    errorMsg = '';
-    notice = '';
-
-    let parsed: Record<string, unknown>;
-    try {
-      const candidate = JSON.parse(nextJsonText);
-      if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
-        throw new Error('Settings must be a JSON object.');
-      }
-      parsed = candidate as Record<string, unknown>;
-    } catch (err) {
-      busy = false;
-      errorMsg = err instanceof Error ? err.message : 'Invalid settings JSON.';
-      return;
-    }
-
-    const res = await patchSettings(parsed);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    notice = 'Saved non-secret settings patch.';
-    await loadSettings();
+    await saveSettingsAction(ui, nextJsonText, loadSettings);
   }
 
   async function handleExport(pwd: string) {
-    if (!pwd) {
-      errorMsg = 'Re-authentication password is required for database export.';
-      return;
-    }
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const res = await exportDatabaseSnapshot(pwd);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    exportSummary = {
-      schemaVersion: res.data.schemaVersion,
-      format: res.data.format,
-      providerConnections: Array.isArray(res.data.providerConnections)
-        ? res.data.providerConnections.length
-        : 0,
-      providerNodes: Array.isArray(res.data.providerNodes) ? res.data.providerNodes.length : 0,
-      proxyPools: Array.isArray(res.data.proxyPools) ? res.data.proxyPools.length : 0,
-      apiKeys: Array.isArray(res.data.apiKeys) ? res.data.apiKeys.length : 0,
-      requestDetails: Array.isArray(res.data.requestDetails) ? res.data.requestDetails.length : 0
-    };
-    importJsonText = JSON.stringify(res.data, null, 2);
-    notice = 'Exported sealed database bundle after password re-authentication.';
+    const exported = await exportDatabaseAction(ui, pwd);
+    if (!exported) return;
+    exportSummary = exported.summary;
+    importJsonText = exported.jsonText;
   }
 
   async function handleImport(pwd: string, jsonText: string) {
-    if (!pwd) {
-      errorMsg = 'Re-authentication password is required for database import.';
-      return;
-    }
-    let payload: unknown;
-    try {
-      payload = JSON.parse(jsonText);
-    } catch {
-      errorMsg = 'Import payload must be valid JSON.';
-      return;
-    }
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const res = await importDatabaseSnapshot(pwd, payload);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    notice = 'Imported encrypted database snapshot atomically.';
-    await loadSettings();
+    await importDatabaseAction(ui, pwd, jsonText, loadSettings);
   }
 </script>
 
 <div class="settings-page">
-  <StatusBanner {errorMsg} {notice} />
+  <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
   <SettingsConfigCard
     {requireLogin}
     {mitmSudoConfigured}
     {settingsJsonText}
     {loading}
-    {busy}
+    busy={ui.busy}
     onsave={handleSaveSettings}
   />
   <DatabaseRecoveryCard
-    {busy}
+    busy={ui.busy}
     {exportSummary}
     bind:importJsonText
     onexport={handleExport}

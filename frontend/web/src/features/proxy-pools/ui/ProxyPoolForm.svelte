@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ProxyPool } from '../../../lib/api-client';
+  import { buildProxyPoolPayload, poolDraftFromModel } from '../logic/proxy-pools-pure';
   import type { ProxyPoolPayload } from '../services/proxy-pools-api';
 
   interface Props {
@@ -10,41 +11,17 @@
   }
 
   let { editing, busy, onsubmitPool, oncancel }: Props = $props();
-  let poolId = $state('');
-  let proxyUrl = $state('https://proxy.example.com:8443');
-  let poolPassword = $state('');
-  let testStatus = $state('');
-  let isActive = $state(true);
+  let draft = $state(poolDraftFromModel(null));
 
   $effect(() => {
-    if (editing) {
-      poolId = editing.id;
-      proxyUrl = typeof editing.data.proxyUrl === 'string' ? editing.data.proxyUrl : '';
-      poolPassword = '';
-      testStatus = editing.testStatus ?? '';
-      isActive = editing.isActive;
-    } else {
-      poolId = '';
-      proxyUrl = 'https://proxy.example.com:8443';
-      poolPassword = '';
-      testStatus = '';
-      isActive = true;
-    }
+    draft = poolDraftFromModel(editing);
   });
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    const secret = poolPassword.trim();
-    poolPassword = '';
-    const data: Record<string, unknown> = { proxyUrl: proxyUrl.trim() };
-    if (secret) data.password = secret;
-
-    await onsubmitPool({
-      id: poolId.trim(),
-      isActive,
-      testStatus: testStatus.trim() || null,
-      data
-    });
+    const secret = draft.password;
+    draft.password = '';
+    await onsubmitPool(buildProxyPoolPayload(draft, secret));
   }
 </script>
 
@@ -53,27 +30,27 @@
   <form class="rx-form-grid" onsubmit={handleSubmit}>
     <div class="rx-field">
       <label for="pool-id">Pool ID</label>
-      <input id="pool-id" type="text" bind:value={poolId} disabled={editing !== null} required />
+      <input id="pool-id" type="text" bind:value={draft.id} disabled={editing !== null} required />
     </div>
     <div class="rx-field">
       <label for="pool-status">Test Status Note</label>
-      <input id="pool-status" type="text" bind:value={testStatus} placeholder="optional" />
+      <input id="pool-status" type="text" bind:value={draft.testStatus} placeholder="optional" />
     </div>
     <div class="rx-field span-all">
       <label for="pool-url">Proxy URL (must pass SSRF policy)</label>
-      <input id="pool-url" type="text" bind:value={proxyUrl} required />
+      <input id="pool-url" type="text" bind:value={draft.proxyUrl} required />
     </div>
     <div class="rx-field span-all">
       <label for="pool-password">Optional Proxy Password (never echoed back)</label>
       <input
         id="pool-password"
         type="password"
-        bind:value={poolPassword}
+        bind:value={draft.password}
         placeholder={editing ? 'Re-enter password to retain/update secret' : ''}
       />
     </div>
     <label class="rx-check span-all">
-      <input type="checkbox" bind:checked={isActive} />
+      <input type="checkbox" bind:checked={draft.isActive} />
       <span>Pool active</span>
     </label>
     <div class="rx-actions span-all">

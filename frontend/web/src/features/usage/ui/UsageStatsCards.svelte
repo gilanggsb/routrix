@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { UsageStatsResponse } from '../../../lib/api-client';
+  import { formatCostUsd, formatTokensSummary } from '../logic/usage-pure';
 
   interface Props {
     stats: UsageStatsResponse | null;
@@ -17,11 +18,11 @@
   <div class="rx-card stat-card">
     <span class="rx-muted">Prompt / Completion Tokens</span>
     <strong>
-      {loading ? '…' : `${stats?.totalPromptTokens ?? 0} / ${stats?.totalCompletionTokens ?? 0}`}
+      {loading ? '…' : formatTokensSummary(stats)}
     </strong>
   </div>
   <div class="rx-card stat-card">
     <span class="rx-muted">Estimated Cost</span>
-    <strong>{loading ? '…' : `$${(stats?.totalCost ?? 0).toFixed(4)}`}</strong>
+    <strong>{loading ? '…' : formatCostUsd(stats)}</strong>
   </div>
 </section>
