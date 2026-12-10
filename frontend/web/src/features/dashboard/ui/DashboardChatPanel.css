@@ -128,9 +128,26 @@
   font: inherit;
 }
 
+.chat-shell .playground-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.chat-shell .stream-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--rx-text-soft);
+}
+
 .chat-shell .playground-actions {
   display: flex;
-  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .chat-shell .playground-alert {
@@ -156,13 +173,39 @@
   flex-wrap: wrap;
   gap: 0.75rem;
   align-items: baseline;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.65rem;
   font-size: 0.82rem;
   color: var(--rx-text-muted);
 }
 
 .chat-shell .reply-meta strong {
   color: #fff;
+}
+
+.chat-shell .reply-thread {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.chat-shell .reply-turn {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--rx-border);
+  background: var(--rx-surface-muted);
+}
+
+.chat-shell .reply-turn.user {
+  border-left: 0.2rem solid var(--rx-accent);
+}
+
+.chat-shell .turn-role {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--rx-accent);
 }
 
 .chat-shell .reply-body {

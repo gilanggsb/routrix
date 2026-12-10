@@ -3,9 +3,9 @@
 Cross-checked against `audit/API_ROUTE_APPENDIX.md` (176 routes) and machine-verified by `apps/server/tests/compatibility_corpus.rs`.
 
 - **Posture:** `CORE_RUST_READY_WITH_EXPLICIT_DEVIATIONS` (`NOT_READY_FOR_FULL_LEGACY_CUTOVER` for deferred subsystems)
-- **NATIVE_VERIFIED:** 33 routes (runtime-verified in Rust server tests + `compatibility_corpus.rs`)
+- **NATIVE_VERIFIED:** 35 routes (runtime-verified in Rust server tests + `compatibility_corpus.rs`)
 - **INTENTIONAL_SECURITY_CHANGE:** 9 routes (explicitly superseded/closed per T0.3/T0.4/T0.6/T0.7/T0.9/T0.10)
-- **DEFERRED_OUT_OF_CORE:** 134 routes (explicitly excluded outside MVP core: CLI tools, OAuth browser/import, pxpipe, headroom, tunnel, SaaS deploys, MCP, media/embeddings/video/search/SSO)
+- **DEFERRED_OUT_OF_CORE:** 132 routes (explicitly excluded outside MVP core: CLI tools, OAuth browser/import, pxpipe, headroom, tunnel, SaaS deploys, MCP, media/embeddings/video/search/SSO)
 - **Total historical appendix coverage:** 176 / 176 routes
 
 | # | Historical Route | Methods (Legacy) | Disposition | Verification / Evidence | Rationale / Cutover Notes |
@@ -98,7 +98,7 @@ Cross-checked against `audit/API_ROUTE_APPENDIX.md` (176 routes) and machine-ver
 | 86 | /api/oauth/xiaomi-mimo/login/status | GET | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Browser login status poll deferred outside MVP core |
 | 87 | /api/oauth/zed/auto-import | GET | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Local filesystem auto-import deferred outside MVP core |
 | 88 | /api/oauth/zed/import | POST | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Zed credential import deferred outside MVP core |
-| 89 | /api/pricing | GET,PATCH,DELETE | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Pricing table customization deferred outside MVP core |
+| 89 | /api/pricing | GET,PATCH,DELETE | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native GET/PATCH/DELETE /api/pricing rate table & overrides (P11) |
 | 90 | /api/provider-nodes | GET,POST | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native GET/POST provider-nodes with save-boundary SSRF guard (P3) |
 | 91 | /api/provider-nodes/[id] | PUT,DELETE | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native PUT/DELETE provider-nodes/{id} with SSRF guard (P5) |
 | 92 | /api/provider-nodes/validate | POST | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native session+CSRF+OutboundClient SSRF-guarded node validator (P3) |
@@ -116,7 +116,7 @@ Cross-checked against `audit/API_ROUTE_APPENDIX.md` (176 routes) and machine-ver
 | 104 | /api/providers/web-login | GET,POST,DELETE | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Interactive browser web-login flow deferred outside MVP core |
 | 105 | /api/proxy-pools | GET,POST | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native GET/POST proxy-pools with SSRF URL validation and secret redaction (P5) |
 | 106 | /api/proxy-pools/[id] | GET,PUT,DELETE | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native GET/PUT/DELETE proxy-pools/{id} with SSRF validation (P5) |
-| 107 | /api/proxy-pools/[id]/test | POST | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Active proxy pool latency probe deferred outside MVP core |
+| 107 | /api/proxy-pools/[id]/test | POST | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native POST /api/proxy-pools/{id}/test SSRF-guarded probe persisting testStatus (P11) |
 | 108 | /api/proxy-pools/cloudflare-deploy | POST | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | External SaaS worker deployment deferred outside MVP core |
 | 109 | /api/proxy-pools/deno-deploy | POST | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | External SaaS worker deployment deferred outside MVP core |
 | 110 | /api/proxy-pools/netlify-deploy | POST | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | External SaaS function deployment deferred outside MVP core |

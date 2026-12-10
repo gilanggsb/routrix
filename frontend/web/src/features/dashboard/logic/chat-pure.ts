@@ -14,7 +14,7 @@ export interface ChatCompletionMessage {
 export interface ChatCompletionRequest {
   model: string;
   messages: ChatCompletionMessage[];
-  stream: false;
+  stream: boolean;
 }
 
 export interface ChatUsageSummary {
@@ -38,6 +38,14 @@ export type ExtractedChatResponse =
       usage: null;
       error: string;
     };
+
+export interface SseDeltaResult {
+  contentDelta: string;
+  model: string | null;
+  usage: ChatUsageSummary | null;
+  done: boolean;
+  error: string | null;
+}
 
 /** Build deduplicated selectable model/alias/combo options for the chat playground. */
 export function collectSelectableModels(
@@ -84,11 +92,13 @@ export function collectSelectableModels(
   return options;
 }
 
-/** Build an OpenAI-compatible non-streaming chat completion request, or null if invalid. */
+/** Build an OpenAI-compatible chat completion request (single or multi-turn), or null if invalid. */
 export function buildChatCompletionRequest(
   model: string,
   prompt: string,
-  systemPrompt = ''
+  systemPrompt = '',
+  history: readonly ChatCompletionMessage[] = [],
+  stream = false
 ): ChatCompletionRequest | null {
   const trimmedModel = model.trim();
   const trimmedPrompt = prompt.trim();
@@ -99,33 +109,45 @@ export function buildChatCompletionRequest(
   if (trimmedSystem) {
     messages.push({ role: 'system', content: trimmedSystem });
   }
+  for (const turn of history) {
+    if (turn.role === 'system') continue;
+    const text = turn.content.trim();
+    if (text) {
+      messages.push({ role: turn.role, content: text });
+    }
+  }
   messages.push({ role: 'user', content: trimmedPrompt });
 
   return {
     model: trimmedModel,
     messages,
-    stream: false
+    stream
   };
+}
+
+function extractTextFromContent(content: unknown): string | null {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    const parts = content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (typeof part === 'object' && part !== null && 'text' in part) {
+          const text = (part as { text?: unknown }).text;
+          return typeof text === 'string' ? text : '';
+        }
+        return '';
+      })
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join('');
+  }
+  return null;
 }
 
 function extractMessageContent(choice: Record<string, unknown>): string | null {
   const message = choice.message;
   if (typeof message === 'object' && message !== null && !Array.isArray(message)) {
-    const content = (message as { content?: unknown }).content;
-    if (typeof content === 'string') return content;
-    if (Array.isArray(content)) {
-      const parts = content
-        .map((part) => {
-          if (typeof part === 'string') return part;
-          if (typeof part === 'object' && part !== null && 'text' in part) {
-            const text = (part as { text?: unknown }).text;
-            return typeof text === 'string' ? text : '';
-          }
-          return '';
-        })
-        .filter(Boolean);
-      if (parts.length > 0) return parts.join('');
-    }
+    const text = extractTextFromContent((message as { content?: unknown }).content);
+    if (text !== null) return text;
   }
   if (typeof choice.text === 'string') return choice.text;
   return null;
@@ -217,4 +239,73 @@ export function extractChatResponse(body: unknown): ExtractedChatResponse {
     usage: extractUsageSummary(obj),
     error: ''
   };
+}
+
+/** Split an accumulated SSE text buffer into complete event `data` payloads and trailing remainder. */
+export function parseSseEvents(buffer: string): { events: string[]; remainder: string } {
+  const normalized = buffer.replace(/\r\n/g, '\n');
+  const blocks = normalized.split('\n\n');
+  const remainder = blocks.pop() ?? '';
+  const events: string[] = [];
+
+  for (const block of blocks) {
+    const dataLines: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length > 0) {
+      events.push(dataLines.join('\n'));
+    }
+  }
+  return { events, remainder };
+}
+
+/** Extract incremental delta text, model, usage, or terminal marker from a single SSE `data` payload. */
+export function extractSseDelta(rawData: string): SseDeltaResult {
+  const trimmed = rawData.trim();
+  if (!trimmed) {
+    return { contentDelta: '', model: null, usage: null, done: false, error: null };
+  }
+  if (trimmed === '[DONE]') {
+    return { contentDelta: '', model: null, usage: null, done: true, error: null };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { contentDelta: '', model: null, usage: null, done: false, error: null };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { contentDelta: '', model: null, usage: null, done: false, error: null };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : null;
+  const usage = extractUsageSummary(obj);
+  const error = extractErrorMessage(obj);
+  if (error) {
+    return { contentDelta: '', model, usage, done: true, error };
+  }
+
+  let contentDelta = '';
+  const choices = obj.choices;
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0];
+    if (typeof first === 'object' && first !== null && !Array.isArray(first)) {
+      const choiceObj = first as Record<string, unknown>;
+      const delta = choiceObj.delta;
+      if (typeof delta === 'object' && delta !== null && !Array.isArray(delta)) {
+        const deltaText = extractTextFromContent((delta as { content?: unknown }).content);
+        if (deltaText !== null) contentDelta = deltaText;
+      } else {
+        const msgText = extractMessageContent(choiceObj);
+        if (msgText !== null) contentDelta = msgText;
+      }
+    }
+  }
+
+  return { contentDelta, model, usage, done: false, error: null };
 }

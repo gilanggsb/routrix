@@ -34,3 +34,12 @@ export async function saveProxyPool(
 export async function deleteProxyPool(id: string): Promise<ApiCallResult<unknown>> {
   return apiRequest(API_ROUTES.proxyPoolById(id), { method: 'DELETE' });
 }
+
+export async function testProxyPool(
+  id: string
+): Promise<ApiCallResult<{ valid: boolean; testStatus: string; proxyPool: ProxyPool }>> {
+  return apiRequest<{ valid: boolean; testStatus: string; proxyPool: ProxyPool }>(
+    API_ROUTES.proxyPoolTestById(id),
+    { method: 'POST', body: {} }
+  );
+}

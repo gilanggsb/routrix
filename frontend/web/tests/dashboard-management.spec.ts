@@ -148,6 +148,8 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.locator('#node-base-url').fill('https://93.184.216.34/v1');
   await page.getByRole('button', { name: 'Create Node' }).click();
   await expect(page.getByRole('cell', { name: 'node-ui-1', exact: true })).toBeVisible();
+  await expect(page.locator('tr', { hasText: 'conn-ui-1' }).getByRole('button', { name: 'Test' })).toBeVisible();
+  await expect(page.locator('tr', { hasText: 'node-ui-1' }).getByRole('button', { name: 'Test' })).toBeVisible();
 
   // API Keys: metadata-only projection without raw key leakage.
   await page.goto('/dashboard/keys');
@@ -195,9 +197,23 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('tr', { hasText: 'pool-ui-1' })).toContainText('password: [REDACTED]');
   await expect(page.locator('body')).not.toContainText(poolSecret);
 
-  // Usage page & Overview render cleanly.
+  // Row-level Test action on proxy pool invokes /api/proxy-pools/{id}/test and updates testStatus cleanly.
+  await page.locator('tr', { hasText: 'pool-ui-1' }).getByRole('button', { name: 'Test' }).click();
+  await expect(page.getByRole('status')).toContainText('Proxy pool "pool-ui-1" probe:', { timeout: 15_000 });
+  await expect(page.locator('tr', { hasText: 'pool-ui-1' })).toContainText(/ok|unreachable|timeout|tls_failed/);
+
+  // Usage page pricing editor + Overview render cleanly.
   await page.goto('/dashboard/usage');
   await expect(page.getByRole('heading', { name: 'Usage & Redacted Request Details', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Model Pricing/ })).toBeVisible();
+  await page.locator('#pricing-model').fill('openai/gpt-4o-mini');
+  await page.locator('#pricing-input').fill('1.25');
+  await page.locator('#pricing-output').fill('3.5');
+  await page.getByRole('button', { name: 'Save Rate' }).click();
+  await expect(page.locator('tr', { hasText: 'openai/gpt-4o-mini' })).toContainText('override');
+  await page.locator('tr', { hasText: 'openai/gpt-4o-mini' }).getByRole('button', { name: 'Reset' }).click();
+  await expect(page.locator('tr', { hasText: 'openai/gpt-4o-mini' })).toContainText('default');
+
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Core Overview' })).toBeVisible();
 
@@ -218,10 +234,11 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(exportedBundle).not.toContain(clientSecret);
   expect(exportedBundle).not.toContain(poolSecret);
 
-  // Interactive /dashboard/chat playground validates empty input, handles gateway errors cleanly, and keeps Try local chat intact.
+  // Interactive /dashboard/chat playground validates empty input, supports stream toggle, handles gateway errors cleanly, and keeps Try local chat intact.
   await page.goto('/dashboard/chat');
   await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
   await expect(page.locator('#chat-model-select')).toContainText('fast -> openai/gpt-4o');
+  await expect(page.locator('#chat-stream')).toBeChecked();
   await page.getByRole('button', { name: 'Send Chat' }).click();
   await expect(page.getByRole('alert')).toContainText('Enter both a target model/alias/combo and a prompt message.');
 

@@ -35,13 +35,13 @@ use crate::{
     auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims},
     db::{
         ApiKeyAccessRecord, ApiKeyInput, ComboInput, ComboRecord, Database, DbError,
-        OUTBOUND_URL_KEYS, ProviderConnectionInput, ProviderConnectionRecord, ProviderNodeInput,
-        ProviderNodeRecord, ProxyPoolInput, ProxyPoolRecord, UsageRecordInput,
+        OUTBOUND_URL_KEYS, PricingRate, ProviderConnectionInput, ProviderConnectionRecord,
+        ProviderNodeInput, ProviderNodeRecord, ProxyPoolInput, ProxyPoolRecord, UsageRecordInput,
     },
     keys::{ExternalKeyProvider, KeyError},
     outbound::{
-        OutboundByteStream, OutboundClient, OutboundError, OutboundRequest, PinnedTarget,
-        SystemDnsResolver,
+        OutboundByteStream, OutboundClient, OutboundError, OutboundProxyConfig, OutboundRequest,
+        PinnedTarget, SystemDnsResolver,
     },
     routes,
     storage::{preserve_missing_sensitive_json_fields, redact_sensitive_json_fields},
@@ -288,6 +288,26 @@ async fn request_json_limited(request: Request, max_bytes: usize) -> Result<Valu
 
 async fn request_json(request: Request) -> Result<Value, ApiError> {
     request_json_limited(request, MAX_BODY_BYTES).await
+}
+
+async fn optional_request_json(request: Request) -> Result<Option<Value>, ApiError> {
+    let has_content_type = request.headers().contains_key(CONTENT_TYPE);
+    let has_json_header = has_content_type && require_json(request.headers()).is_ok();
+    if has_content_type && !has_json_header {
+        return Err(ApiError::InvalidInput);
+    }
+    let bytes = to_bytes(request.into_body(), MAX_BODY_BYTES)
+        .await
+        .map_err(|_| ApiError::InvalidInput)?;
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(None);
+    }
+    if !has_json_header {
+        return Err(ApiError::InvalidInput);
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| ApiError::InvalidInput)
 }
 
 async fn chat_route(
@@ -583,6 +603,13 @@ fn production_router_from_state(state: ProductionState) -> Router {
             get(proxy_pools_get_id_route)
                 .put(proxy_pools_put_id_route)
                 .delete(proxy_pools_delete_id_route),
+        )
+        .route(routes::PROXY_POOL_TEST, post(proxy_pools_test_id_route))
+        .route(
+            routes::PRICING,
+            get(pricing_get_route)
+                .patch(pricing_patch_route)
+                .delete(pricing_delete_route),
         )
         .route(routes::V1_ROOT, get(v1_root_route))
         .route(routes::API_V1_ROOT, get(v1_root_route))
@@ -1704,6 +1731,125 @@ async fn usage_get_route(State(state): State<ProductionState>, headers: HeaderMa
     }
 }
 
+fn pricing_map_json(rates: &BTreeMap<String, PricingRate>) -> Value {
+    let mut map = Map::new();
+    for (model, rate) in rates {
+        map.insert(
+            model.clone(),
+            json!({ "input": rate.input, "output": rate.output }),
+        );
+    }
+    Value::Object(map)
+}
+
+async fn pricing_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_pricing().await {
+        Ok((effective, overrides)) => (
+            StatusCode::OK,
+            Json(json!({
+                "rates": pricing_map_json(&effective),
+                "overrides": pricing_map_json(&overrides),
+            })),
+        )
+            .into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn pricing_patch_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let updates = match obj.get("rates") {
+            Some(Value::Object(inner)) if obj.len() == 1 => inner,
+            _ => obj,
+        };
+        db.patch_pricing(updates).await.map_err(map_db_error)?;
+        let (effective, overrides) = db.list_pricing().await.map_err(map_db_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "rates": pricing_map_json(&effective),
+                    "overrides": pricing_map_json(&overrides),
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn pricing_delete_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let query_model = request.uri().query().and_then(|q| {
+        url::form_urlencoded::parse(q.as_bytes())
+            .find(|(k, _)| k == "model")
+            .map(|(_, v)| v.into_owned())
+    });
+    let result = async {
+        let model = if let Some(m) = query_model {
+            Some(m)
+        } else if let Some(value) = optional_request_json(request).await? {
+            let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+            obj.get("model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        let deleted = db
+            .delete_pricing(model.as_deref())
+            .await
+            .map_err(map_db_error)?;
+        let (effective, overrides) = db.list_pricing().await.map_err(map_db_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "deleted": deleted,
+                    "rates": pricing_map_json(&effective),
+                    "overrides": pricing_map_json(&overrides),
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
 async fn combos_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
@@ -2703,6 +2849,103 @@ async fn proxy_pools_delete_id_route(
     }
 }
 
+async fn proxy_pools_test_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let body = optional_request_json(request).await?;
+        let connect_url = match body {
+            Some(Value::Object(ref obj)) => {
+                opt_json_non_empty_str(obj, "targetUrl")?.map(str::to_owned)
+            }
+            Some(_) => return Err(ApiError::InvalidInput),
+            None => None,
+        };
+        let pool = db
+            .get_proxy_pool_decrypted(keys.as_ref(), &id, false)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        let pool_obj = pool.data.as_object().ok_or(ApiError::InvalidInput)?;
+        let proxy_url = pool_obj
+            .get("proxyUrl")
+            .or_else(|| pool_obj.get("proxy_url"))
+            .or_else(|| pool_obj.get("url"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or(ApiError::InvalidInput)?;
+        let username = opt_json_non_empty_str(pool_obj, "username")?
+            .or(opt_json_non_empty_str(pool_obj, "proxyUsername")?);
+        let password = opt_json_non_empty_str(pool_obj, "password")?
+            .or(opt_json_non_empty_str(pool_obj, "proxyPassword")?);
+
+        let proxy_target = state
+            .outbound
+            .validate_target(proxy_url)
+            .await
+            .map_err(map_outbound_error)?;
+        let connect_target = match connect_url.as_deref() {
+            Some(url) => Some(
+                state
+                    .outbound
+                    .validate_target(url)
+                    .await
+                    .map_err(map_outbound_error)?,
+            ),
+            None => None,
+        };
+        let proxy_cfg = OutboundProxyConfig::with_basic_auth(proxy_target, username, password)
+            .map_err(map_outbound_error)?;
+
+        let (valid, test_status) = match state
+            .outbound
+            .probe_proxy(&proxy_cfg, connect_target.as_ref())
+            .await
+        {
+            Ok(()) => (true, "ok"),
+            Err(OutboundError::UnsafeUrl) => return Err(ApiError::InvalidInput),
+            Err(OutboundError::Timeout) => (false, "timeout"),
+            Err(OutboundError::TlsFailed) => (false, "tls_failed"),
+            Err(_) => (false, "unreachable"),
+        };
+
+        let (_, now) = format_epoch_utc(state.clock.now());
+        db.update_proxy_pool_test_status(&id, test_status, &now)
+            .await
+            .map_err(map_db_error)?;
+        let saved = db
+            .get_proxy_pool(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "valid": valid,
+                    "testStatus": test_status,
+                    "proxyPool": proxy_pool_json(saved),
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
 async fn api_keys_get_id_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
@@ -2939,8 +3182,23 @@ async fn execute_gateway_chat(
             }
         }
 
-        let upstream_req =
+        let mut upstream_req =
             OutboundRequest::post(upstream_url, encoded_body).with_headers(upstream_headers);
+        if let Some(proxy_cfg) = candidate.proxy.as_ref() {
+            let proxy_target = match state.outbound.validate_target(&proxy_cfg.url).await {
+                Ok(target) => target,
+                Err(error) => return map_outbound_error(error).into_response(),
+            };
+            let outbound_proxy = match OutboundProxyConfig::with_basic_auth(
+                proxy_target,
+                proxy_cfg.username.as_deref(),
+                proxy_cfg.password.as_deref(),
+            ) {
+                Ok(cfg) => cfg,
+                Err(error) => return map_outbound_error(error).into_response(),
+            };
+            upstream_req = upstream_req.with_proxy(outbound_proxy);
+        }
         let byte_stream = match state
             .outbound
             .execute_pinned_stream(pinned, upstream_req, None)
@@ -3004,6 +3262,7 @@ async fn execute_gateway_chat(
                 client_format,
                 candidate.format,
                 candidate.provider,
+                candidate.upstream_model,
                 candidate.connection_id,
                 requested_model,
                 api_key.map(|k| k.id.clone()),
@@ -3041,6 +3300,15 @@ async fn execute_gateway_chat(
         };
 
         let (prompt_tokens, completion_tokens) = extract_usage_tokens(client_format, &client_json);
+        let cost = db
+            .calculate_usage_cost(
+                &candidate.provider,
+                &candidate.upstream_model,
+                prompt_tokens,
+                completion_tokens,
+            )
+            .await
+            .unwrap_or(0.0);
         let detail_id = next_detail_id("req", now_secs);
         let _ = db
             .record_usage_and_detail(&UsageRecordInput {
@@ -3053,7 +3321,7 @@ async fn execute_gateway_chat(
                 endpoint: Some(endpoint.to_owned()),
                 prompt_tokens,
                 completion_tokens,
-                cost: 0.0,
+                cost,
                 detail_id,
                 status: 200,
                 detail_data: json!({
@@ -3087,6 +3355,7 @@ fn stream_gateway_response(
     client_format: FormatLabel,
     upstream_format: FormatLabel,
     provider: String,
+    upstream_model: String,
     connection_id: String,
     requested_model: String,
     api_key_id: Option<String>,
@@ -3209,6 +3478,10 @@ fn stream_gateway_response(
         } else {
             stream_error_status.unwrap_or(200)
         };
+        let cost = db
+            .calculate_usage_cost(&provider, &upstream_model, prompt_tokens, completion_tokens)
+            .await
+            .unwrap_or(0.0);
         let detail_id = next_detail_id("stream", now_secs);
         let _ = db
             .record_usage_and_detail(&UsageRecordInput {
@@ -3221,7 +3494,7 @@ fn stream_gateway_response(
                 endpoint: Some(endpoint.to_owned()),
                 prompt_tokens,
                 completion_tokens,
-                cost: 0.0,
+                cost,
                 detail_id,
                 status: final_status,
                 detail_data: json!({
@@ -6553,6 +6826,270 @@ mod tests {
         crate::storage::open_sensitive_json_fields(&mut opened_pool, keys.as_ref(), false).unwrap();
         assert_eq!(opened_pool["password"], "pool-new-secret");
 
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn proxy_pool_probe_gateway_proxy_tunnel_and_pricing_metering_work_end_to_end() {
+        use crate::outbound::{OutboundClientConfig, StaticDnsResolver};
+        use std::net::Ipv4Addr;
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-p11-proxy-pricing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        let keys: Arc<dyn ExternalKeyProvider> =
+            Arc::new(crate::keys::InMemoryKeyProvider::single(1, [0x78u8; 32]).unwrap());
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let clock = Arc::new(ManualClock::new(1_765_360_000));
+
+        // Upstream OpenAI-compatible mock server returning token usage for cost calculation.
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+        let h_up = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = upstream_listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    let body = json!({
+                        "id": "chatcmpl-p11",
+                        "object": "chat.completion",
+                        "model": "gpt-4o-mini",
+                        "choices": [{
+                            "index": 0,
+                            "message": { "role": "assistant", "content": "via proxy ok" },
+                            "finish_reason": "stop"
+                        }],
+                        "usage": { "prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500 }
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        // HTTP CONNECT proxy mock server verifying Proxy-Authorization header.
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        let h_proxy = tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = proxy_listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(sock);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut saw_auth = None;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("proxy-authorization")
+                        {
+                            saw_auth = Some(v.trim().to_owned());
+                        }
+                    }
+                    let mut client_sock = reader.into_inner();
+                    if saw_auth.as_deref() != Some("Basic cG9vbC11OnBvb2wtc3VwZXItc2VjcmV0") {
+                        let _ = client_sock
+                            .write_all(b"HTTP/1.1 407 Proxy Auth Required\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                    if req_line.starts_with("CONNECT ") {
+                        let _ = client_sock
+                            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                            .await;
+                        if let Ok(mut up_sock) =
+                            tokio::net::TcpStream::connect(("127.0.0.1", upstream_port)).await
+                        {
+                            let _ =
+                                tokio::io::copy_bidirectional(&mut client_sock, &mut up_sock).await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let dns = Arc::new(StaticDnsResolver::new(vec![
+            (
+                "upstream.example.test".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+            (
+                "proxy.example.test".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+        ]));
+        let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+            dns,
+            OutboundClientConfig::default(),
+            vec![upstream_port, proxy_port],
+        ));
+        let router = production_router_with_outbound(
+            Some(config),
+            Some(db.clone()),
+            Some(keys.clone()),
+            outbound,
+            clock,
+        )
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            "127.0.0.1:4319".parse::<SocketAddr>().unwrap(),
+        ));
+
+        let login_res = login(&router, PASSWORD).await;
+        let cookie = cookie_from(&login_res);
+        let csrf = csrf_for(&router, &cookie).await;
+
+        // 1. Seed proxy pool & test via POST /api/proxy-pools/{id}/test.
+        let mut create_pool = production_request(
+            Method::POST,
+            "/api/proxy-pools",
+            &format!(
+                r#"{{"id":"pool-live","isActive":true,"data":{{"proxyUrl":"http://proxy.example.test:{proxy_port}","username":"pool-u","password":"pool-super-secret"}}}}"#
+            ),
+        );
+        create_pool
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        create_pool
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        assert_eq!(
+            router.clone().oneshot(create_pool).await.unwrap().status(),
+            StatusCode::CREATED
+        );
+
+        let mut test_pool = production_request(
+            Method::POST,
+            "/api/proxy-pools/pool-live/test",
+            &format!(r#"{{"targetUrl":"http://upstream.example.test:{upstream_port}"}}"#),
+        );
+        test_pool
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        test_pool
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let test_pool_res = router.clone().oneshot(test_pool).await.unwrap();
+        assert_eq!(test_pool_res.status(), StatusCode::OK);
+        let test_pool_json = response_json(test_pool_res).await;
+        assert_eq!(test_pool_json["valid"], true);
+        assert_eq!(test_pool_json["testStatus"], "ok");
+        assert_eq!(
+            test_pool_json["proxyPool"]["data"]["password"],
+            "[REDACTED]"
+        );
+
+        // 2. Pricing GET / PATCH / DELETE.
+        let mut patch_pricing = production_request(
+            Method::PATCH,
+            "/api/pricing",
+            r#"{"rates":{"openai/gpt-4o-mini":{"input":2.0,"output":4.0}}}"#,
+        );
+        patch_pricing
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        patch_pricing
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let patch_res = router.clone().oneshot(patch_pricing).await.unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
+        let patch_json = response_json(patch_res).await;
+        assert_eq!(patch_json["overrides"]["openai/gpt-4o-mini"]["input"], 2.0);
+
+        // 3. Execute dashboard chat through the active proxy pool and verify metered cost > 0.
+        let mut create_conn = production_request(
+            Method::POST,
+            "/api/providers",
+            &format!(
+                r#"{{"id":"conn-proxy","provider":"openai","authType":"apikey","name":"Proxied","priority":1,"isActive":true,"data":{{"baseUrl":"http://upstream.example.test:{upstream_port}/v1","apiKey":"sk-up"}}}}"#
+            ),
+        );
+        create_conn
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        create_conn
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        assert_eq!(
+            router.clone().oneshot(create_conn).await.unwrap().status(),
+            StatusCode::CREATED
+        );
+
+        let mut chat_req = production_request(
+            Method::POST,
+            "/api/dashboard/chat/completions",
+            r#"{"model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"stream":false}"#,
+        );
+        chat_req
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        chat_req
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let chat_res = router.clone().oneshot(chat_req).await.unwrap();
+        assert_eq!(chat_res.status(), StatusCode::OK);
+        let chat_json = response_json(chat_res).await;
+        assert_eq!(
+            chat_json["choices"][0]["message"]["content"],
+            "via proxy ok"
+        );
+
+        let usage_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/usage/stats")
+                    .header(COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(usage_res.status(), StatusCode::OK);
+        let usage_json = response_json(usage_res).await;
+        let total_cost = usage_json["totalCost"].as_f64().unwrap();
+        // (1000 * 2.0 + 500 * 4.0) / 1_000_000 = 0.004
+        assert!((total_cost - 0.004).abs() < 1e-9);
+
+        let mut del_pricing = production_request(
+            Method::DELETE,
+            "/api/pricing?model=openai%2Fgpt-4o-mini",
+            "",
+        );
+        del_pricing
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        del_pricing
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let del_res = router.clone().oneshot(del_pricing).await.unwrap();
+        assert_eq!(del_res.status(), StatusCode::OK);
+
+        h_proxy.abort();
+        h_up.abort();
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
     }

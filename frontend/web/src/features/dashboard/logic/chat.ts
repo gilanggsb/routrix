@@ -4,6 +4,8 @@ import { fetchModelsAndCombos } from '../../models/services/models-api';
 import {
   collectSelectableModels,
   extractChatResponse,
+  extractSseDelta,
+  parseSseEvents,
   type ChatCompletionRequest,
   type ChatUsageSummary,
   type SelectableModelOption
@@ -40,9 +42,35 @@ export async function loadChatModels(): Promise<{
   };
 }
 
-/** Send a real OpenAI-compatible chat completion request through `/api/dashboard/chat/completions`. */
+function parseNonStreamError(status: number, rawText: string): GatewayChatOutcome {
+  let parsed: unknown = null;
+  if (rawText.trim()) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = null;
+    }
+  }
+  const extracted = extractChatResponse(parsed);
+  const fallback =
+    rawText.trim() && parsed === null
+      ? rawText.trim()
+      : `Gateway request failed (${status}).`;
+  return {
+    kind: 'error',
+    status,
+    error: extracted.ok
+      ? fallback
+      : extracted.error === 'Empty or unrecognized gateway response.'
+        ? fallback
+        : extracted.error
+  };
+}
+
+/** Send an OpenAI-compatible chat completion request (non-streaming or SSE streaming). */
 export async function sendGatewayChatAction(
-  payload: ChatCompletionRequest
+  payload: ChatCompletionRequest,
+  onDelta?: (delta: { content: string; model: string | null; usage: ChatUsageSummary | null }) => void
 ): Promise<GatewayChatOutcome> {
   const result = await authenticatedMutation(API_ROUTES.dashboardChatCompletions, 'POST', payload);
   if (result.kind === 'denied' || (result.kind === 'response' && result.response.status === 401)) {
@@ -55,7 +83,65 @@ export async function sendGatewayChatAction(
     return { kind: 'error', status: 503, error: 'Gateway server is unavailable.' };
   }
 
+  const contentType = result.response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (result.response.ok && payload.stream && contentType.includes('text/event-stream') && result.response.body) {
+    const reader = result.response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let content = '';
+    let model: string | null = null;
+    let usage: ChatUsageSummary | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: !done });
+        const { events, remainder } = parseSseEvents(buffer);
+        buffer = remainder;
+        for (const ev of events) {
+          const parsed = extractSseDelta(ev);
+          if (parsed.model) model = parsed.model;
+          if (parsed.usage) usage = parsed.usage;
+          if (parsed.error) {
+            await reader.cancel().catch(() => {});
+            return { kind: 'error', status: 502, error: parsed.error };
+          }
+          if (parsed.contentDelta) {
+            content += parsed.contentDelta;
+            onDelta?.({ content, model, usage });
+          }
+          if (parsed.done) {
+            await reader.cancel().catch(() => {});
+            return { kind: 'ok', status: result.response.status, content, model, usage };
+          }
+        }
+      }
+      if (done) {
+        if (buffer.trim()) {
+          const { events } = parseSseEvents(`${buffer}\n\n`);
+          for (const ev of events) {
+            const parsed = extractSseDelta(ev);
+            if (parsed.model) model = parsed.model;
+            if (parsed.usage) usage = parsed.usage;
+            if (parsed.error) return { kind: 'error', status: 502, error: parsed.error };
+            if (parsed.contentDelta) {
+              content += parsed.contentDelta;
+              onDelta?.({ content, model, usage });
+            }
+          }
+        }
+        break;
+      }
+    }
+
+    return { kind: 'ok', status: result.response.status, content, model, usage };
+  }
+
   const rawText = await result.response.text().catch(() => '');
+  if (!result.response.ok) {
+    return parseNonStreamError(result.response.status, rawText);
+  }
+
   let parsed: unknown = null;
   if (rawText.trim()) {
     try {
@@ -64,20 +150,7 @@ export async function sendGatewayChatAction(
       parsed = null;
     }
   }
-
   const extracted = extractChatResponse(parsed);
-  if (!result.response.ok) {
-    const fallback =
-      rawText.trim() && parsed === null
-        ? rawText.trim()
-        : `Gateway request failed (${result.response.status}).`;
-    return {
-      kind: 'error',
-      status: result.response.status,
-      error: extracted.ok ? fallback : extracted.error === 'Empty or unrecognized gateway response.' ? fallback : extracted.error
-    };
-  }
-
   if (!extracted.ok) {
     return {
       kind: 'error',

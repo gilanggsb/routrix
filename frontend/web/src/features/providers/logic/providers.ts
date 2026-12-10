@@ -5,6 +5,8 @@ import {
   saveProviderConnection,
   saveProviderNode,
   validateOutboundTarget,
+  validateProviderConnection,
+  validateProviderNode,
   type ProviderConnectionPayload,
   type ProviderNodePayload
 } from '../services/providers-api';
@@ -15,6 +17,22 @@ export * from './providers-pure';
 export function validateTargetAction(ui: ActionState, rawUrl: string) {
   return runApiAction(ui, () => validateOutboundTarget(rawUrl.trim()), {
     successNotice: (data) => JSON.stringify(data)
+  });
+}
+
+/** Probe a saved provider connection using its stored URL and decrypted credentials. */
+export function testConnectionAction(ui: ActionState, connectionId: string) {
+  return runApiAction(ui, () => validateProviderConnection(connectionId), {
+    successNotice: (data) =>
+      `Connection "${connectionId}" probe ${data.valid ? 'succeeded' : 'returned non-2xx'} (HTTP ${data.status}).`
+  });
+}
+
+/** Probe a saved provider node URL using SSRF-guarded validation. */
+export function testNodeAction(ui: ActionState, nodeId: string) {
+  return runApiAction(ui, () => validateProviderNode(nodeId), {
+    successNotice: (data) =>
+      `Node "${nodeId}" probe ${data.valid ? 'succeeded' : 'returned non-2xx'} (HTTP ${data.status}).`
   });
 }
 

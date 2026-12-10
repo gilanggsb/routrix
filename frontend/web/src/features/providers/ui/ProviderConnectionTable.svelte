@@ -4,11 +4,13 @@
   interface Props {
     connections: ProviderConnection[];
     loading: boolean;
+    busy?: boolean;
+    ontest: (id: string) => void;
     onedit: (item: ProviderConnection) => void;
     ondelete: (id: string) => void;
   }
 
-  let { connections, loading, onedit, ondelete }: Props = $props();
+  let { connections, loading, busy = false, ontest, onedit, ondelete }: Props = $props();
 </script>
 
 <section class="rx-card" aria-labelledby="conn-list-heading">
@@ -55,6 +57,14 @@
               </td>
               <td>
                 <div class="node-actions">
+                  <button
+                    class="rx-btn secondary small"
+                    type="button"
+                    disabled={busy}
+                    onclick={() => ontest(item.id)}
+                  >
+                    Test
+                  </button>
                   <button class="rx-btn secondary small" type="button" onclick={() => onedit(item)}>
                     Edit
                   </button>

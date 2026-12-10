@@ -7,7 +7,9 @@
     deleteConnectionAction,
     deleteNodeAction,
     saveConnectionAction,
-    saveNodeAction
+    saveNodeAction,
+    testConnectionAction,
+    testNodeAction
   } from '../logic/providers';
   import {
     fetchProvidersAndNodes,
@@ -92,12 +94,16 @@
   <ProviderConnectionTable
     {connections}
     {loading}
+    busy={ui.busy}
+    ontest={(id) => void testConnectionAction(ui, id)}
     onedit={(item) => (editingConn = item)}
     ondelete={(id) => void handleDeleteConnection(id)}
   />
   <ProviderNodeTable
     {nodes}
     {loading}
+    busy={ui.busy}
+    ontest={(id) => void testNodeAction(ui, id)}
     onedit={(item) => (editingNode = item)}
     ondelete={(id) => void handleDeleteNode(id)}
   />

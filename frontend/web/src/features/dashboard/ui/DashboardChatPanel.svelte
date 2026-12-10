@@ -1,20 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { APP_ROUTES } from '../../../lib/routes';
   import {
     endSession,
     requireSession,
     submitChat,
     type DashboardState
   } from '../../auth/logic/session';
-  import { APP_ROUTES } from '../../../lib/routes';
-  import { DASHBOARD_NAV_ITEMS } from '../logic/shell';
   import {
     buildChatCompletionRequest,
     loadChatModels,
     sendGatewayChatAction,
+    type ChatCompletionMessage,
     type ChatUsageSummary,
     type SelectableModelOption
   } from '../logic/chat';
+  import { DASHBOARD_NAV_ITEMS } from '../logic/shell';
   import './DashboardChatPanel.css';
 
   let sessionState: DashboardState = $state('checking');
@@ -23,9 +24,11 @@
   let modelInput = $state('');
   let systemPrompt = $state('');
   let userPrompt = $state('');
+  let streamEnabled = $state(true);
   let sending = $state(false);
   let playgroundError = $state('');
-  let replyContent = $state('');
+  let turns: ChatCompletionMessage[] = $state([]);
+  let streamingDraft = $state('');
   let replyModel = $state<string | null>(null);
   let replyUsage = $state<ChatUsageSummary | null>(null);
 
@@ -61,17 +64,37 @@
     sessionState = await endSession();
   }
 
+  function clearConversation() {
+    turns = [];
+    streamingDraft = '';
+    replyModel = null;
+    replyUsage = null;
+    playgroundError = '';
+  }
+
   async function handlePlaygroundSubmit(event: SubmitEvent) {
     event.preventDefault();
     playgroundError = '';
-    const request = buildChatCompletionRequest(modelInput, userPrompt, systemPrompt);
+    const promptText = userPrompt.trim();
+    const request = buildChatCompletionRequest(
+      modelInput,
+      promptText,
+      systemPrompt,
+      turns,
+      streamEnabled
+    );
     if (!request) {
       playgroundError = 'Enter both a target model/alias/combo and a prompt message.';
       return;
     }
 
     sending = true;
-    const outcome = await sendGatewayChatAction(request);
+    streamingDraft = '';
+    const outcome = await sendGatewayChatAction(request, (delta) => {
+      streamingDraft = delta.content;
+      if (delta.model) replyModel = delta.model;
+      if (delta.usage) replyUsage = delta.usage;
+    });
     sending = false;
 
     if (outcome.kind === 'signed-out') {
@@ -79,14 +102,18 @@
       return;
     }
     if (outcome.kind === 'error') {
-      replyContent = '';
-      replyModel = null;
-      replyUsage = null;
+      streamingDraft = '';
       playgroundError = `Gateway error (${outcome.status}): ${outcome.error}`;
       return;
     }
 
-    replyContent = outcome.content;
+    turns = [
+      ...turns,
+      { role: 'user', content: promptText },
+      { role: 'assistant', content: outcome.content }
+    ];
+    streamingDraft = '';
+    userPrompt = '';
     replyModel = outcome.model ?? request.model;
     replyUsage = outcome.usage;
   }
@@ -175,10 +202,26 @@
             ></textarea>
           </div>
 
-          <div class="playground-actions">
-            <button type="submit" disabled={sending || sessionState === 'submitting'}>
-              {sending ? 'Sending…' : 'Send Chat'}
-            </button>
+          <div class="playground-controls">
+            <label class="stream-toggle">
+              <input id="chat-stream" type="checkbox" bind:checked={streamEnabled} disabled={sending} />
+              <span>Stream response (SSE)</span>
+            </label>
+            <div class="playground-actions">
+              <button type="submit" disabled={sending || sessionState === 'submitting'}>
+                {sending ? 'Sending…' : 'Send Chat'}
+              </button>
+              {#if turns.length > 0 || streamingDraft !== ''}
+                <button
+                  class="secondary"
+                  type="button"
+                  onclick={clearConversation}
+                  disabled={sending}
+                >
+                  Clear chat
+                </button>
+              {/if}
+            </div>
           </div>
         </form>
 
@@ -186,10 +229,10 @@
           <div class="playground-alert" role="alert">{playgroundError}</div>
         {/if}
 
-        {#if replyContent !== '' || replyModel !== null}
+        {#if turns.length > 0 || streamingDraft !== '' || replyModel !== null}
           <div class="playground-reply" aria-live="polite">
             <div class="reply-meta">
-              <strong>Assistant reply</strong>
+              <strong>Conversation</strong>
               {#if replyModel}
                 <span>Model: {replyModel}</span>
               {/if}
@@ -200,7 +243,20 @@
                 </span>
               {/if}
             </div>
-            <pre class="reply-body">{replyContent || '(empty response)'}</pre>
+            <div class="reply-thread">
+              {#each turns as turn, idx (idx)}
+                <div class="reply-turn" class:user={turn.role === 'user'}>
+                  <span class="turn-role">{turn.role}</span>
+                  <pre class="reply-body">{turn.content || '(empty response)'}</pre>
+                </div>
+              {/each}
+              {#if streamingDraft !== ''}
+                <div class="reply-turn">
+                  <span class="turn-role">assistant (streaming…)</span>
+                  <pre class="reply-body">{streamingDraft}</pre>
+                </div>
+              {/if}
+            </div>
           </div>
         {/if}
       </section>

@@ -4,11 +4,13 @@
   interface Props {
     pools: ProxyPool[];
     loading: boolean;
+    busy?: boolean;
+    ontest: (id: string) => void;
     onedit: (item: ProxyPool) => void;
     ondelete: (id: string) => void;
   }
 
-  let { pools, loading, onedit, ondelete }: Props = $props();
+  let { pools, loading, busy = false, ontest, onedit, ondelete }: Props = $props();
 </script>
 
 <section class="rx-card" aria-labelledby="pool-list-heading">
@@ -25,6 +27,7 @@
             <th>ID</th>
             <th>Proxy URL</th>
             <th>Credentials</th>
+            <th>Test</th>
             <th>Status</th>
             <th>Actions</th>
           </tr>
@@ -42,12 +45,27 @@
                 {/if}
               </td>
               <td>
+                {#if item.testStatus}
+                  <span class="rx-badge">{item.testStatus}</span>
+                {:else}
+                  <span class="rx-muted">untested</span>
+                {/if}
+              </td>
+              <td>
                 <span class="rx-badge" class:ok={item.isActive} class:off={!item.isActive}>
                   {item.isActive ? 'active' : 'disabled'}
                 </span>
               </td>
               <td>
                 <div class="pool-actions">
+                  <button
+                    class="rx-btn secondary small"
+                    type="button"
+                    disabled={busy}
+                    onclick={() => ontest(item.id)}
+                  >
+                    Test
+                  </button>
                   <button class="rx-btn secondary small" type="button" onclick={() => onedit(item)}>
                     Edit
                   </button>

@@ -154,7 +154,7 @@ pub fn seal_sensitive_json_fields(
         }
         Value::Array(items) => {
             for item in items {
-                seal_sensitive_json_fields(item, key)?;
+                seal_preserving_sensitive_json_fields(None, item, key)?;
             }
             Ok(())
         }
@@ -382,7 +382,7 @@ pub fn seal_preserving_sensitive_json_fields(
         }
         Value::Array(items) => {
             for item in items {
-                seal_sensitive_json_fields(item, key)?;
+                seal_preserving_sensitive_json_fields(None, item, key)?;
             }
             Ok(())
         }
@@ -1102,10 +1102,15 @@ mod tests {
         assert_eq!(rotated_secret["apiKey"], "sk-new-secret");
         assert_eq!(rotated_secret["token"]["accessToken"], "tok-nested-secret");
 
-        // Sending "[REDACTED]" with no existing secret is rejected.
+        // Sending "[REDACTED]" with no existing secret is rejected (including array-nested objects).
         let mut bogus = json!({ "baseUrl": "https://api.example.com/v1", "apiKey": "[REDACTED]" });
         assert_eq!(
             seal_preserving_sensitive_json_fields(None, &mut bogus, &active).unwrap_err(),
+            StorageError::InvalidInput
+        );
+        let mut bogus_nested = json!([{ "apiKey": "[REDACTED]" }]);
+        assert_eq!(
+            seal_preserving_sensitive_json_fields(None, &mut bogus_nested, &active).unwrap_err(),
             StorageError::InvalidInput
         );
 

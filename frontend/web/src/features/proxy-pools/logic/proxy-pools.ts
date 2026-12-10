@@ -2,6 +2,7 @@ import { runApiAction, type ActionState } from '../../dashboard/logic/action-run
 import {
   deleteProxyPool,
   saveProxyPool,
+  testProxyPool,
   type ProxyPoolPayload
 } from '../services/proxy-pools-api';
 
@@ -31,6 +32,19 @@ export function deleteProxyPoolAction(
 ) {
   return runApiAction(ui, () => deleteProxyPool(id), {
     successNotice: `Deleted proxy pool "${id}".`,
+    onSuccess
+  });
+}
+
+/** Probe a proxy pool via SSRF-guarded test endpoint and refresh state on success. */
+export function testProxyPoolAction(
+  ui: ActionState,
+  id: string,
+  onSuccess: () => Promise<void>
+) {
+  return runApiAction(ui, () => testProxyPool(id), {
+    successNotice: (data) =>
+      `Proxy pool "${id}" probe: ${data.valid ? 'reachable' : data.testStatus}.`,
     onSuccess
   });
 }

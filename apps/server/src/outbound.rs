@@ -12,7 +12,11 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, LengthLimitError};
 use hyper::body::Bytes;
 use rustls::{ClientConfig, RootCertStore};
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::TcpStream,
+    time::timeout,
+};
 use tokio_rustls::{TlsConnector, rustls::pki_types::ServerName};
 use url::{Host, Url};
 
@@ -203,6 +207,55 @@ impl Default for OutboundClientConfig {
 }
 
 #[derive(Clone)]
+pub struct OutboundProxyConfig {
+    pub target: PinnedTarget,
+    pub auth_header: Option<String>,
+}
+
+impl fmt::Debug for OutboundProxyConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutboundProxyConfig")
+            .field("target", &self.target)
+            .field("auth_header", &self.auth_header.as_ref().map(|_| REDACTED))
+            .finish()
+    }
+}
+
+impl OutboundProxyConfig {
+    pub fn new(target: PinnedTarget) -> Self {
+        Self {
+            target,
+            auth_header: None,
+        }
+    }
+
+    pub fn with_basic_auth(
+        target: PinnedTarget,
+        username: Option<&str>,
+        password: Option<&str>,
+    ) -> Result<Self, OutboundError> {
+        let user = username.unwrap_or("").trim();
+        let pass = password.unwrap_or("");
+        if user.is_empty() && pass.is_empty() {
+            return Ok(Self::new(target));
+        }
+        if user.contains(':')
+            || user.contains('\r')
+            || user.contains('\n')
+            || pass.contains('\r')
+            || pass.contains('\n')
+        {
+            return Err(OutboundError::UnsafeUrl);
+        }
+        let encoded = base64_encode(format!("{user}:{pass}").as_bytes());
+        Ok(Self {
+            target,
+            auth_header: Some(format!("Basic {encoded}")),
+        })
+    }
+}
+
+#[derive(Clone)]
 pub struct OutboundRequest {
     pub method: Method,
     pub url: String,
@@ -210,6 +263,7 @@ pub struct OutboundRequest {
     pub body: Vec<u8>,
     pub timeout: Option<Duration>,
     pub max_response_bytes: Option<usize>,
+    pub proxy: Option<OutboundProxyConfig>,
 }
 
 impl fmt::Debug for OutboundRequest {
@@ -221,6 +275,7 @@ impl fmt::Debug for OutboundRequest {
             .field("body", &REDACTED)
             .field("timeout", &self.timeout)
             .field("max_response_bytes", &self.max_response_bytes)
+            .field("proxy", &self.proxy)
             .finish()
     }
 }
@@ -234,6 +289,7 @@ impl OutboundRequest {
             body,
             timeout: None,
             max_response_bytes: None,
+            proxy: None,
         }
     }
 
@@ -245,6 +301,7 @@ impl OutboundRequest {
             body: Vec::new(),
             timeout: None,
             max_response_bytes: None,
+            proxy: None,
         }
     }
 
@@ -260,6 +317,11 @@ impl OutboundRequest {
 
     pub fn with_max_response_bytes(mut self, max_bytes: usize) -> Self {
         self.max_response_bytes = Some(max_bytes);
+        self
+    }
+
+    pub fn with_proxy(mut self, proxy: OutboundProxyConfig) -> Self {
+        self.proxy = Some(proxy);
         self
     }
 }
@@ -543,10 +605,11 @@ impl OutboundClient {
         let mut headers = request.headers;
         let mut body = request.body;
         let mut redirects_followed = 0usize;
+        let proxy = request.proxy;
 
         loop {
             let (response, conn_handle) = self
-                .send_single_hop_raw(&target, &method, &headers, &body)
+                .send_single_hop_raw(&target, &method, &headers, &body, proxy.as_ref())
                 .await?;
 
             if !is_redirect_status(response.status()) {
@@ -594,19 +657,41 @@ impl OutboundClient {
         }
     }
 
-    async fn send_single_hop_raw(
+    /// Probes pinned TCP (+ TLS if `https://`) reachability to a validated proxy,
+    /// and optionally verifies an HTTP `CONNECT` handshake when `connect_target` is supplied.
+    pub async fn probe_proxy(
         &self,
-        target: &PinnedTarget,
-        method: &Method,
-        headers: &[(String, String)],
-        body: &[u8],
-    ) -> Result<
-        (
-            hyper::Response<hyper::body::Incoming>,
-            tokio::task::JoinHandle<()>,
-        ),
-        OutboundError,
-    > {
+        proxy: &OutboundProxyConfig,
+        connect_target: Option<&PinnedTarget>,
+    ) -> Result<(), OutboundError> {
+        let tcp_stream = self.connect_pinned_tcp(&proxy.target).await?;
+        if proxy.target.url.scheme() == "https" {
+            let mut tls_stream = self.connect_tls(&proxy.target, tcp_stream).await?;
+            if let Some(upstream) = connect_target {
+                timeout(
+                    self.config.connect_timeout,
+                    perform_http_connect(&mut tls_stream, upstream, proxy.auth_header.as_deref()),
+                )
+                .await
+                .map_err(|_| OutboundError::Timeout)??;
+            }
+            let _ = tls_stream.shutdown().await;
+        } else {
+            let mut tcp_stream = tcp_stream;
+            if let Some(upstream) = connect_target {
+                timeout(
+                    self.config.connect_timeout,
+                    perform_http_connect(&mut tcp_stream, upstream, proxy.auth_header.as_deref()),
+                )
+                .await
+                .map_err(|_| OutboundError::Timeout)??;
+            }
+            let _ = tcp_stream.shutdown().await;
+        }
+        Ok(())
+    }
+
+    async fn connect_pinned_tcp(&self, target: &PinnedTarget) -> Result<TcpStream, OutboundError> {
         let tcp_stream = timeout(
             self.config.connect_timeout,
             TcpStream::connect(target.pinned_addr),
@@ -621,25 +706,187 @@ impl OutboundClient {
         if peer != target.pinned_addr {
             return Err(OutboundError::UnsafeUrl);
         }
+        Ok(tcp_stream)
+    }
 
-        let request = build_hyper_request(target, method, headers, body)?;
+    async fn connect_tls<IO>(
+        &self,
+        target: &PinnedTarget,
+        stream: IO,
+    ) -> Result<tokio_rustls::client::TlsStream<IO>, OutboundError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin,
+    {
+        let server_name = ServerName::try_from(target.server_name.clone())
+            .map_err(|_| OutboundError::UnsafeUrl)?;
+        let connector = TlsConnector::from(self.tls_config.clone());
+        timeout(
+            self.config.connect_timeout,
+            connector.connect(server_name, stream),
+        )
+        .await
+        .map_err(|_| OutboundError::Timeout)?
+        .map_err(|_| OutboundError::TlsFailed)
+    }
 
+    async fn finish_upstream_http1<IO>(
+        &self,
+        stream: IO,
+        target: &PinnedTarget,
+        request: hyper::Request<Full<Bytes>>,
+    ) -> Result<
+        (
+            hyper::Response<hyper::body::Incoming>,
+            tokio::task::JoinHandle<()>,
+        ),
+        OutboundError,
+    >
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         if target.url.scheme() == "https" {
-            let server_name = ServerName::try_from(target.server_name.clone())
-                .map_err(|_| OutboundError::UnsafeUrl)?;
-            let connector = TlsConnector::from(self.tls_config.clone());
-            let tls_stream = timeout(
-                self.config.connect_timeout,
-                connector.connect(server_name, tcp_stream),
-            )
-            .await
-            .map_err(|_| OutboundError::Timeout)?
-            .map_err(|_| OutboundError::TlsFailed)?;
+            let tls_stream = self.connect_tls(target, stream).await?;
             send_http1_raw(tls_stream, request).await
         } else {
-            send_http1_raw(tcp_stream, request).await
+            send_http1_raw(stream, request).await
         }
     }
+
+    async fn send_single_hop_raw(
+        &self,
+        target: &PinnedTarget,
+        method: &Method,
+        headers: &[(String, String)],
+        body: &[u8],
+        proxy: Option<&OutboundProxyConfig>,
+    ) -> Result<
+        (
+            hyper::Response<hyper::body::Incoming>,
+            tokio::task::JoinHandle<()>,
+        ),
+        OutboundError,
+    > {
+        let request = build_hyper_request(target, method, headers, body)?;
+
+        let Some(proxy_cfg) = proxy else {
+            let tcp_stream = self.connect_pinned_tcp(target).await?;
+            return self
+                .finish_upstream_http1(tcp_stream, target, request)
+                .await;
+        };
+
+        let proxy_tcp = self.connect_pinned_tcp(&proxy_cfg.target).await?;
+        if proxy_cfg.target.url.scheme() == "https" {
+            let mut proxy_tls = self.connect_tls(&proxy_cfg.target, proxy_tcp).await?;
+            timeout(
+                self.config.connect_timeout,
+                perform_http_connect(&mut proxy_tls, target, proxy_cfg.auth_header.as_deref()),
+            )
+            .await
+            .map_err(|_| OutboundError::Timeout)??;
+            self.finish_upstream_http1(proxy_tls, target, request).await
+        } else {
+            let mut proxy_tcp = proxy_tcp;
+            timeout(
+                self.config.connect_timeout,
+                perform_http_connect(&mut proxy_tcp, target, proxy_cfg.auth_header.as_deref()),
+            )
+            .await
+            .map_err(|_| OutboundError::Timeout)??;
+            self.finish_upstream_http1(proxy_tcp, target, request).await
+        }
+    }
+}
+
+async fn perform_http_connect<IO>(
+    stream: &mut IO,
+    upstream: &PinnedTarget,
+    auth_header: Option<&str>,
+) -> Result<(), OutboundError>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+{
+    let host = upstream.url.host_str().ok_or(OutboundError::UnsafeUrl)?;
+    let port = upstream
+        .url
+        .port_or_known_default()
+        .ok_or(OutboundError::UnsafeUrl)?;
+    if host.contains('\r') || host.contains('\n') {
+        return Err(OutboundError::UnsafeUrl);
+    }
+    let authority = format!("{host}:{port}");
+    let mut raw = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    if let Some(auth) = auth_header {
+        if auth.contains('\r') || auth.contains('\n') {
+            return Err(OutboundError::UnsafeUrl);
+        }
+        raw.push_str(&format!("Proxy-Authorization: {auth}\r\n"));
+    }
+    raw.push_str("\r\n");
+
+    stream
+        .write_all(raw.as_bytes())
+        .await
+        .map_err(|_| OutboundError::ConnectFailed)?;
+    stream
+        .flush()
+        .await
+        .map_err(|_| OutboundError::ConnectFailed)?;
+
+    let mut response_head = Vec::with_capacity(256);
+    let mut byte = [0u8; 1];
+    while response_head.len() < 8192 {
+        let read = stream
+            .read(&mut byte)
+            .await
+            .map_err(|_| OutboundError::ConnectFailed)?;
+        if read == 0 {
+            return Err(OutboundError::ConnectFailed);
+        }
+        response_head.push(byte[0]);
+        if response_head.ends_with(b"\r\n\r\n") {
+            let head_str =
+                std::str::from_utf8(&response_head).map_err(|_| OutboundError::HttpFailed)?;
+            let status_line = head_str.lines().next().ok_or(OutboundError::HttpFailed)?;
+            let status_code = parse_connect_status(status_line).ok_or(OutboundError::HttpFailed)?;
+            if (200..300).contains(&status_code) {
+                return Ok(());
+            }
+            return Err(OutboundError::ConnectFailed);
+        }
+    }
+    Err(OutboundError::HttpFailed)
+}
+
+fn parse_connect_status(status_line: &str) -> Option<u16> {
+    let rest = status_line
+        .strip_prefix("HTTP/1.1 ")
+        .or_else(|| status_line.strip_prefix("HTTP/1.0 "))?;
+    let code_str = rest.get(0..3)?;
+    code_str.parse::<u16>().ok()
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as usize;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as usize;
+        out.push(TABLE[b0 >> 2] as char);
+        out.push(TABLE[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((b1 & 0x0f) << 2) | (b2 >> 6)] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[b2 & 0x3f] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 pub async fn validate_and_resolve(
@@ -1303,5 +1550,125 @@ mod tests {
         h_idle.abort();
         h_disc.abort();
         h_big.abort();
+    }
+
+    #[tokio::test]
+    async fn http_connect_proxy_tunnel_forwards_request_redacts_auth_and_enforces_ssrf() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        let upstream_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+        let (seen_upstream_tx, seen_upstream_rx) = tokio::sync::oneshot::channel::<String>();
+        let h_up = tokio::spawn(async move {
+            let (mut sock, _) = upstream_listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = sock.read(&mut buf).await.unwrap();
+            let _ = seen_upstream_tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+            sock.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+            )
+            .await
+            .unwrap();
+            let _ = sock.shutdown().await;
+        });
+
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        let (seen_proxy_auth_tx, seen_proxy_auth_rx) =
+            tokio::sync::oneshot::channel::<Option<String>>();
+        let h_proxy = tokio::spawn(async move {
+            let (sock, _) = proxy_listener.accept().await.unwrap();
+            let mut reader = BufReader::new(sock);
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).await.unwrap();
+            assert!(request_line.starts_with(&format!("CONNECT upstream.example:{upstream_port}")));
+
+            let mut proxy_auth = None;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("proxy-authorization")
+                {
+                    proxy_auth = Some(v.trim().to_owned());
+                }
+            }
+            let _ = seen_proxy_auth_tx.send(proxy_auth);
+
+            let mut client_sock = reader.into_inner();
+            client_sock
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .unwrap();
+
+            let mut target_sock = TcpStream::connect(("127.0.0.1", upstream_port))
+                .await
+                .unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut client_sock, &mut target_sock).await;
+        });
+
+        let resolver = Arc::new(StaticDnsResolver::new(vec![
+            (
+                "upstream.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+            (
+                "proxy.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+        ]));
+        let client = OutboundClient::for_test_loopback_ports(
+            resolver,
+            OutboundClientConfig::default(),
+            vec![upstream_port, proxy_port],
+        );
+
+        let proxy_target = client
+            .validate_target(&format!("http://proxy.example:{proxy_port}"))
+            .await
+            .unwrap();
+        let proxy_cfg = OutboundProxyConfig::with_basic_auth(
+            proxy_target,
+            Some("proxy-user"),
+            Some("proxy-secret-pass"),
+        )
+        .unwrap();
+        assert!(!format!("{proxy_cfg:?}").contains("proxy-secret-pass"));
+        assert!(!format!("{proxy_cfg:?}").contains("cHJveHktdXNlcjpwcm94eS1zZWNyZXQtcGFzcw=="));
+
+        let req = OutboundRequest::post(
+            format!("http://upstream.example:{upstream_port}/v1/chat/completions"),
+            b"{\"hello\":1}".to_vec(),
+        )
+        .with_proxy(proxy_cfg.clone());
+        let resp = client.execute(req).await.unwrap();
+        assert_eq!(resp.status, StatusCode::OK);
+        assert_eq!(resp.body, b"{\"ok\":true}");
+
+        let proxy_auth_seen = seen_proxy_auth_rx.await.unwrap().unwrap();
+        assert_eq!(
+            proxy_auth_seen,
+            "Basic cHJveHktdXNlcjpwcm94eS1zZWNyZXQtcGFzcw=="
+        );
+        let upstream_seen = seen_upstream_rx.await.unwrap();
+        assert!(
+            !upstream_seen
+                .to_ascii_lowercase()
+                .contains("proxy-authorization")
+        );
+
+        // Upstream SSRF is still blocked even when a valid proxy is configured.
+        let ssrf_via_proxy =
+            OutboundRequest::get("http://169.254.169.254/latest/meta-data").with_proxy(proxy_cfg);
+        assert_eq!(
+            client.execute(ssrf_via_proxy).await.unwrap_err(),
+            OutboundError::UnsafeUrl
+        );
+
+        h_proxy.abort();
+        h_up.abort();
     }
 }

@@ -483,8 +483,8 @@ const ROUTE_DISPOSITIONS: &[(&str, RouteDisposition, &str)] = &[
     ),
     (
         "/api/pricing",
-        RouteDisposition::DeferredOutOfCore,
-        "Pricing table customization deferred outside MVP core",
+        RouteDisposition::NativeVerified,
+        "Rust native GET/PATCH/DELETE /api/pricing rate table & overrides (P11)",
     ),
     (
         "/api/provider-nodes",
@@ -573,8 +573,8 @@ const ROUTE_DISPOSITIONS: &[(&str, RouteDisposition, &str)] = &[
     ),
     (
         "/api/proxy-pools/[id]/test",
-        RouteDisposition::DeferredOutOfCore,
-        "Active proxy pool latency probe deferred outside MVP core",
+        RouteDisposition::NativeVerified,
+        "Rust native POST /api/proxy-pools/{id}/test SSRF-guarded probe persisting testStatus (P11)",
     ),
     (
         "/api/proxy-pools/cloudflare-deploy",
@@ -1040,9 +1040,9 @@ fn compatibility_corpus_covers_all_176_routes_without_omissions() {
         .filter(|(d, _)| *d == RouteDisposition::DeferredOutOfCore)
         .count();
     assert_eq!(native_count + changed_count + deferred_count, 176);
-    assert_eq!(native_count, 33);
+    assert_eq!(native_count, 35);
     assert_eq!(changed_count, 9);
-    assert_eq!(deferred_count, 134);
+    assert_eq!(deferred_count, 132);
 
     let mut matrix_map = BTreeMap::new();
     for line in MATRIX_MD.lines() {
@@ -1586,6 +1586,71 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
         .await
         .unwrap();
     assert_eq!(del_alias_body.status(), StatusCode::OK);
+
+    // Pricing routes require session + CSRF and validate finite non-negative rates.
+    let pricing_unauth = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/pricing")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pricing_unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let pricing_get = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/pricing")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pricing_get.status(), StatusCode::OK);
+
+    let pricing_patch = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::PATCH,
+            "/api/pricing",
+            &cookie,
+            &csrf,
+            json!({"rates": {"openai/gpt-4o": {"input": 3.0, "output": 12.0}}}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pricing_patch.status(), StatusCode::OK);
+
+    let pricing_del = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::DELETE,
+            "/api/pricing",
+            &cookie,
+            &csrf,
+            json!({"model": "openai/gpt-4o"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pricing_del.status(), StatusCode::OK);
+
+    let pool_test_missing = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::POST,
+            "/api/proxy-pools/nonexistent/test",
+            &cookie,
+            &csrf,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pool_test_missing.status(), StatusCode::NOT_FOUND);
 
     let _ = router
         .clone()

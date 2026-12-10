@@ -2,6 +2,7 @@
 //! import, at-rest secret encryption, and fsync-consistent live backup/restore.
 
 use std::{
+    collections::BTreeMap,
     fmt, fs,
     io::Read,
     path::{Path, PathBuf},
@@ -346,6 +347,30 @@ pub struct ComboRecord {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+pub struct ProxyEndpointConfig {
+    pub url: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+impl fmt::Debug for ProxyEndpointConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProxyEndpointConfig")
+            .field("url", &self.url)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| REDACTED))
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PricingRate {
+    pub input: f64,
+    pub output: f64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct ExecutionCandidate {
     pub connection_id: String,
     pub provider: String,
@@ -353,6 +378,7 @@ pub struct ExecutionCandidate {
     pub base_url: String,
     pub api_key: Option<String>,
     pub format: FormatLabel,
+    pub proxy: Option<ProxyEndpointConfig>,
 }
 
 impl fmt::Debug for ExecutionCandidate {
@@ -365,6 +391,7 @@ impl fmt::Debug for ExecutionCandidate {
             .field("base_url", &self.base_url)
             .field("api_key", &REDACTED)
             .field("format", &self.format)
+            .field("proxy", &self.proxy)
             .finish()
     }
 }
@@ -1312,6 +1339,58 @@ impl Database {
         row.map(Self::proxy_pool_from_row).transpose()
     }
 
+    pub(crate) async fn get_proxy_pool_decrypted(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        id: &str,
+        allow_legacy_plaintext: bool,
+    ) -> Result<Option<ProxyPoolRecord>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let row = sqlx::query(
+            "SELECT id, isActive, testStatus, data, createdAt, updatedAt FROM proxyPools WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let raw_data: String = row.get("data");
+        let mut data: Value =
+            serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+        let _ = open_sensitive_json_fields(&mut data, key_provider, allow_legacy_plaintext)?;
+        Ok(Some(ProxyPoolRecord {
+            id: row.get("id"),
+            is_active: row.get::<i64, _>("isActive") != 0,
+            test_status: row.get("testStatus"),
+            data,
+            created_at: row.get("createdAt"),
+            updated_at: row.get("updatedAt"),
+        }))
+    }
+
+    pub(crate) async fn update_proxy_pool_test_status(
+        &self,
+        id: &str,
+        test_status: &str,
+        updated_at: &str,
+    ) -> Result<bool, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let result =
+            sqlx::query("UPDATE proxyPools SET testStatus = ?, updatedAt = ? WHERE id = ?")
+                .bind(test_status)
+                .bind(updated_at)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+        self.enforce_sidecar_modes()?;
+        Ok(result.rows_affected() > 0)
+    }
+
     pub async fn delete_proxy_pool(&self, id: &str) -> Result<bool, DbError> {
         self.delete_row_by_id("DELETE FROM proxyPools WHERE id = ?", id)
             .await
@@ -1667,6 +1746,7 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         let nodes = self.list_provider_nodes().await?;
+        let active_pools = self.list_active_proxy_endpoints(key_provider).await?;
 
         let mut candidates = Vec::new();
         for spec in model_specs {
@@ -1725,6 +1805,8 @@ impl Database {
                         .map(str::to_owned)
                 });
 
+                let proxy = resolve_candidate_proxy(data_obj, &active_pools);
+
                 candidates.push(ExecutionCandidate {
                     connection_id: conn_id,
                     provider: provider.clone(),
@@ -1732,10 +1814,153 @@ impl Database {
                     base_url,
                     api_key,
                     format: FormatLabel::from_provider(&provider),
+                    proxy,
                 });
             }
         }
         Ok(candidates)
+    }
+
+    async fn list_active_proxy_endpoints(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+    ) -> Result<Vec<(String, ProxyEndpointConfig)>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, data FROM proxyPools WHERE isActive = 1 ORDER BY createdAt ASC, id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: String = row.get("id");
+            let raw_data: String = row.get("data");
+            let mut data: Value =
+                serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+            let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
+            if let Some(cfg) = proxy_endpoint_from_json(&data) {
+                out.push((id, cfg));
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn list_pricing(
+        &self,
+    ) -> Result<(BTreeMap<String, PricingRate>, BTreeMap<String, PricingRate>), DbError> {
+        let rows = sqlx::query("SELECT key, value FROM kv WHERE scope = 'pricing' ORDER BY key")
+            .fetch_all(&self.pool)
+            .await?;
+        let defaults = default_pricing_map();
+        let mut overrides = BTreeMap::new();
+        for row in rows {
+            let key: String = row.get("key");
+            let raw: String = row.get("value");
+            if let Ok(rate) = parse_pricing_rate_json(&raw) {
+                overrides.insert(key, rate);
+            }
+        }
+        let mut effective = defaults;
+        for (key, rate) in &overrides {
+            effective.insert(key.clone(), *rate);
+        }
+        Ok((effective, overrides))
+    }
+
+    pub async fn patch_pricing(&self, updates: &Map<String, Value>) -> Result<(), DbError> {
+        if updates.is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let mut parsed = Vec::with_capacity(updates.len());
+        for (model_key, value) in updates {
+            let trimmed_key = model_key.trim();
+            if trimmed_key.is_empty() {
+                return Err(DbError::InvalidInput);
+            }
+            if value.is_null() {
+                parsed.push((trimmed_key.to_owned(), None));
+            } else {
+                let obj = value.as_object().ok_or(DbError::InvalidInput)?;
+                let input = obj
+                    .get("input")
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .ok_or(DbError::InvalidInput)?;
+                let output = obj
+                    .get("output")
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .ok_or(DbError::InvalidInput)?;
+                parsed.push((
+                    trimmed_key.to_owned(),
+                    Some(
+                        serde_json::to_string(&json!({ "input": input, "output": output }))
+                            .map_err(|_| DbError::InvalidInput)?,
+                    ),
+                ));
+            }
+        }
+
+        let mut tx = self.pool.begin().await?;
+        for (model_key, encoded) in parsed {
+            match encoded {
+                Some(val) => {
+                    sqlx::query(
+                        "INSERT OR REPLACE INTO kv (scope, key, value) VALUES ('pricing', ?, ?)",
+                    )
+                    .bind(model_key)
+                    .bind(val)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                None => {
+                    sqlx::query("DELETE FROM kv WHERE scope = 'pricing' AND key = ?")
+                        .bind(model_key)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+        }
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+
+    pub async fn delete_pricing(&self, model: Option<&str>) -> Result<usize, DbError> {
+        let result = match model {
+            Some(key) => {
+                let trimmed = key.trim();
+                if trimmed.is_empty() {
+                    return Err(DbError::InvalidInput);
+                }
+                sqlx::query("DELETE FROM kv WHERE scope = 'pricing' AND key = ?")
+                    .bind(trimmed)
+                    .execute(&self.pool)
+                    .await?
+            }
+            None => {
+                sqlx::query("DELETE FROM kv WHERE scope = 'pricing'")
+                    .execute(&self.pool)
+                    .await?
+            }
+        };
+        self.enforce_sidecar_modes()?;
+        Ok(result.rows_affected() as usize)
+    }
+
+    pub async fn calculate_usage_cost(
+        &self,
+        provider: &str,
+        model: &str,
+        prompt_tokens: i64,
+        completion_tokens: i64,
+    ) -> Result<f64, DbError> {
+        let (effective, _) = self.list_pricing().await?;
+        let Some(rate) = resolve_pricing_rate(&effective, provider, model) else {
+            return Ok(0.0);
+        };
+        let p = prompt_tokens.max(0) as f64;
+        let c = completion_tokens.max(0) as f64;
+        Ok(((p * rate.input) + (c * rate.output)) / 1_000_000.0)
     }
 
     async fn expand_combo_or_single(&self, target: &str) -> Result<Vec<String>, DbError> {
@@ -2877,6 +3102,195 @@ async fn insert_request_detail_row(
     Ok(())
 }
 
+fn proxy_endpoint_from_json(data: &Value) -> Option<ProxyEndpointConfig> {
+    let obj = data.as_object()?;
+    let url = obj
+        .get("proxyUrl")
+        .or_else(|| obj.get("proxy_url"))
+        .or_else(|| obj.get("url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)?;
+    let username = obj
+        .get("username")
+        .or_else(|| obj.get("proxyUsername"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let password = obj
+        .get("password")
+        .or_else(|| obj.get("proxyPassword"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(ProxyEndpointConfig {
+        url,
+        username,
+        password,
+    })
+}
+
+fn resolve_candidate_proxy(
+    data_obj: Option<&Map<String, Value>>,
+    active_pools: &[(String, ProxyEndpointConfig)],
+) -> Option<ProxyEndpointConfig> {
+    if let Some(obj) = data_obj {
+        if let Some(url) = obj
+            .get("proxyUrl")
+            .or_else(|| obj.get("proxy_url"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let username = obj
+                .get("proxyUsername")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let password = obj
+                .get("proxyPassword")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            return Some(ProxyEndpointConfig {
+                url: url.to_owned(),
+                username,
+                password,
+            });
+        }
+        if let Some(pool_id) = obj
+            .get("proxyPoolId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && let Some((_, cfg)) = active_pools.iter().find(|(id, _)| id == pool_id)
+        {
+            return Some(cfg.clone());
+        }
+    }
+    active_pools.first().map(|(_, cfg)| cfg.clone())
+}
+
+fn default_pricing_map() -> BTreeMap<String, PricingRate> {
+    BTreeMap::from([
+        (
+            "openai/gpt-4o".to_owned(),
+            PricingRate {
+                input: 2.50,
+                output: 10.00,
+            },
+        ),
+        (
+            "openai/gpt-4o-mini".to_owned(),
+            PricingRate {
+                input: 0.15,
+                output: 0.60,
+            },
+        ),
+        (
+            "openai/gpt-4.1".to_owned(),
+            PricingRate {
+                input: 2.00,
+                output: 8.00,
+            },
+        ),
+        (
+            "openai/gpt-4.1-mini".to_owned(),
+            PricingRate {
+                input: 0.40,
+                output: 1.60,
+            },
+        ),
+        (
+            "openai/o3-mini".to_owned(),
+            PricingRate {
+                input: 1.10,
+                output: 4.40,
+            },
+        ),
+        (
+            "claude/claude-sonnet-4-20250514".to_owned(),
+            PricingRate {
+                input: 3.00,
+                output: 15.00,
+            },
+        ),
+        (
+            "claude/claude-3-5-sonnet".to_owned(),
+            PricingRate {
+                input: 3.00,
+                output: 15.00,
+            },
+        ),
+        (
+            "claude/claude-3-5-haiku".to_owned(),
+            PricingRate {
+                input: 0.80,
+                output: 4.00,
+            },
+        ),
+        (
+            "claude/claude-opus-4".to_owned(),
+            PricingRate {
+                input: 15.00,
+                output: 75.00,
+            },
+        ),
+    ])
+}
+
+fn parse_pricing_rate_json(raw: &str) -> Result<PricingRate, DbError> {
+    let val: Value = serde_json::from_str(raw).map_err(|_| DbError::UnsupportedVersion)?;
+    let obj = val.as_object().ok_or(DbError::UnsupportedVersion)?;
+    let input = obj
+        .get("input")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .ok_or(DbError::UnsupportedVersion)?;
+    let output = obj
+        .get("output")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .ok_or(DbError::UnsupportedVersion)?;
+    Ok(PricingRate { input, output })
+}
+
+fn resolve_pricing_rate(
+    rates: &BTreeMap<String, PricingRate>,
+    provider: &str,
+    model: &str,
+) -> Option<PricingRate> {
+    let model_trimmed = model.trim();
+    if model_trimmed.is_empty() {
+        return None;
+    }
+    let qualified = format!("{}/{model_trimmed}", provider.trim().to_ascii_lowercase());
+    let model_lower = model_trimmed.to_ascii_lowercase();
+
+    for candidate in [&qualified, &model_lower] {
+        if let Some((_, rate)) = rates
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(candidate))
+        {
+            return Some(*rate);
+        }
+    }
+
+    // Longest-prefix match supports dated model IDs (e.g. claude-3-5-sonnet-20241022)
+    // without letting "gpt-4o" shadow "gpt-4o-mini".
+    rates
+        .iter()
+        .filter(|(key, _)| {
+            let key_lower = key.to_ascii_lowercase();
+            qualified.starts_with(&key_lower) || model_lower.starts_with(&key_lower)
+        })
+        .max_by_key(|(key, _)| key.len())
+        .map(|(_, rate)| *rate)
+}
+
 const DELETE_ALL_TABLES: &[&str] = &[
     "DELETE FROM providerConnections",
     "DELETE FROM providerNodes",
@@ -3961,6 +4375,95 @@ mod tests {
         let mut decrypted = raw_after.clone();
         open_sensitive_json_fields(&mut decrypted, &keys, false).unwrap();
         assert_eq!(decrypted["password"], "initial-pool-password");
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn pricing_overrides_cost_calculation_and_candidate_proxy_resolution() {
+        let root = unique_dir("p11-pricing-proxy");
+        let keys = InMemoryKeyProvider::single(1, [0x55u8; 32]).unwrap();
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        // Built-in default pricing calculates exact per-1M token cost and longest prefix wins.
+        let mini_cost = db
+            .calculate_usage_cost("openai", "gpt-4o-mini", 1_000_000, 500_000)
+            .await
+            .unwrap();
+        assert!((mini_cost - 0.45).abs() < 1e-9);
+
+        let dated_sonnet = db
+            .calculate_usage_cost("claude", "claude-3-5-sonnet-20241022", 2_000_000, 1_000_000)
+            .await
+            .unwrap();
+        assert!((dated_sonnet - 21.0).abs() < 1e-9);
+
+        // Custom pricing override persists in SQLite kv and takes precedence.
+        let mut updates = Map::new();
+        updates.insert(
+            "openai/gpt-4o-mini".to_owned(),
+            json!({ "input": 1.0, "output": 2.0 }),
+        );
+        db.patch_pricing(&updates).await.unwrap();
+        let overridden_cost = db
+            .calculate_usage_cost("openai", "gpt-4o-mini", 1_000_000, 1_000_000)
+            .await
+            .unwrap();
+        assert!((overridden_cost - 3.0).abs() < 1e-9);
+        assert_eq!(
+            db.delete_pricing(Some("openai/gpt-4o-mini")).await.unwrap(),
+            1
+        );
+
+        // Proxy pool fallback & connection proxy priority + Debug redaction.
+        db.upsert_proxy_pool(
+            &keys,
+            &ProxyPoolInput {
+                id: "pool-fallback".to_owned(),
+                is_active: true,
+                test_status: None,
+                data: json!({
+                    "proxyUrl": "https://pool-proxy.example.com:8443",
+                    "username": "pool-user",
+                    "password": "pool-secret-password"
+                }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        db.upsert_provider_connection(
+            &keys,
+            &ProviderConnectionInput {
+                id: "conn-uses-pool".to_owned(),
+                provider: "openai".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "Uses Pool".to_owned(),
+                email: None,
+                priority: 1,
+                is_active: true,
+                data: json!({ "baseUrl": "https://api.openai.com/v1", "apiKey": "sk-1" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let candidates = db
+            .resolve_execution_candidates(&keys, "openai/gpt-4o-mini")
+            .await
+            .unwrap();
+        assert_eq!(candidates.len(), 1);
+        let proxy = candidates[0].proxy.as_ref().unwrap();
+        assert_eq!(proxy.url, "https://pool-proxy.example.com:8443");
+        assert_eq!(proxy.username.as_deref(), Some("pool-user"));
+        assert_eq!(proxy.password.as_deref(), Some("pool-secret-password"));
+        assert!(!format!("{:?}", candidates[0]).contains("pool-secret-password"));
 
         db.close().await;
         let _ = fs::remove_dir_all(&root);

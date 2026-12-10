@@ -4,11 +4,13 @@
   interface Props {
     nodes: ProviderNode[];
     loading: boolean;
+    busy?: boolean;
+    ontest: (id: string) => void;
     onedit: (item: ProviderNode) => void;
     ondelete: (id: string) => void;
   }
 
-  let { nodes, loading, onedit, ondelete }: Props = $props();
+  let { nodes, loading, busy = false, ontest, onedit, ondelete }: Props = $props();
 </script>
 
 <section class="rx-card" aria-labelledby="node-list-heading">
@@ -38,6 +40,14 @@
               <td class="rx-mono">{node.data.baseUrl ?? '-'}</td>
               <td>
                 <div class="node-actions">
+                  <button
+                    class="rx-btn secondary small"
+                    type="button"
+                    disabled={busy}
+                    onclick={() => ontest(node.id)}
+                  >
+                    Test
+                  </button>
                   <button class="rx-btn secondary small" type="button" onclick={() => onedit(node)}>
                     Edit
                   </button>

@@ -28,6 +28,9 @@ pub const PROVIDER_NODES_VALIDATE: &str = "/api/provider-nodes/validate";
 
 pub const PROXY_POOLS: &str = "/api/proxy-pools";
 pub const PROXY_POOL_BY_ID: &str = "/api/proxy-pools/{id}";
+pub const PROXY_POOL_TEST: &str = "/api/proxy-pools/{id}/test";
+
+pub const PRICING: &str = "/api/pricing";
 
 pub const USAGE: &str = "/api/usage";
 pub const USAGE_STATS: &str = "/api/usage/stats";

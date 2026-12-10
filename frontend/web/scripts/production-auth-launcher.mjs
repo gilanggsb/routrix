@@ -577,7 +577,7 @@ export class ProductionAuthLauncher {
       await capture(() => deadline(Promise.allSettled([...this.tasks]), this.options.stopTimeoutMs * 2));
       await capture(async () => {
         const directory = await this.validateOwnedRoot();
-        if (directory) await rm(directory, { recursive: true, force: true });
+        if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       });
       if (errors.length > 0) throw errors[0];
     })();

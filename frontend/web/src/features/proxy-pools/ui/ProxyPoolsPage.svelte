@@ -3,7 +3,11 @@
   import type { ProxyPool } from '../../../lib/api-client';
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import { deleteProxyPoolAction, saveProxyPoolAction } from '../logic/proxy-pools';
+  import {
+    deleteProxyPoolAction,
+    saveProxyPoolAction,
+    testProxyPoolAction
+  } from '../logic/proxy-pools';
   import { listProxyPools, type ProxyPoolPayload } from '../services/proxy-pools-api';
   import ProxyPoolForm from './ProxyPoolForm.svelte';
   import ProxyPoolTable from './ProxyPoolTable.svelte';
@@ -52,6 +56,8 @@
   <ProxyPoolTable
     {pools}
     {loading}
+    busy={ui.busy}
+    ontest={(id) => void testProxyPoolAction(ui, id, loadPools)}
     onedit={(item) => (editing = item)}
     ondelete={(id) => void handleDelete(id)}
   />

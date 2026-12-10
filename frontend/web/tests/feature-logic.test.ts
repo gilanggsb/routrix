@@ -29,9 +29,11 @@ import {
   poolDraftFromModel
 } from '../src/features/proxy-pools/logic/proxy-pools-pure.ts';
 import {
+  buildPricingEntries,
   formatCostUsd,
   formatDetailJson,
   formatTokensSummary,
+  parsePricingDraft,
   toggleSelectedDetail
 } from '../src/features/usage/logic/usage-pure.ts';
 import {
@@ -42,7 +44,9 @@ import {
 import {
   buildChatCompletionRequest,
   collectSelectableModels,
-  extractChatResponse
+  extractChatResponse,
+  extractSseDelta,
+  parseSseEvents
 } from '../src/features/dashboard/logic/chat-pure.ts';
 import { API_ROUTES, APP_ROUTES, AUTH_HEADERS } from '../src/lib/routes.ts';
 
@@ -397,6 +401,77 @@ describe('gateway chat playground pure logic', () => {
     assert.equal(extractChatResponse(null).ok, false);
     assert.equal(extractChatResponse({ choices: [] }).ok, false);
   });
+
+  it('builds multi-turn streaming chat requests and parses incremental SSE delta chunks', () => {
+    const req = buildChatCompletionRequest(
+      'fast',
+      'Next question',
+      'System rule',
+      [
+        { role: 'user', content: 'First' },
+        { role: 'assistant', content: 'Answer 1' }
+      ],
+      true
+    );
+    assert.deepEqual(req, {
+      model: 'fast',
+      messages: [
+        { role: 'system', content: 'System rule' },
+        { role: 'user', content: 'First' },
+        { role: 'assistant', content: 'Answer 1' },
+        { role: 'user', content: 'Next question' }
+      ],
+      stream: true
+    });
+
+    const firstChunk = parseSseEvents(
+      'data: {"model":"gpt-4o-mini","choices":[{"delta":{"content":"Hel"}}]}\r\n\r\ndata: {"cho'
+    );
+    assert.equal(firstChunk.events.length, 1);
+    assert.equal(firstChunk.remainder, 'data: {"cho');
+    assert.deepEqual(extractSseDelta(firstChunk.events[0]), {
+      contentDelta: 'Hel',
+      model: 'gpt-4o-mini',
+      usage: null,
+      done: false,
+      error: null
+    });
+
+    const secondChunk = parseSseEvents(
+      `${firstChunk.remainder}ices":[{"delta":{"content":"lo"}}],"usage":{"prompt_tokens":4,"completion_tokens":2}}\n\ndata: [DONE]\n\n`
+    );
+    assert.equal(secondChunk.events.length, 2);
+    assert.deepEqual(extractSseDelta(secondChunk.events[0]), {
+      contentDelta: 'lo',
+      model: null,
+      usage: { promptTokens: 4, completionTokens: 2, totalTokens: 6 },
+      done: false,
+      error: null
+    });
+    assert.equal(extractSseDelta(secondChunk.events[1]).done, true);
+    assert.equal(extractSseDelta('{"error":"upstream failed"}').error, 'upstream failed');
+  });
+});
+
+describe('pricing pure helpers', () => {
+  it('validates pricing draft inputs and marks custom overrides', () => {
+    assert.equal(parsePricingDraft('', '1.0', '2.0'), null);
+    assert.equal(parsePricingDraft('openai/gpt-4o', '-1', '2.0'), null);
+    assert.deepEqual(parsePricingDraft(' openai/gpt-4o ', '2.5', '10'), {
+      model: 'openai/gpt-4o',
+      input: 2.5,
+      output: 10
+    });
+
+    const entries = buildPricingEntries(
+      { 'openai/gpt-4o': { input: 2.5, output: 10 }, 'custom/m1': { input: 1, output: 2 } },
+      { 'custom/m1': { input: 1, output: 2 } }
+    );
+    assert.deepEqual(entries, [
+      { model: 'custom/m1', input: 1, output: 2, overridden: true },
+      { model: 'openai/gpt-4o', input: 2.5, output: 10, overridden: false }
+    ]);
+  });
 });
 
 describe('centralized route and endpoint constants', () => {
@@ -413,6 +488,9 @@ describe('centralized route and endpoint constants', () => {
     assert.equal(API_ROUTES.keyById('k?1'), '/api/keys/k%3F1');
     assert.equal(API_ROUTES.comboById('c#1'), '/api/combos/c%231');
     assert.equal(API_ROUTES.proxyPoolById('p 1'), '/api/proxy-pools/p%201');
+    assert.equal(API_ROUTES.proxyPoolTestById('p/1'), '/api/proxy-pools/p%2F1/test');
+    assert.equal(API_ROUTES.pricing, '/api/pricing');
+    assert.equal(API_ROUTES.pricingByModel('openai/gpt-4o'), '/api/pricing?model=openai%2Fgpt-4o');
     assert.equal(API_ROUTES.modelAliasByName('fast/v1'), '/api/models/alias/fast%2Fv1');
     assert.equal(AUTH_HEADERS.csrfToken, 'x-csrf-token');
   });
