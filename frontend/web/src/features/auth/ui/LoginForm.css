@@ -1,0 +1,49 @@
+.login-form form {
+  display: grid;
+  gap: 0.75rem;
+  margin: 2rem 0 1.25rem;
+}
+
+.login-form label {
+  font-weight: 700;
+}
+
+.login-form input,
+.login-form button {
+  min-height: 2.75rem;
+  border-radius: 0.55rem;
+  font: inherit;
+}
+
+.login-form input {
+  border: 1px solid var(--rx-border-strong);
+  padding: 0 0.8rem;
+  color: #f5f9ff;
+  background: var(--rx-input-bg);
+}
+
+.login-form button {
+  border: 0;
+  padding: 0 1rem;
+  color: var(--rx-accent-ink);
+  background: var(--rx-accent);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.login-form button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.login-form .status {
+  min-height: 3rem;
+  border-left: 0.25rem solid var(--rx-accent);
+  padding: 0.8rem 1rem;
+  color: var(--rx-text-soft);
+  background: var(--rx-surface-muted);
+}
+
+.login-form .status strong {
+  color: #fff;
+}

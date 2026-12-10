@@ -1,0 +1,37 @@
+.fixture-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+}
+
+.fixture-shell section {
+  width: min(100%, 38rem);
+  padding: 3rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 1rem;
+  background: var(--rx-surface-solid);
+}
+
+.fixture-shell .eyebrow {
+  color: var(--rx-accent);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.fixture-shell button {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 0.55rem;
+  padding: 0 1rem;
+  color: var(--rx-accent-ink);
+  background: var(--rx-accent);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.fixture-shell [role='status'] {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--rx-surface-muted);
+}

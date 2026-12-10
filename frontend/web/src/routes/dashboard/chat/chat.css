@@ -1,0 +1,75 @@
+.chat-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+}
+
+.chat-shell .chat-card {
+  width: min(100%, 38rem);
+  padding: clamp(1.5rem, 5vw, 3rem);
+  border: 1px solid var(--rx-border);
+  border-radius: 1rem;
+  background: var(--rx-surface);
+  box-shadow: 0 1.5rem 5rem rgba(0, 0, 0, 0.35);
+}
+
+.chat-shell .eyebrow {
+  margin: 0 0 0.5rem;
+  color: var(--rx-accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.chat-shell h1 {
+  margin: 0;
+  font-size: clamp(2rem, 8vw, 3.25rem);
+}
+
+.chat-shell p {
+  color: var(--rx-text-muted);
+  line-height: 1.6;
+}
+
+.chat-shell .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 2rem 0 1.25rem;
+}
+
+.chat-shell button {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 0.55rem;
+  padding: 0 1rem;
+  color: var(--rx-accent-ink);
+  background: var(--rx-accent);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.chat-shell button.secondary {
+  color: var(--rx-text);
+  background: var(--rx-border);
+}
+
+.chat-shell button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.chat-shell .status {
+  min-height: 3rem;
+  border-left: 0.25rem solid var(--rx-accent);
+  padding: 0.8rem 1rem;
+  color: var(--rx-text-soft);
+  background: var(--rx-surface-muted);
+}
+
+.chat-shell .status strong {
+  color: #fff;
+}
