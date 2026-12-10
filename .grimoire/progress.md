@@ -3,7 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261210-02-compatibility-corpus-cutover-readiness.md (done; T1–T3 independently APPROVED)
+Latest plan: .grimoire/plans/20261210-03-sveltekit-core-management-ui.md (done; T1–T5 independently APPROVED)
+
+## Done: P6 SvelteKit Core Management Dashboard UI & Separated CSS Architecture
+
+**Completed:** 2026-12-10 11:08 WIB | **Started:** 2026-12-10 09:56 WIB
+**Summary:** Separated all existing Svelte UI styles into paired `.css` files (`LoginForm.css`, `login.css`, `chat.css`, `fixture.css`, `app.css`), closed the P5 non-blocking `rotate_encryption_key` follow-up for `proxyPools.data`, registered 10 dashboard HTML routes in `apps/server/src/main.rs` + `--key-file` in `provision_test_auth.rs`, built shared CSRF/re-auth `api-client.ts` + `DashboardShell.svelte` + `/dashboard` overview + 6 core management pages (`/dashboard/{providers,keys,models,proxy-pools,usage,settings}` with separated CSS files and zero `<style>` tags), and verified end-to-end persistence in Chromium (`test:e2e:dashboard`). Independent review **APPROVED** (`38aa731d-8e9c-412e-960a-94df7e6fd7a2`).
+**Decisions:** Strictly separated `.css` files scoped by root wrapper classes (zero inline `<style>` tags in `.svelte`); kept `/dashboard/chat` as default post-login destination for `production-auth.spec.ts` compatibility; added `enablePersistence` option to `ProductionAuthLauncher`; non-blocking follow-up noted by reviewer: editing existing connections/pools without re-entering `apiKey`/`password` currently replaces `data` on `PUT`, and `LoginForm.svelte`/`chat/+page.svelte` still use Svelte 4 syntax from earlier phases.
+**Evidence:** Commands run: `cargo fmt --check`, `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (`svelte-check`: 0 errors/0 warnings, 11 prerendered routes, zero `<style>` tags), `cargo test --workspace --offline --locked` (116 lib + 4 bin + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 127 passed), `cargo test --workspace --features server/e2e-fixture --offline --locked` (129 passed), `npm --prefix frontend/web run test:e2e` (2/2 passed), `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed), `npm --prefix frontend/web run test:e2e:dashboard` (1/1 passed) | Results: all passed (wire loopback Rust tests and Playwright suites used `BypassSandbox: true` due to macOS seatbelt loopback bind/connect block) | Not run: none.
 
 ## Done: P5 Historical 176-Route Compatibility Corpus and Cutover Readiness Review
 

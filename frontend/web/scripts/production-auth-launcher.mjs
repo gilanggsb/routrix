@@ -55,6 +55,9 @@ export class ProductionAuthLauncher {
     this.workerServer = null;
     this.ownedRoot = null;
     this.cleaning = null;
+    this.dataDir = null;
+    this.keyFile = null;
+    this.keyProvisioned = false;
   }
 
   get signal() { return this.controller.signal; }
@@ -261,7 +264,11 @@ export class ProductionAuthLauncher {
     this.checkActive();
     await this.requirePortFree();
     this.checkActive();
-    const child = this.spawnOwned(this.options.serverBinary, ['--auth-config', configPath], {
+    const args = ['--auth-config', configPath];
+    if (this.options.enablePersistence && this.keyProvisioned && this.dataDir && this.keyFile) {
+      args.push('--data-dir', this.dataDir, '--key-file', this.keyFile);
+    }
+    const child = this.spawnOwned(this.options.serverBinary, args, {
       cwd: this.options.root,
       stdio: ['ignore', 'pipe', 'ignore']
     });
@@ -326,8 +333,18 @@ export class ProductionAuthLauncher {
     const credentialPath = join(this.ownedRoot, 'credential.input');
     await this.options.writeCredential(credentialPath);
     this.checkActive();
+    const args = [path, credentialPath];
+    if (this.options.enablePersistence && !this.keyProvisioned) {
+      this.dataDir = join(this.ownedRoot, 'data');
+      await mkdir(this.dataDir, { mode: 0o700, recursive: true });
+      this.keyFile = join(this.ownedRoot, 'master.key');
+      args.push('--key-file', this.keyFile);
+    }
     try {
-      await this.runCommand(this.options.provisionBinary, [path, credentialPath], { cwd: this.options.root });
+      await this.runCommand(this.options.provisionBinary, args, { cwd: this.options.root });
+      if (this.options.enablePersistence && !this.keyProvisioned) {
+        this.keyProvisioned = true;
+      }
     } finally {
       await rm(credentialPath, { force: true });
     }

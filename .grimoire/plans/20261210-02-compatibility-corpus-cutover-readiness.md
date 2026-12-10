@@ -16,6 +16,7 @@ _Approved by user (`"gas"`) on branch `feat/initial-skeleton` (Gates #1–#4 app
 - `/api/keys*` or `/api/providers*` exposing plaintext secrets on CRUD `GET`/`PUT`/`DELETE` responses -> covered by T1 & T2 redaction assertions (`seal_sensitive_json_fields` + metadata-only projection).
 - Unauthenticated `GET /api/usage/*` or `PUT /api/models` mutations without CSRF/Origin -> covered by T1 & T2 auth/CSRF precedence tests.
 **Previous phase:** `.grimoire/plans/20261210-01-provider-execution-streaming-metering.md` (committed at `a756451`)
+**Next phase:** `.grimoire/plans/20261210-03-sveltekit-core-management-ui.md` (done)
 **Created:** 2026-12-10 08:42 (WIB)
 **Updated:** 2026-12-10 09:30 (WIB)
 

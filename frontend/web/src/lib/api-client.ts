@@ -148,8 +148,8 @@ export async function apiRequest<T>(
 }
 
 export function formatApiError(result: { status: number; error: string }): string {
-  if (result.status === 400 && /ssrf|unsafe|url/i.test(result.error)) {
-    return `Blocked by SSRF / input validation policy: ${result.error}`;
+  if (result.status === 400) {
+    return `Request rejected (400): ${result.error}`;
   }
   return result.error;
 }

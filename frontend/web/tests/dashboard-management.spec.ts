@@ -1,0 +1,208 @@
+import { test as base, chromium, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { safePasswordSubmit } from './auth-test-helpers';
+// @ts-ignore Node APIs are used only to read a private owned runtime value.
+import { readFile, realpath } from 'node:fs/promises';
+// @ts-ignore Node APIs are used only for bounded loopback/control transports.
+import { createConnection, type Socket } from 'node:net';
+// @ts-ignore Node globals are supplied by the Playwright runner.
+declare const process: { env: Record<string, string | undefined> };
+
+const origin = 'http://127.0.0.1:20127';
+const host = '127.0.0.1';
+const controlDirectory = process.env.ROUTRIX_CONTROL_DIR;
+const cdpEndpoint = process.env.ROUTRIX_CDP_ENDPOINT;
+const transportTimeoutMs = 10_000;
+
+async function validatedControlDirectory() {
+  if (controlDirectory === undefined) throw new Error('owned control unavailable');
+  const validated = await realpath(controlDirectory).catch(() => null);
+  if (validated !== controlDirectory) throw new Error('owned control unavailable');
+  return validated;
+}
+
+const test = base.extend<
+  { context: BrowserContext; page: Page },
+  { workerMonitor: void; ownedBrowser: Browser }
+>({
+  workerMonitor: [async ({}, use) => {
+    const validated = await validatedControlDirectory();
+    const endpoint = await readFile(`${validated}/worker.endpoint`, 'utf8').catch(() => '');
+    const [portLine, nonce] = endpoint.trim().split('\n');
+    const monitorPort = Number(portLine);
+    if (!Number.isInteger(monitorPort) || monitorPort <= 0 || !nonce) {
+      throw new Error('owned worker monitor unavailable');
+    }
+    const socket = await new Promise<Socket>((resolvePromise, reject) => {
+      const client = createConnection({ host, port: monitorPort });
+      client.once('connect', () => {
+        client.write(`${nonce}\n`, (error: unknown) => {
+          if (error) reject(new Error('owned worker monitor failed'));
+          else resolvePromise(client);
+        });
+      });
+      client.once('error', () => reject(new Error('owned worker monitor failed')));
+    });
+    try {
+      await use();
+    } finally {
+      socket.destroy();
+    }
+  }, { scope: 'worker', auto: true }],
+  ownedBrowser: [async ({}, use) => {
+    if (cdpEndpoint === undefined || !/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[A-Za-z0-9_-]+$/.test(cdpEndpoint)) {
+      throw new Error('owned browser endpoint unavailable');
+    }
+    const browser = await chromium.connectOverCDP(cdpEndpoint, { timeout: transportTimeoutMs });
+    try {
+      await use(browser);
+    } finally {
+      await browser.close().catch(() => {});
+    }
+  }, { scope: 'worker' }],
+  context: async ({ ownedBrowser }, use) => {
+    const context = await ownedBrowser.newContext({ baseURL: origin });
+    try {
+      await use(context);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  },
+  page: async ({ context }, use) => {
+    const page = await context.newPage();
+    try {
+      await use(page);
+    } finally {
+      await page.close().catch(() => {});
+    }
+  }
+});
+
+let password = '';
+
+test.beforeAll(async () => {
+  const validated = await validatedControlDirectory();
+  const credentialPath = process.env.ROUTRIX_TEST_CREDENTIAL_PATH;
+  if (credentialPath !== `${validated}/credential.runtime`) throw new Error('owned credential unavailable');
+  password = (await readFile(credentialPath, 'utf8')).trim();
+});
+
+test('manages providers, keys, aliases, combos, proxy pools, usage, and DB export securely in Chromium', async ({ page }) => {
+  const runtimeConsoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const unexpectedResponses: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const text = msg.text();
+      if (!text.startsWith('Failed to load resource: the server responded with a status of ')) {
+        runtimeConsoleErrors.push(text);
+      }
+    }
+  });
+  page.on('response', (res) => {
+    if (res.status() === 404 && !res.url().endsWith('/favicon.ico')) {
+      unexpectedResponses.push(`${res.status()} ${res.url()}`);
+    }
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  // Unauthenticated deep link redirects to login.
+  await page.goto('/dashboard/providers');
+  await expect(page).toHaveURL(/\/dashboard\/login$/);
+
+  await safePasswordSubmit(page, password);
+  await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible();
+
+  // Providers & Nodes: SSRF validation error + redacted credentials.
+  await page.goto('/dashboard/providers');
+  await expect(page.getByRole('heading', { name: /Providers/ })).toBeVisible();
+  await page.locator('#validate-url').fill('http://169.254.169.254/latest/meta-data');
+  await page.getByRole('button', { name: 'Validate Target' }).click();
+  await expect(page.getByRole('alert')).toContainText(/Request rejected \(400\)/i);
+
+  const providerSecret = 'sk-e2e-upstream-provider-secret';
+  await page.locator('#conn-id').fill('conn-ui-1');
+  await page.locator('#conn-name').fill('UI OpenAI');
+  await page.locator('#conn-base-url').fill('https://93.184.216.34/v1');
+  await page.locator('#conn-api-key').fill(providerSecret);
+  await page.getByRole('button', { name: 'Create Connection' }).click();
+  await expect(page.getByRole('cell', { name: 'conn-ui-1', exact: true })).toBeVisible();
+  await expect(page.getByText('apiKey: [REDACTED]')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(providerSecret);
+
+  await page.locator('#node-id').fill('node-ui-1');
+  await page.locator('#node-name').fill('UI Node');
+  await page.locator('#node-base-url').fill('https://93.184.216.34/v1');
+  await page.getByRole('button', { name: 'Create Node' }).click();
+  await expect(page.getByRole('cell', { name: 'node-ui-1', exact: true })).toBeVisible();
+
+  // API Keys: metadata-only projection without raw key leakage.
+  await page.goto('/dashboard/keys');
+  const clientSecret = 'sk-e2e-client-key-secret';
+  await page.locator('#key-id').fill('key-ui-1');
+  await page.locator('#key-name').fill('UI Key');
+  await page.locator('#key-secret').fill(clientSecret);
+  await page.locator('#key-allow').fill('openai/*,fast');
+  await page.getByRole('button', { name: 'Create Key' }).click();
+  await expect(page.getByRole('cell', { name: 'key-ui-1', exact: true })).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(clientSecret);
+
+  // Models & Combos: T0.10 alias ordering + combo creation.
+  await page.goto('/dashboard/models');
+  await page.locator('#alias-name').fill('fast');
+  await page.locator('#alias-target').fill('openai/gpt-4o');
+  await page.getByRole('button', { name: 'Save Alias' }).click();
+  await expect(page.getByText('Mapped alias "fast" -> "openai/gpt-4o".')).toBeVisible();
+
+  await page.locator('#combo-id').fill('combo-ui-1');
+  await page.locator('#combo-name').fill('smart-ui');
+  await page.getByRole('button', { name: 'Create Combo' }).click();
+  await expect(page.getByRole('cell', { name: 'combo-ui-1', exact: true })).toBeVisible();
+
+  // Proxy Pools: SSRF block + redacted password.
+  await page.goto('/dashboard/proxy-pools');
+  await page.locator('#pool-id').fill('pool-bad');
+  await page.locator('#pool-url').fill('http://127.0.0.1:8080');
+  await page.getByRole('button', { name: 'Create Proxy Pool' }).click();
+  await expect(page.getByRole('alert')).toContainText(/Request rejected \(400\)/i);
+
+  const poolSecret = 'pool-e2e-secret';
+  await page.locator('#pool-id').fill('pool-ui-1');
+  await page.locator('#pool-url').fill('https://93.184.216.34:8443');
+  await page.locator('#pool-password').fill(poolSecret);
+  await page.getByRole('button', { name: 'Create Proxy Pool' }).click();
+  await expect(page.getByRole('cell', { name: 'pool-ui-1', exact: true })).toBeVisible();
+  await expect(page.getByText('password: [REDACTED]')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(poolSecret);
+
+  // Usage page & Overview render cleanly.
+  await page.goto('/dashboard/usage');
+  await expect(page.getByRole('heading', { name: 'Usage & Redacted Request Details', level: 1 })).toBeVisible();
+  await page.goto('/dashboard');
+  await expect(page.getByRole('heading', { name: 'Core Overview' })).toBeVisible();
+
+  // Settings & re-auth DB export (must reject wrong password, allow valid password, never expose plaintext secrets).
+  await page.goto('/dashboard/settings');
+  await expect(page.getByText('requireLogin: true')).toBeVisible();
+  await page.locator('#reauth-password').fill('wrong-password');
+  await page.getByRole('button', { name: 'Export Database' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+
+  await page.locator('#reauth-password').fill(password);
+  await page.getByRole('button', { name: 'Export Database' }).click();
+  await expect(page.getByLabel('Export summary')).toContainText('"apiKeys": 1');
+  await expect(page.getByLabel('Export summary')).toContainText('"providerConnections": 1');
+  await expect(page.getByLabel('Export summary')).toContainText('"proxyPools": 1');
+  const exportedBundle = await page.locator('#db-import-json').inputValue();
+  expect(exportedBundle).not.toContain(providerSecret);
+  expect(exportedBundle).not.toContain(clientSecret);
+  expect(exportedBundle).not.toContain(poolSecret);
+
+  // Sign out cleanly returns to login.
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/login$/);
+
+  expect(unexpectedResponses).toEqual([]);
+  expect(runtimeConsoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
