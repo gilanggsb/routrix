@@ -10,3 +10,4 @@ frontend/web/playwright-report/
 
 # Local tooling
 .DS_Store
+/.routrix/

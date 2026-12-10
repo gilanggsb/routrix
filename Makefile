@@ -1,0 +1,92 @@
+.DEFAULT_GOAL := help
+
+STATE_DIR ?= .routrix
+AUTH_CONFIG ?= $(STATE_DIR)/auth.json
+KEY_FILE ?= $(STATE_DIR)/master.key
+DATA_DIR ?= $(STATE_DIR)/data
+PASSWORD_FILE ?= $(STATE_DIR)/password.txt
+DEFAULT_DEV_PASSWORD ?= routrix-local-dev-password
+
+.PHONY: help build build-web build-server provision run dev dev-backend dev-frontend \
+	check test-rust test-unit test-e2e test test-all clean-local
+
+help: ## Show available Make targets
+	@printf "Routrix Makefile targets:\n\n"
+	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | \
+		awk -F ':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
+
+build: build-web build-server ## Build static frontend and Rust server binary
+
+build-web: ## Build SvelteKit static bundle into frontend/web/build
+	npm --prefix frontend/web run build
+
+build-server: ## Compile Rust server binary
+	cargo build -p server
+
+provision: ## Provision local auth config, master key, and password file under $(STATE_DIR)
+	@mkdir -p "$(STATE_DIR)" "$(DATA_DIR)"
+	@chmod 700 "$(STATE_DIR)"
+	@if [ ! -f "$(PASSWORD_FILE)" ]; then \
+		printf '%s' "$(DEFAULT_DEV_PASSWORD)" > "$(PASSWORD_FILE)"; \
+		chmod 600 "$(PASSWORD_FILE)"; \
+		echo "Created default local password file at $(PASSWORD_FILE)"; \
+	fi
+	@if [ -f "$(AUTH_CONFIG)" ] && [ -f "$(KEY_FILE)" ]; then \
+		echo "Local auth config and master key already provisioned in $(STATE_DIR)."; \
+	elif [ -f "$(AUTH_CONFIG)" ] || [ -f "$(KEY_FILE)" ]; then \
+		echo "Partial local state in $(STATE_DIR): remove or run 'make clean-local' before re-provisioning." >&2; \
+		exit 1; \
+	else \
+		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)"; \
+		echo "Provisioned $(AUTH_CONFIG) and $(KEY_FILE) (password in $(PASSWORD_FILE))."; \
+	fi
+
+run: build-web provision ## Build frontend and run Rust server serving UI + API on http://127.0.0.1:20127
+	@mkdir -p "$(DATA_DIR)"
+	@echo "Starting Routrix at http://127.0.0.1:20127 (login password in $(PASSWORD_FILE))"
+	cargo run -p server -- --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)"
+
+dev-backend: provision ## Run Rust backend only on http://127.0.0.1:20127
+	@mkdir -p "$(DATA_DIR)"
+	@echo "Starting Routrix backend at http://127.0.0.1:20127 (login password in $(PASSWORD_FILE))"
+	cargo run -p server -- --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)"
+
+dev-frontend: ## Run SvelteKit Vite HMR dev server on http://127.0.0.1:5173 (proxies API to :20127)
+	npm --prefix frontend/web run dev
+
+dev: build-server provision ## Run Rust backend (:20127) and Vite HMR frontend (:5173) together
+	@mkdir -p "$(DATA_DIR)"
+	@echo "Starting Routrix backend (http://127.0.0.1:20127) and Vite HMR frontend (http://127.0.0.1:5173)..."
+	@echo "Login password file: $(PASSWORD_FILE)"
+	@sh -c ' \
+		./target/debug/server --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)" & \
+		BACK_PID=$$!; \
+		trap "kill $$BACK_PID 2>/dev/null || true" EXIT INT TERM; \
+		npm --prefix frontend/web run dev \
+	'
+
+check: ## Run Rust formatting + clippy/check and Svelte typecheck
+	cargo fmt --check
+	cargo check --workspace --offline --locked
+	npm --prefix frontend/web run check
+
+test-rust: ## Run all Rust tests (default and e2e-fixture feature)
+	cargo fmt --check
+	cargo test --workspace --offline --locked
+	cargo test --workspace --features server/e2e-fixture --offline --locked
+
+test-unit: ## Run frontend typecheck and Node unit tests
+	npm --prefix frontend/web run check
+	npm --prefix frontend/web run test:unit
+
+test-e2e: build-web ## Run all Playwright E2E suites sequentially on port 20127
+	npm --prefix frontend/web run test:e2e
+	npm --prefix frontend/web run test:e2e:production-auth
+	npm --prefix frontend/web run test:e2e:dashboard
+
+test: test-rust test-unit test-e2e ## Run full test suite (Rust + unit + E2E)
+
+test-all: test ## Alias for test
+
+clean-local: ## Remove local provisioned runtime state ($(STATE_DIR))
+	rm -rf "$(STATE_DIR)"
