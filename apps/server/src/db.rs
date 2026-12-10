@@ -19,7 +19,7 @@ use crate::{
     keys::{ExternalKeyProvider, KeyError, KeyMaterial, open_string, seal_string},
     security::{
         SecurityError, create_new_private_file, create_private_dir, open_private_file_readonly,
-        set_file_mode, validate_private_path, verify_existing_private_file,
+        set_file_mode, validate_private_path, validate_url_literal, verify_existing_private_file,
     },
     storage::{
         BackupFailpoint, StorageError, commit_staged_file, open_sensitive_json_fields,
@@ -130,6 +130,47 @@ impl fmt::Debug for ProviderConnectionRecord {
             .field("data", &"[REDACTED]")
             .finish()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderNodeInput {
+    pub id: String,
+    pub node_type: String,
+    pub name: String,
+    pub data: Value,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProviderNodeRecord {
+    pub id: String,
+    pub node_type: String,
+    pub name: String,
+    pub data: Value,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl fmt::Debug for ProviderNodeRecord {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProviderNodeRecord")
+            .field("id", &self.id)
+            .field("node_type", &self.node_type)
+            .field("name", &self.name)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyPoolInput {
+    pub id: String,
+    pub is_active: bool,
+    pub test_status: Option<String>,
+    pub data: Value,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Clone)]
@@ -571,6 +612,7 @@ impl Database {
         if !data.is_object() {
             return Err(DbError::InvalidInput);
         }
+        validate_outbound_urls_in_json(&data, false)?;
         seal_sensitive_json_fields(&mut data, &active_key)?;
         let encoded_data = serde_json::to_string(&data).map_err(|_| DbError::InvalidInput)?;
         sqlx::query(
@@ -623,6 +665,122 @@ impl Database {
             created_at: row.get("createdAt"),
             updated_at: row.get("updatedAt"),
         }))
+    }
+
+    pub async fn upsert_provider_node(&self, input: &ProviderNodeInput) -> Result<(), DbError> {
+        if input.id.trim().is_empty()
+            || input.node_type.trim().is_empty()
+            || input.name.trim().is_empty()
+            || !input.data.is_object()
+        {
+            return Err(DbError::InvalidInput);
+        }
+        validate_outbound_urls_in_json(&input.data, true)?;
+        let encoded_data = serde_json::to_string(&input.data).map_err(|_| DbError::InvalidInput)?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&input.id)
+        .bind(&input.node_type)
+        .bind(&input.name)
+        .bind(encoded_data)
+        .bind(&input.created_at)
+        .bind(&input.updated_at)
+        .execute(&self.pool)
+        .await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+
+    pub async fn list_provider_nodes(&self) -> Result<Vec<ProviderNodeRecord>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, type, name, data, createdAt, updatedAt FROM providerNodes ORDER BY createdAt, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut records = Vec::with_capacity(rows.len());
+        for row in rows {
+            let raw_data: String = row.get("data");
+            let data: Value =
+                serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+            records.push(ProviderNodeRecord {
+                id: row.get("id"),
+                node_type: row.get("type"),
+                name: row.get("name"),
+                data,
+                created_at: row.get("createdAt"),
+                updated_at: row.get("updatedAt"),
+            });
+        }
+        Ok(records)
+    }
+
+    pub async fn get_provider_node(&self, id: &str) -> Result<Option<ProviderNodeRecord>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let row = sqlx::query(
+            "SELECT id, type, name, data, createdAt, updatedAt FROM providerNodes WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let raw_data: String = row.get("data");
+        let data: Value =
+            serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+        Ok(Some(ProviderNodeRecord {
+            id: row.get("id"),
+            node_type: row.get("type"),
+            name: row.get("name"),
+            data,
+            created_at: row.get("createdAt"),
+            updated_at: row.get("updatedAt"),
+        }))
+    }
+
+    pub async fn upsert_proxy_pool(&self, input: &ProxyPoolInput) -> Result<(), DbError> {
+        if input.id.trim().is_empty() || !input.data.is_object() {
+            return Err(DbError::InvalidInput);
+        }
+        validate_outbound_urls_in_json(&input.data, false)?;
+        let encoded_data = serde_json::to_string(&input.data).map_err(|_| DbError::InvalidInput)?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO proxyPools (id, isActive, testStatus, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&input.id)
+        .bind(if input.is_active { 1i64 } else { 0i64 })
+        .bind(&input.test_status)
+        .bind(encoded_data)
+        .bind(&input.created_at)
+        .bind(&input.updated_at)
+        .execute(&self.pool)
+        .await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn insert_raw_provider_node_for_test(
+        &self,
+        id: &str,
+        node_type: &str,
+        name: &str,
+        data: &Value,
+    ) -> Result<(), DbError> {
+        let encoded = serde_json::to_string(data).map_err(|_| DbError::InvalidInput)?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .bind(id)
+        .bind(node_type)
+        .bind(name)
+        .bind(encoded)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn insert_api_key(
@@ -964,9 +1122,21 @@ impl Database {
             if !data.is_object() {
                 return Err(DbError::InvalidInput);
             }
+            validate_outbound_urls_in_json(&data, false)?;
             let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
             seal_sensitive_json_fields(&mut data, &active_key)?;
             validated_connections.push((conn, data));
+        }
+
+        for item in provider_nodes {
+            let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+            let data = obj.get("data").ok_or(DbError::InvalidInput)?;
+            validate_outbound_urls_in_json(data, true)?;
+        }
+        for item in proxy_pools {
+            let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+            let data = obj.get("data").ok_or(DbError::InvalidInput)?;
+            validate_outbound_urls_in_json(data, false)?;
         }
 
         let mut validated_api_keys = Vec::with_capacity(api_keys.len());
@@ -1364,8 +1534,9 @@ async fn insert_provider_node_row(
     item: &Value,
 ) -> Result<(), DbError> {
     let obj = item.as_object().ok_or(DbError::InvalidInput)?;
-    let data = serde_json::to_string(obj.get("data").ok_or(DbError::InvalidInput)?)
-        .map_err(|_| DbError::InvalidInput)?;
+    let data_val = obj.get("data").ok_or(DbError::InvalidInput)?;
+    validate_outbound_urls_in_json(data_val, true)?;
+    let data = serde_json::to_string(data_val).map_err(|_| DbError::InvalidInput)?;
     sqlx::query(
         "INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
     )
@@ -1385,8 +1556,9 @@ async fn insert_proxy_pool_row(
     item: &Value,
 ) -> Result<(), DbError> {
     let obj = item.as_object().ok_or(DbError::InvalidInput)?;
-    let data = serde_json::to_string(obj.get("data").ok_or(DbError::InvalidInput)?)
-        .map_err(|_| DbError::InvalidInput)?;
+    let data_val = obj.get("data").ok_or(DbError::InvalidInput)?;
+    validate_outbound_urls_in_json(data_val, false)?;
+    let data = serde_json::to_string(data_val).map_err(|_| DbError::InvalidInput)?;
     sqlx::query(
         "INSERT INTO proxyPools (id, isActive, testStatus, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
     )
@@ -1399,6 +1571,56 @@ async fn insert_proxy_pool_row(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+const OUTBOUND_URL_KEYS: &[&str] = &[
+    "baseUrl",
+    "base_url",
+    "proxyUrl",
+    "proxy_url",
+    "apiBase",
+    "api_base",
+    "url",
+];
+
+fn validate_outbound_urls_in_json(value: &Value, require_base_url: bool) -> Result<(), DbError> {
+    let obj = value.as_object().ok_or(DbError::InvalidInput)?;
+    if require_base_url {
+        let base_url = obj
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .ok_or(DbError::InvalidInput)?;
+        validate_url_literal(base_url)?;
+    }
+    validate_outbound_urls_recursive(value)
+}
+
+fn validate_outbound_urls_recursive(value: &Value) -> Result<(), DbError> {
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map {
+                if OUTBOUND_URL_KEYS.contains(&key.as_str()) {
+                    match item {
+                        Value::Null => {}
+                        Value::String(raw) => {
+                            validate_url_literal(raw)?;
+                        }
+                        _ => return Err(DbError::InvalidInput),
+                    }
+                } else {
+                    validate_outbound_urls_recursive(item)?;
+                }
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for item in items {
+                validate_outbound_urls_recursive(item)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn insert_combo_row(
@@ -1979,5 +2201,85 @@ mod tests {
         spoof_db.close().await;
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&spoof_root);
+    }
+
+    #[tokio::test]
+    async fn save_boundaries_reject_unsafe_urls_in_nodes_pools_and_connections() {
+        let root = unique_dir("ssrf-save-boundaries");
+        let keys = InMemoryKeyProvider::single(1, [21u8; 32]).unwrap();
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        for bad_url in [
+            "http://127.0.0.1/v1",
+            "http://localhost/v1",
+            "http://localhost./v1",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/v1",
+            "https://user:pass@93.184.216.34/v1",
+            "file:///etc/passwd",
+        ] {
+            let err_node = db
+                .upsert_provider_node(&ProviderNodeInput {
+                    id: "node-bad".to_owned(),
+                    node_type: "openai-compatible".to_owned(),
+                    name: "Bad Node".to_owned(),
+                    data: json!({ "baseUrl": bad_url }),
+                    created_at: "2026-12-09T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-09T00:00:00Z".to_owned(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(err_node, DbError::InvalidInput, "node accepted {bad_url}");
+
+            let err_pool = db
+                .upsert_proxy_pool(&ProxyPoolInput {
+                    id: "pool-bad".to_owned(),
+                    is_active: true,
+                    test_status: None,
+                    data: json!({ "proxyUrl": bad_url }),
+                    created_at: "2026-12-09T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-09T00:00:00Z".to_owned(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(err_pool, DbError::InvalidInput, "pool accepted {bad_url}");
+
+            let err_conn = db
+                .upsert_provider_connection(
+                    &keys,
+                    &ProviderConnectionInput {
+                        id: "conn-bad".to_owned(),
+                        provider: "openai-compatible".to_owned(),
+                        auth_type: "apikey".to_owned(),
+                        name: "bad".to_owned(),
+                        email: None,
+                        priority: 1,
+                        is_active: true,
+                        data: json!({ "baseUrl": bad_url, "apiKey": "secret" }),
+                        created_at: "2026-12-09T00:00:00Z".to_owned(),
+                        updated_at: "2026-12-09T00:00:00Z".to_owned(),
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err_conn, DbError::InvalidInput, "conn accepted {bad_url}");
+        }
+
+        // Valid public literal node succeeds.
+        db.upsert_provider_node(&ProviderNodeInput {
+            id: "node-ok".to_owned(),
+            node_type: "openai-compatible".to_owned(),
+            name: "Public Node".to_owned(),
+            data: json!({ "baseUrl": "https://api.example.com/v1" }),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+            updated_at: "2026-12-09T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(db.list_provider_nodes().await.unwrap().len(), 1);
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -28,8 +28,9 @@ use tokio::sync::Semaphore;
 
 use crate::{
     auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims},
-    db::{Database, DbError},
+    db::{Database, DbError, ProviderNodeInput},
     keys::{ExternalKeyProvider, KeyError},
+    outbound::{OutboundClient, OutboundError, OutboundRequest, PinnedTarget, SystemDnsResolver},
 };
 
 pub const DASHBOARD_AUTH_HEADER: &str = "x-routrix-dashboard-auth";
@@ -94,6 +95,8 @@ pub enum ApiError {
     TooLarge,
     Limited,
     NotFound,
+    BadGateway,
+    GatewayTimeout,
 }
 
 impl ApiError {
@@ -105,6 +108,8 @@ impl ApiError {
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Limited => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::BadGateway => StatusCode::BAD_GATEWAY,
+            Self::GatewayTimeout => StatusCode::GATEWAY_TIMEOUT,
         }
     }
 }
@@ -118,6 +123,8 @@ impl IntoResponse for ApiError {
             Self::TooLarge => "request too large",
             Self::Limited => "request limited",
             Self::NotFound => "alias not found",
+            Self::BadGateway => "upstream request failed",
+            Self::GatewayTimeout => "upstream request timed out",
         };
         (self.status(), Json(json!({"error": message}))).into_response()
     }
@@ -372,6 +379,7 @@ struct ProductionState {
     config: Option<Arc<AuthConfig>>,
     db: Option<Arc<Database>>,
     keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
     aliases: AliasService,
     clock: Arc<dyn Clock>,
     active: Arc<Mutex<HashMap<[u8; 16], u64>>>,
@@ -470,10 +478,24 @@ fn production_state_with_persistence(
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     clock: Arc<dyn Clock>,
 ) -> ProductionState {
+    let outbound = Arc::new(
+        OutboundClient::new(Arc::new(SystemDnsResolver)).expect("valid TLS client configuration"),
+    );
+    production_state_with_outbound(config, db, keys, outbound, clock)
+}
+
+fn production_state_with_outbound(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+) -> ProductionState {
     ProductionState {
         config: config.map(Arc::new),
         db,
         keys,
+        outbound,
         aliases: AliasService::new(),
         clock,
         active: Arc::new(Mutex::new(HashMap::new())),
@@ -499,6 +521,13 @@ fn production_router_from_state(state: ProductionState) -> Router {
         .route("/api/settings", patch(settings_patch_route))
         .route("/api/settings/database", get(database_export_route))
         .route("/api/settings/database", post(database_import_route))
+        .route("/api/provider-nodes", get(provider_nodes_get_route))
+        .route("/api/provider-nodes", post(provider_nodes_post_route))
+        .route(
+            "/api/provider-nodes/validate",
+            post(provider_nodes_validate_route),
+        )
+        .route("/api/providers/validate", post(providers_validate_route))
         .with_state(state)
 }
 
@@ -513,6 +542,18 @@ pub fn production_router_with_persistence(
     clock: Arc<dyn Clock>,
 ) -> Router {
     production_router_from_state(production_state_with_persistence(config, db, keys, clock))
+}
+
+pub fn production_router_with_outbound(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+) -> Router {
+    production_router_from_state(production_state_with_outbound(
+        config, db, keys, outbound, clock,
+    ))
 }
 
 /// Test/embedded use without a real listener supplies a deterministic peer.
@@ -1029,6 +1070,292 @@ async fn database_import_route(
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+fn map_outbound_error(error: OutboundError) -> ApiError {
+    match error {
+        OutboundError::UnsafeUrl => ApiError::InvalidInput,
+        OutboundError::Timeout => ApiError::GatewayTimeout,
+        OutboundError::DnsFailed
+        | OutboundError::ConnectFailed
+        | OutboundError::TlsFailed
+        | OutboundError::ResponseTooLarge
+        | OutboundError::HttpFailed => ApiError::BadGateway,
+    }
+}
+
+async fn provider_nodes_get_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_provider_nodes().await {
+        Ok(nodes) => {
+            let encoded: Vec<Value> = nodes
+                .into_iter()
+                .map(|node| {
+                    json!({
+                        "id": node.id,
+                        "type": node.node_type,
+                        "name": node.name,
+                        "data": node.data,
+                        "createdAt": node.created_at,
+                        "updatedAt": node.updated_at,
+                    })
+                })
+                .collect();
+            (StatusCode::OK, Json(json!({ "nodes": encoded }))).into_response()
+        }
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn provider_nodes_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let object = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let id = req_json_str(object, "id")?;
+        let node_type = req_json_str(object, "type")?;
+        let name = req_json_str(object, "name")?;
+        let data = extract_provider_node_data(object)?;
+
+        let base_url = data
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .ok_or(ApiError::InvalidInput)?;
+        state
+            .outbound
+            .validate_target(base_url)
+            .await
+            .map_err(map_outbound_error)?;
+        if let Some(proxy_url) = data.get("proxyUrl").and_then(Value::as_str) {
+            state
+                .outbound
+                .validate_target(proxy_url)
+                .await
+                .map_err(map_outbound_error)?;
+        }
+
+        let now = state.clock.now().to_string();
+        let input = ProviderNodeInput {
+            id: id.to_owned(),
+            node_type: node_type.to_owned(),
+            name: name.to_owned(),
+            data: data.clone(),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        db.upsert_provider_node(&input)
+            .await
+            .map_err(map_db_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "node": {
+                        "id": id,
+                        "type": node_type,
+                        "name": name,
+                        "data": data,
+                        "createdAt": now,
+                        "updatedAt": now,
+                    }
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn provider_nodes_validate_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    validate_outbound_endpoint_route(state, headers, request).await
+}
+
+async fn providers_validate_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    validate_outbound_endpoint_route(state, headers, request).await
+}
+
+async fn validate_outbound_endpoint_route(
+    state: ProductionState,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let object = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let (target, extra_headers) =
+            resolve_validation_target(&state, &db, keys.as_ref(), object).await?;
+        let target_url = target.url.to_string();
+        let response = state
+            .outbound
+            .execute_pinned(
+                target,
+                OutboundRequest::get(target_url).with_headers(extra_headers),
+            )
+            .await
+            .map_err(map_outbound_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "valid": response.status.is_success(),
+                    "status": response.status.as_u16(),
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn resolve_validation_target(
+    state: &ProductionState,
+    db: &Database,
+    keys: &dyn ExternalKeyProvider,
+    object: &Map<String, Value>,
+) -> Result<(PinnedTarget, Vec<(String, String)>), ApiError> {
+    let node_id = opt_json_non_empty_str(object, "nodeId")?;
+    let connection_id = opt_json_non_empty_str(object, "connectionId")?;
+    let direct_base_url = opt_json_non_empty_str(object, "baseUrl")?;
+    let direct_url = opt_json_non_empty_str(object, "url")?;
+
+    let source_count = usize::from(node_id.is_some())
+        + usize::from(connection_id.is_some())
+        + usize::from(direct_base_url.is_some())
+        + usize::from(direct_url.is_some());
+    if source_count != 1 {
+        return Err(ApiError::InvalidInput);
+    }
+
+    let mut request_headers = Vec::new();
+    let target_url = if let Some(id) = node_id {
+        let node = db
+            .get_provider_node(id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        let node_obj = node.data.as_object().ok_or(ApiError::InvalidInput)?;
+        if let Some(proxy_url) = opt_json_non_empty_str(node_obj, "proxyUrl")? {
+            state
+                .outbound
+                .validate_target(proxy_url)
+                .await
+                .map_err(map_outbound_error)?;
+        }
+        req_json_str(node_obj, "baseUrl")?.to_owned()
+    } else if let Some(id) = connection_id {
+        let conn = db
+            .get_provider_connection_decrypted(keys, id, false)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        let conn_obj = conn.data.as_object().ok_or(ApiError::InvalidInput)?;
+        if let Some(proxy_url) = opt_json_non_empty_str(conn_obj, "proxyUrl")? {
+            state
+                .outbound
+                .validate_target(proxy_url)
+                .await
+                .map_err(map_outbound_error)?;
+        }
+        if let Some(api_key) = opt_json_non_empty_str(conn_obj, "apiKey")? {
+            request_headers.push(("Authorization".to_owned(), format!("Bearer {api_key}")));
+        }
+        opt_json_non_empty_str(conn_obj, "baseUrl")?
+            .or(opt_json_non_empty_str(conn_obj, "url")?)
+            .ok_or(ApiError::InvalidInput)?
+            .to_owned()
+    } else {
+        direct_base_url
+            .or(direct_url)
+            .ok_or(ApiError::InvalidInput)?
+            .to_owned()
+    };
+
+    if let Some(api_key) = opt_json_non_empty_str(object, "apiKey")? {
+        request_headers.retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
+        request_headers.push(("Authorization".to_owned(), format!("Bearer {api_key}")));
+    }
+
+    let pinned_target = state
+        .outbound
+        .validate_target(&target_url)
+        .await
+        .map_err(map_outbound_error)?;
+
+    Ok((pinned_target, request_headers))
+}
+
+fn req_json_str<'a>(object: &'a Map<String, Value>, key: &str) -> Result<&'a str, ApiError> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or(ApiError::InvalidInput)
+}
+
+fn opt_json_non_empty_str<'a>(
+    object: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, ApiError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Err(ApiError::InvalidInput)
+            } else {
+                Ok(Some(trimmed))
+            }
+        }
+        Some(_) => Err(ApiError::InvalidInput),
+    }
+}
+
+fn extract_provider_node_data(object: &Map<String, Value>) -> Result<Value, ApiError> {
+    if let Some(data) = object.get("data") {
+        if !data.is_object() {
+            return Err(ApiError::InvalidInput);
+        }
+        return Ok(data.clone());
+    }
+    let base_url = req_json_str(object, "baseUrl")?;
+    Ok(json!({ "baseUrl": base_url }))
 }
 
 /// Sensitive-operation re-authentication contract. Real database export/import
@@ -2561,6 +2888,389 @@ mod tests {
             Some("model-a")
         );
 
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn provider_nodes_and_validation_enforce_auth_csrf_save_ssrf_and_wire_use_ssrf() {
+        use crate::db::ProviderConnectionInput;
+        use crate::outbound::{OutboundClientConfig, StaticDnsResolver};
+        use std::net::Ipv4Addr;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-api-ssrf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        let keys: Arc<dyn ExternalKeyProvider> =
+            Arc::new(crate::keys::InMemoryKeyProvider::single(1, [44u8; 32]).unwrap());
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let clock = Arc::new(ManualClock::new(2_000));
+
+        // Local mock wire upstream + local redirect-to-metadata trap.
+        let trap_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let trap_port = trap_listener.local_addr().unwrap().port();
+        let trap_handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = trap_listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        let ok_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ok_port = ok_listener.local_addr().unwrap().port();
+        let captured_auth = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_auth_clone = Arc::clone(&captured_auth);
+        let ok_handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = ok_listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                captured_auth_clone
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).to_string());
+                let _ = sock
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .await;
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        let resolver = Arc::new(StaticDnsResolver::new(vec![
+            (
+                "public.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
+            ),
+            (
+                "wire-ok.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+            (
+                "wire-trap.example".to_owned(),
+                vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            ),
+            (
+                "mixed.example".to_owned(),
+                vec![
+                    IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+                    IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                ],
+            ),
+        ]));
+        let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+            resolver,
+            OutboundClientConfig::default(),
+            vec![ok_port, trap_port],
+        ));
+        let router = production_router_with_outbound(
+            Some(config),
+            Some(db.clone()),
+            Some(keys.clone()),
+            outbound,
+            clock,
+        )
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            "127.0.0.1:4100".parse::<SocketAddr>().unwrap(),
+        ));
+
+        // 1. Auth precedence: unauthenticated invalid JSON must fail 401 before parsing.
+        for (method, path) in [
+            (Method::GET, "/api/provider-nodes"),
+            (Method::POST, "/api/provider-nodes"),
+            (Method::POST, "/api/provider-nodes/validate"),
+            (Method::POST, "/api/providers/validate"),
+        ] {
+            let unauth = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .body(Body::from("not json"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        let login_res = login(&router, PASSWORD).await;
+        let cookie = cookie_from(&login_res);
+        let csrf = csrf_for(&router, &cookie).await;
+
+        // 2. CSRF / Origin precedence on mutation routes.
+        let missing_csrf = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/provider-nodes")
+                    .header("cookie", &cookie)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_csrf.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Save-boundary SSRF rejections leave DB empty.
+        for bad_url in [
+            "http://127.0.0.1/v1",
+            "http://localhost/v1",
+            "http://localhost./v1",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/v1",
+            "http://2130706433/v1",
+            "https://user:pass@public.example/v1",
+            "https://mixed.example/v1",
+            "https://unlisted.example/v1",
+        ] {
+            let res = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/api/provider-nodes")
+                        .header("cookie", &cookie)
+                        .header("x-csrf-token", &csrf)
+                        .header("origin", ORIGIN_VALUE)
+                        .header("sec-fetch-site", "same-origin")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            serde_json::to_vec(&json!({
+                                "id": "bad-node",
+                                "type": "openai-compatible",
+                                "name": "Bad",
+                                "baseUrl": bad_url
+                            }))
+                            .unwrap(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::BAD_REQUEST,
+                "save accepted unsafe URL {bad_url}"
+            );
+        }
+        assert!(db.list_provider_nodes().await.unwrap().is_empty());
+
+        // 4. Positive save via POST /api/provider-nodes + listing via GET /api/provider-nodes.
+        let save_ok = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/provider-nodes")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "id": "wire-node",
+                            "type": "openai-compatible",
+                            "name": "Wire Node",
+                            "baseUrl": format!("http://wire-ok.example:{ok_port}/v1/models")
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_ok.status(), StatusCode::CREATED);
+
+        let list_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/provider-nodes")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let list_json = response_json(list_res).await;
+        assert_eq!(list_json["nodes"].as_array().unwrap().len(), 1);
+        assert_eq!(list_json["nodes"][0]["id"], "wire-node");
+
+        // 5. Saved-node-ID validation and direct-URL validation execute pinned HTTP probes.
+        let val_by_id = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/provider-nodes/validate")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"nodeId":"wire-node"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(val_by_id.status(), StatusCode::OK);
+        let val_by_id_json = response_json(val_by_id).await;
+        assert_eq!(val_by_id_json["valid"], true);
+        assert_eq!(val_by_id_json["status"], 200);
+
+        // Connection-ID validation sends encrypted apiKey over pinned transport cleanly.
+        db.upsert_provider_connection(
+            keys.as_ref(),
+            &ProviderConnectionInput {
+                id: "conn-ok".to_owned(),
+                provider: "openai-compatible".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "Conn OK".to_owned(),
+                email: None,
+                priority: 1,
+                is_active: true,
+                data: json!({
+                    "baseUrl": format!("http://wire-ok.example:{ok_port}/v1/chat"),
+                    "apiKey": "provider-secret-key"
+                }),
+                created_at: "2026-12-09T00:00:00Z".to_owned(),
+                updated_at: "2026-12-09T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let val_conn = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/providers/validate")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"connectionId":"conn-ok"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(val_conn.status(), StatusCode::OK);
+        assert!(captured_auth.lock().unwrap().iter().any(|raw| {
+            raw.to_ascii_lowercase()
+                .contains("authorization: bearer provider-secret-key")
+        }));
+
+        // 6. Upstream 302 redirect to metadata IP fails closed with 400.
+        let trap_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/providers/validate")
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", &csrf)
+                    .header("origin", ORIGIN_VALUE)
+                    .header("sec-fetch-site", "same-origin")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "baseUrl": format!("http://wire-trap.example:{trap_port}/check")
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(trap_res.status(), StatusCode::BAD_REQUEST);
+
+        // 7. Legacy pre-existing DB node row containing forbidden URL fails closed at use time.
+        db.insert_raw_provider_node_for_test(
+            "legacy-evil-node",
+            "openai-compatible",
+            "Legacy Evil",
+            &json!({ "baseUrl": "http://169.254.169.254/latest/meta-data/" }),
+        )
+        .await
+        .unwrap();
+        for endpoint in ["/api/provider-nodes/validate", "/api/providers/validate"] {
+            let legacy_res = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri(endpoint)
+                        .header("cookie", &cookie)
+                        .header("x-csrf-token", &csrf)
+                        .header("origin", ORIGIN_VALUE)
+                        .header("sec-fetch-site", "same-origin")
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"nodeId":"legacy-evil-node"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                legacy_res.status(),
+                StatusCode::BAD_REQUEST,
+                "legacy node unexpectedly allowed at {endpoint}"
+            );
+        }
+
+        // 8. Conflicting nodeId + baseUrl OR baseUrl + url rejects 400 cleanly.
+        for conflicting in [
+            r#"{"nodeId":"wire-node","baseUrl":"https://public.example/v1"}"#,
+            r#"{"baseUrl":"https://public.example/v1","url":"http://127.0.0.1/admin"}"#,
+        ] {
+            let conflict = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/api/providers/validate")
+                        .header("cookie", &cookie)
+                        .header("x-csrf-token", &csrf)
+                        .header("origin", ORIGIN_VALUE)
+                        .header("sec-fetch-site", "same-origin")
+                        .header("content-type", "application/json")
+                        .body(Body::from(conflicting))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(conflict.status(), StatusCode::BAD_REQUEST);
+        }
+
+        trap_handle.abort();
+        ok_handle.abort();
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
     }

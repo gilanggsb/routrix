@@ -11,7 +11,7 @@ use url::{Host, Url};
 
 const REDACTED: &str = "[REDACTED]";
 const ENVELOPE_VERSION: u8 = 1;
-const MAX_REDIRECTS: usize = 5;
+pub const MAX_REDIRECTS: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecurityError {
@@ -229,7 +229,7 @@ impl AllowedUrl {
     }
 }
 
-fn validate_with(value: &str, resolver: Option<&Resolver>) -> Result<AllowedUrl, SecurityError> {
+pub fn parse_and_validate_url_base(value: &str) -> Result<(Url, String), SecurityError> {
     if value.split_once("://").is_none() {
         return Err(SecurityError::UnsafeUrl);
     }
@@ -237,14 +237,31 @@ fn validate_with(value: &str, resolver: Option<&Resolver>) -> Result<AllowedUrl,
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
         return Err(SecurityError::UnsafeUrl);
     }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(SecurityError::UnsafeUrl);
+    }
 
-    let host = parsed.host_str().ok_or(SecurityError::UnsafeUrl)?;
-    if host.is_empty() {
-        return Err(SecurityError::UnsafeUrl);
-    }
-    if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
-        return Err(SecurityError::UnsafeUrl);
-    }
+    let bare_host = {
+        let host = parsed.host_str().ok_or(SecurityError::UnsafeUrl)?;
+        let bare = host.trim_end_matches('.');
+        if bare.is_empty()
+            || bare.eq_ignore_ascii_case("localhost")
+            || bare.to_ascii_lowercase().ends_with(".localhost")
+        {
+            return Err(SecurityError::UnsafeUrl);
+        }
+        bare.to_owned()
+    };
+
+    Ok((parsed, bare_host))
+}
+
+fn validate_with(
+    value: &str,
+    resolver: Option<&Resolver>,
+    allow_unresolved_domain: bool,
+) -> Result<AllowedUrl, SecurityError> {
+    let (parsed, bare_host) = parse_and_validate_url_base(value)?;
 
     match parsed.host() {
         Some(Host::Ipv4(ip)) => {
@@ -258,13 +275,14 @@ fn validate_with(value: &str, resolver: Option<&Resolver>) -> Result<AllowedUrl,
             }
         }
         Some(Host::Domain(_)) => {
-            let Some(resolver) = resolver else {
-                return Err(SecurityError::UnsafeUrl);
-            };
-            for ip in resolver.lookup(host)? {
-                if is_non_public_ip(*ip) {
-                    return Err(SecurityError::UnsafeUrl);
+            if let Some(resolver) = resolver {
+                for ip in resolver.lookup(&bare_host)? {
+                    if is_non_public_ip(*ip) {
+                        return Err(SecurityError::UnsafeUrl);
+                    }
                 }
+            } else if !allow_unresolved_domain {
+                return Err(SecurityError::UnsafeUrl);
             }
         }
         None => return Err(SecurityError::UnsafeUrl),
@@ -272,7 +290,7 @@ fn validate_with(value: &str, resolver: Option<&Resolver>) -> Result<AllowedUrl,
     Ok(AllowedUrl { url: parsed })
 }
 
-fn is_non_public_ip(ip: IpAddr) -> bool {
+pub fn is_non_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             ip.is_loopback()
@@ -290,14 +308,16 @@ fn is_non_public_ip(ip: IpAddr) -> bool {
         // Ruling: default-deny IPv6. Only documented globally-routable unicast
         // (2000::/3) is allowed, minus the IETF-protocol/reserved 2001::/23
         // block (covering benchmarking 2001:2::/48 and ORCHID
-        // 2001:10::/28 + 2001:20::/28) and documentation 2001:db8::/32. Every
-        // other class fails closed: loopback, unspecified, ULA fc00::/7,
-        // link-local fe80::/10, deprecated site-local fec0::/10, multicast
-        // ff00::/8, and IPv4-mapped/IPv4-compatible forms.
+        // 2001:10::/28 + 2001:20::/28), documentation 2001:db8::/32, and
+        // deprecated 6to4 tunneling 2002::/16. Every other class fails closed:
+        // loopback, unspecified, ULA fc00::/7, link-local fe80::/10,
+        // deprecated site-local fec0::/10, multicast ff00::/8, and
+        // IPv4-mapped/IPv4-compatible forms.
         IpAddr::V6(ip) => {
             !(in_ipv6_range(ip, 0x2000u128 << 112, 3)
                 && !in_ipv6_range(ip, 0x2001_0000u128 << 96, 23)
-                && !in_ipv6_range(ip, 0x2001_0db8u128 << 96, 32))
+                && !in_ipv6_range(ip, 0x2001_0db8u128 << 96, 32)
+                && !in_ipv6_range(ip, 0x2002_0000u128 << 96, 16))
         }
     }
 }
@@ -321,18 +341,24 @@ fn in_ipv6_range(ip: Ipv6Addr, base: u128, prefix: u32) -> bool {
     (u128::from(ip) & mask) == (base & mask)
 }
 
+/// Literal and syntactic URL validation used at storage boundaries before
+/// async DNS resolution runs on the transport boundary.
+pub fn validate_url_literal(value: &str) -> Result<AllowedUrl, SecurityError> {
+    validate_with(value, None, true)
+}
+
 /// Save-boundary validation: every hostname must resolve through the injected
 /// deterministic resolver to only public addresses. No DNS or network access.
 pub fn validate_url_for_save(
     value: &str,
     resolver: &Resolver,
 ) -> Result<AllowedUrl, SecurityError> {
-    validate_with(value, Some(resolver))
+    validate_with(value, Some(resolver), false)
 }
 
 /// Use-boundary validation shares the same core as save validation.
 pub fn validate_url_for_use(value: &str, resolver: &Resolver) -> Result<AllowedUrl, SecurityError> {
-    validate_with(value, Some(resolver))
+    validate_with(value, Some(resolver), false)
 }
 
 /// Redirect policy: the target URL is revalidated with the same core, and the
@@ -347,7 +373,7 @@ pub fn validate_redirect_chain(
     }
     let mut current = initial.clone();
     for target in redirects {
-        current = validate_with(target, Some(resolver))?;
+        current = validate_with(target, Some(resolver), false)?;
     }
     Ok(current)
 }
@@ -821,6 +847,7 @@ mod tests {
             "http://[2001:2::1]/",
             "http://[2001:10::1]/",
             "http://[2001:20::1]/",
+            "http://[2002:7f00:0001::1]/",
             "http://[fec0::1]/",
             "http://[::ffff:2001:db8::1]/",
             "http://[::ffff:fec0::1]/",
@@ -1164,6 +1191,38 @@ mod tests {
         })();
         let _ = fs::remove_dir_all(&root);
         result.unwrap();
+    }
+
+    #[test]
+    fn ssrf_policy_rejects_userinfo_trailing_dot_localhost_and_obfuscated_ips() {
+        let resolver = resolver_with(&[("public.example", &["93.184.216.34"])]);
+        for url in [
+            "https://user:secret@93.184.216.34/v1",
+            "https://user@public.example/v1",
+            "https://public.example@127.0.0.1/v1",
+            "http://localhost./",
+            "http://api.localhost./",
+            "http://2130706433/",
+            "http://0177.0.0.1/",
+            "http://0x7f.0.0.1/",
+            "http://0x7f000001/",
+            "http://127.1/",
+        ] {
+            assert!(
+                validate_url_for_save(url, &resolver).is_err(),
+                "save should reject {url}"
+            );
+            assert!(
+                validate_url_for_use(url, &resolver).is_err(),
+                "use should reject {url}"
+            );
+            assert!(
+                validate_url_literal(url).is_err(),
+                "literal guard should reject {url}"
+            );
+        }
+        assert!(validate_url_literal("https://public.example/v1").is_ok());
+        assert!(validate_url_literal("https://93.184.216.34/v1").is_ok());
     }
 
     fn unique_test_path(name: &str) -> PathBuf {

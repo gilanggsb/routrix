@@ -3,7 +3,33 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261209-01-durable-persistence-and-keys.md (completed; T1–T4 independently APPROVED)
+Latest plan: .grimoire/plans/20261209-02-provider-outbound-ssrf.md (completed; T1–T3 independently APPROVED)
+
+## Done: P3 Provider Outbound Transport and SSRF Enforcement
+
+**Completed:** 2026-12-10 (WIB) | **Started:** 2026-12-09 (WIB)
+**Goal:** Build the real outbound provider HTTP(S) transport layer with unified save/use SSRF validation, single-resolution IP pinning (`TcpStream::connect` + `peer_addr()` check), explicit per-hop redirect revalidation (`<= MAX_REDIRECTS`), DNS-rebinding resistance, and deterministic local transport fixtures without external network probes.
+**Plan:** `.grimoire/plans/20261209-02-provider-outbound-ssrf.md`
+
+### Steps
+
+- [x] T1: Resolver-to-connect SSRF policy hardening (`security.rs`), `hyper`/`tokio-rustls`/`webpki-roots` lockfile resolution, and pinned `OutboundClient` (`outbound.rs`)
+- [x] T2: Unified save- & use-boundary SSRF enforcement in `db.rs` (`upsert_provider_node`, `upsert_proxy_pool`, `upsert_provider_connection`, `import_database`) and authenticated/CSRF-protected API routes (`GET`/`POST /api/provider-nodes`, `POST /api/provider-nodes/validate`, `POST /api/providers/validate`)
+- [x] T3: `#[cfg(test)]`-only loopback transport wire tests and external integration suite (`apps/server/tests/ssrf_transport.rs`)
+
+### Decisions
+
+- User approved executing P3 (`gas jalan`, resolving Gates #1–#4): `hyper` (`client`, `http1`), `hyper-util` (`tokio`), `http-body-util`, `tokio-rustls`/`rustls`/`webpki-roots` locked in `Cargo.lock`; explicit `<= 5`-hop redirect revalidation with cross-origin stripping of `Authorization`, `Proxy-Authorization`, `Cookie`, `Cookie2`, `X-Api-Key`, `Api-Key`, and `X-Routrix-*`; fail-closed at `use` time for pre-existing legacy DB rows; `#[cfg(test)]`-only loopback port allowlist unreachable in release builds.
+
+### Blockers
+
+- None for P3 (T1–T3 implemented, verified, and independently re-reviewed **APPROVED**; changes remain uncommitted in working tree pending user commit instruction). Next phase: P4 (Provider LLM execution, streaming, and metering).
+
+### Log
+
+- 2026-12-09 (WIB): Added `hyper` client/http1, `tokio-rustls`, `rustls`, `webpki-roots`, and `http-body-util` to `apps/server/Cargo.toml` and `Cargo.lock`; hardened `security.rs` (`parse_and_validate_url_base`, `validate_url_literal`, `is_non_public_ip` including deprecated 6to4 `2002::/16`, `MAX_REDIRECTS`, userinfo and trailing-dot `localhost.` rejections); built `apps/server/src/outbound.rs`; enforced save/use boundaries in `db.rs` and `api.rs`; added `apps/server/tests/ssrf_transport.rs`.
+- 2026-12-09 (WIB): Independent P3 review returned `NEEDS_CHANGES` (3 findings: `OutboundRequest`/`OutboundResponse` `Debug` output printed plaintext headers/body, double DNS lookup per hop/route, and ambiguous `baseUrl`+`url` input silently ignoring `url`; plus non-blocking URL parser dedup, `import_database` pre-validation, and IPv6 `2002::/16` hardening). Addressed all findings (`fmt::Debug` redaction, `execute_pinned` + single-resolve hop loop, `source_count != 1` across all 4 fields, shared `parse_and_validate_url_base`, pre-transaction DB import URL checks, `2002::/16` exclusion).
+- 2026-12-10 (WIB): Re-verified after final code edits: `cargo fmt --check`, `cargo test --workspace --offline --locked` (103 lib + 4 bin + 2 `persistence_permissions` + 2 `ssrf_transport` = 111 passed), `cargo test --workspace --features server/e2e-fixture --offline --locked` (103 lib + 6 bin + 2 `persistence_permissions` + 2 `ssrf_transport` = 113 passed), `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (0 errors/warnings), `npm --prefix frontend/web run test:e2e` (2/2 passed), and `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed). Independent re-review verdict: **APPROVED**.
 
 ## Done: P2 Durable Persistence, Keys, Migrations, and Backup
 
