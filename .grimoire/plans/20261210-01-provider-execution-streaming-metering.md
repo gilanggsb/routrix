@@ -16,6 +16,7 @@ _User approved plan & Gates #1–#4 on branch `feat/initial-skeleton` (`2026-12-
 - Unbounded upstream SSE stream DoS / leaked socket after client disconnect / SSRF bypass in streaming hops -> covered by T2 (`OutboundClient::execute_stream`).
 - Plaintext secret leakage in `requestDetails`, usage logs, or upstream error passthrough -> covered by T3 (`sanitize_request_details_json`).
 **Previous phase:** `.grimoire/plans/20261209-02-provider-outbound-ssrf.md` (committed at `31ddc25`)
+**Next phase:** `.grimoire/plans/20261210-02-compatibility-corpus-cutover-readiness.md` (done)
 **Created:** 2026-12-10 07:35 (WIB)
 **Updated:** 2026-12-10 08:33 (WIB)
 

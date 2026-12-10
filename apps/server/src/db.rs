@@ -2024,8 +2024,10 @@ impl Database {
             "SELECT id, isActive, testStatus, data, createdAt, updatedAt FROM proxyPools ORDER BY id",
             |row| {
                 let data_str: String = row.get("data");
-                let data: Value =
+                let mut data: Value =
                     serde_json::from_str(&data_str).map_err(|_| DbError::UnsupportedVersion)?;
+                let _ = open_sensitive_json_fields(&mut data, key_provider, true)?;
+                seal_sensitive_json_fields(&mut data, &active_key)?;
                 Ok(json!({
                     "id": row.get::<String, _>("id"),
                     "isActive": row.get::<i64, _>("isActive") != 0,
@@ -2111,8 +2113,9 @@ impl Database {
             "SELECT id, timestamp, provider, model, connectionId, status, data FROM requestDetails ORDER BY id",
             |row| {
                 let data_str: String = row.get("data");
-                let data: Value =
+                let mut data: Value =
                     serde_json::from_str(&data_str).map_err(|_| DbError::UnsupportedVersion)?;
+                sanitize_request_details_json(&mut data);
                 Ok(json!({
                     "id": row.get::<String, _>("id"),
                     "timestamp": row.get::<String, _>("timestamp"),
@@ -2200,10 +2203,14 @@ impl Database {
             let data = obj.get("data").ok_or(DbError::InvalidInput)?;
             validate_outbound_urls_in_json(data, true)?;
         }
+        let mut validated_proxy_pools = Vec::with_capacity(proxy_pools.len());
         for item in proxy_pools {
             let obj = item.as_object().ok_or(DbError::InvalidInput)?;
-            let data = obj.get("data").ok_or(DbError::InvalidInput)?;
-            validate_outbound_urls_in_json(data, false)?;
+            let mut data = obj.get("data").cloned().ok_or(DbError::InvalidInput)?;
+            validate_outbound_urls_in_json(&data, false)?;
+            let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
+            seal_sensitive_json_fields(&mut data, &active_key)?;
+            validated_proxy_pools.push((obj, data));
         }
 
         let mut validated_api_keys = Vec::with_capacity(api_keys.len());
@@ -2272,8 +2279,8 @@ impl Database {
         for item in provider_nodes {
             insert_provider_node_row(&mut tx, item).await?;
         }
-        for item in proxy_pools {
-            insert_proxy_pool_row(&mut tx, item).await?;
+        for (obj, sealed_data) in validated_proxy_pools {
+            insert_proxy_pool_row_with_data(&mut tx, obj, &sealed_data).await?;
         }
         for (row, sealed_key) in validated_api_keys {
             sqlx::query(
@@ -2625,6 +2632,14 @@ async fn insert_proxy_pool_row(
     let obj = item.as_object().ok_or(DbError::InvalidInput)?;
     let data_val = obj.get("data").ok_or(DbError::InvalidInput)?;
     validate_outbound_urls_in_json(data_val, false)?;
+    insert_proxy_pool_row_with_data(tx, obj, data_val).await
+}
+
+async fn insert_proxy_pool_row_with_data(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    obj: &Map<String, Value>,
+    data_val: &Value,
+) -> Result<(), DbError> {
     let data = serde_json::to_string(data_val).map_err(|_| DbError::InvalidInput)?;
     sqlx::query(
         "INSERT INTO proxyPools (id, isActive, testStatus, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
@@ -2640,14 +2655,17 @@ async fn insert_proxy_pool_row(
     Ok(())
 }
 
-const OUTBOUND_URL_KEYS: &[&str] = &[
+pub const OUTBOUND_URL_KEYS: &[&str] = &[
     "baseUrl",
     "base_url",
-    "proxyUrl",
-    "proxy_url",
     "apiBase",
     "api_base",
+    "proxyUrl",
+    "proxy_url",
     "url",
+    "endpoint",
+    "endpointUrl",
+    "endpoint_url",
 ];
 
 fn validate_outbound_urls_in_json(value: &Value, require_base_url: bool) -> Result<(), DbError> {
@@ -2754,8 +2772,9 @@ async fn insert_request_detail_row(
     item: &Value,
 ) -> Result<(), DbError> {
     let obj = item.as_object().ok_or(DbError::InvalidInput)?;
-    let data = serde_json::to_string(obj.get("data").ok_or(DbError::InvalidInput)?)
-        .map_err(|_| DbError::InvalidInput)?;
+    let mut data_val = obj.get("data").cloned().ok_or(DbError::InvalidInput)?;
+    sanitize_request_details_json(&mut data_val);
+    let data = serde_json::to_string(&data_val).map_err(|_| DbError::InvalidInput)?;
     sqlx::query(
         "INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
@@ -3716,6 +3735,31 @@ mod tests {
             details[0].data["request"]["headers"]["authorization"],
             "[REDACTED]"
         );
+
+        // Verify export_database seals proxyPools credentials and sanitizes raw requestDetails rows.
+        db.upsert_proxy_pool(&ProxyPoolInput {
+            id: "pool-export".to_owned(),
+            is_active: true,
+            test_status: None,
+            data: json!({ "proxyUrl": "https://proxy.example.com:8443", "password": "pool-export-secret" }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES ('det-raw-sql', '2026-12-10T03:00:00Z', 'openai', 'gpt-4o', 'c1', 200, ?)",
+        )
+        .bind(r#"{"request":{"headers":{"authorization":"Bearer raw-sql-secret"}}}"#)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let exported = db.export_database(&keys).await.unwrap();
+        let export_str = serde_json::to_string(&exported).unwrap();
+        assert!(!export_str.contains("pool-export-secret"));
+        assert!(!export_str.contains("raw-sql-secret"));
+        assert!(export_str.contains("rtxe:v1:"));
+        db.import_database(&keys, &exported).await.unwrap();
 
         db.close().await;
         let _ = fs::remove_dir_all(&root);

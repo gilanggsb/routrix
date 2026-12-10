@@ -28,6 +28,7 @@ use server::{
 use tower::ServiceExt;
 
 const APPENDIX_MD: &str = include_str!("../../../audit/API_ROUTE_APPENDIX.md");
+const MATRIX_MD: &str = include_str!("../../../.grimoire/evidence/P5-176-route-cutover-matrix.md");
 const ORIGIN_VALUE: &str = "http://localhost:20127";
 const PASSWORD: &str = "p5-corpus-password";
 const CLI_TOKEN: &str = "p5-corpus-cli-token";
@@ -1042,6 +1043,40 @@ fn compatibility_corpus_covers_all_176_routes_without_omissions() {
     assert_eq!(native_count, 33);
     assert_eq!(changed_count, 9);
     assert_eq!(deferred_count, 134);
+
+    let mut matrix_map = BTreeMap::new();
+    for line in MATRIX_MD.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('|').map(str::trim).collect();
+        if cols.len() >= 6 && cols[1].parse::<usize>().is_ok() && cols[2].starts_with("/api/") {
+            let disp = match cols[4] {
+                "`NATIVE_VERIFIED`" => RouteDisposition::NativeVerified,
+                "`INTENTIONAL_SECURITY_CHANGE`" => RouteDisposition::IntentionalSecurityChange,
+                "`DEFERRED_OUT_OF_CORE`" => RouteDisposition::DeferredOutOfCore,
+                other => panic!("unexpected disposition in matrix for {}: {other}", cols[2]),
+            };
+            assert!(
+                matrix_map.insert(cols[2], disp).is_none(),
+                "duplicate route in matrix: {}",
+                cols[2]
+            );
+        }
+    }
+    assert_eq!(
+        matrix_map.len(),
+        176,
+        "matrix must cover all 176 historical routes"
+    );
+    for (route, (expected, _)) in &manifest_map {
+        assert_eq!(
+            matrix_map.get(route),
+            Some(expected),
+            "matrix mismatch for route {route}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1107,8 +1142,13 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
         "/api/version/shutdown",
         "/api/version/update",
         "/api/settings/proxy-test",
+        "/api/cli-tools/antigravity-mitm",
+        "/api/cli-tools/antigravity-mitm/alias",
     ] {
-        let method = if removed.contains("status") || removed.contains("init") {
+        let method = if removed.contains("status")
+            || removed.contains("init")
+            || removed.contains("antigravity-mitm")
+        {
             Method::GET
         } else {
             Method::POST
@@ -1331,6 +1371,27 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
     .unwrap();
     assert!(!put_provider_txt.contains("sk-upstream-secret-2"));
 
+    let node_ssrf_post = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::POST,
+            "/api/provider-nodes",
+            &cookie,
+            &csrf,
+            json!({
+                "id": "n-ssrf",
+                "type": "openai-compatible",
+                "name": "SSRF Node",
+                "data": {
+                    "baseUrl": "https://api.example.test/v1",
+                    "endpointUrl": "http://169.254.169.254/latest/meta-data"
+                }
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(node_ssrf_post.status(), StatusCode::BAD_REQUEST);
+
     let node_post = router
         .clone()
         .oneshot(session_json_req(
@@ -1365,6 +1426,8 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
         .await
         .unwrap();
     assert_eq!(node_put.status(), StatusCode::OK);
+    let node_put_json = response_json(node_put).await;
+    assert!(node_put_json["node"]["createdAt"].as_str().is_some());
 
     let pool_post = router
         .clone()
@@ -1391,6 +1454,31 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
     .unwrap();
     assert!(!pool_txt.contains("proxy-secret-value"));
 
+    let pool_put = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::PUT,
+            "/api/proxy-pools/pool-good",
+            &cookie,
+            &csrf,
+            json!({
+                "isActive": false,
+                "testStatus": "ok",
+                "data": { "proxyUrl": "https://api.example.test:8443", "password": "proxy-secret-updated" }
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pool_put.status(), StatusCode::OK);
+    let pool_put_txt = String::from_utf8(
+        to_bytes(pool_put.into_body(), 16 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(!pool_put_txt.contains("proxy-secret-updated"));
+
     let combo_post = router
         .clone()
         .oneshot(session_json_req(
@@ -1408,6 +1496,120 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
         .await
         .unwrap();
     assert_eq!(combo_post.status(), StatusCode::CREATED);
+    let combo_post_json = response_json(combo_post).await;
+    assert!(combo_post_json["combo"]["createdAt"].as_str().is_some());
+
+    let combo_get = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/combos/combo-1")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(combo_get.status(), StatusCode::OK);
+
+    let combo_put = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::PUT,
+            "/api/combos/combo-1",
+            &cookie,
+            &csrf,
+            json!({
+                "name": "updated-combo",
+                "kind": "round-robin",
+                "models": ["fast", "openai/gpt-4o"]
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(combo_put.status(), StatusCode::OK);
+
+    let key_put = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::PUT,
+            "/api/keys/k-corpus",
+            &cookie,
+            &csrf,
+            json!({
+                "name": "Renamed Corpus Key",
+                "isActive": true
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(key_put.status(), StatusCode::OK);
+    let key_put_json = response_json(key_put).await;
+    assert_eq!(key_put_json["apiKey"]["name"], "Renamed Corpus Key");
+    assert!(key_put_json["apiKey"].get("plaintextKey").is_none());
+
+    let put_alias = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::PUT,
+            "/api/models/alias",
+            &cookie,
+            &csrf,
+            json!({"alias": "temp-alias", "model": "openai/gpt-4o-mini"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(put_alias.status(), StatusCode::OK);
+
+    let get_alias = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/alias/temp-alias")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_alias.status(), StatusCode::OK);
+
+    let del_alias_body = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::DELETE,
+            "/api/models/alias",
+            &cookie,
+            &csrf,
+            json!({"alias": "temp-alias"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(del_alias_body.status(), StatusCode::OK);
+
+    let _ = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::PUT,
+            "/api/models/alias",
+            &cookie,
+            &csrf,
+            json!({"alias": "temp-alias-2", "model": "openai/gpt-4o-mini"}),
+        ))
+        .await
+        .unwrap();
+    let del_alias_path = router
+        .clone()
+        .oneshot(session_json_req(
+            Method::DELETE,
+            "/api/models/alias/temp-alias-2",
+            &cookie,
+            &csrf,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(del_alias_path.status(), StatusCode::OK);
 
     // 6. Settings mitmSudoConfigured redaction & database strict re-auth / atomic rollback.
     db.set_mitm_sudo_encrypted_for_test("rtxe:v1:opaque-ciphertext")
@@ -1465,6 +1667,7 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
     .unwrap();
     assert!(!export_text.contains("sk-upstream-secret-2"));
     assert!(!export_text.contains("sk-corpus-secret-1"));
+    assert!(!export_text.contains("proxy-secret-updated"));
 
     let mut bad_import = session_json_req(
         Method::POST,
@@ -1663,6 +1866,73 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
         let text =
             String::from_utf8(to_bytes(ok.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
         assert!(!text.contains("sk-corpus-secret-1"));
+    }
+
+    // Re-check database export AFTER requestDetails and proxyPools writes to confirm zero secret leakage, then verify DELETE endpoints.
+    let export_after = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/settings/database")
+                .header(header::COOKIE, &cookie)
+                .header(REAUTH_PASSWORD_HEADER, PASSWORD)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(export_after.status(), StatusCode::OK);
+    let export_after_txt = String::from_utf8(
+        to_bytes(export_after.into_body(), 256 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(!export_after_txt.contains("sk-corpus-secret-1"));
+    assert!(!export_after_txt.contains("proxy-secret-updated"));
+    assert!(!export_after_txt.contains("sk-upstream-secret-2"));
+
+    for (del_uri, get_uri) in [
+        ("/api/combos/combo-1", Some("/api/combos/combo-1")),
+        (
+            "/api/proxy-pools/pool-good",
+            Some("/api/proxy-pools/pool-good"),
+        ),
+        ("/api/providers/p-good", Some("/api/providers/p-good")),
+        ("/api/provider-nodes/n-good", None),
+        ("/api/keys/k-corpus", Some("/api/keys/k-corpus")),
+    ] {
+        let del = router
+            .clone()
+            .oneshot(session_json_req(
+                Method::DELETE,
+                del_uri,
+                &cookie,
+                &csrf,
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(del.status(), StatusCode::OK, "failed DELETE {del_uri}");
+        if let Some(check_get) = get_uri {
+            let gone = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(check_get)
+                        .header(header::COOKIE, &cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                gone.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 after delete on {check_get}"
+            );
+        }
     }
 
     // Logout closes the session cleanly.

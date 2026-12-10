@@ -35,8 +35,8 @@ use crate::{
     auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims},
     db::{
         ApiKeyAccessRecord, ApiKeyInput, ComboInput, ComboRecord, Database, DbError,
-        ProviderConnectionInput, ProviderConnectionRecord, ProviderNodeInput, ProxyPoolInput,
-        ProxyPoolRecord, UsageRecordInput,
+        OUTBOUND_URL_KEYS, ProviderConnectionInput, ProviderConnectionRecord, ProviderNodeInput,
+        ProviderNodeRecord, ProxyPoolInput, ProxyPoolRecord, UsageRecordInput,
     },
     keys::{ExternalKeyProvider, KeyError},
     outbound::{
@@ -1218,6 +1218,77 @@ fn map_outbound_error(error: OutboundError) -> ApiError {
     }
 }
 
+fn provider_node_json(record: ProviderNodeRecord) -> Value {
+    let mut data = record.data;
+    redact_sensitive_json_fields(&mut data);
+    json!({
+        "id": record.id,
+        "type": record.node_type,
+        "name": record.name,
+        "data": data,
+        "createdAt": record.created_at,
+        "updatedAt": record.updated_at,
+    })
+}
+
+async fn upsert_provider_node_request(
+    state: &ProductionState,
+    db: &Database,
+    path_id: Option<&str>,
+    value: Value,
+) -> Result<Value, ApiError> {
+    let object = value.as_object().ok_or(ApiError::InvalidInput)?;
+    let id = match path_id {
+        Some(id) => id.to_owned(),
+        None => req_json_str(object, "id")?.to_owned(),
+    };
+    let existing = if path_id.is_some() {
+        Some(
+            db.get_provider_node(&id)
+                .await
+                .map_err(map_db_error)?
+                .ok_or(ApiError::NotFound)?,
+        )
+    } else {
+        None
+    };
+    let node_type = req_json_str(object, "type")?.to_owned();
+    let name = req_json_str(object, "name")?.to_owned();
+    let data = extract_provider_node_data(object)?;
+
+    let base_url = data
+        .get("baseUrl")
+        .and_then(Value::as_str)
+        .ok_or(ApiError::InvalidInput)?;
+    state
+        .outbound
+        .validate_target(base_url)
+        .await
+        .map_err(map_outbound_error)?;
+    validate_outbound_data_urls(&state.outbound, &data).await?;
+
+    let (_, now) = format_epoch_utc(state.clock.now());
+    let created_at = existing
+        .map(|rec| rec.created_at)
+        .unwrap_or_else(|| now.clone());
+    db.upsert_provider_node(&ProviderNodeInput {
+        id: id.clone(),
+        node_type,
+        name,
+        data,
+        created_at,
+        updated_at: now,
+    })
+    .await
+    .map_err(map_db_error)?;
+    let saved = db
+        .get_provider_node(&id)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::NotFound)?;
+    Ok(provider_node_json(saved))
+}
+
 async fn provider_nodes_get_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
@@ -1231,19 +1302,7 @@ async fn provider_nodes_get_route(
     };
     match db.list_provider_nodes().await {
         Ok(nodes) => {
-            let encoded: Vec<Value> = nodes
-                .into_iter()
-                .map(|node| {
-                    json!({
-                        "id": node.id,
-                        "type": node.node_type,
-                        "name": node.name,
-                        "data": node.data,
-                        "createdAt": node.created_at,
-                        "updatedAt": node.updated_at,
-                    })
-                })
-                .collect();
+            let encoded: Vec<Value> = nodes.into_iter().map(provider_node_json).collect();
             (StatusCode::OK, Json(json!({ "nodes": encoded }))).into_response()
         }
         Err(error) => map_db_error(error).into_response(),
@@ -1264,56 +1323,9 @@ async fn provider_nodes_post_route(
     };
     let result = async {
         let value = request_json(request).await?;
-        let object = value.as_object().ok_or(ApiError::InvalidInput)?;
-        let id = req_json_str(object, "id")?;
-        let node_type = req_json_str(object, "type")?;
-        let name = req_json_str(object, "name")?;
-        let data = extract_provider_node_data(object)?;
-
-        let base_url = data
-            .get("baseUrl")
-            .and_then(Value::as_str)
-            .ok_or(ApiError::InvalidInput)?;
-        state
-            .outbound
-            .validate_target(base_url)
-            .await
-            .map_err(map_outbound_error)?;
-        if let Some(proxy_url) = data.get("proxyUrl").and_then(Value::as_str) {
-            state
-                .outbound
-                .validate_target(proxy_url)
-                .await
-                .map_err(map_outbound_error)?;
-        }
-
-        let now = state.clock.now().to_string();
-        let input = ProviderNodeInput {
-            id: id.to_owned(),
-            node_type: node_type.to_owned(),
-            name: name.to_owned(),
-            data: data.clone(),
-            created_at: now.clone(),
-            updated_at: now.clone(),
-        };
-        db.upsert_provider_node(&input)
-            .await
-            .map_err(map_db_error)?;
+        let node = upsert_provider_node_request(&state, &db, None, value).await?;
         Ok::<Response, ApiError>(
-            (
-                StatusCode::CREATED,
-                Json(json!({
-                    "node": {
-                        "id": id,
-                        "type": node_type,
-                        "name": name,
-                        "data": data,
-                        "createdAt": now,
-                        "updatedAt": now,
-                    }
-                })),
-            )
-                .into_response(),
+            (StatusCode::CREATED, Json(json!({ "node": node }))).into_response(),
         )
     }
     .await;
@@ -1688,19 +1700,7 @@ async fn combos_get_route(State(state): State<ProductionState>, headers: HeaderM
     };
     match db.list_combos().await {
         Ok(combos) => {
-            let list: Vec<Value> = combos
-                .into_iter()
-                .map(|c| {
-                    json!({
-                        "id": c.id,
-                        "name": c.name,
-                        "kind": c.kind,
-                        "models": c.models,
-                        "createdAt": c.created_at,
-                        "updatedAt": c.updated_at,
-                    })
-                })
-                .collect();
+            let list: Vec<Value> = combos.into_iter().map(combo_json).collect();
             (StatusCode::OK, Json(json!({ "combos": list }))).into_response()
         }
         Err(error) => map_db_error(error).into_response(),
@@ -1736,20 +1736,23 @@ async fn combos_post_route(
         let (_, timestamp) = format_epoch_utc(state.clock.now());
         db.upsert_combo(&ComboInput {
             id: id.clone(),
-            name: name.clone(),
-            kind: kind.clone(),
-            models: models.clone(),
+            name,
+            kind,
+            models,
             created_at: timestamp.clone(),
             updated_at: timestamp,
         })
         .await
         .map_err(map_db_error)?;
+        let saved = db
+            .get_combo(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
         Ok::<Response, ApiError>(
             (
                 StatusCode::CREATED,
-                Json(
-                    json!({ "combo": { "id": id, "name": name, "kind": kind, "models": models } }),
-                ),
+                Json(json!({ "combo": combo_json(saved) })),
             )
                 .into_response(),
         )
@@ -2116,22 +2119,11 @@ async fn v1_web_fetch_route(
     result.unwrap_or_else(IntoResponse::into_response)
 }
 
-const OUTBOUND_DATA_URL_KEYS: &[&str] = &[
-    "baseUrl",
-    "base_url",
-    "proxyUrl",
-    "proxy_url",
-    "url",
-    "endpoint",
-    "endpointUrl",
-    "endpoint_url",
-];
-
 fn collect_outbound_urls(value: &Value, out: &mut Vec<String>) -> Result<(), ApiError> {
     match value {
         Value::Object(map) => {
             for (k, v) in map {
-                if OUTBOUND_DATA_URL_KEYS.contains(&k.as_str()) {
+                if OUTBOUND_URL_KEYS.contains(&k.as_str()) {
                     match v {
                         Value::Null => {}
                         Value::String(s) => out.push(s.clone()),
@@ -2401,51 +2393,8 @@ async fn provider_nodes_put_id_route(
     };
     let result = async {
         let value = request_json(request).await?;
-        let existing = db
-            .get_provider_node(&id)
-            .await
-            .map_err(map_db_error)?
-            .ok_or(ApiError::NotFound)?;
-        let object = value.as_object().ok_or(ApiError::InvalidInput)?;
-        let node_type = req_json_str(object, "type")?.to_owned();
-        let name = req_json_str(object, "name")?.to_owned();
-        let data = extract_provider_node_data(object)?;
-        let base_url = data
-            .get("baseUrl")
-            .and_then(Value::as_str)
-            .ok_or(ApiError::InvalidInput)?;
-        state
-            .outbound
-            .validate_target(base_url)
-            .await
-            .map_err(map_outbound_error)?;
-        validate_outbound_data_urls(&state.outbound, &data).await?;
-        let now = state.clock.now().to_string();
-        db.upsert_provider_node(&ProviderNodeInput {
-            id: id.clone(),
-            node_type: node_type.clone(),
-            name: name.clone(),
-            data: data.clone(),
-            created_at: existing.created_at,
-            updated_at: now.clone(),
-        })
-        .await
-        .map_err(map_db_error)?;
-        Ok::<Response, ApiError>(
-            (
-                StatusCode::OK,
-                Json(json!({
-                    "node": {
-                        "id": id,
-                        "type": node_type,
-                        "name": name,
-                        "data": data,
-                        "updatedAt": now,
-                    }
-                })),
-            )
-                .into_response(),
-        )
+        let node = upsert_provider_node_request(&state, &db, Some(&id), value).await?;
+        Ok::<Response, ApiError>((StatusCode::OK, Json(json!({ "node": node }))).into_response())
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)

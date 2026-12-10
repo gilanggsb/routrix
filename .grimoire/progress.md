@@ -3,7 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261210-01-provider-execution-streaming-metering.md (done; T1–T4 independently APPROVED)
+Latest plan: .grimoire/plans/20261210-02-compatibility-corpus-cutover-readiness.md (done; T1–T3 independently APPROVED)
+
+## Done: P5 Historical 176-Route Compatibility Corpus and Cutover Readiness Review
+
+**Completed:** 2026-12-10 09:30 WIB | **Started:** 2026-12-10 08:45 WIB
+**Summary:** Closed core compatibility routes (`T0.10` `PUT /api/models` `(alias, model)` order fix, `/v1/messages/count_tokens`, `/v1/responses/compact`, SSRF-guarded `/v1/web/fetch`, `/v1`, `/v1/models/info`, `/v1beta/models`, `/api/health`, `/api/settings/require-login`, `/api/providers*`, `/api/provider-nodes/{id}`, `/api/keys*`, `/api/combos/{id}`, `/api/proxy-pools*`, `/api/usage/{stats,history,request-details}`), added machine-checked 176-route integration suite (`tests/compatibility_corpus.rs`), generated `.grimoire/evidence/P5-176-route-cutover-matrix.md` (`33 NATIVE_VERIFIED + 9 INTENTIONAL_SECURITY_CHANGE + 134 DEFERRED_OUT_OF_CORE = 176`), and updated `.grimoire/plans/decisions/T0.11-mvp0-exit-gate.md` (`§9`: `CORE_RUST_READY_WITH_EXPLICIT_DEVIATIONS`). Independent review **APPROVED** (`9a0a390a-6c1f-495e-a528-c9bd123a61e5`) after 1 fix round (unified `db::OUTBOUND_URL_KEYS` + shared `upsert_provider_node_request`, sealed `proxyPools` & sanitized `requestDetails` in `export_database`/`import_database`, unified `combo_json`, and expanded `compatibility_corpus.rs` to test 9/9 closed routes and all CRUD methods).
+**Decisions:** Option A targeted core closure; `export_database` seals `proxyPools.data` and runs `sanitize_request_details_json` on `requestDetails` (non-blocking follow-up note: `rotate_encryption_key` should later re-seal `proxyPools.data` too before retiring old key versions); honest `T0.11` posture (`CORE_RUST_READY_WITH_EXPLICIT_DEVIATIONS`, keeping 134 sidecar/CLI/OAuth/media/SSO routes explicitly `DEFERRED_OUT_OF_CORE`).
+**Evidence:** Commands run: `cargo fmt --check`, `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (0 errors/warnings), `cargo test --workspace --offline --locked` (115 lib + 4 bin + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 126 passed), `cargo test --workspace --features server/e2e-fixture --offline --locked` (115 lib + 6 bin + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 128 passed), `npm --prefix frontend/web run test:e2e` (2/2 passed), `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed) | Results: all passed (wire loopback Rust tests and Playwright suites used `BypassSandbox: true` due to macOS seatbelt loopback bind/connect block) | Not run: none.
 
 ## Done: P4 Provider Execution, Protocol Translation, SSE Streaming, and Usage Metering
 
