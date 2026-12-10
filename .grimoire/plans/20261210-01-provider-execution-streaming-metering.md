@@ -42,7 +42,7 @@ _User approved plan & Gates #1–#4 on branch `feat/initial-skeleton` (`2026-12-
   - Split multi-byte UTF-8 / `\r\n` SSE boundaries across TCP chunks -> reassembled losslessly without corruption.
 - Verify: `cargo fmt --check && cargo test -p server outbound --offline --locked && cargo test -p server stream --offline --locked`
 
-### [ ] T2. Protocol normalization & bidirectional translation (`openai`, `claude`, `openai-responses`)
+### [x] T2. Protocol normalization & bidirectional translation (`openai`, `claude`, `openai-responses`)
 
 - Waits on: none
 - Files: `apps/server/src/translate.rs` (new), `apps/server/src/lib.rs` (edit)
