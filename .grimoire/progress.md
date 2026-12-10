@@ -3,7 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261210-03-sveltekit-core-management-ui.md (done; T1–T5 independently APPROVED)
+Latest plan: .grimoire/plans/20261210-04-feature-sliced-ui-refactor.md (done; T1–T4 independently APPROVED)
+
+## Done: P7 Thin Routes & Componentized Feature-Sliced UI Architecture
+
+**Completed:** 2026-12-10 11:37 WIB | **Started:** 2026-12-10 11:18 WIB
+**Summary:** Refactored all dashboard routes under `frontend/web/src/routes/` into pure thin entry gates (7–18 lines per `+page.svelte`, 162 lines total across all 12 route files), moving all API services, state logic, 20 single-purpose Svelte 5 sub-components, shared `StatusBanner.svelte`, and paired `.css` files cleanly into `frontend/web/src/features/{auth,dashboard,providers,keys,models,proxy-pools,usage,settings}` with zero inline `<style>` tags and full preservation of CSRF/cookie/re-auth/secret-clearing contracts. Independent review **APPROVED** (`dcd586da-70be-4c5f-bbd6-36d5e974e08b`).
+**Decisions:** Preserved `routes/dashboard/login/login.css` alongside `login/+page.svelte` static card wrapper and preserved all E2E DOM IDs/ARIA roles/text (`safePasswordSubmit`, `#conn-*`, `#key-*`, `#alias-*`, `#pool-*`, `#reauth-password`); non-blocking reviewer notes recorded (`SsrfTargetValidator` monospace success banner uses `.rx-banner.success.rx-mono`).
+**Evidence:** Commands run after final UI edits: `cargo fmt --check`, `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (`svelte-check`: 0 errors/0 warnings, 11 prerendered routes, zero `<style>` tags), `npm --prefix frontend/web run test:e2e` (2/2 passed), `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed), `npm --prefix frontend/web run test:e2e:dashboard` (1/1 passed) | Not run in P7: standalone `cargo test` (zero Rust files touched in P7; last run on `16493f6` passed 127 default / 129 `e2e-fixture`).
 
 ## Done: P6 SvelteKit Core Management Dashboard UI & Separated CSS Architecture
 

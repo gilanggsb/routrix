@@ -11,6 +11,7 @@ _Approved by user (`/goal oke setuju jalankan semua hanya request permission jik
 **Approach:** Pair every Svelte component/route cleanly with an external `.css` file scoped by a root class (`LoginForm.css`, `login.css`, `chat.css`, `fixture.css`, `DashboardShell.css`, etc.); build a shared CSRF/re-auth API client over `auth-api.ts`; expose `/dashboard` + `/dashboard/{providers,keys,models,proxy-pools,usage,settings}` while preserving `/dashboard/chat` as the post-login redirect target and keeping `/`, `/dashboard/login`, `/dashboard/fixture` backward compatible.
 **Out of scope:** Legacy Next.js deferred subsystems (`134 DEFERRED_OUT_OF_CORE` routes in `.grimoire/evidence/P5-176-route-cutover-matrix.md`: OAuth browser flows, pxpipe, headroom, tunnel, CLI tool config editors, TTS/media/video, OIDC/SAML).
 **Previous phase:** `.grimoire/plans/20261210-02-compatibility-corpus-cutover-readiness.md` (committed at `fd2c13e`)
+**Next phase:** `.grimoire/plans/20261210-04-feature-sliced-ui-refactor.md` (done)
 **Created:** 2026-12-10 09:56 (WIB)
 **Updated:** 2026-12-10 11:08 (WIB)
 
