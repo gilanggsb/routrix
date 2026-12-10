@@ -10,6 +10,7 @@ _Approved by user (`/goal oke jalanin`) on branch `feat/initial-skeleton` (`2026
 **Branch:** feat/initial-skeleton
 **Approach:** Mirror `features/auth/` (`services/`, `ui/` + `.css`) across `dashboard`, `providers`, `keys`, `models`, `proxy-pools`, `usage`, and `settings`; extract shared `StatusBanner.svelte` to eliminate repeated error/notice banners; preserve every DOM ID, ARIA label/role, redirect contract, and secret-clearing invariant verified by P6 E2E.
 **Previous phase:** `.grimoire/plans/20261210-03-sveltekit-core-management-ui.md` (committed at `16493f6`)
+**Next phase:** `.grimoire/plans/20261210-05-extract-feature-logic.md` (T1–T4 complete, independently APPROVED)
 **Created:** 2026-12-10 11:18 (WIB)
 **Updated:** 2026-12-10 11:37 (WIB)
 

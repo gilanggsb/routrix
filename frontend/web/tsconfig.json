@@ -1,9 +1,13 @@
 {
   "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
   "include": [
     "src/**/*.d.ts",
     "src/**/*.ts",
     "src/**/*.svelte",
+    "tests/**/*.d.ts",
     "tests/**/*.ts",
     "playwright.config.ts",
     "vite.config.ts"

@@ -1,0 +1,307 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  createActionState,
+  formatActionError,
+  runApiAction
+} from '../src/features/dashboard/logic/action-runner.ts';
+import {
+  DASHBOARD_NAV_ITEMS,
+  healthStatusText,
+  probeHealth
+} from '../src/features/dashboard/logic/shell.ts';
+import {
+  buildConnectionPayload,
+  buildNodePayload,
+  connectionDraftFromModel,
+  nodeDraftFromModel
+} from '../src/features/providers/logic/providers-pure.ts';
+import { buildApiKeyPayload, keyDraftFromMeta } from '../src/features/keys/logic/keys-pure.ts';
+import {
+  buildComboPayload,
+  comboDraftFromModel,
+  formatComboModels,
+  parseComboModels
+} from '../src/features/models/logic/models-pure.ts';
+import {
+  buildProxyPoolPayload,
+  poolDraftFromModel
+} from '../src/features/proxy-pools/logic/proxy-pools-pure.ts';
+import {
+  formatCostUsd,
+  formatDetailJson,
+  formatTokensSummary,
+  toggleSelectedDetail
+} from '../src/features/usage/logic/usage-pure.ts';
+import {
+  buildExportSummary,
+  parseImportPayload,
+  parseSettingsObject
+} from '../src/features/settings/logic/settings-pure.ts';
+
+describe('dashboard action runner and shell logic', () => {
+  it('formats 400 errors with prefix and keeps other status errors as-is', () => {
+    assert.equal(formatActionError({ status: 400, error: 'Bad URL' }), 'Request rejected (400): Bad URL');
+    assert.equal(formatActionError({ status: 500, error: 'Internal failure' }), 'Internal failure');
+  });
+
+  it('runApiAction manages busy, notice, errorMsg, and onSuccess across outcomes', async () => {
+    const ui = createActionState();
+    ui.errorMsg = 'stale error';
+    let reloaded = false;
+
+    const okResult = await runApiAction(
+      ui,
+      async () => ({ ok: true, status: 200, data: { id: 'conn-1' } }),
+      {
+        successNotice: (data) => `Saved ${data.id}`,
+        onSuccess: async () => {
+          reloaded = true;
+        }
+      }
+    );
+
+    assert.equal(okResult.ok, true);
+    assert.equal(reloaded, true);
+    assert.equal(ui.busy, false);
+    assert.equal(ui.errorMsg, '');
+    assert.equal(ui.notice, 'Saved conn-1');
+
+    let calledOnFailure = false;
+    const failResult = await runApiAction(
+      ui,
+      async () => ({ ok: false, status: 400, error: 'SSRF blocked' }),
+      {
+        successNotice: 'Should not appear',
+        onSuccess: async () => {
+          calledOnFailure = true;
+        }
+      }
+    );
+
+    assert.equal(failResult.ok, false);
+    assert.equal(calledOnFailure, false);
+    assert.equal(ui.busy, false);
+    assert.equal(ui.notice, '');
+    assert.equal(ui.errorMsg, 'Request rejected (400): SSRF blocked');
+  });
+
+  it('exposes all dashboard nav items and maps health status copy & 204 probe', async () => {
+    assert.equal(DASHBOARD_NAV_ITEMS.length, 8);
+    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 8);
+    assert.equal(healthStatusText(null), 'Checking…');
+    assert.equal(healthStatusText(true), 'API Healthy (204)');
+    assert.equal(healthStatusText(false), 'Health Unreachable');
+
+    assert.equal(await probeHealth((async () => new Response(null, { status: 204 })) as typeof fetch), true);
+    assert.equal(await probeHealth((async () => new Response(null, { status: 503 })) as typeof fetch), false);
+    assert.equal(
+      await probeHealth((async () => {
+        throw new Error('network down');
+      }) as typeof fetch),
+      false
+    );
+  });
+});
+
+describe('providers and keys pure logic', () => {
+  it('builds connection draft without secret echo and omits blank optional fields from payload', () => {
+    const draft = connectionDraftFromModel({
+      id: 'c1',
+      provider: 'openai',
+      authType: 'apikey',
+      name: 'OpenAI',
+      email: null,
+      priority: 2,
+      isActive: true,
+      data: { baseUrl: 'https://api.openai.com/v1', apiKey: 'should-never-appear' },
+      createdAt: '',
+      updatedAt: ''
+    });
+    assert.equal(draft.apiKey, '');
+
+    const payloadWithoutSecret = buildConnectionPayload(
+      { ...draft, id: ' c1 ', proxyUrl: '   ', priority: 0 },
+      '   '
+    );
+    assert.equal(payloadWithoutSecret.id, 'c1');
+    assert.equal(payloadWithoutSecret.priority, 1);
+    assert.deepEqual(payloadWithoutSecret.data, { baseUrl: 'https://api.openai.com/v1' });
+
+    const payloadWithSecret = buildConnectionPayload(
+      { ...draft, proxyUrl: ' https://proxy.example.com:8443 ' },
+      ' sk-secret '
+    );
+    assert.deepEqual(payloadWithSecret.data, {
+      baseUrl: 'https://api.openai.com/v1',
+      proxyUrl: 'https://proxy.example.com:8443',
+      apiKey: 'sk-secret'
+    });
+  });
+
+  it('builds provider node draft and trimmed payload', () => {
+    const draft = nodeDraftFromModel(null);
+    const payload = buildNodePayload({
+      ...draft,
+      id: ' n1 ',
+      type: ' openai-compatible ',
+      name: ' Local Node ',
+      baseUrl: ' https://api.openai.com/v1 ',
+      proxyUrl: ''
+    });
+    assert.deepEqual(payload, {
+      id: 'n1',
+      type: 'openai-compatible',
+      name: 'Local Node',
+      data: { baseUrl: 'https://api.openai.com/v1' }
+    });
+  });
+
+  it('builds api key draft and converts blank accessAllow to null', () => {
+    const draft = keyDraftFromMeta(null);
+    const payload = buildApiKeyPayload(
+      { ...draft, id: ' k1 ', name: ' Key 1 ', accessAllow: '   ' },
+      ' rk-plain '
+    );
+    assert.deepEqual(payload, {
+      id: 'k1',
+      name: 'Key 1',
+      plaintextKey: 'rk-plain',
+      isActive: true,
+      accessRestricted: false,
+      accessAllow: null
+    });
+  });
+});
+
+describe('models and proxy-pools pure logic', () => {
+  it('parses and formats combo models accurately', () => {
+    assert.deepEqual(parseComboModels(' openai/gpt-4o , , claude/sonnet '), [
+      'openai/gpt-4o',
+      'claude/sonnet'
+    ]);
+    assert.equal(formatComboModels(['openai/gpt-4o', { id: 'nested' }]), 'openai/gpt-4o, {"id":"nested"}');
+
+    const draft = comboDraftFromModel({
+      id: 'combo-1',
+      name: 'smart-default',
+      kind: 'round-robin',
+      models: ['openai/gpt-4o', 'claude/sonnet'],
+      createdAt: '',
+      updatedAt: ''
+    });
+    const payload = buildComboPayload({ ...draft, name: ' smart-default ', modelsText: 'a, b, ' });
+    assert.deepEqual(payload, {
+      id: 'combo-1',
+      name: 'smart-default',
+      kind: 'round-robin',
+      models: ['a', 'b']
+    });
+  });
+
+  it('builds proxy pool draft without echoing password and omits empty secret/status', () => {
+    const draft = poolDraftFromModel({
+      id: 'pool-1',
+      isActive: false,
+      testStatus: null,
+      data: { proxyUrl: 'https://proxy.example.com:8443' },
+      createdAt: '',
+      updatedAt: ''
+    });
+    assert.equal(draft.password, '');
+
+    const payload = buildProxyPoolPayload({ ...draft, testStatus: '  ' }, '');
+    assert.deepEqual(payload, {
+      id: 'pool-1',
+      isActive: false,
+      testStatus: null,
+      data: { proxyUrl: 'https://proxy.example.com:8443' }
+    });
+
+    const withPass = buildProxyPoolPayload({ ...draft, testStatus: 'ok' }, ' p@ss ');
+    assert.deepEqual(withPass.data, {
+      proxyUrl: 'https://proxy.example.com:8443',
+      password: 'p@ss'
+    });
+    assert.equal(withPass.testStatus, 'ok');
+  });
+});
+
+describe('usage and settings pure logic', () => {
+  it('formats usage stats and toggles detail selection', () => {
+    assert.equal(formatTokensSummary(null), '0 / 0');
+    assert.equal(formatCostUsd(null), '$0.0000');
+
+    const stats = {
+      totalRequests: 3,
+      totalPromptTokens: 120,
+      totalCompletionTokens: 45,
+      totalCost: 0.123456,
+      daily: [],
+      history: []
+    };
+    assert.equal(formatTokensSummary(stats), '120 / 45');
+    assert.equal(formatCostUsd(stats), '$0.1235');
+
+    const detA = {
+      id: '1',
+      timestamp: 't1',
+      provider: 'openai',
+      model: 'm1',
+      connectionId: 'c1',
+      status: 200,
+      data: { foo: 'bar' }
+    };
+    const detB = {
+      id: '2',
+      timestamp: 't2',
+      provider: 'openai',
+      model: 'm2',
+      connectionId: 'c1',
+      status: 200,
+      data: {}
+    };
+    assert.equal(toggleSelectedDetail(null, detA), detA);
+    assert.equal(toggleSelectedDetail(detA, detA), null);
+    assert.equal(toggleSelectedDetail(detA, detB), detB);
+    assert.equal(formatDetailJson(detA), '{\n  "foo": "bar"\n}');
+  });
+
+  it('parses settings JSON objects, validates import payloads, and summarizes exports', () => {
+    assert.deepEqual(parseSettingsObject('{"theme":"dark"}'), {
+      ok: true,
+      value: { theme: 'dark' }
+    });
+    assert.equal(parseSettingsObject('[]').ok, false);
+    assert.equal(parseSettingsObject('null').ok, false);
+    assert.equal(parseSettingsObject('{bad').ok, false);
+
+    assert.equal(parseImportPayload('{"schemaVersion":1}').ok, true);
+    assert.deepEqual(parseImportPayload('{bad'), {
+      ok: false,
+      error: 'Import payload must be valid JSON.'
+    });
+
+    assert.deepEqual(
+      buildExportSummary({
+        schemaVersion: 2,
+        format: 'routrix-db-v2',
+        providerConnections: [{}],
+        providerNodes: [{}, {}],
+        proxyPools: [],
+        apiKeys: [{}],
+        requestDetails: 'not-an-array'
+      }),
+      {
+        schemaVersion: 2,
+        format: 'routrix-db-v2',
+        providerConnections: 1,
+        providerNodes: 2,
+        proxyPools: 0,
+        apiKeys: 1,
+        requestDetails: 0
+      }
+    );
+  });
+});

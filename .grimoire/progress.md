@@ -3,16 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261210-05-extract-feature-logic.md (in-progress)
+Latest plan: .grimoire/plans/20261210-05-extract-feature-logic.md (done; T1–T4 independently APPROVED)
 
-## Active: P8 Ekstraksi Script Logic ke `features/*/logic/*.ts` & Unit Test
+## Done: P8 Extract Feature Logic Modules & Unit Tests
 
-**Started:** 2026-12-10 12:17 WIB
-**Tasks:**
-- [x] T1: Action runner + `features/dashboard/logic/shell.ts` + `features/auth/logic/fixture.ts`
-- [x] T2: `features/providers/logic/providers.ts` + `features/keys/logic/keys.ts`
-- [x] T3: `features/{models,proxy-pools,usage,settings}/logic/*.ts`
-- [ ] T4: `tests/feature-logic.test.ts` (`test:unit`) + full E2E verification + independent review
+**Completed:** 2026-12-10 13:06 WIB | **Started:** 2026-12-10 12:17 WIB
+**Summary:** Extracted all non-UI business logic, input parsing/validation, draft initialization, payload building, export summary/download, usage formatting, health probing, nav metadata, and shared API mutation orchestration (`runApiAction`) out of `.svelte` `<script>` blocks into `frontend/web/src/features/<domain>/logic/*.ts` (`action-runner.ts`, `shell.ts`, `fixture.ts`, `{providers,keys,models,proxy-pools,usage,settings}-pure.ts` + action modules), slimmed all 18 touched `.svelte` components with zero inline `<style>` tags and zero web-storage usage, preserved synchronous secret capture-and-clear before `await`, and added native Node `v26.14.0` unit tests (`npm --prefix frontend/web run test:unit`). Independent review **APPROVED** (`c6adba24-4375-4675-b079-0a3acb67eed8`).
+**Decisions:** Split pure transforms (`*-pure.ts`, `action-runner.ts`, `shell.ts`) from async service wrappers (`*.ts`) using only erased `import type` references in pure modules so Node `v26.14.0` `node --test` executes TypeScript unit tests natively without bundler shims; enabled `allowImportingTsExtensions: true` + `tests/**/*.d.ts` (`node-test.d.ts`) in `tsconfig.json` and ignored `feature-logic.test.ts` in `playwright.config.ts`.
+**Evidence:** Commands run after final code edits: `npm --prefix frontend/web run test:unit` (10/10 passed in 4 suites), `cargo fmt --check`, `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (`svelte-check`: 0 errors/0 warnings, 11 prerendered routes, zero `<style>` tags/`localStorage`/`sessionStorage`), `npm --prefix frontend/web run test:e2e` (2/2 passed), `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed), `npm --prefix frontend/web run test:e2e:dashboard` (1/1 passed) | Not run in P8: standalone `cargo test` (zero Rust files touched in P8; last run on `16493f6` passed 127 default / 129 `e2e-fixture`).
 
 ## Done: P7 Thin Routes & Componentized Feature-Sliced UI Architecture
 
