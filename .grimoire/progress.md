@@ -15,8 +15,8 @@ Latest plan: .grimoire/plans/20261210-01-provider-execution-streaming-metering.m
 
 - [x] Step 1: T1 Streaming SSRF transport & bounded SSE engine
 - [x] Step 2: T2 Protocol normalization & bidirectional translation (`openai`, `claude`, `openai-responses`)
-- [ ] Step 3: T3 Provider resolution, combo fallback, API-key guard & usage metering in `db.rs` (current)
-- [ ] Step 4: T4 Gateway execution endpoints, routing fallback & usage API in `api.rs`
+- [x] Step 3: T3 Provider resolution, combo fallback, API-key guard & usage metering in `db.rs`
+- [ ] Step 4: T4 Gateway execution endpoints, routing fallback & usage API in `api.rs` (current)
 - [ ] Step 5: Full verification and independent review
 
 ### Decisions
@@ -32,6 +32,7 @@ Latest plan: .grimoire/plans/20261210-01-provider-execution-streaming-metering.m
 - 2026-12-10 07:35: Committed P3 (`31ddc25`), started P4 execution (`status: in-progress`) with T1 next.
 - 2026-12-10 08:09: T1 passed (`outbound` 8/8, `stream` 3/3, `cargo fmt --check` clean); moving to T2.
 - 2026-12-10 08:13: T2 passed (`translate` 2/2, `cargo fmt --check` clean); moving to T3.
+- 2026-12-10 08:17: T3 passed (`db` 11/11 + `ssrf_transport` 1/1, `cargo fmt --check` clean); moving to T4.
 
 ## Done: P3 Provider Outbound Transport and SSRF Enforcement
 

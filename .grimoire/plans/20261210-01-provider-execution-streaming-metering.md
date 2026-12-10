@@ -56,7 +56,7 @@ _User approved plan & Gates #1–#4 on branch `feat/initial-skeleton` (`2026-12-
   - Tool-call chunks split across deltas -> synthetic stable `id`/`index` mapping preserved in SSE output.
 - Verify: `cargo fmt --check && cargo test -p server translate --offline --locked`
 
-### [ ] T3. Provider resolution, combo fallback, API-key guard & usage metering in `db.rs`
+### [x] T3. Provider resolution, combo fallback, API-key guard & usage metering in `db.rs`
 
 - Waits on: T1, T2, Gates #2, #4
 - Files: `apps/server/src/db.rs` (edit)

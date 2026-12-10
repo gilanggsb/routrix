@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use ring::hmac;
 use serde_json::{Map, Value, json};
 use sqlx::{
     Row, SqlitePool,
@@ -26,6 +27,7 @@ use crate::{
         project_settings_json, redact_sensitive_json_fields, seal_sensitive_json_fields,
         write_backup,
     },
+    translate::FormatLabel,
 };
 
 pub const SCHEMA_VERSION: i64 = 2;
@@ -171,6 +173,293 @@ pub struct ProxyPoolInput {
     pub data: Value,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApiKeyInput {
+    pub id: String,
+    pub plaintext_key: String,
+    pub name: String,
+    pub machine_id: Option<String>,
+    pub is_active: bool,
+    pub created_at: String,
+    pub access_restricted: bool,
+    pub access_allow: Option<String>,
+}
+
+impl fmt::Debug for ApiKeyInput {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ApiKeyInput")
+            .field("id", &self.id)
+            .field("plaintext_key", &"[REDACTED]")
+            .field("name", &self.name)
+            .field("is_active", &self.is_active)
+            .field("access_restricted", &self.access_restricted)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiKeyAccessRecord {
+    pub id: String,
+    pub name: String,
+    pub is_active: bool,
+    pub access_restricted: bool,
+    pub access_allow: Option<String>,
+}
+
+impl ApiKeyAccessRecord {
+    pub fn allows_model(&self, model: &str) -> bool {
+        if !self.access_restricted {
+            return true;
+        }
+        let Some(raw_allow) = self.access_allow.as_deref() else {
+            return false;
+        };
+        let trimmed = raw_allow.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let patterns: Vec<String> = if trimmed.starts_with('[') {
+            serde_json::from_str::<Vec<String>>(trimmed).unwrap_or_default()
+        } else {
+            trimmed
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        patterns
+            .iter()
+            .any(|pattern| wildcard_match(pattern.trim(), model))
+    }
+}
+
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    if pattern.is_empty() {
+        return false;
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_pi, mut match_ti) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            match_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn default_provider_base_url(provider: &str) -> Option<&'static str> {
+    if provider.eq_ignore_ascii_case("openai") || provider.eq_ignore_ascii_case("openai-responses")
+    {
+        Some("https://api.openai.com/v1")
+    } else if provider.eq_ignore_ascii_case("claude") || provider.eq_ignore_ascii_case("anthropic")
+    {
+        Some("https://api.anthropic.com/v1")
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComboInput {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub models: Value,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComboRecord {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub models: Value,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExecutionCandidate {
+    pub connection_id: String,
+    pub provider: String,
+    pub upstream_model: String,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub format: FormatLabel,
+}
+
+impl fmt::Debug for ExecutionCandidate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ExecutionCandidate")
+            .field("connection_id", &self.connection_id)
+            .field("provider", &self.provider)
+            .field("upstream_model", &self.upstream_model)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("format", &self.format)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct UsageRecordInput {
+    pub timestamp: String,
+    pub date_key: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub connection_id: Option<String>,
+    pub api_key_id: Option<String>,
+    pub endpoint: Option<String>,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cost: f64,
+    pub detail_id: String,
+    pub status: i64,
+    pub detail_data: Value,
+}
+
+impl fmt::Debug for UsageRecordInput {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("UsageRecordInput")
+            .field("timestamp", &self.timestamp)
+            .field("date_key", &self.date_key)
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("detail_data", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageDailyRecord {
+    pub date_key: String,
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageHistoryRecord {
+    pub id: i64,
+    pub timestamp: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub connection_id: Option<String>,
+    pub api_key_id: Option<String>,
+    pub endpoint: Option<String>,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cost: f64,
+    pub meta: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageSummary {
+    pub total_requests: i64,
+    pub total_prompt_tokens: i64,
+    pub total_completion_tokens: i64,
+    pub total_cost: f64,
+    pub daily: Vec<UsageDailyRecord>,
+    pub history: Vec<UsageHistoryRecord>,
+}
+
+pub fn sanitize_request_details_json(value: &mut Value) {
+    redact_sensitive_json_fields(value);
+    scrub_nested_headers_recursive(value, false);
+}
+
+fn is_sensitive_header_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "cookie2"
+            | "set-cookie"
+            | "x-api-key"
+            | "api-key"
+    ) || lower.starts_with("x-routrix-")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("api-key")
+        || lower.contains("apikey")
+}
+
+fn scrub_nested_headers_recursive(value: &mut Value, inside_headers_map: bool) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map.iter_mut() {
+                let lower = key.to_ascii_lowercase();
+                let is_headers_container = matches!(
+                    lower.as_str(),
+                    "headers" | "requestheaders" | "responseheaders"
+                );
+                if (inside_headers_map
+                    || matches!(
+                        lower.as_str(),
+                        "authorization"
+                            | "proxy-authorization"
+                            | "cookie"
+                            | "cookie2"
+                            | "set-cookie"
+                            | "x-api-key"
+                            | "api-key"
+                    ))
+                    && is_sensitive_header_name(&lower)
+                {
+                    match inner {
+                        Value::String(text) if !text.is_empty() => {
+                            *text = "[REDACTED]".to_owned();
+                        }
+                        Value::Array(arr) => {
+                            for entry in arr {
+                                if let Value::String(text) = entry
+                                    && !text.is_empty()
+                                {
+                                    *text = "[REDACTED]".to_owned();
+                                }
+                            }
+                        }
+                        _ => scrub_nested_headers_recursive(inner, inside_headers_map),
+                    }
+                } else {
+                    scrub_nested_headers_recursive(
+                        inner,
+                        inside_headers_map || is_headers_container,
+                    );
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                scrub_nested_headers_recursive(item, inside_headers_map);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[derive(Clone)]
@@ -783,6 +1072,34 @@ impl Database {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) async fn insert_raw_provider_connection_for_test(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        input: &ProviderConnectionInput,
+    ) -> Result<(), DbError> {
+        let active_key = key_provider.active_key()?;
+        let mut data = input.data.clone();
+        seal_sensitive_json_fields(&mut data, &active_key)?;
+        let encoded = serde_json::to_string(&data).map_err(|_| DbError::InvalidInput)?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO providerConnections (id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&input.id)
+        .bind(&input.provider)
+        .bind(&input.auth_type)
+        .bind(&input.name)
+        .bind(&input.email)
+        .bind(input.priority)
+        .bind(if input.is_active { 1i64 } else { 0i64 })
+        .bind(encoded)
+        .bind(&input.created_at)
+        .bind(&input.updated_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn insert_api_key(
         &self,
         key_provider: &dyn ExternalKeyProvider,
@@ -824,6 +1141,404 @@ impl Database {
         };
         let (plaintext, _) = open_string(key_provider, &stored, allow_legacy_plaintext)?;
         Ok(Some(plaintext))
+    }
+
+    pub async fn upsert_api_key(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        input: &ApiKeyInput,
+    ) -> Result<(), DbError> {
+        if input.id.trim().is_empty()
+            || input.plaintext_key.is_empty()
+            || input.name.trim().is_empty()
+        {
+            return Err(DbError::InvalidInput);
+        }
+        let active_key = key_provider.active_key()?;
+        let sealed = seal_string(&active_key, &input.plaintext_key)?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&input.id)
+        .bind(sealed)
+        .bind(&input.name)
+        .bind(&input.machine_id)
+        .bind(if input.is_active { 1i64 } else { 0i64 })
+        .bind(&input.created_at)
+        .bind(if input.access_restricted { 1i64 } else { 0i64 })
+        .bind(&input.access_allow)
+        .execute(&self.pool)
+        .await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+
+    pub async fn resolve_api_key_for_request(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        raw_key: &str,
+    ) -> Result<Option<ApiKeyAccessRecord>, DbError> {
+        if raw_key.is_empty() {
+            return Ok(None);
+        }
+        let rows = sqlx::query(
+            "SELECT id, key, name, isActive, accessRestricted, accessAllow FROM apiKeys WHERE isActive = 1 ORDER BY createdAt, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let cmp_key = hmac::Key::new(hmac::HMAC_SHA256, b"routrix-api-key-verify-v1");
+        let candidate_tag = hmac::sign(&cmp_key, raw_key.as_bytes());
+        let mut matched: Option<ApiKeyAccessRecord> = None;
+
+        for row in rows {
+            let stored: String = row.get("key");
+            let (plaintext, _) = open_string(key_provider, &stored, false)?;
+            if hmac::verify(&cmp_key, plaintext.as_bytes(), candidate_tag.as_ref()).is_ok()
+                && matched.is_none()
+            {
+                matched = Some(ApiKeyAccessRecord {
+                    id: row.get("id"),
+                    name: row.get("name"),
+                    is_active: row.get::<i64, _>("isActive") != 0,
+                    access_restricted: row.get::<i64, _>("accessRestricted") != 0,
+                    access_allow: row.get("accessAllow"),
+                });
+            }
+        }
+        Ok(matched)
+    }
+
+    pub async fn upsert_combo(&self, input: &ComboInput) -> Result<(), DbError> {
+        if input.id.trim().is_empty() || input.name.trim().is_empty() || !input.models.is_array() {
+            return Err(DbError::InvalidInput);
+        }
+        let encoded_models =
+            serde_json::to_string(&input.models).map_err(|_| DbError::InvalidInput)?;
+        let kind = if input.kind.trim().is_empty() {
+            "fallback"
+        } else {
+            input.kind.trim()
+        };
+        sqlx::query(
+            "INSERT OR REPLACE INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&input.id)
+        .bind(&input.name)
+        .bind(kind)
+        .bind(encoded_models)
+        .bind(&input.created_at)
+        .bind(&input.updated_at)
+        .execute(&self.pool)
+        .await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+
+    pub async fn list_combos(&self) -> Result<Vec<ComboRecord>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, name, kind, models, createdAt, updatedAt FROM combos ORDER BY createdAt, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut combos = Vec::with_capacity(rows.len());
+        for row in rows {
+            let raw_models: String = row.get("models");
+            let models: Value =
+                serde_json::from_str(&raw_models).map_err(|_| DbError::UnsupportedVersion)?;
+            combos.push(ComboRecord {
+                id: row.get("id"),
+                name: row.get("name"),
+                kind: row.get("kind"),
+                models,
+                created_at: row.get("createdAt"),
+                updated_at: row.get("updatedAt"),
+            });
+        }
+        Ok(combos)
+    }
+
+    pub async fn resolve_execution_candidates(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        requested_model: &str,
+    ) -> Result<Vec<ExecutionCandidate>, DbError> {
+        let trimmed = requested_model.trim();
+        if trimmed.is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+
+        let mut target_name = trimmed.to_owned();
+        for _ in 0..5 {
+            if let Some(next) = self.get_alias(&target_name).await? {
+                if next == target_name {
+                    break;
+                }
+                target_name = next;
+            } else {
+                break;
+            }
+        }
+
+        let model_specs = self.expand_combo_or_single(&target_name).await?;
+        let conn_rows = sqlx::query(
+            "SELECT id, provider, data FROM providerConnections WHERE isActive = 1 ORDER BY priority DESC, createdAt ASC, id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let nodes = self.list_provider_nodes().await?;
+
+        let mut candidates = Vec::new();
+        for spec in model_specs {
+            let (explicit_provider, upstream_model) = match spec.split_once('/') {
+                Some((prov, mdl)) => (Some(prov.trim()), mdl.trim().to_owned()),
+                None => (None, spec.trim().to_owned()),
+            };
+            if upstream_model.is_empty() {
+                continue;
+            }
+
+            for row in &conn_rows {
+                let conn_id: String = row.get("id");
+                let provider: String = row.get("provider");
+                if let Some(req_prov) = explicit_provider
+                    && !provider.eq_ignore_ascii_case(req_prov)
+                {
+                    continue;
+                }
+
+                let raw_data: String = row.get("data");
+                let mut data: Value =
+                    serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+                let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
+
+                let data_obj = data.as_object();
+                let node_base_url = data_obj
+                    .and_then(|obj| obj.get("nodeId").and_then(Value::as_str))
+                    .and_then(|nid| nodes.iter().find(|n| n.id == nid))
+                    .and_then(|node| node.data.get("baseUrl").and_then(Value::as_str))
+                    .map(str::to_owned);
+
+                let base_url = data_obj
+                    .and_then(|obj| {
+                        obj.get("baseUrl")
+                            .or_else(|| obj.get("url"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .or(node_base_url)
+                    .or_else(|| default_provider_base_url(&provider).map(str::to_owned));
+                let Some(base_url) = base_url else {
+                    continue;
+                };
+
+                let api_key = data_obj.and_then(|obj| {
+                    obj.get("apiKey")
+                        .or_else(|| obj.get("accessToken"))
+                        .and_then(Value::as_str)
+                        .or_else(|| {
+                            obj.get("token")
+                                .and_then(|t| t.get("accessToken"))
+                                .and_then(Value::as_str)
+                        })
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                });
+
+                candidates.push(ExecutionCandidate {
+                    connection_id: conn_id,
+                    provider: provider.clone(),
+                    upstream_model: upstream_model.clone(),
+                    base_url,
+                    api_key,
+                    format: FormatLabel::from_provider(&provider),
+                });
+            }
+        }
+        Ok(candidates)
+    }
+
+    async fn expand_combo_or_single(&self, target: &str) -> Result<Vec<String>, DbError> {
+        let row = sqlx::query("SELECT models FROM combos WHERE name = ? OR id = ?")
+            .bind(target)
+            .bind(target)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(row) = row else {
+            return Ok(vec![target.to_owned()]);
+        };
+        let raw_models: String = row.get("models");
+        let parsed: Value =
+            serde_json::from_str(&raw_models).map_err(|_| DbError::UnsupportedVersion)?;
+        let Some(arr) = parsed.as_array() else {
+            return Err(DbError::UnsupportedVersion);
+        };
+        let mut out = Vec::new();
+        for item in arr {
+            match item {
+                Value::String(s) if !s.trim().is_empty() => out.push(s.trim().to_owned()),
+                Value::Object(map) => {
+                    if let Some(m) = map.get("model").and_then(Value::as_str)
+                        && !m.trim().is_empty()
+                    {
+                        out.push(m.trim().to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn record_usage_and_detail(&self, input: &UsageRecordInput) -> Result<(), DbError> {
+        if input.timestamp.trim().is_empty()
+            || input.date_key.trim().is_empty()
+            || input.detail_id.trim().is_empty()
+        {
+            return Err(DbError::InvalidInput);
+        }
+        let mut sanitized_detail = input.detail_data.clone();
+        sanitize_request_details_json(&mut sanitized_detail);
+        let encoded_detail =
+            serde_json::to_string(&sanitized_detail).map_err(|_| DbError::InvalidInput)?;
+
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query(
+            "INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+        )
+        .bind(&input.timestamp)
+        .bind(&input.provider)
+        .bind(&input.model)
+        .bind(&input.connection_id)
+        .bind(&input.api_key_id)
+        .bind(&input.endpoint)
+        .bind(input.prompt_tokens)
+        .bind(input.completion_tokens)
+        .bind(input.cost)
+        .execute(&mut *tx)
+        .await?;
+
+        let existing_daily: Option<String> =
+            sqlx::query_scalar("SELECT data FROM usageDaily WHERE dateKey = ?")
+                .bind(&input.date_key)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let mut daily_map = match existing_daily {
+            Some(raw) => match serde_json::from_str::<Value>(&raw) {
+                Ok(Value::Object(map)) => map,
+                _ => return Err(DbError::UnsupportedVersion),
+            },
+            None => Map::new(),
+        };
+        let prev_req = daily_map
+            .get("requests")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let prev_prompt = daily_map
+            .get("promptTokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let prev_comp = daily_map
+            .get("completionTokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let prev_cost = daily_map.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+
+        let next_prompt = prev_prompt.saturating_add(input.prompt_tokens);
+        let next_comp = prev_comp.saturating_add(input.completion_tokens);
+        daily_map.insert("requests".to_owned(), json!(prev_req.saturating_add(1)));
+        daily_map.insert("promptTokens".to_owned(), json!(next_prompt));
+        daily_map.insert("completionTokens".to_owned(), json!(next_comp));
+        daily_map.insert(
+            "totalTokens".to_owned(),
+            json!(next_prompt.saturating_add(next_comp)),
+        );
+        daily_map.insert("cost".to_owned(), json!(prev_cost + input.cost));
+
+        let encoded_daily =
+            serde_json::to_string(&Value::Object(daily_map)).map_err(|_| DbError::InvalidInput)?;
+        sqlx::query("INSERT OR REPLACE INTO usageDaily (dateKey, data) VALUES (?, ?)")
+            .bind(&input.date_key)
+            .bind(encoded_daily)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query(
+            "INSERT OR REPLACE INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&input.detail_id)
+        .bind(&input.timestamp)
+        .bind(&input.provider)
+        .bind(&input.model)
+        .bind(&input.connection_id)
+        .bind(input.status)
+        .bind(encoded_detail)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+
+    pub async fn query_usage_summary(&self) -> Result<UsageSummary, DbError> {
+        let mut tx = self.pool.begin().await?;
+        let agg = sqlx::query(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(promptTokens), 0) AS p_tok, COALESCE(SUM(completionTokens), 0) AS c_tok, COALESCE(SUM(cost), 0.0) AS t_cost FROM usageHistory",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let total_requests: i64 = agg.get("cnt");
+        let total_prompt_tokens: i64 = agg.get("p_tok");
+        let total_completion_tokens: i64 = agg.get("c_tok");
+        let total_cost: f64 = agg.get("t_cost");
+
+        let daily_rows =
+            sqlx::query("SELECT dateKey, data FROM usageDaily ORDER BY dateKey DESC LIMIT 90")
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut daily = Vec::with_capacity(daily_rows.len());
+        for row in daily_rows {
+            let raw: String = row.get("data");
+            let data: Value =
+                serde_json::from_str(&raw).map_err(|_| DbError::UnsupportedVersion)?;
+            daily.push(UsageDailyRecord {
+                date_key: row.get("dateKey"),
+                data,
+            });
+        }
+
+        let hist_rows = sqlx::query(
+            "SELECT id, timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta FROM usageHistory ORDER BY id DESC LIMIT 100",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut history = Vec::with_capacity(hist_rows.len());
+        for row in hist_rows {
+            history.push(UsageHistoryRecord {
+                id: row.get("id"),
+                timestamp: row.get("timestamp"),
+                provider: row.get("provider"),
+                model: row.get("model"),
+                connection_id: row.get("connectionId"),
+                api_key_id: row.get("apiKeyId"),
+                endpoint: row.get("endpoint"),
+                prompt_tokens: row.get("promptTokens"),
+                completion_tokens: row.get("completionTokens"),
+                cost: row.get("cost"),
+                meta: row.get("meta"),
+            });
+        }
+        tx.commit().await?;
+        Ok(UsageSummary {
+            total_requests,
+            total_prompt_tokens,
+            total_completion_tokens,
+            total_cost,
+            daily,
+            history,
+        })
     }
 
     pub async fn rotate_encryption_key(
@@ -2278,6 +2993,213 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(db.list_provider_nodes().await.unwrap().len(), 1);
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn api_key_verification_and_restricted_model_policy() {
+        let root = unique_dir("api-key-policy");
+        let keys = InMemoryKeyProvider::single(1, [51u8; 32]).unwrap();
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        db.upsert_api_key(
+            &keys,
+            &ApiKeyInput {
+                id: "k-active".to_owned(),
+                plaintext_key: "sk-restricted-123".to_owned(),
+                name: "Restricted Key".to_owned(),
+                machine_id: None,
+                is_active: true,
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                access_restricted: true,
+                access_allow: Some(json!(["openai/*", "fast"]).to_string()),
+            },
+        )
+        .await
+        .unwrap();
+
+        db.upsert_api_key(
+            &keys,
+            &ApiKeyInput {
+                id: "k-disabled".to_owned(),
+                plaintext_key: "sk-disabled-999".to_owned(),
+                name: "Disabled Key".to_owned(),
+                machine_id: None,
+                is_active: false,
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                access_restricted: false,
+                access_allow: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let rec = db
+            .resolve_api_key_for_request(&keys, "sk-restricted-123")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rec.id, "k-active");
+        assert!(rec.allows_model("openai/gpt-4o"));
+        assert!(rec.allows_model("fast"));
+        assert!(!rec.allows_model("claude/claude-sonnet"));
+
+        assert!(
+            db.resolve_api_key_for_request(&keys, "sk-disabled-999")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.resolve_api_key_for_request(&keys, "sk-wrong")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn combo_fallback_and_alias_resolution() {
+        let root = unique_dir("combo-alias-resolve");
+        let keys = InMemoryKeyProvider::single(1, [52u8; 32]).unwrap();
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        db.set_alias("smart-chat", "primary-combo").await.unwrap();
+        db.upsert_combo(&ComboInput {
+            id: "combo-1".to_owned(),
+            name: "primary-combo".to_owned(),
+            kind: "fallback".to_owned(),
+            models: json!(["openai/gpt-4o", "claude/claude-sonnet"]),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+
+        db.upsert_provider_connection(
+            &keys,
+            &ProviderConnectionInput {
+                id: "conn-oa-1".to_owned(),
+                provider: "openai".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "OpenAI High Priority".to_owned(),
+                email: None,
+                priority: 10,
+                is_active: true,
+                data: json!({ "baseUrl": "https://oa.example/v1", "apiKey": "oa-secret" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        db.upsert_provider_connection(
+            &keys,
+            &ProviderConnectionInput {
+                id: "conn-cl-1".to_owned(),
+                provider: "claude".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "Claude Secondary".to_owned(),
+                email: None,
+                priority: 5,
+                is_active: true,
+                data: json!({ "baseUrl": "https://cl.example/v1", "apiKey": "cl-secret" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let candidates = db
+            .resolve_execution_candidates(&keys, "smart-chat")
+            .await
+            .unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].connection_id, "conn-oa-1");
+        assert_eq!(candidates[0].upstream_model, "gpt-4o");
+        assert_eq!(candidates[0].format, FormatLabel::OpenAi);
+        assert_eq!(candidates[1].connection_id, "conn-cl-1");
+        assert_eq!(candidates[1].upstream_model, "claude-sonnet");
+        assert_eq!(candidates[1].format, FormatLabel::Claude);
+        assert!(!format!("{:?}", candidates[0]).contains("oa-secret"));
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn usage_recording_daily_rollup_and_detail_header_sanitization() {
+        let root = unique_dir("usage-sanitization");
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        for (detail_id, p_tok, c_tok, cost) in [("d-1", 10, 5, 0.01), ("d-2", 20, 15, 0.02)] {
+            db.record_usage_and_detail(&UsageRecordInput {
+                timestamp: "2026-12-10T01:00:00Z".to_owned(),
+                date_key: "2026-12-10".to_owned(),
+                provider: Some("openai".to_owned()),
+                model: Some("gpt-4o".to_owned()),
+                connection_id: Some("conn-1".to_owned()),
+                api_key_id: Some("k-1".to_owned()),
+                endpoint: Some("/v1/chat/completions".to_owned()),
+                prompt_tokens: p_tok,
+                completion_tokens: c_tok,
+                cost,
+                detail_id: detail_id.to_owned(),
+                status: 200,
+                detail_data: json!({
+                    "request": {
+                        "headers": {
+                            "Authorization": "Bearer super-secret",
+                            "x-api-key": "raw-client-key",
+                            "content-type": "application/json"
+                        }
+                    },
+                    "provider": {
+                        "response": {
+                            "headers": {
+                                "set-cookie": "upstream=secret",
+                                "authorization": "Bearer provider-secret",
+                                "x-request-id": "req-123"
+                            },
+                            "apiKey": "nested-provider-key"
+                        }
+                    }
+                }),
+            })
+            .await
+            .unwrap();
+        }
+
+        let summary = db.query_usage_summary().await.unwrap();
+        assert_eq!(summary.total_requests, 2);
+        assert_eq!(summary.total_prompt_tokens, 30);
+        assert_eq!(summary.total_completion_tokens, 20);
+        assert_eq!(summary.daily.len(), 1);
+        assert_eq!(summary.daily[0].date_key, "2026-12-10");
+        assert_eq!(summary.daily[0].data["requests"], 2);
+        assert_eq!(summary.daily[0].data["totalTokens"], 50);
+
+        let raw_detail: String =
+            sqlx::query_scalar("SELECT data FROM requestDetails WHERE id = 'd-1'")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert!(!raw_detail.contains("super-secret"));
+        assert!(!raw_detail.contains("raw-client-key"));
+        assert!(!raw_detail.contains("upstream=secret"));
+        assert!(!raw_detail.contains("provider-secret"));
+        assert!(!raw_detail.contains("nested-provider-key"));
+        assert!(raw_detail.contains("req-123"));
+        assert!(raw_detail.contains("application/json"));
 
         db.close().await;
         let _ = fs::remove_dir_all(&root);
