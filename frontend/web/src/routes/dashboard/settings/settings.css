@@ -1,0 +1,22 @@
+.settings-page {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.settings-page .security-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.settings-page .export-preview {
+  margin-top: 1rem;
+  padding: 0.85rem;
+  border-radius: 0.5rem;
+  background: var(--rx-input-bg);
+  border: 1px solid var(--rx-border);
+  overflow-x: auto;
+  font-size: 0.8rem;
+  color: var(--rx-text-soft);
+}

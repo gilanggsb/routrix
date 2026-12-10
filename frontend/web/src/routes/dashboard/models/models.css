@@ -1,0 +1,10 @@
+.models-page {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.models-page .row-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}

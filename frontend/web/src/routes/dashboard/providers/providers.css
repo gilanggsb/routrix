@@ -1,0 +1,16 @@
+.providers-page {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.providers-page .secret-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.providers-page .node-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}

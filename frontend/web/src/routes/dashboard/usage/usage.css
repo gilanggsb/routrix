@@ -1,0 +1,22 @@
+.usage-page {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.usage-page .stat-card strong {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 1.75rem;
+  color: #fff;
+}
+
+.usage-page .detail-json {
+  margin: 0.75rem 0 0;
+  padding: 0.85rem;
+  border-radius: 0.5rem;
+  background: var(--rx-input-bg);
+  border: 1px solid var(--rx-border);
+  overflow-x: auto;
+  font-size: 0.8rem;
+  color: var(--rx-text-soft);
+}

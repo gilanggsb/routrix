@@ -1,0 +1,10 @@
+.keys-page {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.keys-page .key-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}

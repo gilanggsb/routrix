@@ -1,0 +1,10 @@
+.proxy-pools-page {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.proxy-pools-page .pool-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
