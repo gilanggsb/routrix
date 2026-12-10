@@ -5,6 +5,7 @@ import {
   type UsageHistoryItem,
   type UsageStatsResponse
 } from '../../../lib/api-client';
+import { API_ROUTES } from '../../../lib/routes';
 
 export async function fetchUsageAll(): Promise<{
   stats: UsageStatsResponse | null;
@@ -13,9 +14,9 @@ export async function fetchUsageAll(): Promise<{
   error: string;
 }> {
   const [statsRes, historyRes, detailsRes] = await Promise.all([
-    apiRequest<UsageStatsResponse>('/api/usage/stats'),
-    apiRequest<{ history: UsageHistoryItem[] }>('/api/usage/history'),
-    apiRequest<{ details: RequestDetailItem[] }>('/api/usage/request-details')
+    apiRequest<UsageStatsResponse>(API_ROUTES.usageStats),
+    apiRequest<{ history: UsageHistoryItem[] }>(API_ROUTES.usageHistory),
+    apiRequest<{ details: RequestDetailItem[] }>(API_ROUTES.usageRequestDetails)
   ]);
 
   let error = '';

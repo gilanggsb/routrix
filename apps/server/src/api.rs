@@ -43,6 +43,7 @@ use crate::{
         OutboundByteStream, OutboundClient, OutboundError, OutboundRequest, PinnedTarget,
         SystemDnsResolver,
     },
+    routes,
     storage::{preserve_missing_sensitive_json_fields, redact_sensitive_json_fields},
     stream::{SseLineParser, collect_sse_frames},
     translate::{
@@ -350,9 +351,9 @@ async fn alias_get_route(
 
 fn router_with_state(state: ApiState) -> Router {
     Router::new()
-        .route("/api/dashboard/chat/completions", post(chat_route))
-        .route("/api/models/alias", put(alias_put_route))
-        .route("/api/models/alias/{alias}", get(alias_get_route))
+        .route(routes::DASHBOARD_CHAT_COMPLETIONS, post(chat_route))
+        .route(routes::MODELS_ALIAS, put(alias_put_route))
+        .route(routes::MODELS_ALIAS_BY_NAME, get(alias_get_route))
         .with_state(state)
 }
 
@@ -534,105 +535,111 @@ fn production_state_with_outbound(
 
 fn production_router_from_state(state: ProductionState) -> Router {
     Router::new()
-        .route("/api/health", get(health_route))
-        .route("/api/settings/require-login", get(require_login_route))
-        .route("/api/auth/login", post(login_route))
-        .route("/api/auth/session", get(session_route))
-        .route("/api/auth/csrf", get(csrf_route))
-        .route("/api/auth/logout", post(logout_route))
+        .route(routes::API_HEALTH, get(health_route))
+        .route(routes::SETTINGS_REQUIRE_LOGIN, get(require_login_route))
+        .route(routes::AUTH_LOGIN, post(login_route))
+        .route(routes::AUTH_SESSION, get(session_route))
+        .route(routes::AUTH_CSRF, get(csrf_route))
+        .route(routes::AUTH_LOGOUT, post(logout_route))
         .route(
-            "/api/dashboard/chat/completions",
+            routes::DASHBOARD_CHAT_COMPLETIONS,
             post(production_chat_route),
         )
-        .route("/api/models", get(models_get_route))
-        .route("/api/models", put(production_alias_put_route))
-        .route("/api/models/alias", put(production_alias_put_route))
-        .route("/api/models/alias", delete(production_alias_delete_route))
+        .route(routes::MODELS, get(models_get_route))
+        .route(routes::MODELS, put(production_alias_put_route))
+        .route(routes::MODELS_ALIAS, put(production_alias_put_route))
+        .route(routes::MODELS_ALIAS, delete(production_alias_delete_route))
         .route(
-            "/api/models/alias/{alias}",
+            routes::MODELS_ALIAS_BY_NAME,
             get(production_alias_get_route).delete(production_alias_delete_path_route),
         )
-        .route("/api/settings", get(settings_get_route))
-        .route("/api/settings", patch(settings_patch_route))
-        .route("/api/settings/database", get(database_export_route))
-        .route("/api/settings/database", post(database_import_route))
-        .route("/api/providers", get(providers_get_route))
-        .route("/api/providers", post(providers_post_route))
+        .route(routes::SETTINGS, get(settings_get_route))
+        .route(routes::SETTINGS, patch(settings_patch_route))
+        .route(routes::SETTINGS_DATABASE, get(database_export_route))
+        .route(routes::SETTINGS_DATABASE, post(database_import_route))
+        .route(routes::PROVIDERS, get(providers_get_route))
+        .route(routes::PROVIDERS, post(providers_post_route))
         .route(
-            "/api/providers/{id}",
+            routes::PROVIDER_BY_ID,
             get(providers_get_id_route)
                 .put(providers_put_id_route)
                 .delete(providers_delete_id_route),
         )
-        .route("/api/provider-nodes", get(provider_nodes_get_route))
-        .route("/api/provider-nodes", post(provider_nodes_post_route))
+        .route(routes::PROVIDER_NODES, get(provider_nodes_get_route))
+        .route(routes::PROVIDER_NODES, post(provider_nodes_post_route))
         .route(
-            "/api/provider-nodes/{id}",
+            routes::PROVIDER_NODE_BY_ID,
             put(provider_nodes_put_id_route).delete(provider_nodes_delete_id_route),
         )
         .route(
-            "/api/provider-nodes/validate",
+            routes::PROVIDER_NODES_VALIDATE,
             post(provider_nodes_validate_route),
         )
-        .route("/api/providers/validate", post(providers_validate_route))
-        .route("/api/proxy-pools", get(proxy_pools_get_route))
-        .route("/api/proxy-pools", post(proxy_pools_post_route))
+        .route(routes::PROVIDERS_VALIDATE, post(providers_validate_route))
+        .route(routes::PROXY_POOLS, get(proxy_pools_get_route))
+        .route(routes::PROXY_POOLS, post(proxy_pools_post_route))
         .route(
-            "/api/proxy-pools/{id}",
+            routes::PROXY_POOL_BY_ID,
             get(proxy_pools_get_id_route)
                 .put(proxy_pools_put_id_route)
                 .delete(proxy_pools_delete_id_route),
         )
-        .route("/v1", get(v1_root_route))
-        .route("/api/v1", get(v1_root_route))
-        .route("/v1/chat/completions", post(v1_chat_completions_route))
-        .route("/api/v1/chat/completions", post(v1_chat_completions_route))
-        .route("/v1/messages", post(v1_messages_route))
-        .route("/api/v1/messages", post(v1_messages_route))
+        .route(routes::V1_ROOT, get(v1_root_route))
+        .route(routes::API_V1_ROOT, get(v1_root_route))
+        .route(routes::V1_CHAT_COMPLETIONS, post(v1_chat_completions_route))
         .route(
-            "/v1/messages/count_tokens",
+            routes::API_V1_CHAT_COMPLETIONS,
+            post(v1_chat_completions_route),
+        )
+        .route(routes::V1_MESSAGES, post(v1_messages_route))
+        .route(routes::API_V1_MESSAGES, post(v1_messages_route))
+        .route(
+            routes::V1_MESSAGES_COUNT_TOKENS,
             post(v1_messages_count_tokens_route),
         )
         .route(
-            "/api/v1/messages/count_tokens",
+            routes::API_V1_MESSAGES_COUNT_TOKENS,
             post(v1_messages_count_tokens_route),
         )
-        .route("/v1/responses", post(v1_responses_route))
-        .route("/api/v1/responses", post(v1_responses_route))
-        .route("/v1/responses/compact", post(v1_responses_compact_route))
+        .route(routes::V1_RESPONSES, post(v1_responses_route))
+        .route(routes::API_V1_RESPONSES, post(v1_responses_route))
         .route(
-            "/api/v1/responses/compact",
+            routes::V1_RESPONSES_COMPACT,
             post(v1_responses_compact_route),
         )
-        .route("/v1/models", get(v1_models_route))
-        .route("/api/v1/models", get(v1_models_route))
-        .route("/v1/models/info", get(v1_models_info_route))
-        .route("/api/v1/models/info", get(v1_models_info_route))
-        .route("/v1beta/models", get(v1beta_models_route))
-        .route("/api/v1beta/models", get(v1beta_models_route))
-        .route("/v1/web/fetch", post(v1_web_fetch_route))
-        .route("/api/v1/web/fetch", post(v1_web_fetch_route))
-        .route("/api/usage", get(usage_get_route))
-        .route("/api/usage/stats", get(usage_stats_route))
-        .route("/api/usage/history", get(usage_history_route))
         .route(
-            "/api/usage/request-details",
+            routes::API_V1_RESPONSES_COMPACT,
+            post(v1_responses_compact_route),
+        )
+        .route(routes::V1_MODELS, get(v1_models_route))
+        .route(routes::API_V1_MODELS, get(v1_models_route))
+        .route(routes::V1_MODELS_INFO, get(v1_models_info_route))
+        .route(routes::API_V1_MODELS_INFO, get(v1_models_info_route))
+        .route(routes::V1BETA_MODELS, get(v1beta_models_route))
+        .route(routes::API_V1BETA_MODELS, get(v1beta_models_route))
+        .route(routes::V1_WEB_FETCH, post(v1_web_fetch_route))
+        .route(routes::API_V1_WEB_FETCH, post(v1_web_fetch_route))
+        .route(routes::USAGE, get(usage_get_route))
+        .route(routes::USAGE_STATS, get(usage_stats_route))
+        .route(routes::USAGE_HISTORY, get(usage_history_route))
+        .route(
+            routes::USAGE_REQUEST_DETAILS,
             get(usage_request_details_route),
         )
-        .route("/api/combos", get(combos_get_route))
-        .route("/api/combos", post(combos_post_route))
+        .route(routes::COMBOS, get(combos_get_route))
+        .route(routes::COMBOS, post(combos_post_route))
         .route(
-            "/api/combos/{id}",
+            routes::COMBO_BY_ID,
             get(combos_get_id_route)
                 .put(combos_put_id_route)
                 .delete(combos_delete_id_route),
         )
-        .route("/api/api-keys", get(api_keys_get_route))
-        .route("/api/api-keys", post(api_keys_post_route))
-        .route("/api/keys", get(api_keys_get_route))
-        .route("/api/keys", post(api_keys_post_route))
+        .route(routes::API_KEYS, get(api_keys_get_route))
+        .route(routes::API_KEYS, post(api_keys_post_route))
+        .route(routes::KEYS, get(api_keys_get_route))
+        .route(routes::KEYS, post(api_keys_post_route))
         .route(
-            "/api/keys/{id}",
+            routes::KEY_BY_ID,
             get(api_keys_get_id_route)
                 .put(api_keys_put_id_route)
                 .delete(api_keys_delete_id_route),
@@ -1081,7 +1088,7 @@ async fn production_chat_route(
         FormatLabel::OpenAi,
         &headers,
         value,
-        "/api/dashboard/chat/completions",
+        routes::DASHBOARD_CHAT_COMPLETIONS,
     )
     .await
 }
@@ -1561,7 +1568,7 @@ async fn v1_chat_completions_route(
         headers,
         request,
         FormatLabel::OpenAi,
-        "/v1/chat/completions",
+        routes::V1_CHAT_COMPLETIONS,
     )
     .await
 }
@@ -1571,7 +1578,14 @@ async fn v1_messages_route(
     headers: HeaderMap,
     request: Request,
 ) -> Response {
-    v1_dispatch_route(state, headers, request, FormatLabel::Claude, "/v1/messages").await
+    v1_dispatch_route(
+        state,
+        headers,
+        request,
+        FormatLabel::Claude,
+        routes::V1_MESSAGES,
+    )
+    .await
 }
 
 async fn v1_responses_route(
@@ -1584,7 +1598,7 @@ async fn v1_responses_route(
         headers,
         request,
         FormatLabel::OpenAiResponses,
-        "/v1/responses",
+        routes::V1_RESPONSES,
     )
     .await
 }
@@ -1960,17 +1974,7 @@ async fn v1_root_route(State(state): State<ProductionState>, headers: HeaderMap)
         Json(json!({
             "object": "gateway",
             "status": "ok",
-            "endpoints": [
-                "/v1/chat/completions",
-                "/v1/messages",
-                "/v1/messages/count_tokens",
-                "/v1/responses",
-                "/v1/responses/compact",
-                "/v1/models",
-                "/v1/models/info",
-                "/v1beta/models",
-                "/v1/web/fetch"
-            ]
+            "endpoints": routes::V1_ADVERTISED_ENDPOINTS
         })),
     )
         .into_response()
@@ -2032,7 +2036,7 @@ async fn v1_responses_compact_route(
         FormatLabel::OpenAiResponses,
         &headers,
         body,
-        "/v1/responses/compact",
+        routes::V1_RESPONSES_COMPACT,
     )
     .await
 }

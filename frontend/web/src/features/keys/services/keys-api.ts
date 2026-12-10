@@ -4,6 +4,7 @@ import {
   type ApiCallResult,
   type ApiKeyMeta
 } from '../../../lib/api-client';
+import { API_ROUTES } from '../../../lib/routes';
 
 export interface CreateApiKeyPayload {
   id: string;
@@ -22,7 +23,7 @@ export interface UpdateApiKeyPayload {
 }
 
 export async function listApiKeys(): Promise<{ apiKeys: ApiKeyMeta[]; error: string }> {
-  const res = await apiRequest<{ apiKeys: ApiKeyMeta[] }>('/api/keys');
+  const res = await apiRequest<{ apiKeys: ApiKeyMeta[] }>(API_ROUTES.keys);
   return {
     apiKeys: res.ok ? res.data.apiKeys : [],
     error: res.ok ? '' : formatApiError(res)
@@ -40,17 +41,17 @@ export async function saveApiKey(
       accessRestricted: payload.accessRestricted,
       accessAllow: payload.accessAllow
     };
-    return apiRequest<{ apiKey: ApiKeyMeta }>(`/api/keys/${encodeURIComponent(editingId)}`, {
+    return apiRequest<{ apiKey: ApiKeyMeta }>(API_ROUTES.keyById(editingId), {
       method: 'PUT',
       body: updateBody
     });
   }
-  return apiRequest<{ apiKey: ApiKeyMeta }>('/api/keys', {
+  return apiRequest<{ apiKey: ApiKeyMeta }>(API_ROUTES.keys, {
     method: 'POST',
     body: payload
   });
 }
 
 export async function deleteApiKey(id: string): Promise<ApiCallResult<unknown>> {
-  return apiRequest(`/api/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return apiRequest(API_ROUTES.keyById(id), { method: 'DELETE' });
 }

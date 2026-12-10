@@ -1,0 +1,51 @@
+export const APP_ROUTES = {
+  home: '/',
+  dashboard: '/dashboard',
+  chat: '/dashboard/chat',
+  login: '/dashboard/login',
+  fixture: '/dashboard/fixture',
+  providers: '/dashboard/providers',
+  keys: '/dashboard/keys',
+  models: '/dashboard/models',
+  proxyPools: '/dashboard/proxy-pools',
+  usage: '/dashboard/usage',
+  settings: '/dashboard/settings'
+} as const;
+
+export const API_ROUTES = {
+  health: '/api/health',
+  auth: {
+    session: '/api/auth/session',
+    login: '/api/auth/login',
+    csrf: '/api/auth/csrf',
+    logout: '/api/auth/logout'
+  },
+  dashboardChatCompletions: '/api/dashboard/chat/completions',
+  providers: '/api/providers',
+  providerById: (id: string) => `/api/providers/${encodeURIComponent(id)}`,
+  providersValidate: '/api/providers/validate',
+  providerNodes: '/api/provider-nodes',
+  providerNodeById: (id: string) => `/api/provider-nodes/${encodeURIComponent(id)}`,
+  providerNodesValidate: '/api/provider-nodes/validate',
+  keys: '/api/keys',
+  keyById: (id: string) => `/api/keys/${encodeURIComponent(id)}`,
+  models: '/api/models',
+  modelAlias: '/api/models/alias',
+  modelAliasByName: (alias: string) => `/api/models/alias/${encodeURIComponent(alias)}`,
+  combos: '/api/combos',
+  comboById: (id: string) => `/api/combos/${encodeURIComponent(id)}`,
+  proxyPools: '/api/proxy-pools',
+  proxyPoolById: (id: string) => `/api/proxy-pools/${encodeURIComponent(id)}`,
+  usageStats: '/api/usage/stats',
+  usageHistory: '/api/usage/history',
+  usageRequestDetails: '/api/usage/request-details',
+  settings: '/api/settings',
+  settingsRequireLogin: '/api/settings/require-login',
+  settingsDatabase: '/api/settings/database'
+} as const;
+
+export const AUTH_HEADERS = {
+  csrfToken: 'x-csrf-token',
+  reauthPassword: 'x-routrix-reauth-password',
+  dashboardAuth: 'x-routrix-dashboard-auth'
+} as const;

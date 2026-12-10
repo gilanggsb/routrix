@@ -1,4 +1,5 @@
 import { apiRequest, type UsageStatsResponse } from '../../../lib/api-client';
+import { API_ROUTES } from '../../../lib/routes';
 
 export interface OverviewMetrics {
   providers: number;
@@ -16,13 +17,13 @@ export async function fetchOverviewMetrics(): Promise<{
   error: string;
 }> {
   const [prov, nodes, keys, models, combos, pools, usage] = await Promise.all([
-    apiRequest<{ connections: unknown[] }>('/api/providers'),
-    apiRequest<{ nodes: unknown[] }>('/api/provider-nodes'),
-    apiRequest<{ apiKeys: unknown[] }>('/api/keys'),
-    apiRequest<{ aliases: Record<string, string> }>('/api/models'),
-    apiRequest<{ combos: unknown[] }>('/api/combos'),
-    apiRequest<{ proxyPools: unknown[] }>('/api/proxy-pools'),
-    apiRequest<UsageStatsResponse>('/api/usage/stats')
+    apiRequest<{ connections: unknown[] }>(API_ROUTES.providers),
+    apiRequest<{ nodes: unknown[] }>(API_ROUTES.providerNodes),
+    apiRequest<{ apiKeys: unknown[] }>(API_ROUTES.keys),
+    apiRequest<{ aliases: Record<string, string> }>(API_ROUTES.models),
+    apiRequest<{ combos: unknown[] }>(API_ROUTES.combos),
+    apiRequest<{ proxyPools: unknown[] }>(API_ROUTES.proxyPools),
+    apiRequest<UsageStatsResponse>(API_ROUTES.usageStats)
   ]);
 
   const failed = [prov, nodes, keys, models, combos, pools, usage].find((r) => !r.ok);

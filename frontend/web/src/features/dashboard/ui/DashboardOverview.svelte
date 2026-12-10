@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { APP_ROUTES } from '../../../lib/routes';
   import StatusBanner from './StatusBanner.svelte';
   import { fetchOverviewMetrics, type OverviewMetrics } from '../services/overview-api';
   import './DashboardOverview.css';
@@ -31,31 +32,31 @@
   <div class="rx-card metric-card">
     <span class="rx-muted">Provider Connections</span>
     <strong>{loading ? '…' : metrics.providers}</strong>
-    <a href="/dashboard/providers">Manage providers &rarr;</a>
+    <a href={APP_ROUTES.providers}>Manage providers &rarr;</a>
   </div>
   <div class="rx-card metric-card">
     <span class="rx-muted">Provider Nodes</span>
     <strong>{loading ? '…' : metrics.nodes}</strong>
-    <a href="/dashboard/providers">Configure nodes &rarr;</a>
+    <a href={APP_ROUTES.providers}>Configure nodes &rarr;</a>
   </div>
   <div class="rx-card metric-card">
     <span class="rx-muted">Client API Keys</span>
     <strong>{loading ? '…' : metrics.keys}</strong>
-    <a href="/dashboard/keys">Manage keys &rarr;</a>
+    <a href={APP_ROUTES.keys}>Manage keys &rarr;</a>
   </div>
   <div class="rx-card metric-card">
     <span class="rx-muted">Aliases / Combos</span>
     <strong>{loading ? '…' : `${metrics.aliases} / ${metrics.combos}`}</strong>
-    <a href="/dashboard/models">Routing rules &rarr;</a>
+    <a href={APP_ROUTES.models}>Routing rules &rarr;</a>
   </div>
   <div class="rx-card metric-card">
     <span class="rx-muted">Proxy Pools</span>
     <strong>{loading ? '…' : metrics.proxyPools}</strong>
-    <a href="/dashboard/proxy-pools">Manage pools &rarr;</a>
+    <a href={APP_ROUTES.proxyPools}>Manage pools &rarr;</a>
   </div>
   <div class="rx-card metric-card">
     <span class="rx-muted">Metered Requests (Tokens)</span>
     <strong>{loading ? '…' : `${metrics.totalRequests} (${metrics.totalTokens})`}</strong>
-    <a href="/dashboard/usage">Inspect usage &rarr;</a>
+    <a href={APP_ROUTES.usage}>Inspect usage &rarr;</a>
   </div>
 </section>

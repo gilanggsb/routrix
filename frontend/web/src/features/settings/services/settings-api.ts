@@ -1,4 +1,5 @@
 import { apiRequest, formatApiError, type ApiCallResult } from '../../../lib/api-client';
+import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes';
 
 export async function fetchProjectedSettings(): Promise<{
   requireLogin: boolean;
@@ -7,8 +8,8 @@ export async function fetchProjectedSettings(): Promise<{
   error: string;
 }> {
   const [reqLoginRes, settingsRes] = await Promise.all([
-    apiRequest<{ requireLogin: boolean }>('/api/settings/require-login'),
-    apiRequest<Record<string, unknown>>('/api/settings')
+    apiRequest<{ requireLogin: boolean }>(API_ROUTES.settingsRequireLogin),
+    apiRequest<Record<string, unknown>>(API_ROUTES.settings)
   ]);
 
   const requireLogin = reqLoginRes.ok ? Boolean(reqLoginRes.data.requireLogin) : true;
@@ -35,7 +36,7 @@ export async function fetchProjectedSettings(): Promise<{
 export async function patchSettings(
   body: Record<string, unknown>
 ): Promise<ApiCallResult<Record<string, unknown>>> {
-  return apiRequest<Record<string, unknown>>('/api/settings', {
+  return apiRequest<Record<string, unknown>>(API_ROUTES.settings, {
     method: 'PATCH',
     body
   });
@@ -44,9 +45,9 @@ export async function patchSettings(
 export async function exportDatabaseSnapshot(
   reauthPassword: string
 ): Promise<ApiCallResult<Record<string, unknown>>> {
-  return apiRequest<Record<string, unknown>>('/api/settings/database', {
+  return apiRequest<Record<string, unknown>>(API_ROUTES.settingsDatabase, {
     method: 'GET',
-    extraHeaders: { 'x-routrix-reauth-password': reauthPassword },
+    extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
     allowReauthDenied: true
   });
 }
@@ -55,10 +56,10 @@ export async function importDatabaseSnapshot(
   reauthPassword: string,
   payload: unknown
 ): Promise<ApiCallResult<{ imported?: boolean }>> {
-  return apiRequest<{ imported?: boolean }>('/api/settings/database', {
+  return apiRequest<{ imported?: boolean }>(API_ROUTES.settingsDatabase, {
     method: 'POST',
     body: payload,
-    extraHeaders: { 'x-routrix-reauth-password': reauthPassword },
+    extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
     allowReauthDenied: true
   });
 }

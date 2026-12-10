@@ -1,4 +1,5 @@
 import { apiRequest, formatApiError, type ApiCallResult, type ProxyPool } from '../../../lib/api-client';
+import { API_ROUTES } from '../../../lib/routes';
 
 export interface ProxyPoolPayload {
   id: string;
@@ -8,7 +9,7 @@ export interface ProxyPoolPayload {
 }
 
 export async function listProxyPools(): Promise<{ proxyPools: ProxyPool[]; error: string }> {
-  const res = await apiRequest<{ proxyPools: ProxyPool[] }>('/api/proxy-pools');
+  const res = await apiRequest<{ proxyPools: ProxyPool[] }>(API_ROUTES.proxyPools);
   return {
     proxyPools: res.ok ? res.data.proxyPools : [],
     error: res.ok ? '' : formatApiError(res)
@@ -21,15 +22,15 @@ export async function saveProxyPool(
 ): Promise<ApiCallResult<{ proxyPool: ProxyPool }>> {
   return editingId
     ? apiRequest<{ proxyPool: ProxyPool }>(
-        `/api/proxy-pools/${encodeURIComponent(editingId)}`,
+        API_ROUTES.proxyPoolById(editingId),
         { method: 'PUT', body: payload }
       )
-    : apiRequest<{ proxyPool: ProxyPool }>('/api/proxy-pools', {
+    : apiRequest<{ proxyPool: ProxyPool }>(API_ROUTES.proxyPools, {
         method: 'POST',
         body: payload
       });
 }
 
 export async function deleteProxyPool(id: string): Promise<ApiCallResult<unknown>> {
-  return apiRequest(`/api/proxy-pools/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return apiRequest(API_ROUTES.proxyPoolById(id), { method: 'DELETE' });
 }

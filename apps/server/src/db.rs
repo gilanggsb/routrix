@@ -19,8 +19,9 @@ use sqlx::{
 use crate::{
     keys::{ExternalKeyProvider, KeyError, KeyMaterial, open_string, seal_string},
     security::{
-        SecurityError, create_new_private_file, create_private_dir, open_private_file_readonly,
-        set_file_mode, validate_private_path, validate_url_literal, verify_existing_private_file,
+        REDACTED, SecurityError, create_new_private_file, create_private_dir,
+        open_private_file_readonly, set_file_mode, validate_private_path, validate_url_literal,
+        verify_existing_private_file,
     },
     storage::{
         BackupFailpoint, StorageError, commit_staged_file, open_sensitive_json_fields,
@@ -129,7 +130,7 @@ impl fmt::Debug for ProviderConnectionRecord {
             .field("id", &self.id)
             .field("provider", &self.provider)
             .field("name", &self.name)
-            .field("data", &"[REDACTED]")
+            .field("data", &REDACTED)
             .finish()
     }
 }
@@ -237,7 +238,7 @@ impl fmt::Debug for ApiKeyInput {
         formatter
             .debug_struct("ApiKeyInput")
             .field("id", &self.id)
-            .field("plaintext_key", &"[REDACTED]")
+            .field("plaintext_key", &REDACTED)
             .field("name", &self.name)
             .field("is_active", &self.is_active)
             .field("access_restricted", &self.access_restricted)
@@ -362,7 +363,7 @@ impl fmt::Debug for ExecutionCandidate {
             .field("provider", &self.provider)
             .field("upstream_model", &self.upstream_model)
             .field("base_url", &self.base_url)
-            .field("api_key", &"[REDACTED]")
+            .field("api_key", &REDACTED)
             .field("format", &self.format)
             .finish()
     }
@@ -393,7 +394,7 @@ impl fmt::Debug for UsageRecordInput {
             .field("date_key", &self.date_key)
             .field("provider", &self.provider)
             .field("model", &self.model)
-            .field("detail_data", &"[REDACTED]")
+            .field("detail_data", &REDACTED)
             .finish()
     }
 }
@@ -477,14 +478,14 @@ fn scrub_nested_headers_recursive(value: &mut Value, inside_headers_map: bool) {
                 {
                     match inner {
                         Value::String(text) if !text.is_empty() => {
-                            *text = "[REDACTED]".to_owned();
+                            *text = REDACTED.to_owned();
                         }
                         Value::Array(arr) => {
                             for entry in arr {
                                 if let Value::String(text) = entry
                                     && !text.is_empty()
                                 {
-                                    *text = "[REDACTED]".to_owned();
+                                    *text = REDACTED.to_owned();
                                 }
                             }
                         }

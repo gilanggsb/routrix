@@ -1,3 +1,5 @@
+import { API_ROUTES, APP_ROUTES } from '../../../lib/routes.ts';
+
 export type NavIconKey =
   | 'overview'
   | 'providers'
@@ -15,14 +17,14 @@ export interface DashboardNavItem {
 }
 
 export const DASHBOARD_NAV_ITEMS: ReadonlyArray<DashboardNavItem> = [
-  { href: '/dashboard', label: 'Overview', iconKey: 'overview' },
-  { href: '/dashboard/providers', label: 'Providers', iconKey: 'providers' },
-  { href: '/dashboard/keys', label: 'API Keys', iconKey: 'keys' },
-  { href: '/dashboard/models', label: 'Models & Combos', iconKey: 'models' },
-  { href: '/dashboard/proxy-pools', label: 'Proxy Pools', iconKey: 'proxy-pools' },
-  { href: '/dashboard/usage', label: 'Usage', iconKey: 'usage' },
-  { href: '/dashboard/settings', label: 'Settings', iconKey: 'settings' },
-  { href: '/dashboard/chat', label: 'Local Chat', iconKey: 'chat' }
+  { href: APP_ROUTES.dashboard, label: 'Overview', iconKey: 'overview' },
+  { href: APP_ROUTES.providers, label: 'Providers', iconKey: 'providers' },
+  { href: APP_ROUTES.keys, label: 'API Keys', iconKey: 'keys' },
+  { href: APP_ROUTES.models, label: 'Models & Combos', iconKey: 'models' },
+  { href: APP_ROUTES.proxyPools, label: 'Proxy Pools', iconKey: 'proxy-pools' },
+  { href: APP_ROUTES.usage, label: 'Usage', iconKey: 'usage' },
+  { href: APP_ROUTES.settings, label: 'Settings', iconKey: 'settings' },
+  { href: APP_ROUTES.chat, label: 'Local Chat', iconKey: 'chat' }
 ];
 
 /** Map health probe status to sidebar status indicator copy. */
@@ -35,7 +37,7 @@ export function healthStatusText(healthOk: boolean | null): string {
 /** Check whether the server health endpoint returns HTTP 204. */
 export async function probeHealth(fetchFn: typeof fetch = fetch): Promise<boolean> {
   try {
-    const res = await fetchFn('/api/health', { cache: 'no-store' });
+    const res = await fetchFn(API_ROUTES.health, { cache: 'no-store' });
     return res.status === 204;
   } catch {
     return false;

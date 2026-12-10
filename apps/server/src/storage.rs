@@ -19,7 +19,8 @@ use crate::{
         ExternalKeyProvider, KeyError, KeyMaterial, is_encrypted_value, open_string, seal_string,
     },
     security::{
-        SecretEnvelope, SecurityError, create_private_dir, set_file_mode, validate_private_path,
+        REDACTED, SecretEnvelope, SecurityError, create_private_dir, set_file_mode,
+        validate_private_path,
     },
 };
 
@@ -207,7 +208,7 @@ pub fn redact_sensitive_json_fields(value: &mut Value) {
                 if is_sensitive_field(field) {
                     if let Value::String(text) = inner {
                         if !text.is_empty() {
-                            *text = "[REDACTED]".to_owned();
+                            *text = REDACTED.to_owned();
                         }
                     } else {
                         redact_sensitive_json_fields(inner);
@@ -229,7 +230,7 @@ pub fn redact_sensitive_json_fields(value: &mut Value) {
 fn is_missing_or_redacted_secret(value: &Value) -> bool {
     match value {
         Value::Null => true,
-        Value::String(text) => text.is_empty() || text == "[REDACTED]",
+        Value::String(text) => text.is_empty() || text == REDACTED,
         _ => false,
     }
 }
@@ -339,7 +340,7 @@ pub fn seal_preserving_sensitive_json_fields(
                                 seal_existing_sensitive_subtree(&mut cloned, key)?;
                                 *inner = cloned;
                             }
-                            _ if matches!(inner, Value::String(s) if s == "[REDACTED]") => {
+                            _ if matches!(inner, Value::String(s) if s == REDACTED) => {
                                 return Err(StorageError::InvalidInput);
                             }
                             _ => {}
@@ -437,7 +438,7 @@ impl fmt::Debug for ExportedCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExportedCredentials")
-            .field("envelope", &"[REDACTED]")
+            .field("envelope", &REDACTED)
             .finish()
     }
 }
@@ -452,8 +453,8 @@ impl fmt::Debug for StoredCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("StoredCredentials")
-            .field("account", &"[REDACTED]")
-            .field("credential", &"[REDACTED]")
+            .field("account", &REDACTED)
+            .field("credential", &REDACTED)
             .finish()
     }
 }
@@ -524,8 +525,8 @@ impl fmt::Debug for StorageState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("StorageState")
-            .field("account", &"[REDACTED]")
-            .field("credential", &"[REDACTED]")
+            .field("account", &REDACTED)
+            .field("credential", &REDACTED)
             .field("mitm_sudo_configured", &self.mitm_sudo_configured)
             .finish()
     }

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fmt, io::Read, path::Path};
 
 use crate::security::{
-    SecretEnvelope, SecurityError, create_new_private_file, open_private_file_readonly,
+    REDACTED, SecretEnvelope, SecurityError, create_new_private_file, open_private_file_readonly,
     zeroize_bytes,
 };
 
@@ -80,7 +80,7 @@ impl fmt::Debug for KeyMaterial {
         formatter
             .debug_struct("KeyMaterial")
             .field("version", &self.version)
-            .field("bytes", &"[REDACTED]")
+            .field("bytes", &REDACTED)
             .finish()
     }
 }

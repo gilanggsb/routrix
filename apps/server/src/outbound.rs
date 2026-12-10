@@ -16,7 +16,7 @@ use tokio::{net::TcpStream, time::timeout};
 use tokio_rustls::{TlsConnector, rustls::pki_types::ServerName};
 use url::{Host, Url};
 
-use crate::security::{MAX_REDIRECTS, is_non_public_ip, parse_and_validate_url_base};
+use crate::security::{MAX_REDIRECTS, REDACTED, is_non_public_ip, parse_and_validate_url_base};
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -217,8 +217,8 @@ impl fmt::Debug for OutboundRequest {
         f.debug_struct("OutboundRequest")
             .field("method", &self.method)
             .field("url", &self.url)
-            .field("headers", &"[REDACTED]")
-            .field("body", &"[REDACTED]")
+            .field("headers", &REDACTED)
+            .field("body", &REDACTED)
             .field("timeout", &self.timeout)
             .field("max_response_bytes", &self.max_response_bytes)
             .finish()
@@ -283,7 +283,7 @@ impl fmt::Debug for OutboundByteStream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutboundByteStream")
             .field("status", &self.status)
-            .field("headers", &"[REDACTED]")
+            .field("headers", &REDACTED)
             .field("final_url", &self.final_url)
             .finish()
     }
@@ -293,7 +293,7 @@ impl fmt::Debug for OutboundResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutboundResponse")
             .field("status", &self.status)
-            .field("headers", &"[REDACTED]")
+            .field("headers", &REDACTED)
             .field("body_len", &self.body.len())
             .field("final_url", &self.final_url)
             .finish()

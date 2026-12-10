@@ -6,6 +6,8 @@
     submitChat,
     type DashboardState
   } from '../../auth/logic/session';
+  import { APP_ROUTES } from '../../../lib/routes';
+  import { DASHBOARD_NAV_ITEMS } from '../logic/shell';
   import {
     buildChatCompletionRequest,
     loadChatModels,
@@ -26,6 +28,8 @@
   let replyContent = $state('');
   let replyModel = $state<string | null>(null);
   let replyUsage = $state<ChatUsageSummary | null>(null);
+
+  const chatNavItems = DASHBOARD_NAV_ITEMS.filter((item) => item.href !== APP_ROUTES.chat);
 
   onMount(async () => {
     sessionState = await requireSession();
@@ -99,13 +103,9 @@
 
     {#if sessionState === 'authenticated' || sessionState === 'submitting' || sessionState === 'chat-unavailable'}
       <nav class="chat-nav" aria-label="Core workspace">
-        <a href="/dashboard">Overview</a>
-        <a href="/dashboard/providers">Providers</a>
-        <a href="/dashboard/keys">API Keys</a>
-        <a href="/dashboard/models">Models &amp; Combos</a>
-        <a href="/dashboard/proxy-pools">Proxy Pools</a>
-        <a href="/dashboard/usage">Usage</a>
-        <a href="/dashboard/settings">Settings</a>
+        {#each chatNavItems as item (item.href)}
+          <a href={item.href}>{item.label}</a>
+        {/each}
       </nav>
       <div class="actions">
         <button type="button" onclick={runChat} disabled={sessionState === 'submitting' || sending}>

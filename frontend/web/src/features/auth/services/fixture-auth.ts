@@ -1,12 +1,14 @@
+import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes';
+
 const FIXTURE_CREDENTIAL = 'routrix-e2e-synthetic-dashboard';
 
 export async function fixtureChat(): Promise<'synthetic' | 'denied' | 'unavailable'> {
   try {
-    const response = await fetch('/api/dashboard/chat/completions', {
+    const response = await fetch(API_ROUTES.dashboardChatCompletions, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-routrix-dashboard-auth': FIXTURE_CREDENTIAL
+        [AUTH_HEADERS.dashboardAuth]: FIXTURE_CREDENTIAL
       },
       body: JSON.stringify({ requireLogin: true, modelAlias: 'synthetic-e2e' })
     });

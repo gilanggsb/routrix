@@ -1,4 +1,5 @@
 import { authenticatedGet, authenticatedMutation } from '../features/auth/services/auth-api';
+import { APP_ROUTES } from './routes';
 
 export interface ProviderConnection {
   id: string;
@@ -111,7 +112,7 @@ export async function apiRequest<T>(
       return { ok: false, status: 503, error: 'Server is unavailable.' };
     }
     if (!options.allowReauthDenied && typeof window !== 'undefined') {
-      window.location.replace('/dashboard/login');
+      window.location.replace(APP_ROUTES.login);
     }
     return { ok: false, status: 401, error: 'Authentication required.' };
   }
@@ -119,7 +120,7 @@ export async function apiRequest<T>(
   const { response } = raw;
   if (response.status === 401 && !options.allowReauthDenied) {
     if (typeof window !== 'undefined') {
-      window.location.replace('/dashboard/login');
+      window.location.replace(APP_ROUTES.login);
     }
     return { ok: false, status: 401, error: 'Session expired. Please sign in again.' };
   }

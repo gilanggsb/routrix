@@ -9,7 +9,7 @@ use std::{
 use ring::{aead, rand::SecureRandom};
 use url::{Host, Url};
 
-const REDACTED: &str = "[REDACTED]";
+pub const REDACTED: &str = "[REDACTED]";
 const ENVELOPE_VERSION: u8 = 1;
 pub const MAX_REDIRECTS: usize = 5;
 

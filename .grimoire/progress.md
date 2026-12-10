@@ -3,7 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261210-06-core-production-polish-and-chat-playground.md (done; T1–T3 independently APPROVED)
+Latest plan: .grimoire/plans/20261210-07-centralize-routes-and-constants.md (done; T1–T3 independently APPROVED)
+
+## Done: P10 Centralize Route Paths, API Endpoints & Shared Constants
+
+**Completed:** 2026-12-10 14:51 WIB | **Started:** 2026-12-10 14:09 WIB
+**Summary:** Committed P9 (`31b8f6a`), then centralized all frontend app routes, API endpoints, and auth/CSRF headers into `frontend/web/src/lib/routes.ts` (`APP_ROUTES`, `API_ROUTES`, `AUTH_HEADERS`) across all 16 frontend modules (reusing `DASHBOARD_NAV_ITEMS` filtered by `APP_ROUTES.chat` in `DashboardChatPanel.svelte`), centralized all backend HTTP routes, `V1_ADVERTISED_ENDPOINTS`, and `DASHBOARD_HTML_ROUTES` into `apps/server/src/routes.rs` (wired in `lib.rs`, `api.rs`, and `main.rs`), and promoted `security::REDACTED` (`"[REDACTED]"`) across `auth.rs`, `db.rs`, `keys.rs`, `outbound.rs`, and `storage.rs`. Added route constant invariant tests in `routes.rs` and `feature-logic.test.ts`. Independent review **APPROVED** (`a305448f-5b7f-4e09-8254-dad3cff294f8`).
+**Decisions:** Kept `frontend/web/src/lib/routes.ts` pure TypeScript with `.ts` import extension in `shell.ts` for native Node `v26.14.0` `node --test` execution; kept `P10` changes uncommitted in working tree pending user commit instruction (P9 was committed at `31b8f6a` prior to P10).
+**Evidence:** Commands run after final code edits: `cargo fmt --check`, `cargo test --workspace --offline --locked` (120 lib + 4 bin + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 131 passed; `BypassSandbox: true`), `cargo test --workspace --features server/e2e-fixture --offline --locked` (120 lib + 6 bin + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 133 passed; `BypassSandbox: true`), `npm --prefix frontend/web run test:unit` (14/14 passed in 6 suites), `npm --prefix frontend/web run check && npm --prefix frontend/web run build` (`svelte-check`: 0 errors/0 warnings, 11 prerendered routes), `npm --prefix frontend/web run test:e2e` (2/2 passed; `BypassSandbox: true`), `npm --prefix frontend/web run test:e2e:production-auth` (7/7 passed; `BypassSandbox: true`), `npm --prefix frontend/web run test:e2e:dashboard` (1/1 passed; `BypassSandbox: true`). | Not run: none.
 
 ## Done: P9 Core Production Polish, Secret-Preserving Updates & Live Chat Playground
 

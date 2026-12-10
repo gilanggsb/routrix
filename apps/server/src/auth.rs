@@ -8,7 +8,7 @@ use std::{
 
 use ring::{hmac, pbkdf2, rand::SecureRandom};
 
-use crate::security::{create_new_private_file, validate_private_path};
+use crate::security::{REDACTED, create_new_private_file, validate_private_path};
 
 const CONFIG_MAGIC: &[u8; 8] = b"ROUAUTH1";
 const CONFIG_VERSION: u8 = 1;
@@ -128,12 +128,12 @@ impl fmt::Debug for AuthConfig {
             .field("transport", &self.transport)
             .field("iterations", &self.iterations)
             .field("session_lifetime_secs", &self.session_lifetime_secs)
-            .field("canonical_origin", &"[REDACTED]")
-            .field("password_salt", &"[REDACTED]")
-            .field("password_verifier", &"[REDACTED]")
-            .field("cli_salt", &"[REDACTED]")
-            .field("cli_verifier", &"[REDACTED]")
-            .field("session_key", &"[REDACTED]")
+            .field("canonical_origin", &REDACTED)
+            .field("password_salt", &REDACTED)
+            .field("password_verifier", &REDACTED)
+            .field("cli_salt", &REDACTED)
+            .field("cli_verifier", &REDACTED)
+            .field("session_key", &REDACTED)
             .finish()
     }
 }
@@ -619,7 +619,7 @@ impl fmt::Debug for SessionCodec {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SessionCodec")
-            .field("key", &"[REDACTED]")
+            .field("key", &REDACTED)
             .field("lifetime_secs", &self.lifetime_secs)
             .finish()
     }
@@ -710,10 +710,10 @@ impl fmt::Debug for SessionClaims {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SessionClaims")
-            .field("id", &"[REDACTED]")
+            .field("id", &REDACTED)
             .field("issued_at", &self.issued_at)
             .field("expires_at", &self.expires_at)
-            .field("csrf_binding", &"[REDACTED]")
+            .field("csrf_binding", &REDACTED)
             .finish()
     }
 }

@@ -44,6 +44,7 @@ import {
   collectSelectableModels,
   extractChatResponse
 } from '../src/features/dashboard/logic/chat-pure.ts';
+import { API_ROUTES, APP_ROUTES, AUTH_HEADERS } from '../src/lib/routes.ts';
 
 describe('dashboard action runner and shell logic', () => {
   it('formats 400 errors with prefix and keeps other status errors as-is', () => {
@@ -395,5 +396,24 @@ describe('gateway chat playground pure logic', () => {
 
     assert.equal(extractChatResponse(null).ok, false);
     assert.equal(extractChatResponse({ choices: [] }).ok, false);
+  });
+});
+
+describe('centralized route and endpoint constants', () => {
+  it('exposes unique app routes and properly URL-encodes dynamic API paths', () => {
+    const appValues = Object.values(APP_ROUTES);
+    assert.equal(new Set(appValues).size, appValues.length);
+    assert.equal(APP_ROUTES.login, '/dashboard/login');
+    assert.equal(APP_ROUTES.chat, '/dashboard/chat');
+
+    assert.equal(API_ROUTES.auth.login, '/api/auth/login');
+    assert.equal(API_ROUTES.dashboardChatCompletions, '/api/dashboard/chat/completions');
+    assert.equal(API_ROUTES.providerById('a/b c'), '/api/providers/a%2Fb%20c');
+    assert.equal(API_ROUTES.providerNodeById('n/1'), '/api/provider-nodes/n%2F1');
+    assert.equal(API_ROUTES.keyById('k?1'), '/api/keys/k%3F1');
+    assert.equal(API_ROUTES.comboById('c#1'), '/api/combos/c%231');
+    assert.equal(API_ROUTES.proxyPoolById('p 1'), '/api/proxy-pools/p%201');
+    assert.equal(API_ROUTES.modelAliasByName('fast/v1'), '/api/models/alias/fast%2Fv1');
+    assert.equal(AUTH_HEADERS.csrfToken, 'x-csrf-token');
   });
 });

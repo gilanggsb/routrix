@@ -1,3 +1,5 @@
+import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes';
+
 export type AuthResult = 'authenticated' | 'denied' | 'unavailable';
 
 export type MutationResult =
@@ -13,7 +15,7 @@ async function authState(response: Response): Promise<AuthResult> {
 export async function getSession(): Promise<AuthResult> {
   try {
     return authState(
-      await fetch('/api/auth/session', {
+      await fetch(API_ROUTES.auth.session, {
         credentials: 'same-origin',
         cache: 'no-store'
       })
@@ -26,7 +28,7 @@ export async function getSession(): Promise<AuthResult> {
 export async function login(password: string): Promise<AuthResult> {
   try {
     return authState(
-      await fetch('/api/auth/login', {
+      await fetch(API_ROUTES.auth.login, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -40,7 +42,7 @@ export async function login(password: string): Promise<AuthResult> {
 
 async function csrfToken(): Promise<{ status: 'ok'; token: string } | { status: 'denied' | 'unavailable' }> {
   try {
-    const response = await fetch('/api/auth/csrf', {
+    const response = await fetch(API_ROUTES.auth.csrf, {
       credentials: 'same-origin',
       cache: 'no-store'
     });
@@ -89,7 +91,7 @@ export async function authenticatedMutation(
     const csrf = await csrfToken();
     if (csrf.status !== 'ok') return { kind: csrf.status };
     const headers: Record<string, string> = {
-      'x-csrf-token': csrf.token,
+      [AUTH_HEADERS.csrfToken]: csrf.token,
       ...extraHeaders
     };
     if (body !== undefined) {
@@ -108,7 +110,7 @@ export async function authenticatedMutation(
 }
 
 export async function logout(): Promise<AuthResult> {
-  const result = await authenticatedMutation('/api/auth/logout', 'POST');
+  const result = await authenticatedMutation(API_ROUTES.auth.logout, 'POST');
   if (result.kind !== 'response') return result.kind;
   if (result.response.status === 503) return 'unavailable';
   return 'denied';

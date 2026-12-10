@@ -1,3 +1,4 @@
+import { API_ROUTES, APP_ROUTES } from '../../../lib/routes';
 import { authenticatedMutation } from '../../auth/services/auth-api';
 import { fetchModelsAndCombos } from '../../models/services/models-api';
 import {
@@ -43,10 +44,10 @@ export async function loadChatModels(): Promise<{
 export async function sendGatewayChatAction(
   payload: ChatCompletionRequest
 ): Promise<GatewayChatOutcome> {
-  const result = await authenticatedMutation('/api/dashboard/chat/completions', 'POST', payload);
+  const result = await authenticatedMutation(API_ROUTES.dashboardChatCompletions, 'POST', payload);
   if (result.kind === 'denied' || (result.kind === 'response' && result.response.status === 401)) {
     if (typeof window !== 'undefined') {
-      window.location.replace('/dashboard/login');
+      window.location.replace(APP_ROUTES.login);
     }
     return { kind: 'signed-out' };
   }
