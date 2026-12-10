@@ -1,0 +1,220 @@
+import type { ComboItem } from '../../../lib/api-client';
+
+export interface SelectableModelOption {
+  value: string;
+  label: string;
+  kind: 'alias' | 'combo' | 'model';
+}
+
+export interface ChatCompletionMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatCompletionRequest {
+  model: string;
+  messages: ChatCompletionMessage[];
+  stream: false;
+}
+
+export interface ChatUsageSummary {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export type ExtractedChatResponse =
+  | {
+      ok: true;
+      content: string;
+      model: string | null;
+      usage: ChatUsageSummary | null;
+      error: '';
+    }
+  | {
+      ok: false;
+      content: '';
+      model: string | null;
+      usage: null;
+      error: string;
+    };
+
+/** Build deduplicated selectable model/alias/combo options for the chat playground. */
+export function collectSelectableModels(
+  aliases: Record<string, string>,
+  combos: readonly ComboItem[],
+  models: readonly string[] = []
+): SelectableModelOption[] {
+  const options: SelectableModelOption[] = [];
+  const seen = new Set<string>();
+
+  for (const [alias, target] of Object.entries(aliases).sort(([a], [b]) => a.localeCompare(b))) {
+    const value = alias.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    options.push({
+      value,
+      label: target.trim() ? `${value} -> ${target.trim()}` : value,
+      kind: 'alias'
+    });
+  }
+
+  for (const combo of combos) {
+    const value = combo.name.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    options.push({
+      value,
+      label: `${value} (combo: ${combo.kind})`,
+      kind: 'combo'
+    });
+  }
+
+  for (const model of models) {
+    const value = model.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    options.push({
+      value,
+      label: value,
+      kind: 'model'
+    });
+  }
+
+  return options;
+}
+
+/** Build an OpenAI-compatible non-streaming chat completion request, or null if invalid. */
+export function buildChatCompletionRequest(
+  model: string,
+  prompt: string,
+  systemPrompt = ''
+): ChatCompletionRequest | null {
+  const trimmedModel = model.trim();
+  const trimmedPrompt = prompt.trim();
+  if (!trimmedModel || !trimmedPrompt) return null;
+
+  const messages: ChatCompletionMessage[] = [];
+  const trimmedSystem = systemPrompt.trim();
+  if (trimmedSystem) {
+    messages.push({ role: 'system', content: trimmedSystem });
+  }
+  messages.push({ role: 'user', content: trimmedPrompt });
+
+  return {
+    model: trimmedModel,
+    messages,
+    stream: false
+  };
+}
+
+function extractMessageContent(choice: Record<string, unknown>): string | null {
+  const message = choice.message;
+  if (typeof message === 'object' && message !== null && !Array.isArray(message)) {
+    const content = (message as { content?: unknown }).content;
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+      const parts = content
+        .map((part) => {
+          if (typeof part === 'string') return part;
+          if (typeof part === 'object' && part !== null && 'text' in part) {
+            const text = (part as { text?: unknown }).text;
+            return typeof text === 'string' ? text : '';
+          }
+          return '';
+        })
+        .filter(Boolean);
+      if (parts.length > 0) return parts.join('');
+    }
+  }
+  if (typeof choice.text === 'string') return choice.text;
+  return null;
+}
+
+function extractErrorMessage(obj: Record<string, unknown>): string | null {
+  const err = obj.error;
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim()) return msg.trim();
+  }
+  return null;
+}
+
+function extractUsageSummary(obj: Record<string, unknown>): ChatUsageSummary | null {
+  const usage = obj.usage;
+  if (typeof usage !== 'object' || usage === null || Array.isArray(usage)) return null;
+  const u = usage as Record<string, unknown>;
+  const promptTokens = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : 0;
+  const completionTokens = typeof u.completion_tokens === 'number' ? u.completion_tokens : 0;
+  const totalTokens =
+    typeof u.total_tokens === 'number' ? u.total_tokens : promptTokens + completionTokens;
+  return { promptTokens, completionTokens, totalTokens };
+}
+
+/** Extract assistant content, model, usage, or error message from a gateway chat payload. */
+export function extractChatResponse(body: unknown): ExtractedChatResponse {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return {
+      ok: false,
+      content: '',
+      model: null,
+      usage: null,
+      error: 'Empty or unrecognized gateway response.'
+    };
+  }
+
+  const obj = body as Record<string, unknown>;
+  const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : null;
+  const errorText = extractErrorMessage(obj);
+  if (errorText) {
+    return {
+      ok: false,
+      content: '',
+      model,
+      usage: null,
+      error: errorText
+    };
+  }
+
+  const choices = obj.choices;
+  if (!Array.isArray(choices) || choices.length === 0) {
+    return {
+      ok: false,
+      content: '',
+      model,
+      usage: null,
+      error: 'Gateway response contained no choices.'
+    };
+  }
+
+  const first = choices[0];
+  if (typeof first !== 'object' || first === null || Array.isArray(first)) {
+    return {
+      ok: false,
+      content: '',
+      model,
+      usage: null,
+      error: 'Gateway response choice was malformed.'
+    };
+  }
+
+  const content = extractMessageContent(first as Record<string, unknown>);
+  if (content === null) {
+    return {
+      ok: false,
+      content: '',
+      model,
+      usage: null,
+      error: 'Gateway response choice contained no assistant text.'
+    };
+  }
+
+  return {
+    ok: true,
+    content,
+    model,
+    usage: extractUsageSummary(obj),
+    error: ''
+  };
+}

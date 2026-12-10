@@ -10,6 +10,7 @@ export interface ComboPayload {
 export async function fetchModelsAndCombos(): Promise<{
   aliases: Record<string, string>;
   combos: ComboItem[];
+  models: string[];
   error: string;
 }> {
   const [modelRes, comboRes] = await Promise.all([
@@ -24,6 +25,7 @@ export async function fetchModelsAndCombos(): Promise<{
   return {
     aliases: modelRes.ok ? modelRes.data.aliases : {},
     combos: comboRes.ok ? comboRes.data.combos : [],
+    models: modelRes.ok && Array.isArray(modelRes.data.models) ? modelRes.data.models : [],
     error
   };
 }

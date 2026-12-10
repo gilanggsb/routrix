@@ -46,7 +46,7 @@
         id="pool-password"
         type="password"
         bind:value={draft.password}
-        placeholder={editing ? 'Re-enter password to retain/update secret' : ''}
+        placeholder={editing ? 'Leave blank to keep existing password' : ''}
       />
     </div>
     <label class="rx-check span-all">

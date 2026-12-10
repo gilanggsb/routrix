@@ -24,8 +24,8 @@ use crate::{
     },
     storage::{
         BackupFailpoint, StorageError, commit_staged_file, open_sensitive_json_fields,
-        project_settings_json, redact_sensitive_json_fields, seal_sensitive_json_fields,
-        write_backup,
+        project_settings_json, redact_sensitive_json_fields, seal_preserving_sensitive_json_fields,
+        seal_sensitive_json_fields, write_backup,
     },
     translate::FormatLabel,
 };
@@ -1023,10 +1023,50 @@ impl Database {
         })
     }
 
+    async fn get_raw_json_data(
+        &self,
+        sql: &'static str,
+        id: &str,
+    ) -> Result<Option<Value>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let raw_data: Option<String> = sqlx::query_scalar(sql)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        raw_data
+            .map(|raw| serde_json::from_str::<Value>(&raw).map_err(|_| DbError::UnsupportedVersion))
+            .transpose()
+    }
+
+    pub(crate) async fn get_provider_connection_raw_data(
+        &self,
+        id: &str,
+    ) -> Result<Option<Value>, DbError> {
+        self.get_raw_json_data("SELECT data FROM providerConnections WHERE id = ?", id)
+            .await
+    }
+
+    pub(crate) async fn get_proxy_pool_raw_data(&self, id: &str) -> Result<Option<Value>, DbError> {
+        self.get_raw_json_data("SELECT data FROM proxyPools WHERE id = ?", id)
+            .await
+    }
+
     pub async fn upsert_provider_connection(
         &self,
         key_provider: &dyn ExternalKeyProvider,
         input: &ProviderConnectionInput,
+    ) -> Result<(), DbError> {
+        self.upsert_provider_connection_with_existing(key_provider, input, None)
+            .await
+    }
+
+    pub(crate) async fn upsert_provider_connection_with_existing(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        input: &ProviderConnectionInput,
+        existing_raw: Option<&Value>,
     ) -> Result<(), DbError> {
         if input.id.trim().is_empty() || input.provider.trim().is_empty() {
             return Err(DbError::InvalidInput);
@@ -1036,8 +1076,8 @@ impl Database {
         if !data.is_object() {
             return Err(DbError::InvalidInput);
         }
+        seal_preserving_sensitive_json_fields(existing_raw, &mut data, &active_key)?;
         validate_outbound_urls_in_json(&data, false)?;
-        seal_sensitive_json_fields(&mut data, &active_key)?;
         let encoded_data = serde_json::to_string(&data).map_err(|_| DbError::InvalidInput)?;
         sqlx::query(
             "INSERT OR REPLACE INTO providerConnections (id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1207,12 +1247,29 @@ impl Database {
             .await
     }
 
-    pub async fn upsert_proxy_pool(&self, input: &ProxyPoolInput) -> Result<(), DbError> {
+    pub async fn upsert_proxy_pool(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        input: &ProxyPoolInput,
+    ) -> Result<(), DbError> {
+        self.upsert_proxy_pool_with_existing(key_provider, input, None)
+            .await
+    }
+
+    pub(crate) async fn upsert_proxy_pool_with_existing(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        input: &ProxyPoolInput,
+        existing_raw: Option<&Value>,
+    ) -> Result<(), DbError> {
         if input.id.trim().is_empty() || !input.data.is_object() {
             return Err(DbError::InvalidInput);
         }
-        validate_outbound_urls_in_json(&input.data, false)?;
-        let encoded_data = serde_json::to_string(&input.data).map_err(|_| DbError::InvalidInput)?;
+        let active_key = key_provider.active_key()?;
+        let mut data = input.data.clone();
+        seal_preserving_sensitive_json_fields(existing_raw, &mut data, &active_key)?;
+        validate_outbound_urls_in_json(&data, false)?;
+        let encoded_data = serde_json::to_string(&data).map_err(|_| DbError::InvalidInput)?;
         sqlx::query(
             "INSERT OR REPLACE INTO proxyPools (id, isActive, testStatus, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
         )
@@ -3348,14 +3405,17 @@ mod tests {
             assert_eq!(err_node, DbError::InvalidInput, "node accepted {bad_url}");
 
             let err_pool = db
-                .upsert_proxy_pool(&ProxyPoolInput {
-                    id: "pool-bad".to_owned(),
-                    is_active: true,
-                    test_status: None,
-                    data: json!({ "proxyUrl": bad_url }),
-                    created_at: "2026-12-09T00:00:00Z".to_owned(),
-                    updated_at: "2026-12-09T00:00:00Z".to_owned(),
-                })
+                .upsert_proxy_pool(
+                    &keys,
+                    &ProxyPoolInput {
+                        id: "pool-bad".to_owned(),
+                        is_active: true,
+                        test_status: None,
+                        data: json!({ "proxyUrl": bad_url }),
+                        created_at: "2026-12-09T00:00:00Z".to_owned(),
+                        updated_at: "2026-12-09T00:00:00Z".to_owned(),
+                    },
+                )
                 .await
                 .unwrap_err();
             assert_eq!(err_pool, DbError::InvalidInput, "pool accepted {bad_url}");
@@ -3690,16 +3750,27 @@ mod tests {
         assert!(db.delete_combo("combo-1").await.unwrap());
         assert!(db.get_combo("combo-1").await.unwrap().is_none());
 
-        db.upsert_proxy_pool(&ProxyPoolInput {
-            id: "pool-1".to_owned(),
-            is_active: true,
-            test_status: Some("ok".to_owned()),
-            data: json!({ "proxyUrl": "https://proxy.example.com:8443", "password": "pool-secret" }),
-            created_at: "2026-12-10T00:00:00Z".to_owned(),
-            updated_at: "2026-12-10T00:00:00Z".to_owned(),
-        })
+        db.upsert_proxy_pool(
+            &keys,
+            &ProxyPoolInput {
+                id: "pool-1".to_owned(),
+                is_active: true,
+                test_status: Some("ok".to_owned()),
+                data: json!({ "proxyUrl": "https://proxy.example.com:8443", "password": "pool-secret" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
         .await
         .unwrap();
+        let raw_pool = db.get_proxy_pool_raw_data("pool-1").await.unwrap().unwrap();
+        assert!(
+            raw_pool["password"]
+                .as_str()
+                .unwrap()
+                .starts_with("rtxe:v1:")
+        );
+        assert_ne!(raw_pool["password"], "pool-secret");
         let pools = db.list_proxy_pools().await.unwrap();
         assert_eq!(pools.len(), 1);
         assert_eq!(pools[0].data["password"], "[REDACTED]");
@@ -3766,14 +3837,17 @@ mod tests {
         );
 
         // Verify export_database seals proxyPools credentials and sanitizes raw requestDetails rows.
-        db.upsert_proxy_pool(&ProxyPoolInput {
-            id: "pool-export".to_owned(),
-            is_active: true,
-            test_status: None,
-            data: json!({ "proxyUrl": "https://proxy.example.com:8443", "password": "pool-export-secret" }),
-            created_at: "2026-12-10T00:00:00Z".to_owned(),
-            updated_at: "2026-12-10T00:00:00Z".to_owned(),
-        })
+        db.upsert_proxy_pool(
+            &keys,
+            &ProxyPoolInput {
+                id: "pool-export".to_owned(),
+                is_active: true,
+                test_status: None,
+                data: json!({ "proxyUrl": "https://proxy.example.com:8443", "password": "pool-export-secret" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
         .await
         .unwrap();
         sqlx::query(
@@ -3801,17 +3875,20 @@ mod tests {
         db.migrate().await.unwrap();
 
         let mut keys = InMemoryKeyProvider::single(1, [0x11u8; 32]).unwrap();
-        db.upsert_proxy_pool(&ProxyPoolInput {
-            id: "pool-rot".to_owned(),
-            is_active: true,
-            test_status: None,
-            data: json!({
-                "proxyUrl": "https://proxy.example.com:8443",
-                "password": "pool-rot-secret"
-            }),
-            created_at: "2026-12-10T00:00:00Z".to_owned(),
-            updated_at: "2026-12-10T00:00:00Z".to_owned(),
-        })
+        db.upsert_proxy_pool(
+            &keys,
+            &ProxyPoolInput {
+                id: "pool-rot".to_owned(),
+                is_active: true,
+                test_status: None,
+                data: json!({
+                    "proxyUrl": "https://proxy.example.com:8443",
+                    "password": "pool-rot-secret"
+                }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
         .await
         .unwrap();
 
@@ -3826,6 +3903,63 @@ mod tests {
         let encoded = serde_json::to_string(&exported_v2).unwrap();
         assert!(!encoded.contains("pool-rot-secret"));
         assert!(encoded.contains("rtxe:v1:00000002:"));
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn proxy_pool_writes_seal_at_rest_and_preserve_secrets_on_partial_update() {
+        let root = unique_dir("p9-proxy-pool-preserve");
+        let keys = InMemoryKeyProvider::single(1, [0x33u8; 32]).unwrap();
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        db.upsert_proxy_pool(
+            &keys,
+            &ProxyPoolInput {
+                id: "pool-1".to_owned(),
+                is_active: true,
+                test_status: Some("ok".to_owned()),
+                data: json!({
+                    "proxyUrl": "https://proxy.example.com:8443",
+                    "password": "initial-pool-password"
+                }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let raw_initial = db.get_proxy_pool_raw_data("pool-1").await.unwrap().unwrap();
+        let sealed_initial = raw_initial["password"].as_str().unwrap().to_owned();
+        assert!(sealed_initial.starts_with("rtxe:v1:"));
+        assert_ne!(sealed_initial, "initial-pool-password");
+
+        // Partial update omitting password retains exact sealed ciphertext (no double-sealing).
+        db.upsert_proxy_pool_with_existing(
+            &keys,
+            &ProxyPoolInput {
+                id: "pool-1".to_owned(),
+                is_active: false,
+                test_status: Some("retested".to_owned()),
+                data: json!({ "proxyUrl": "https://proxy2.example.com:8443" }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T01:00:00Z".to_owned(),
+            },
+            Some(&raw_initial),
+        )
+        .await
+        .unwrap();
+
+        let raw_after = db.get_proxy_pool_raw_data("pool-1").await.unwrap().unwrap();
+        assert_eq!(raw_after["password"], sealed_initial);
+        assert_eq!(raw_after["proxyUrl"], "https://proxy2.example.com:8443");
+
+        let mut decrypted = raw_after.clone();
+        open_sensitive_json_fields(&mut decrypted, &keys, false).unwrap();
+        assert_eq!(decrypted["password"], "initial-pool-password");
 
         db.close().await;
         let _ = fs::remove_dir_all(&root);

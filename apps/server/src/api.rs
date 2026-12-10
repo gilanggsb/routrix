@@ -43,7 +43,7 @@ use crate::{
         OutboundByteStream, OutboundClient, OutboundError, OutboundRequest, PinnedTarget,
         SystemDnsResolver,
     },
-    storage::redact_sensitive_json_fields,
+    storage::{preserve_missing_sensitive_json_fields, redact_sensitive_json_fields},
     stream::{SseLineParser, collect_sse_frames},
     translate::{
         FormatLabel, StreamTranslatorState, aggregate_sse_to_client_json, extract_usage_tokens,
@@ -2230,15 +2230,20 @@ async fn upsert_provider_connection_request(
         Some(id) => id.to_owned(),
         None => req_json_str(obj, "id")?.to_owned(),
     };
-    let existing = if path_id.is_some() {
-        Some(
-            db.get_provider_connection_redacted(&id)
-                .await
-                .map_err(map_db_error)?
-                .ok_or(ApiError::NotFound)?,
-        )
+    let (existing, existing_raw) = if path_id.is_some() {
+        let rec = db
+            .get_provider_connection_redacted(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        let raw = db
+            .get_provider_connection_raw_data(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        (Some(rec), Some(raw))
     } else {
-        None
+        (None, None)
     };
     let provider = req_json_str(obj, "provider")?.to_owned();
     let auth_type = obj
@@ -2254,7 +2259,11 @@ async fn upsert_provider_connection_request(
     if !data.is_object() {
         return Err(ApiError::InvalidInput);
     }
-    validate_outbound_data_urls(&state.outbound, &data).await?;
+    let mut merged_for_ssrf = data.clone();
+    if let Some(raw_existing) = existing_raw.as_ref() {
+        preserve_missing_sensitive_json_fields(raw_existing, &mut merged_for_ssrf);
+    }
+    validate_outbound_data_urls(&state.outbound, &merged_for_ssrf).await?;
     let (_, now) = format_epoch_utc(state.clock.now());
     let created_at = existing
         .map(|rec| rec.created_at)
@@ -2271,7 +2280,7 @@ async fn upsert_provider_connection_request(
         created_at,
         updated_at: now,
     };
-    db.upsert_provider_connection(keys, &input)
+    db.upsert_provider_connection_with_existing(keys, &input, existing_raw.as_ref())
         .await
         .map_err(map_db_error)?;
     let saved = db
@@ -2517,6 +2526,7 @@ async fn combos_delete_id_route(
 async fn upsert_proxy_pool_request(
     state: &ProductionState,
     db: &Database,
+    keys: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
     value: Value,
 ) -> Result<Value, ApiError> {
@@ -2525,15 +2535,20 @@ async fn upsert_proxy_pool_request(
         Some(id) => id.to_owned(),
         None => req_json_str(obj, "id")?.to_owned(),
     };
-    let existing = if path_id.is_some() {
-        Some(
-            db.get_proxy_pool(&id)
-                .await
-                .map_err(map_db_error)?
-                .ok_or(ApiError::NotFound)?,
-        )
+    let (existing, existing_raw) = if path_id.is_some() {
+        let rec = db
+            .get_proxy_pool(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        let raw = db
+            .get_proxy_pool_raw_data(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        (Some(rec), Some(raw))
     } else {
-        None
+        (None, None)
     };
     let is_active = obj.get("isActive").and_then(Value::as_bool).unwrap_or(true);
     let test_status = obj
@@ -2544,19 +2559,27 @@ async fn upsert_proxy_pool_request(
     if !data.is_object() {
         return Err(ApiError::InvalidInput);
     }
-    validate_outbound_data_urls(&state.outbound, &data).await?;
+    let mut merged_for_ssrf = data.clone();
+    if let Some(raw_existing) = existing_raw.as_ref() {
+        preserve_missing_sensitive_json_fields(raw_existing, &mut merged_for_ssrf);
+    }
+    validate_outbound_data_urls(&state.outbound, &merged_for_ssrf).await?;
     let (_, now) = format_epoch_utc(state.clock.now());
     let created_at = existing
         .map(|rec| rec.created_at)
         .unwrap_or_else(|| now.clone());
-    db.upsert_proxy_pool(&ProxyPoolInput {
-        id: id.clone(),
-        is_active,
-        test_status,
-        data,
-        created_at,
-        updated_at: now,
-    })
+    db.upsert_proxy_pool_with_existing(
+        keys,
+        &ProxyPoolInput {
+            id: id.clone(),
+            is_active,
+            test_status,
+            data,
+            created_at,
+            updated_at: now,
+        },
+        existing_raw.as_ref(),
+    )
     .await
     .map_err(map_db_error)?;
     let saved = db
@@ -2595,13 +2618,13 @@ async fn proxy_pools_post_route(
     if let Err(error) = authorize_mutation(&state, &headers) {
         return error.into_response();
     }
-    let (db, _) = match state.persistence() {
+    let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let pool = upsert_proxy_pool_request(&state, &db, None, value).await?;
+        let pool = upsert_proxy_pool_request(&state, &db, keys.as_ref(), None, value).await?;
         Ok::<Response, ApiError>(
             (StatusCode::CREATED, Json(json!({ "proxyPool": pool }))).into_response(),
         )
@@ -2642,13 +2665,13 @@ async fn proxy_pools_put_id_route(
     if let Err(error) = authorize_mutation(&state, &headers) {
         return error.into_response();
     }
-    let (db, _) = match state.persistence() {
+    let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let pool = upsert_proxy_pool_request(&state, &db, Some(&id), value).await?;
+        let pool = upsert_proxy_pool_request(&state, &db, keys.as_ref(), Some(&id), value).await?;
         Ok::<Response, ApiError>(
             (StatusCode::OK, Json(json!({ "proxyPool": pool }))).into_response(),
         )
@@ -6324,6 +6347,208 @@ mod tests {
         }
 
         handle.abort();
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn put_updates_preserve_existing_sealed_secrets_and_seal_new_secrets() {
+        use crate::outbound::StaticDnsResolver;
+        use std::net::Ipv4Addr;
+
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-p9-secret-preserve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        let keys: Arc<dyn ExternalKeyProvider> =
+            Arc::new(crate::keys::InMemoryKeyProvider::single(1, [0x67u8; 32]).unwrap());
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let clock = Arc::new(ManualClock::new(1_765_330_000));
+
+        let dns = Arc::new(StaticDnsResolver::new(vec![(
+            "public.example.test".to_owned(),
+            vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
+        )]));
+        let outbound = Arc::new(OutboundClient::new(dns).unwrap());
+        let router = production_router_with_outbound(
+            Some(config),
+            Some(db.clone()),
+            Some(keys.clone()),
+            outbound,
+            clock,
+        )
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            "127.0.0.1:4312".parse::<SocketAddr>().unwrap(),
+        ));
+        let login_res = login(&router, PASSWORD).await;
+        let cookie = cookie_from(&login_res);
+        let csrf = csrf_for(&router, &cookie).await;
+
+        // 1. Create provider connection with secret apiKey.
+        let mut create_conn = production_request(
+            Method::POST,
+            "/api/providers",
+            r#"{"id":"conn-p9","provider":"openai","authType":"apikey","name":"Initial","priority":1,"isActive":true,"data":{"baseUrl":"https://public.example.test/v1","apiKey":"sk-initial-secret"}}"#,
+        );
+        create_conn
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        create_conn
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let create_conn_res = router.clone().oneshot(create_conn).await.unwrap();
+        assert_eq!(create_conn_res.status(), StatusCode::CREATED);
+        let create_conn_json = response_json(create_conn_res).await;
+        assert_eq!(
+            create_conn_json["connection"]["data"]["apiKey"],
+            "[REDACTED]"
+        );
+        let raw_conn_initial = db
+            .get_provider_connection_raw_data("conn-p9")
+            .await
+            .unwrap()
+            .unwrap();
+        let sealed_conn_initial = raw_conn_initial["apiKey"].as_str().unwrap().to_owned();
+        assert!(sealed_conn_initial.starts_with("rtxe:v1:"));
+
+        // 2. Partial PUT omitting apiKey preserves sealed ciphertext & decryptable secret.
+        let mut put_conn_partial = production_request(
+            Method::PUT,
+            "/api/providers/conn-p9",
+            r#"{"provider":"openai","authType":"apikey","name":"Renamed","priority":3,"isActive":false,"data":{"baseUrl":"https://public.example.test/v2"}}"#,
+        );
+        put_conn_partial
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        put_conn_partial
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let put_conn_res = router.clone().oneshot(put_conn_partial).await.unwrap();
+        assert_eq!(put_conn_res.status(), StatusCode::OK);
+        let put_conn_json = response_json(put_conn_res).await;
+        assert_eq!(put_conn_json["connection"]["name"], "Renamed");
+        assert_eq!(put_conn_json["connection"]["priority"], 3);
+        assert_eq!(put_conn_json["connection"]["isActive"], false);
+        assert_eq!(put_conn_json["connection"]["data"]["apiKey"], "[REDACTED]");
+
+        let raw_conn_after = db
+            .get_provider_connection_raw_data("conn-p9")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(raw_conn_after["apiKey"], sealed_conn_initial);
+        let dec_conn = db
+            .get_provider_connection_decrypted(keys.as_ref(), "conn-p9", false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(dec_conn.data["apiKey"], "sk-initial-secret");
+
+        // 3. PUT with a new non-empty apiKey replaces & re-seals cleanly.
+        let mut put_conn_rotate = production_request(
+            Method::PUT,
+            "/api/providers/conn-p9",
+            r#"{"provider":"openai","authType":"apikey","name":"Rotated","priority":2,"isActive":true,"data":{"baseUrl":"https://public.example.test/v2","apiKey":"sk-rotated-secret"}}"#,
+        );
+        put_conn_rotate
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        put_conn_rotate
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let put_conn_rot_res = router.clone().oneshot(put_conn_rotate).await.unwrap();
+        assert_eq!(put_conn_rot_res.status(), StatusCode::OK);
+        let raw_conn_rot = db
+            .get_provider_connection_raw_data("conn-p9")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(raw_conn_rot["apiKey"], sealed_conn_initial);
+        let dec_conn_rot = db
+            .get_provider_connection_decrypted(keys.as_ref(), "conn-p9", false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(dec_conn_rot.data["apiKey"], "sk-rotated-secret");
+
+        // 4. Proxy pool POST seals password at rest, and partial PUT preserves sealed password.
+        let mut create_pool = production_request(
+            Method::POST,
+            "/api/proxy-pools",
+            r#"{"id":"pool-p9","isActive":true,"testStatus":"ok","data":{"proxyUrl":"https://public.example.test:8443/proxy","password":"pool-initial-secret"}}"#,
+        );
+        create_pool
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        create_pool
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let create_pool_res = router.clone().oneshot(create_pool).await.unwrap();
+        assert_eq!(create_pool_res.status(), StatusCode::CREATED);
+        let create_pool_json = response_json(create_pool_res).await;
+        assert_eq!(
+            create_pool_json["proxyPool"]["data"]["password"],
+            "[REDACTED]"
+        );
+        let raw_pool_initial = db
+            .get_proxy_pool_raw_data("pool-p9")
+            .await
+            .unwrap()
+            .unwrap();
+        let sealed_pool_initial = raw_pool_initial["password"].as_str().unwrap().to_owned();
+        assert!(sealed_pool_initial.starts_with("rtxe:v1:"));
+
+        let mut put_pool_partial = production_request(
+            Method::PUT,
+            "/api/proxy-pools/pool-p9",
+            r#"{"isActive":false,"testStatus":"updated","data":{"proxyUrl":"https://public.example.test:8443/proxy2"}}"#,
+        );
+        put_pool_partial
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        put_pool_partial
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let put_pool_res = router.clone().oneshot(put_pool_partial).await.unwrap();
+        assert_eq!(put_pool_res.status(), StatusCode::OK);
+        let put_pool_json = response_json(put_pool_res).await;
+        assert_eq!(put_pool_json["proxyPool"]["isActive"], false);
+        assert_eq!(put_pool_json["proxyPool"]["testStatus"], "updated");
+        assert_eq!(put_pool_json["proxyPool"]["data"]["password"], "[REDACTED]");
+
+        let raw_pool_after = db
+            .get_proxy_pool_raw_data("pool-p9")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(raw_pool_after["password"], sealed_pool_initial);
+
+        // 5. Proxy pool PUT with a new password replaces and re-seals cleanly.
+        let mut put_pool_rotate = production_request(
+            Method::PUT,
+            "/api/proxy-pools/pool-p9",
+            r#"{"isActive":true,"testStatus":"ok","data":{"proxyUrl":"https://public.example.test:8443/proxy2","password":"pool-new-secret"}}"#,
+        );
+        put_pool_rotate
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        put_pool_rotate
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let put_pool_rot_res = router.clone().oneshot(put_pool_rotate).await.unwrap();
+        assert_eq!(put_pool_rot_res.status(), StatusCode::OK);
+        let raw_pool_rot = db
+            .get_proxy_pool_raw_data("pool-p9")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(raw_pool_rot["password"], sealed_pool_initial);
+        let mut opened_pool = raw_pool_rot.clone();
+        crate::storage::open_sensitive_json_fields(&mut opened_pool, keys.as_ref(), false).unwrap();
+        assert_eq!(opened_pool["password"], "pool-new-secret");
+
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
     }

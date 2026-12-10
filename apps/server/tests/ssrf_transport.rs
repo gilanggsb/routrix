@@ -151,14 +151,17 @@ async fn db_save_boundaries_and_literal_guard_stay_unified() {
     );
 
     assert_eq!(
-        db.upsert_proxy_pool(&ProxyPoolInput {
-            id: "p1".to_owned(),
-            is_active: true,
-            test_status: None,
-            data: json!({ "proxies": [{ "url": "http://169.254.169.254/" }] }),
-            created_at: "2026-12-09T00:00:00Z".to_owned(),
-            updated_at: "2026-12-09T00:00:00Z".to_owned(),
-        })
+        db.upsert_proxy_pool(
+            &keys,
+            &ProxyPoolInput {
+                id: "p1".to_owned(),
+                is_active: true,
+                test_status: None,
+                data: json!({ "proxies": [{ "url": "http://169.254.169.254/" }] }),
+                created_at: "2026-12-09T00:00:00Z".to_owned(),
+                updated_at: "2026-12-09T00:00:00Z".to_owned(),
+            }
+        )
         .await
         .unwrap_err(),
         DbError::InvalidInput

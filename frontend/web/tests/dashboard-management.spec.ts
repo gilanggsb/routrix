@@ -90,6 +90,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   const runtimeConsoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const unexpectedResponses: string[] = [];
+  let allowPlaygroundNotFound = false;
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const text = msg.text();
@@ -99,7 +100,11 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
     }
   });
   page.on('response', (res) => {
-    if (res.status() === 404 && !res.url().endsWith('/favicon.ico')) {
+    if (
+      res.status() === 404 &&
+      !res.url().endsWith('/favicon.ico') &&
+      !(allowPlaygroundNotFound && res.url().endsWith('/api/dashboard/chat/completions'))
+    ) {
       unexpectedResponses.push(`${res.status()} ${res.url()}`);
     }
   });
@@ -128,6 +133,14 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('button', { name: 'Create Connection' }).click();
   await expect(page.getByRole('cell', { name: 'conn-ui-1', exact: true })).toBeVisible();
   await expect(page.getByText('apiKey: [REDACTED]')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(providerSecret);
+
+  // Partial edit of existing connection without re-entering apiKey preserves redacted secret.
+  await page.locator('tr', { hasText: 'conn-ui-1' }).getByRole('button', { name: 'Edit' }).click();
+  await page.locator('#conn-name').fill('UI OpenAI Updated');
+  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await expect(page.locator('tr', { hasText: 'conn-ui-1' })).toContainText('UI OpenAI Updated');
+  await expect(page.locator('tr', { hasText: 'conn-ui-1' })).toContainText('apiKey: [REDACTED]');
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
   await page.locator('#node-id').fill('node-ui-1');
@@ -175,6 +188,13 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByText('password: [REDACTED]')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(poolSecret);
 
+  // Partial edit of existing proxy pool without re-entering password preserves redacted secret.
+  await page.locator('tr', { hasText: 'pool-ui-1' }).getByRole('button', { name: 'Edit' }).click();
+  await page.locator('#pool-status').fill('verified');
+  await page.getByRole('button', { name: 'Save Proxy Pool' }).click();
+  await expect(page.locator('tr', { hasText: 'pool-ui-1' })).toContainText('password: [REDACTED]');
+  await expect(page.locator('body')).not.toContainText(poolSecret);
+
   // Usage page & Overview render cleanly.
   await page.goto('/dashboard/usage');
   await expect(page.getByRole('heading', { name: 'Usage & Redacted Request Details', level: 1 })).toBeVisible();
@@ -197,6 +217,23 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(exportedBundle).not.toContain(providerSecret);
   expect(exportedBundle).not.toContain(clientSecret);
   expect(exportedBundle).not.toContain(poolSecret);
+
+  // Interactive /dashboard/chat playground validates empty input, handles gateway errors cleanly, and keeps Try local chat intact.
+  await page.goto('/dashboard/chat');
+  await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
+  await expect(page.locator('#chat-model-select')).toContainText('fast -> openai/gpt-4o');
+  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await expect(page.getByRole('alert')).toContainText('Enter both a target model/alias/combo and a prompt message.');
+
+  allowPlaygroundNotFound = true;
+  await page.locator('#chat-model-input').fill('claude/unconfigured-model');
+  await page.locator('#chat-prompt').fill('Hello Routrix');
+  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await expect(page.getByRole('alert')).toContainText('Gateway error (404): no active provider credentials');
+  allowPlaygroundNotFound = false;
+
+  await page.getByRole('button', { name: 'Try local chat' }).click();
+  await expect(page.getByRole('status')).toContainText('Chat unavailable');
 
   // Sign out cleanly returns to login.
   await page.getByRole('button', { name: 'Sign out' }).click();

@@ -6,7 +6,7 @@
 }
 
 .chat-shell .chat-card {
-  width: min(100%, 38rem);
+  width: min(100%, 48rem);
   padding: clamp(1.5rem, 5vw, 3rem);
   border: 1px solid var(--rx-border);
   border-radius: 1rem;
@@ -55,7 +55,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin: 1.25rem 0 1.25rem;
+  margin: 1.25rem 0;
 }
 
 .chat-shell button {
@@ -78,6 +78,100 @@
 .chat-shell button:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.chat-shell .playground {
+  margin: 1.25rem 0;
+  padding: 1.25rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.75rem;
+  background: var(--rx-surface-muted);
+}
+
+.chat-shell .playground h2 {
+  margin: 0 0 0.9rem;
+  font-size: 1.15rem;
+}
+
+.chat-shell .playground-form {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.chat-shell .playground-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.75rem;
+}
+
+.chat-shell .field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.chat-shell .field label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--rx-text-soft);
+}
+
+.chat-shell .field input,
+.chat-shell .field select,
+.chat-shell .field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.45rem;
+  padding: 0.6rem 0.75rem;
+  color: var(--rx-text);
+  background: var(--rx-surface);
+  font: inherit;
+}
+
+.chat-shell .playground-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.chat-shell .playground-alert {
+  margin-top: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border-left: 0.25rem solid #f87171;
+  border-radius: 0.35rem;
+  background: rgba(248, 113, 113, 0.12);
+  color: #fecaca;
+  font-size: 0.9rem;
+}
+
+.chat-shell .playground-reply {
+  margin-top: 0.9rem;
+  padding: 0.9rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.55rem;
+  background: var(--rx-surface);
+}
+
+.chat-shell .reply-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: baseline;
+  margin-bottom: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--rx-text-muted);
+}
+
+.chat-shell .reply-meta strong {
+  color: #fff;
+}
+
+.chat-shell .reply-body {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  line-height: 1.55;
+  color: var(--rx-text-soft);
 }
 
 .chat-shell .status {

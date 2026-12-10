@@ -65,7 +65,7 @@
         id="conn-api-key"
         type="password"
         bind:value={draft.apiKey}
-        placeholder={editing ? 'Re-enter key to retain/update secret' : 'sk-...'}
+        placeholder={editing ? 'Leave blank to keep existing key' : 'sk-...'}
         required={editing === null}
       />
     </div>

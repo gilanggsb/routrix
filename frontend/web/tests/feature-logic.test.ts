@@ -39,6 +39,11 @@ import {
   parseImportPayload,
   parseSettingsObject
 } from '../src/features/settings/logic/settings-pure.ts';
+import {
+  buildChatCompletionRequest,
+  collectSelectableModels,
+  extractChatResponse
+} from '../src/features/dashboard/logic/chat-pure.ts';
 
 describe('dashboard action runner and shell logic', () => {
   it('formats 400 errors with prefix and keeps other status errors as-is', () => {
@@ -303,5 +308,92 @@ describe('usage and settings pure logic', () => {
         requestDetails: 0
       }
     );
+  });
+});
+
+describe('gateway chat playground pure logic', () => {
+  it('collects and deduplicates aliases, combos, and models in deterministic order', () => {
+    const options = collectSelectableModels(
+      { zed: 'openai/gpt-4o', fast: 'openai/gpt-4o-mini', '': 'ignored' },
+      [
+        {
+          id: 'c1',
+          name: 'smart-ui',
+          kind: 'fallback',
+          models: ['openai/gpt-4o'],
+          createdAt: '',
+          updatedAt: ''
+        },
+        {
+          id: 'c2',
+          name: 'fast',
+          kind: 'round-robin',
+          models: ['openai/gpt-4o-mini'],
+          createdAt: '',
+          updatedAt: ''
+        }
+      ],
+      ['openai/gpt-4o-mini', 'fast']
+    );
+    assert.deepEqual(options, [
+      { value: 'fast', label: 'fast -> openai/gpt-4o-mini', kind: 'alias' },
+      { value: 'zed', label: 'zed -> openai/gpt-4o', kind: 'alias' },
+      { value: 'smart-ui', label: 'smart-ui (combo: fallback)', kind: 'combo' },
+      { value: 'openai/gpt-4o-mini', label: 'openai/gpt-4o-mini', kind: 'model' }
+    ]);
+  });
+
+  it('builds chat completion payloads and rejects blank model or prompt', () => {
+    assert.equal(buildChatCompletionRequest('   ', 'hello'), null);
+    assert.equal(buildChatCompletionRequest('fast', '   '), null);
+    assert.deepEqual(buildChatCompletionRequest(' fast ', ' Hello! '), {
+      model: 'fast',
+      messages: [{ role: 'user', content: 'Hello!' }],
+      stream: false
+    });
+    assert.deepEqual(buildChatCompletionRequest('fast', 'Hello!', ' Be concise '), {
+      model: 'fast',
+      messages: [
+        { role: 'system', content: 'Be concise' },
+        { role: 'user', content: 'Hello!' }
+      ],
+      stream: false
+    });
+  });
+
+  it('extracts OpenAI chat responses, usage, error objects, and fallback errors', () => {
+    assert.deepEqual(
+      extractChatResponse({
+        model: 'gpt-4o-mini',
+        choices: [{ message: { role: 'assistant', content: 'Hello from provider' } }],
+        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 }
+      }),
+      {
+        ok: true,
+        content: 'Hello from provider',
+        model: 'gpt-4o-mini',
+        usage: { promptTokens: 12, completionTokens: 8, totalTokens: 20 },
+        error: ''
+      }
+    );
+
+    assert.deepEqual(extractChatResponse({ error: 'no active provider credentials' }), {
+      ok: false,
+      content: '',
+      model: null,
+      usage: null,
+      error: 'no active provider credentials'
+    });
+
+    assert.deepEqual(extractChatResponse({ error: { message: 'upstream rejected' } }), {
+      ok: false,
+      content: '',
+      model: null,
+      usage: null,
+      error: 'upstream rejected'
+    });
+
+    assert.equal(extractChatResponse(null).ok, false);
+    assert.equal(extractChatResponse({ choices: [] }).ok, false);
   });
 });
