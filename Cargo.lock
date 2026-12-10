@@ -897,6 +897,7 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -907,6 +908,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tokio-rustls",
+ "tokio-stream",
  "tower",
  "tower-http",
  "url",

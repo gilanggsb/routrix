@@ -3,7 +3,34 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261209-02-provider-outbound-ssrf.md (completed; T1–T3 independently APPROVED)
+Latest plan: .grimoire/plans/20261210-01-provider-execution-streaming-metering.md (in-progress)
+
+## Active: P4 Provider Execution, Protocol Translation, SSE Streaming, and Usage Metering
+
+**Started:** 2026-12-10 07:35 WIB
+**Goal:** Deliver real SSRF-safe outbound provider execution over `OutboundClient` with OpenAI/Claude/Responses translation, bounded SSE streaming/cancellation, combo/account fallback, `/v1/*` API-key auth, and redacted usage metering.
+**Plan:** .grimoire/plans/20261210-01-provider-execution-streaming-metering.md
+
+### Steps
+
+- [x] Step 1: T1 Streaming SSRF transport & bounded SSE engine
+- [ ] Step 2: T2 Protocol normalization & bidirectional translation (`openai`, `claude`, `openai-responses`) (current)
+- [ ] Step 3: T3 Provider resolution, combo fallback, API-key guard & usage metering in `db.rs`
+- [ ] Step 4: T4 Gateway execution endpoints, routing fallback & usage API in `api.rs`
+- [ ] Step 5: Full verification and independent review
+
+### Decisions
+
+- User approved executing P4 on existing branch `feat/initial-skeleton` (`2026-12-10`): OpenAI/Claude/Responses core family first; fail-closed API-key auth on `/v1/*`; already-locked `tokio-stream` + `bytes` in `Cargo.toml`; recursive header scrubbing in `requestDetails` (`S-3`) + session-auth `GET /api/usage`.
+
+### Blockers
+
+- none
+
+### Log
+
+- 2026-12-10 07:35: Committed P3 (`31ddc25`), started P4 execution (`status: in-progress`) with T1 next.
+- 2026-12-10 08:09: T1 passed (`outbound` 8/8, `stream` 3/3, `cargo fmt --check` clean); moving to T2.
 
 ## Done: P3 Provider Outbound Transport and SSRF Enforcement
 

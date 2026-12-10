@@ -20,7 +20,9 @@ use crate::security::{MAX_REDIRECTS, is_non_public_ip, parse_and_validate_url_ba
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const DEFAULT_MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutboundError {
@@ -224,6 +226,17 @@ impl fmt::Debug for OutboundRequest {
 }
 
 impl OutboundRequest {
+    pub fn post(url: impl Into<String>, body: Vec<u8>) -> Self {
+        Self {
+            method: Method::POST,
+            url: url.into(),
+            headers: Vec::new(),
+            body,
+            timeout: None,
+            max_response_bytes: None,
+        }
+    }
+
     pub fn get(url: impl Into<String>) -> Self {
         Self {
             method: Method::GET,
@@ -257,6 +270,23 @@ pub struct OutboundResponse {
     pub headers: HeaderMap,
     pub body: Vec<u8>,
     pub final_url: String,
+}
+
+pub struct OutboundByteStream {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub final_url: String,
+    pub rx: tokio::sync::mpsc::Receiver<Result<Bytes, OutboundError>>,
+}
+
+impl fmt::Debug for OutboundByteStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutboundByteStream")
+            .field("status", &self.status)
+            .field("headers", &"[REDACTED]")
+            .field("final_url", &self.final_url)
+            .finish()
+    }
 }
 
 impl fmt::Debug for OutboundResponse {
@@ -360,12 +390,137 @@ impl OutboundClient {
         .map_err(|_| OutboundError::Timeout)?
     }
 
+    pub async fn execute_stream(
+        &self,
+        request: OutboundRequest,
+        idle_timeout: Option<Duration>,
+    ) -> Result<OutboundByteStream, OutboundError> {
+        let handshake_timeout = request.timeout.unwrap_or(self.config.request_timeout);
+        let initial_target = timeout(handshake_timeout, self.validate_target(&request.url))
+            .await
+            .map_err(|_| OutboundError::Timeout)??;
+        self.execute_pinned_stream(initial_target, request, idle_timeout)
+            .await
+    }
+
+    pub async fn execute_pinned_stream(
+        &self,
+        initial_target: PinnedTarget,
+        request: OutboundRequest,
+        idle_timeout: Option<Duration>,
+    ) -> Result<OutboundByteStream, OutboundError> {
+        let handshake_timeout = request.timeout.unwrap_or(self.config.request_timeout);
+        let max_bytes = request
+            .max_response_bytes
+            .unwrap_or(DEFAULT_MAX_STREAM_BYTES);
+        let chunk_idle = idle_timeout.unwrap_or(DEFAULT_STREAM_IDLE_TIMEOUT);
+
+        let (response, conn_handle, final_url) = timeout(
+            handshake_timeout,
+            self.open_final_response(initial_target, request),
+        )
+        .await
+        .map_err(|_| OutboundError::Timeout)??;
+
+        let status = response.status();
+        let headers = response.headers().clone();
+        if declared_content_length(&headers).is_some_and(|len| len > max_bytes) {
+            conn_handle.abort();
+            return Err(OutboundError::ResponseTooLarge);
+        }
+
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let mut incoming = response.into_body();
+        tokio::spawn(async move {
+            let mut total_bytes = 0usize;
+            loop {
+                let next_frame = tokio::select! {
+                    _ = tx.closed() => break,
+                    frame = timeout(chunk_idle, incoming.frame()) => frame,
+                };
+                match next_frame {
+                    Err(_) => {
+                        let _ = tx.send(Err(OutboundError::Timeout)).await;
+                        break;
+                    }
+                    Ok(None) => break,
+                    Ok(Some(Err(_))) => {
+                        let _ = tx.send(Err(OutboundError::HttpFailed)).await;
+                        break;
+                    }
+                    Ok(Some(Ok(frame))) => {
+                        if let Some(bytes) = frame.data_ref() {
+                            total_bytes = total_bytes.saturating_add(bytes.len());
+                            if total_bytes > max_bytes {
+                                let _ = tx.send(Err(OutboundError::ResponseTooLarge)).await;
+                                break;
+                            }
+                            if tx.send(Ok(bytes.clone())).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            drop(incoming);
+            conn_handle.abort();
+        });
+
+        Ok(OutboundByteStream {
+            status,
+            headers,
+            final_url,
+            rx,
+        })
+    }
+
     async fn execute_pinned_inner(
         &self,
         initial_target: PinnedTarget,
         request: OutboundRequest,
         max_response_bytes: usize,
     ) -> Result<OutboundResponse, OutboundError> {
+        let (response, conn_handle, final_url) =
+            self.open_final_response(initial_target, request).await?;
+        let status = response.status();
+        let headers = response.headers().clone();
+
+        if declared_content_length(&headers).is_some_and(|len| len > max_response_bytes) {
+            conn_handle.abort();
+            return Err(OutboundError::ResponseTooLarge);
+        }
+
+        let limited = http_body_util::Limited::new(response.into_body(), max_response_bytes);
+        let collected = limited.collect().await;
+        conn_handle.abort();
+        let collected = collected.map_err(|err| {
+            if err.is::<LengthLimitError>() {
+                OutboundError::ResponseTooLarge
+            } else {
+                OutboundError::HttpFailed
+            }
+        })?;
+
+        Ok(OutboundResponse {
+            status,
+            headers,
+            body: collected.to_bytes().to_vec(),
+            final_url,
+        })
+    }
+
+    async fn open_final_response(
+        &self,
+        initial_target: PinnedTarget,
+        request: OutboundRequest,
+    ) -> Result<
+        (
+            hyper::Response<hyper::body::Incoming>,
+            tokio::task::JoinHandle<()>,
+            String,
+        ),
+        OutboundError,
+    > {
         let mut method = request.method;
         let mut target = initial_target;
         let mut headers = request.headers;
@@ -373,30 +528,35 @@ impl OutboundClient {
         let mut redirects_followed = 0usize;
 
         loop {
-            let response = self
-                .send_single_hop(&target, &method, &headers, &body, max_response_bytes)
+            let (response, conn_handle) = self
+                .send_single_hop_raw(&target, &method, &headers, &body)
                 .await?;
 
-            if !is_redirect_status(response.status) {
-                return Ok(response);
+            if !is_redirect_status(response.status()) {
+                return Ok((response, conn_handle, target.url.to_string()));
             }
 
             if redirects_followed >= self.config.max_redirects {
+                conn_handle.abort();
                 return Err(OutboundError::UnsafeUrl);
             }
             redirects_followed += 1;
 
             let location = response
-                .headers
+                .headers()
                 .get(axum::http::header::LOCATION)
                 .and_then(|value| value.to_str().ok())
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
-                .ok_or(OutboundError::HttpFailed)?;
+                .map(str::to_owned);
+            let status = response.status();
+            drop(response);
+            conn_handle.abort();
 
+            let location = location.ok_or(OutboundError::HttpFailed)?;
             let next_url = target
                 .url
-                .join(location)
+                .join(&location)
                 .map_err(|_| OutboundError::UnsafeUrl)?;
             let next_target = self.validate_target(next_url.as_str()).await?;
 
@@ -404,12 +564,9 @@ impl OutboundClient {
                 strip_sensitive_headers(&mut headers);
             }
 
-            if (response.status == StatusCode::SEE_OTHER
-                && !matches!(method, Method::GET | Method::HEAD))
-                || (matches!(
-                    response.status,
-                    StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND
-                ) && method == Method::POST)
+            if (status == StatusCode::SEE_OTHER && !matches!(method, Method::GET | Method::HEAD))
+                || (matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND)
+                    && method == Method::POST)
             {
                 method = Method::GET;
                 body.clear();
@@ -420,14 +577,19 @@ impl OutboundClient {
         }
     }
 
-    async fn send_single_hop(
+    async fn send_single_hop_raw(
         &self,
         target: &PinnedTarget,
         method: &Method,
         headers: &[(String, String)],
         body: &[u8],
-        max_response_bytes: usize,
-    ) -> Result<OutboundResponse, OutboundError> {
+    ) -> Result<
+        (
+            hyper::Response<hyper::body::Incoming>,
+            tokio::task::JoinHandle<()>,
+        ),
+        OutboundError,
+    > {
         let tcp_stream = timeout(
             self.config.connect_timeout,
             TcpStream::connect(target.pinned_addr),
@@ -456,9 +618,9 @@ impl OutboundClient {
             .await
             .map_err(|_| OutboundError::Timeout)?
             .map_err(|_| OutboundError::TlsFailed)?;
-            send_http1(tls_stream, request, target.url.as_str(), max_response_bytes).await
+            send_http1_raw(tls_stream, request).await
         } else {
-            send_http1(tcp_stream, request, target.url.as_str(), max_response_bytes).await
+            send_http1_raw(tcp_stream, request).await
         }
     }
 }
@@ -605,12 +767,23 @@ fn build_hyper_request(
         .map_err(|_| OutboundError::HttpFailed)
 }
 
-async fn send_http1<IO>(
+fn declared_content_length(headers: &HeaderMap) -> Option<usize> {
+    headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<usize>().ok())
+}
+
+async fn send_http1_raw<IO>(
     stream: IO,
     request: hyper::Request<Full<Bytes>>,
-    final_url: &str,
-    max_response_bytes: usize,
-) -> Result<OutboundResponse, OutboundError>
+) -> Result<
+    (
+        hyper::Response<hyper::body::Incoming>,
+        tokio::task::JoinHandle<()>,
+    ),
+    OutboundError,
+>
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
@@ -618,41 +791,18 @@ where
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
         .map_err(|_| OutboundError::HttpFailed)?;
-    tokio::spawn(async move {
+    let conn_handle = tokio::spawn(async move {
         let _ = conn.await;
     });
 
-    let response = sender
-        .send_request(request)
-        .await
-        .map_err(|_| OutboundError::HttpFailed)?;
-    let status = response.status();
-    let headers = response.headers().clone();
-
-    if let Some(declared_len) = headers
-        .get(axum::http::header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<usize>().ok())
-        && declared_len > max_response_bytes
-    {
-        return Err(OutboundError::ResponseTooLarge);
-    }
-
-    let limited = http_body_util::Limited::new(response.into_body(), max_response_bytes);
-    let collected = limited.collect().await.map_err(|err| {
-        if err.is::<LengthLimitError>() {
-            OutboundError::ResponseTooLarge
-        } else {
-            OutboundError::HttpFailed
+    let response = match sender.send_request(request).await {
+        Ok(resp) => resp,
+        Err(_) => {
+            conn_handle.abort();
+            return Err(OutboundError::HttpFailed);
         }
-    })?;
-
-    Ok(OutboundResponse {
-        status,
-        headers,
-        body: collected.to_bytes().to_vec(),
-        final_url: final_url.to_owned(),
-    })
+    };
+    Ok((response, conn_handle))
 }
 
 fn is_redirect_status(status: StatusCode) -> bool {
@@ -997,5 +1147,144 @@ mod tests {
 
         h1.abort();
         h2.abort();
+    }
+
+    #[tokio::test]
+    async fn outbound_stream_enforces_pinning_idle_timeout_size_cap_and_disconnect_abort() {
+        // 1. Streaming delivers chunks cleanly, debug redacts headers.
+        let (ok_port, _cap_ok, h_ok) = spawn_http_once_server(vec![
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n14\r\ndata: {\"delta\":\"a\"}\n\r\n1\r\n\n\r\n0\r\n\r\n"
+                .to_owned(),
+        ])
+        .await;
+
+        // 2. Idle timeout fires when stream pauses between chunks.
+        let idle_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let idle_port = idle_listener.local_addr().unwrap().port();
+        let h_idle = tokio::spawn(async move {
+            let Ok((mut socket, _)) = idle_listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello\n\r\n")
+                .await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
+
+        // 3. Disconnect abort notifies upstream socket closure quickly.
+        let disc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let disc_port = disc_listener.local_addr().unwrap().port();
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel::<()>();
+        let h_disc = tokio::spawn(async move {
+            let Ok((mut socket, _)) = disc_listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: start\n\n",
+                )
+                .await;
+            let mut drain = [0u8; 64];
+            while let Ok(n) = socket.read(&mut drain).await {
+                if n == 0 {
+                    break;
+                }
+            }
+            let _ = closed_tx.send(());
+        });
+
+        // 4. Size cap aborts oversized stream.
+        let (big_port, _cap_big, h_big) = spawn_http_once_server(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 32\r\nConnection: close\r\n\r\n01234567890123456789012345678901"
+                .to_owned(),
+        ])
+        .await;
+
+        let resolver = Arc::new(StaticDnsResolver::new(vec![(
+            "stream.example".to_owned(),
+            vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        )]));
+        let client = OutboundClient::for_test_loopback_ports(
+            resolver,
+            OutboundClientConfig::default(),
+            vec![ok_port, idle_port, disc_port, big_port],
+        );
+
+        let mut ok_stream = client
+            .execute_stream(
+                OutboundRequest::post(
+                    format!("http://stream.example:{ok_port}/v1/chat/completions"),
+                    br#"{"stream":true}"#.to_vec(),
+                )
+                .with_headers(vec![(
+                    "Authorization".to_owned(),
+                    "Bearer top-secret".to_owned(),
+                )]),
+                Some(Duration::from_secs(1)),
+            )
+            .await
+            .unwrap();
+        let stream_debug = format!("{ok_stream:?}");
+        assert!(!stream_debug.contains("top-secret"));
+        let mut collected = Vec::new();
+        while let Some(chunk) = ok_stream.rx.recv().await {
+            collected.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(
+            String::from_utf8(collected).unwrap(),
+            "data: {\"delta\":\"a\"}\n\n"
+        );
+
+        let mut idle_stream = client
+            .execute_stream(
+                OutboundRequest::get(format!("http://stream.example:{idle_port}/idle")),
+                Some(Duration::from_millis(60)),
+            )
+            .await
+            .unwrap();
+        let first = idle_stream.rx.recv().await.unwrap().unwrap();
+        assert_eq!(first.as_ref(), b"hello\n");
+        let second = idle_stream.rx.recv().await.unwrap();
+        assert_eq!(second, Err(OutboundError::Timeout));
+
+        let mut disc_stream = client
+            .execute_stream(
+                OutboundRequest::get(format!("http://stream.example:{disc_port}/disc")),
+                Some(Duration::from_secs(5)),
+            )
+            .await
+            .unwrap();
+        let _ = disc_stream.rx.recv().await.unwrap().unwrap();
+        drop(disc_stream);
+        tokio::time::timeout(Duration::from_millis(400), closed_rx)
+            .await
+            .expect("dropping stream should close upstream socket")
+            .unwrap();
+
+        let big_res = client
+            .execute_stream(
+                OutboundRequest::get(format!("http://stream.example:{big_port}/big"))
+                    .with_max_response_bytes(16),
+                None,
+            )
+            .await;
+        assert!(matches!(big_res, Err(OutboundError::ResponseTooLarge)));
+
+        assert_eq!(
+            client
+                .execute_stream(OutboundRequest::get("http://127.0.0.1:9/blocked"), None)
+                .await
+                .unwrap_err(),
+            OutboundError::UnsafeUrl
+        );
+
+        h_ok.abort();
+        h_idle.abort();
+        h_disc.abort();
+        h_big.abort();
     }
 }
