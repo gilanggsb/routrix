@@ -1,0 +1,64 @@
+import { apiRequest, formatApiError, type ApiCallResult } from '../../../lib/api-client';
+
+export async function fetchProjectedSettings(): Promise<{
+  requireLogin: boolean;
+  mitmSudoConfigured: boolean;
+  settingsBody: Record<string, unknown>;
+  error: string;
+}> {
+  const [reqLoginRes, settingsRes] = await Promise.all([
+    apiRequest<{ requireLogin: boolean }>('/api/settings/require-login'),
+    apiRequest<Record<string, unknown>>('/api/settings')
+  ]);
+
+  const requireLogin = reqLoginRes.ok ? Boolean(reqLoginRes.data.requireLogin) : true;
+  if (!settingsRes.ok) {
+    return {
+      requireLogin,
+      mitmSudoConfigured: false,
+      settingsBody: {},
+      error: formatApiError(settingsRes)
+    };
+  }
+
+  const mitmSudoConfigured = Boolean(settingsRes.data.mitmSudoConfigured);
+  const copy = { ...settingsRes.data };
+  delete copy.mitmSudoConfigured;
+  return {
+    requireLogin,
+    mitmSudoConfigured,
+    settingsBody: copy,
+    error: ''
+  };
+}
+
+export async function patchSettings(
+  body: Record<string, unknown>
+): Promise<ApiCallResult<Record<string, unknown>>> {
+  return apiRequest<Record<string, unknown>>('/api/settings', {
+    method: 'PATCH',
+    body
+  });
+}
+
+export async function exportDatabaseSnapshot(
+  reauthPassword: string
+): Promise<ApiCallResult<Record<string, unknown>>> {
+  return apiRequest<Record<string, unknown>>('/api/settings/database', {
+    method: 'GET',
+    extraHeaders: { 'x-routrix-reauth-password': reauthPassword },
+    allowReauthDenied: true
+  });
+}
+
+export async function importDatabaseSnapshot(
+  reauthPassword: string,
+  payload: unknown
+): Promise<ApiCallResult<{ imported?: boolean }>> {
+  return apiRequest<{ imported?: boolean }>('/api/settings/database', {
+    method: 'POST',
+    body: payload,
+    extraHeaders: { 'x-routrix-reauth-password': reauthPassword },
+    allowReauthDenied: true
+  });
+}

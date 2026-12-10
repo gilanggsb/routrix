@@ -1,0 +1,65 @@
+import { apiRequest, formatApiError, type ApiCallResult, type ComboItem } from '../../../lib/api-client';
+
+export interface ComboPayload {
+  id: string;
+  name: string;
+  kind: string;
+  models: string[];
+}
+
+export async function fetchModelsAndCombos(): Promise<{
+  aliases: Record<string, string>;
+  combos: ComboItem[];
+  error: string;
+}> {
+  const [modelRes, comboRes] = await Promise.all([
+    apiRequest<{ aliases: Record<string, string>; models: string[] }>('/api/models'),
+    apiRequest<{ combos: ComboItem[] }>('/api/combos')
+  ]);
+
+  let error = '';
+  if (!modelRes.ok) error = formatApiError(modelRes);
+  else if (!comboRes.ok) error = formatApiError(comboRes);
+
+  return {
+    aliases: modelRes.ok ? modelRes.data.aliases : {},
+    combos: comboRes.ok ? comboRes.data.combos : [],
+    error
+  };
+}
+
+export async function saveModelAlias(
+  alias: string,
+  model: string
+): Promise<ApiCallResult<{ alias: string; model: string }>> {
+  return apiRequest<{ alias: string; model: string }>('/api/models', {
+    method: 'PUT',
+    body: { alias, model }
+  });
+}
+
+export async function deleteModelAlias(alias: string): Promise<ApiCallResult<unknown>> {
+  return apiRequest('/api/models/alias', {
+    method: 'DELETE',
+    body: { alias }
+  });
+}
+
+export async function saveCombo(
+  editingId: string | null,
+  payload: ComboPayload
+): Promise<ApiCallResult<{ combo: ComboItem }>> {
+  return editingId
+    ? apiRequest<{ combo: ComboItem }>(`/api/combos/${encodeURIComponent(editingId)}`, {
+        method: 'PUT',
+        body: payload
+      })
+    : apiRequest<{ combo: ComboItem }>('/api/combos', {
+        method: 'POST',
+        body: payload
+      });
+}
+
+export async function deleteCombo(id: string): Promise<ApiCallResult<unknown>> {
+  return apiRequest(`/api/combos/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
