@@ -176,6 +176,51 @@ pub struct ProxyPoolInput {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+pub struct ProxyPoolRecord {
+    pub id: String,
+    pub is_active: bool,
+    pub test_status: Option<String>,
+    pub data: Value,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl fmt::Debug for ProxyPoolRecord {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProxyPoolRecord")
+            .field("id", &self.id)
+            .field("is_active", &self.is_active)
+            .field("test_status", &self.test_status)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct RequestDetailRecord {
+    pub id: String,
+    pub timestamp: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub connection_id: Option<String>,
+    pub status: i64,
+    pub data: Value,
+}
+
+impl fmt::Debug for RequestDetailRecord {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RequestDetailRecord")
+            .field("id", &self.id)
+            .field("timestamp", &self.timestamp)
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("status", &self.status)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct ApiKeyInput {
     pub id: String,
     pub plaintext_key: String,
@@ -875,6 +920,17 @@ impl Database {
         Ok(value)
     }
 
+    pub async fn list_aliases(&self) -> Result<Vec<(String, String)>, DbError> {
+        let rows =
+            sqlx::query("SELECT key, value FROM kv WHERE scope = 'model_aliases' ORDER BY key")
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.get::<String, _>("key"), row.get::<String, _>("value")))
+            .collect())
+    }
+
     pub async fn set_alias(&self, alias: &str, model: &str) -> Result<(), DbError> {
         if alias.trim().is_empty() || model.trim().is_empty() {
             return Err(DbError::InvalidInput);
@@ -886,6 +942,85 @@ impl Database {
             .await?;
         self.enforce_sidecar_modes()?;
         Ok(())
+    }
+
+    pub async fn delete_alias(&self, alias: &str) -> Result<bool, DbError> {
+        self.delete_row_by_id(
+            "DELETE FROM kv WHERE scope = 'model_aliases' AND key = ?",
+            alias,
+        )
+        .await
+    }
+
+    async fn delete_row_by_id(&self, sql: &'static str, id: &str) -> Result<bool, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let result = sqlx::query(sql).bind(id).execute(&self.pool).await?;
+        self.enforce_sidecar_modes()?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    fn provider_connection_from_redacted_row(
+        row: sqlx::sqlite::SqliteRow,
+    ) -> Result<ProviderConnectionRecord, DbError> {
+        let raw_data: String = row.get("data");
+        let mut data: Value =
+            serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+        redact_sensitive_json_fields(&mut data);
+        Ok(ProviderConnectionRecord {
+            id: row.get("id"),
+            provider: row.get("provider"),
+            auth_type: row.get("authType"),
+            name: row.get("name"),
+            email: row.get("email"),
+            priority: row.get("priority"),
+            is_active: row.get::<i64, _>("isActive") != 0,
+            data,
+            created_at: row.get("createdAt"),
+            updated_at: row.get("updatedAt"),
+        })
+    }
+
+    fn proxy_pool_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ProxyPoolRecord, DbError> {
+        let raw_data: String = row.get("data");
+        let mut data: Value =
+            serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+        redact_sensitive_json_fields(&mut data);
+        Ok(ProxyPoolRecord {
+            id: row.get("id"),
+            is_active: row.get::<i64, _>("isActive") != 0,
+            test_status: row.get("testStatus"),
+            data,
+            created_at: row.get("createdAt"),
+            updated_at: row.get("updatedAt"),
+        })
+    }
+
+    fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
+        json!({
+            "id": row.get::<String, _>("id"),
+            "name": row.get::<String, _>("name"),
+            "machineId": row.get::<Option<String>, _>("machineId"),
+            "isActive": row.get::<i64, _>("isActive") != 0,
+            "createdAt": row.get::<String, _>("createdAt"),
+            "accessRestricted": row.get::<i64, _>("accessRestricted") != 0,
+            "accessAllow": row.get::<Option<String>, _>("accessAllow"),
+        })
+    }
+
+    fn combo_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ComboRecord, DbError> {
+        let raw_models: String = row.get("models");
+        let models: Value =
+            serde_json::from_str(&raw_models).map_err(|_| DbError::UnsupportedVersion)?;
+        Ok(ComboRecord {
+            id: row.get("id"),
+            name: row.get("name"),
+            kind: row.get("kind"),
+            models,
+            created_at: row.get("createdAt"),
+            updated_at: row.get("updatedAt"),
+        })
     }
 
     pub async fn upsert_provider_connection(
@@ -954,6 +1089,43 @@ impl Database {
             created_at: row.get("createdAt"),
             updated_at: row.get("updatedAt"),
         }))
+    }
+
+    pub async fn list_provider_connections_redacted(
+        &self,
+    ) -> Result<Vec<ProviderConnectionRecord>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt FROM providerConnections ORDER BY priority, createdAt, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut records = Vec::with_capacity(rows.len());
+        for row in rows {
+            records.push(Self::provider_connection_from_redacted_row(row)?);
+        }
+        Ok(records)
+    }
+
+    pub async fn get_provider_connection_redacted(
+        &self,
+        id: &str,
+    ) -> Result<Option<ProviderConnectionRecord>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let row = sqlx::query(
+            "SELECT id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt FROM providerConnections WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(Self::provider_connection_from_redacted_row)
+            .transpose()
+    }
+
+    pub async fn delete_provider_connection(&self, id: &str) -> Result<bool, DbError> {
+        self.delete_row_by_id("DELETE FROM providerConnections WHERE id = ?", id)
+            .await
     }
 
     pub async fn upsert_provider_node(&self, input: &ProviderNodeInput) -> Result<(), DbError> {
@@ -1030,6 +1202,11 @@ impl Database {
         }))
     }
 
+    pub async fn delete_provider_node(&self, id: &str) -> Result<bool, DbError> {
+        self.delete_row_by_id("DELETE FROM providerNodes WHERE id = ?", id)
+            .await
+    }
+
     pub async fn upsert_proxy_pool(&self, input: &ProxyPoolInput) -> Result<(), DbError> {
         if input.id.trim().is_empty() || !input.data.is_object() {
             return Err(DbError::InvalidInput);
@@ -1049,6 +1226,37 @@ impl Database {
         .await?;
         self.enforce_sidecar_modes()?;
         Ok(())
+    }
+
+    pub async fn list_proxy_pools(&self) -> Result<Vec<ProxyPoolRecord>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, isActive, testStatus, data, createdAt, updatedAt FROM proxyPools ORDER BY createdAt, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut pools = Vec::with_capacity(rows.len());
+        for row in rows {
+            pools.push(Self::proxy_pool_from_row(row)?);
+        }
+        Ok(pools)
+    }
+
+    pub async fn get_proxy_pool(&self, id: &str) -> Result<Option<ProxyPoolRecord>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let row = sqlx::query(
+            "SELECT id, isActive, testStatus, data, createdAt, updatedAt FROM proxyPools WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(Self::proxy_pool_from_row).transpose()
+    }
+
+    pub async fn delete_proxy_pool(&self, id: &str) -> Result<bool, DbError> {
+        self.delete_row_by_id("DELETE FROM proxyPools WHERE id = ?", id)
+            .await
     }
 
     #[cfg(test)]
@@ -1149,20 +1357,85 @@ impl Database {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                json!({
-                    "id": row.get::<String, _>("id"),
-                    "name": row.get::<String, _>("name"),
-                    "machineId": row.get::<Option<String>, _>("machineId"),
-                    "isActive": row.get::<i64, _>("isActive") != 0,
-                    "createdAt": row.get::<String, _>("createdAt"),
-                    "accessRestricted": row.get::<i64, _>("accessRestricted") != 0,
-                    "accessAllow": row.get::<Option<String>, _>("accessAllow"),
-                })
-            })
-            .collect())
+        Ok(rows.iter().map(Self::api_key_metadata_from_row).collect())
+    }
+
+    pub async fn get_api_key_metadata(&self, id: &str) -> Result<Option<Value>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let row = sqlx::query(
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow FROM apiKeys WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(Self::api_key_metadata_from_row))
+    }
+
+    pub async fn update_api_key_metadata(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        is_active: Option<bool>,
+        access_restricted: Option<bool>,
+        access_allow: Option<Option<&str>>,
+    ) -> Result<Option<Value>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        if let Some(n) = name
+            && n.trim().is_empty()
+        {
+            return Err(DbError::InvalidInput);
+        }
+        let mut tx = self.pool.begin().await?;
+        let existing = sqlx::query(
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow FROM apiKeys WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(existing) = existing else {
+            return Ok(None);
+        };
+        let next_name = name
+            .map(str::to_owned)
+            .unwrap_or_else(|| existing.get::<String, _>("name"));
+        let next_active = is_active
+            .map(|v| if v { 1i64 } else { 0i64 })
+            .unwrap_or_else(|| existing.get::<i64, _>("isActive"));
+        let next_restricted = access_restricted
+            .map(|v| if v { 1i64 } else { 0i64 })
+            .unwrap_or_else(|| existing.get::<i64, _>("accessRestricted"));
+        let next_allow = match access_allow {
+            Some(inner) => inner.map(str::to_owned),
+            None => existing.get::<Option<String>, _>("accessAllow"),
+        };
+        sqlx::query(
+            "UPDATE apiKeys SET name = ?, isActive = ?, accessRestricted = ?, accessAllow = ? WHERE id = ?",
+        )
+        .bind(&next_name)
+        .bind(next_active)
+        .bind(next_restricted)
+        .bind(&next_allow)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        let updated = sqlx::query(
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow FROM apiKeys WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(Some(Self::api_key_metadata_from_row(&updated)))
+    }
+
+    pub async fn delete_api_key(&self, id: &str) -> Result<bool, DbError> {
+        self.delete_row_by_id("DELETE FROM apiKeys WHERE id = ?", id)
+            .await
     }
 
     pub async fn list_available_model_ids(&self) -> Result<Vec<String>, DbError> {
@@ -1284,19 +1557,27 @@ impl Database {
         .await?;
         let mut combos = Vec::with_capacity(rows.len());
         for row in rows {
-            let raw_models: String = row.get("models");
-            let models: Value =
-                serde_json::from_str(&raw_models).map_err(|_| DbError::UnsupportedVersion)?;
-            combos.push(ComboRecord {
-                id: row.get("id"),
-                name: row.get("name"),
-                kind: row.get("kind"),
-                models,
-                created_at: row.get("createdAt"),
-                updated_at: row.get("updatedAt"),
-            });
+            combos.push(Self::combo_from_row(row)?);
         }
         Ok(combos)
+    }
+
+    pub async fn get_combo(&self, id: &str) -> Result<Option<ComboRecord>, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let row = sqlx::query(
+            "SELECT id, name, kind, models, createdAt, updatedAt FROM combos WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(Self::combo_from_row).transpose()
+    }
+
+    pub async fn delete_combo(&self, id: &str) -> Result<bool, DbError> {
+        self.delete_row_by_id("DELETE FROM combos WHERE id = ?", id)
+            .await
     }
 
     pub async fn resolve_execution_candidates(
@@ -1580,6 +1861,36 @@ impl Database {
             daily,
             history,
         })
+    }
+
+    pub async fn list_request_details_sanitized(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<RequestDetailRecord>, DbError> {
+        let bounded = limit.clamp(1, 500);
+        let rows = sqlx::query(
+            "SELECT id, timestamp, provider, model, connectionId, status, data FROM requestDetails ORDER BY timestamp DESC, id DESC LIMIT ?",
+        )
+        .bind(bounded)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let raw_data: String = row.get("data");
+            let mut data: Value =
+                serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+            sanitize_request_details_json(&mut data);
+            out.push(RequestDetailRecord {
+                id: row.get("id"),
+                timestamp: row.get("timestamp"),
+                provider: row.get("provider"),
+                model: row.get("model"),
+                connection_id: row.get("connectionId"),
+                status: row.get("status"),
+                data,
+            });
+        }
+        Ok(out)
     }
 
     pub async fn rotate_encryption_key(
@@ -3241,6 +3552,170 @@ mod tests {
         assert!(!raw_detail.contains("nested-provider-key"));
         assert!(raw_detail.contains("req-123"));
         assert!(raw_detail.contains("application/json"));
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn compatibility_crud_redaction_and_delete_roundtrip() {
+        let root = unique_dir("p5-crud-roundtrip");
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+        let keys = InMemoryKeyProvider::single(1, [0x44u8; 32]).unwrap();
+
+        db.set_alias("fast", "openai/gpt-4o-mini").await.unwrap();
+        assert_eq!(
+            db.list_aliases().await.unwrap(),
+            vec![("fast".to_owned(), "openai/gpt-4o-mini".to_owned())]
+        );
+        assert!(db.delete_alias("fast").await.unwrap());
+        assert!(!db.delete_alias("fast").await.unwrap());
+
+        db.upsert_provider_connection(
+            &keys,
+            &ProviderConnectionInput {
+                id: "conn-1".to_owned(),
+                provider: "openai".to_owned(),
+                auth_type: "apikey".to_owned(),
+                name: "Primary OpenAI".to_owned(),
+                email: None,
+                priority: 1,
+                is_active: true,
+                data: json!({
+                    "apiKey": "sk-super-secret-provider",
+                    "accessToken": "tok-super-secret",
+                    "baseUrl": "https://api.openai.com/v1"
+                }),
+                created_at: "2026-12-10T00:00:00Z".to_owned(),
+                updated_at: "2026-12-10T00:00:00Z".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        let listed_conns = db.list_provider_connections_redacted().await.unwrap();
+        assert_eq!(listed_conns.len(), 1);
+        assert_eq!(listed_conns[0].data["apiKey"], "[REDACTED]");
+        assert_eq!(listed_conns[0].data["accessToken"], "[REDACTED]");
+        assert_eq!(listed_conns[0].data["baseUrl"], "https://api.openai.com/v1");
+        let got_conn = db
+            .get_provider_connection_redacted("conn-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got_conn.data["apiKey"], "[REDACTED]");
+        assert!(db.delete_provider_connection("conn-1").await.unwrap());
+        assert!(
+            db.get_provider_connection_redacted("conn-1")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        db.upsert_provider_node(&ProviderNodeInput {
+            id: "node-1".to_owned(),
+            node_type: "openai-compatible".to_owned(),
+            name: "Custom Node".to_owned(),
+            data: json!({ "baseUrl": "https://api.example.com/v1" }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+        assert!(db.delete_provider_node("node-1").await.unwrap());
+        assert!(db.get_provider_node("node-1").await.unwrap().is_none());
+
+        db.upsert_combo(&ComboInput {
+            id: "combo-1".to_owned(),
+            name: "smart".to_owned(),
+            kind: "fallback".to_owned(),
+            models: json!(["openai/gpt-4o"]),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            db.get_combo("combo-1").await.unwrap().unwrap().name,
+            "smart"
+        );
+        assert!(db.delete_combo("combo-1").await.unwrap());
+        assert!(db.get_combo("combo-1").await.unwrap().is_none());
+
+        db.upsert_proxy_pool(&ProxyPoolInput {
+            id: "pool-1".to_owned(),
+            is_active: true,
+            test_status: Some("ok".to_owned()),
+            data: json!({ "proxyUrl": "https://proxy.example.com:8443", "password": "pool-secret" }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+        let pools = db.list_proxy_pools().await.unwrap();
+        assert_eq!(pools.len(), 1);
+        assert_eq!(pools[0].data["password"], "[REDACTED]");
+        assert_eq!(
+            db.get_proxy_pool("pool-1").await.unwrap().unwrap().id,
+            "pool-1"
+        );
+        assert!(db.delete_proxy_pool("pool-1").await.unwrap());
+        assert!(db.get_proxy_pool("pool-1").await.unwrap().is_none());
+
+        db.insert_api_key(
+            &keys,
+            "k-1",
+            "sk-raw-api-key",
+            "Main",
+            "2026-12-10T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            db.get_api_key_metadata("k-1").await.unwrap().unwrap()["name"],
+            "Main"
+        );
+        let updated = db
+            .update_api_key_metadata(
+                "k-1",
+                Some("Renamed"),
+                Some(false),
+                Some(true),
+                Some(Some("gpt-*")),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated["name"], "Renamed");
+        assert_eq!(updated["isActive"], false);
+        assert!(db.delete_api_key("k-1").await.unwrap());
+        assert!(db.get_api_key_metadata("k-1").await.unwrap().is_none());
+
+        db.record_usage_and_detail(&UsageRecordInput {
+            timestamp: "2026-12-10T02:00:00Z".to_owned(),
+            date_key: "2026-12-10".to_owned(),
+            provider: Some("openai".to_owned()),
+            model: Some("gpt-4o".to_owned()),
+            connection_id: Some("conn-1".to_owned()),
+            api_key_id: Some("k-1".to_owned()),
+            endpoint: Some("/v1/chat/completions".to_owned()),
+            prompt_tokens: 5,
+            completion_tokens: 5,
+            cost: 0.01,
+            detail_id: "det-red".to_owned(),
+            status: 200,
+            detail_data: json!({
+                "request": { "headers": { "authorization": "Bearer top-secret" } }
+            }),
+        })
+        .await
+        .unwrap();
+        let details = db.list_request_details_sanitized(10).await.unwrap();
+        assert_eq!(details.len(), 1);
+        assert_eq!(
+            details[0].data["request"]["headers"]["authorization"],
+            "[REDACTED]"
+        );
 
         db.close().await;
         let _ = fs::remove_dir_all(&root);

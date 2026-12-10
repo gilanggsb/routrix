@@ -24,7 +24,7 @@ use axum::{
         },
     },
     response::{IntoResponse, Response},
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
 };
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
@@ -34,14 +34,16 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::{
     auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims},
     db::{
-        ApiKeyAccessRecord, ApiKeyInput, ComboInput, Database, DbError, ProviderNodeInput,
-        UsageRecordInput,
+        ApiKeyAccessRecord, ApiKeyInput, ComboInput, ComboRecord, Database, DbError,
+        ProviderConnectionInput, ProviderConnectionRecord, ProviderNodeInput, ProxyPoolInput,
+        ProxyPoolRecord, UsageRecordInput,
     },
     keys::{ExternalKeyProvider, KeyError},
     outbound::{
         OutboundByteStream, OutboundClient, OutboundError, OutboundRequest, PinnedTarget,
         SystemDnsResolver,
     },
+    storage::redact_sensitive_json_fields,
     stream::{SseLineParser, collect_sse_frames},
     translate::{
         FormatLabel, StreamTranslatorState, aggregate_sse_to_client_json, extract_usage_tokens,
@@ -532,6 +534,8 @@ fn production_state_with_outbound(
 
 fn production_router_from_state(state: ProductionState) -> Router {
     Router::new()
+        .route("/api/health", get(health_route))
+        .route("/api/settings/require-login", get(require_login_route))
         .route("/api/auth/login", post(login_route))
         .route("/api/auth/session", get(session_route))
         .route("/api/auth/csrf", get(csrf_route))
@@ -540,32 +544,99 @@ fn production_router_from_state(state: ProductionState) -> Router {
             "/api/dashboard/chat/completions",
             post(production_chat_route),
         )
+        .route("/api/models", get(models_get_route))
+        .route("/api/models", put(production_alias_put_route))
         .route("/api/models/alias", put(production_alias_put_route))
-        .route("/api/models/alias/{alias}", get(production_alias_get_route))
+        .route("/api/models/alias", delete(production_alias_delete_route))
+        .route(
+            "/api/models/alias/{alias}",
+            get(production_alias_get_route).delete(production_alias_delete_path_route),
+        )
         .route("/api/settings", get(settings_get_route))
         .route("/api/settings", patch(settings_patch_route))
         .route("/api/settings/database", get(database_export_route))
         .route("/api/settings/database", post(database_import_route))
+        .route("/api/providers", get(providers_get_route))
+        .route("/api/providers", post(providers_post_route))
+        .route(
+            "/api/providers/{id}",
+            get(providers_get_id_route)
+                .put(providers_put_id_route)
+                .delete(providers_delete_id_route),
+        )
         .route("/api/provider-nodes", get(provider_nodes_get_route))
         .route("/api/provider-nodes", post(provider_nodes_post_route))
+        .route(
+            "/api/provider-nodes/{id}",
+            put(provider_nodes_put_id_route).delete(provider_nodes_delete_id_route),
+        )
         .route(
             "/api/provider-nodes/validate",
             post(provider_nodes_validate_route),
         )
         .route("/api/providers/validate", post(providers_validate_route))
+        .route("/api/proxy-pools", get(proxy_pools_get_route))
+        .route("/api/proxy-pools", post(proxy_pools_post_route))
+        .route(
+            "/api/proxy-pools/{id}",
+            get(proxy_pools_get_id_route)
+                .put(proxy_pools_put_id_route)
+                .delete(proxy_pools_delete_id_route),
+        )
+        .route("/v1", get(v1_root_route))
+        .route("/api/v1", get(v1_root_route))
         .route("/v1/chat/completions", post(v1_chat_completions_route))
         .route("/api/v1/chat/completions", post(v1_chat_completions_route))
         .route("/v1/messages", post(v1_messages_route))
         .route("/api/v1/messages", post(v1_messages_route))
+        .route(
+            "/v1/messages/count_tokens",
+            post(v1_messages_count_tokens_route),
+        )
+        .route(
+            "/api/v1/messages/count_tokens",
+            post(v1_messages_count_tokens_route),
+        )
         .route("/v1/responses", post(v1_responses_route))
         .route("/api/v1/responses", post(v1_responses_route))
+        .route("/v1/responses/compact", post(v1_responses_compact_route))
+        .route(
+            "/api/v1/responses/compact",
+            post(v1_responses_compact_route),
+        )
         .route("/v1/models", get(v1_models_route))
         .route("/api/v1/models", get(v1_models_route))
+        .route("/v1/models/info", get(v1_models_info_route))
+        .route("/api/v1/models/info", get(v1_models_info_route))
+        .route("/v1beta/models", get(v1beta_models_route))
+        .route("/api/v1beta/models", get(v1beta_models_route))
+        .route("/v1/web/fetch", post(v1_web_fetch_route))
+        .route("/api/v1/web/fetch", post(v1_web_fetch_route))
         .route("/api/usage", get(usage_get_route))
+        .route("/api/usage/stats", get(usage_stats_route))
+        .route("/api/usage/history", get(usage_history_route))
+        .route(
+            "/api/usage/request-details",
+            get(usage_request_details_route),
+        )
         .route("/api/combos", get(combos_get_route))
         .route("/api/combos", post(combos_post_route))
+        .route(
+            "/api/combos/{id}",
+            get(combos_get_id_route)
+                .put(combos_put_id_route)
+                .delete(combos_delete_id_route),
+        )
         .route("/api/api-keys", get(api_keys_get_route))
         .route("/api/api-keys", post(api_keys_post_route))
+        .route("/api/keys", get(api_keys_get_route))
+        .route("/api/keys", post(api_keys_post_route))
+        .route(
+            "/api/keys/{id}",
+            get(api_keys_get_id_route)
+                .put(api_keys_put_id_route)
+                .delete(api_keys_delete_id_route),
+        )
         .with_state(state)
 }
 
@@ -1555,6 +1626,21 @@ async fn v1_models_route(State(state): State<ProductionState>, headers: HeaderMa
         .into_response()
 }
 
+fn usage_history_json(h: crate::db::UsageHistoryRecord) -> Value {
+    json!({
+        "id": h.id,
+        "timestamp": h.timestamp,
+        "provider": h.provider,
+        "model": h.model,
+        "connectionId": h.connection_id,
+        "apiKeyId": h.api_key_id,
+        "endpoint": h.endpoint,
+        "promptTokens": h.prompt_tokens,
+        "completionTokens": h.completion_tokens,
+        "cost": h.cost,
+    })
+}
+
 async fn usage_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
@@ -1573,20 +1659,7 @@ async fn usage_get_route(State(state): State<ProductionState>, headers: HeaderMa
             let history: Vec<Value> = summary
                 .history
                 .into_iter()
-                .map(|h| {
-                    json!({
-                        "id": h.id,
-                        "timestamp": h.timestamp,
-                        "provider": h.provider,
-                        "model": h.model,
-                        "connectionId": h.connection_id,
-                        "apiKeyId": h.api_key_id,
-                        "endpoint": h.endpoint,
-                        "promptTokens": h.prompt_tokens,
-                        "completionTokens": h.completion_tokens,
-                        "cost": h.cost,
-                    })
-                })
+                .map(usage_history_json)
                 .collect();
             (
                 StatusCode::OK,
@@ -1716,20 +1789,20 @@ async fn api_keys_post_route(
         let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
         let id = req_json_str(obj, "id")?.to_owned();
         let name = req_json_str(obj, "name")?.to_owned();
-        let plaintext_key = req_json_str(obj, "plaintextKey")?.to_owned();
+        let plaintext_key = obj
+            .get("plaintextKey")
+            .or_else(|| obj.get("key"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or(ApiError::InvalidInput)?
+            .to_owned();
         let is_active = obj.get("isActive").and_then(Value::as_bool).unwrap_or(true);
         let access_restricted = obj
             .get("accessRestricted")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let access_allow = match obj.get("accessAllow") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(s)) => Some(s.clone()),
-            Some(Value::Array(arr)) => {
-                Some(serde_json::to_string(arr).map_err(|_| ApiError::InvalidInput)?)
-            }
-            _ => return Err(ApiError::InvalidInput),
-        };
+        let access_allow = parse_access_allow(obj.get("accessAllow"))?;
         let (_, timestamp) = format_epoch_utc(state.clock.now());
         db.upsert_api_key(
             keys.as_ref(),
@@ -1765,6 +1838,1039 @@ async fn api_keys_post_route(
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+fn parse_access_allow(value: Option<&Value>) -> Result<Option<String>, ApiError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(Value::Array(arr)) => serde_json::to_string(arr)
+            .map(Some)
+            .map_err(|_| ApiError::InvalidInput),
+        _ => Err(ApiError::InvalidInput),
+    }
+}
+
+async fn health_route() -> Response {
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn require_login_route() -> Response {
+    (StatusCode::OK, Json(json!({ "requireLogin": true }))).into_response()
+}
+
+async fn models_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let aliases = match db.list_aliases().await {
+        Ok(items) => items,
+        Err(error) => return map_db_error(error).into_response(),
+    };
+    let models = match db.list_available_model_ids().await {
+        Ok(items) => items,
+        Err(error) => return map_db_error(error).into_response(),
+    };
+    let alias_map: Map<String, Value> = aliases
+        .into_iter()
+        .map(|(alias, model)| (alias, Value::String(model)))
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "aliases": Value::Object(alias_map),
+            "models": models,
+        })),
+    )
+        .into_response()
+}
+
+async fn delete_alias_by_name(state: &ProductionState, alias: &str) -> Response {
+    let Some(db) = state.db.as_ref() else {
+        return ApiError::Unavailable.into_response();
+    };
+    match db.delete_alias(alias).await {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(json!({ "deleted": true, "alias": alias })),
+        )
+            .into_response(),
+        Ok(false) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn production_alias_delete_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let query_alias = request.uri().query().and_then(|q| {
+        url::form_urlencoded::parse(q.as_bytes())
+            .find(|(k, _)| k == "alias")
+            .map(|(_, v)| v.into_owned())
+    });
+    let alias = if let Some(a) = query_alias {
+        a
+    } else {
+        let value = match request_json(request).await {
+            Ok(val) => val,
+            Err(error) => return error.into_response(),
+        };
+        let Some(alias) = value
+            .as_object()
+            .and_then(|obj| obj.get("alias"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return ApiError::InvalidInput.into_response();
+        };
+        alias
+    };
+    delete_alias_by_name(&state, &alias).await
+}
+
+async fn production_alias_delete_path_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(alias): Path<String>,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    delete_alias_by_name(&state, &alias).await
+}
+
+async fn v1_root_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_v1_api_key(&state, &headers).await {
+        return error.into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "object": "gateway",
+            "status": "ok",
+            "endpoints": [
+                "/v1/chat/completions",
+                "/v1/messages",
+                "/v1/messages/count_tokens",
+                "/v1/responses",
+                "/v1/responses/compact",
+                "/v1/models",
+                "/v1/models/info",
+                "/v1beta/models",
+                "/v1/web/fetch"
+            ]
+        })),
+    )
+        .into_response()
+}
+
+async fn v1_messages_count_tokens_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authenticate_v1_api_key(&state, &headers).await {
+        return error.into_response();
+    }
+    if let Err(error) = require_json(request.headers()) {
+        return error.into_response();
+    }
+    let Ok(bytes) = to_bytes(request.into_body(), MAX_BODY_BYTES).await else {
+        return ApiError::InvalidInput.into_response();
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return ApiError::InvalidInput.into_response();
+    };
+    if !value.is_object() {
+        return ApiError::InvalidInput.into_response();
+    }
+    let char_count = std::str::from_utf8(&bytes)
+        .map(|s| s.chars().count())
+        .unwrap_or(bytes.len());
+    let input_tokens = char_count.div_ceil(4);
+    (
+        StatusCode::OK,
+        Json(json!({ "input_tokens": input_tokens })),
+    )
+        .into_response()
+}
+
+async fn v1_responses_compact_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    let (db, keys, key_record) = match authenticate_v1_api_key(&state, &headers).await {
+        Ok(tuple) => tuple,
+        Err(error) => return error.into_response(),
+    };
+    let mut body = match request_json(request).await {
+        Ok(val) => val,
+        Err(error) => return error.into_response(),
+    };
+    let Some(obj) = body.as_object_mut() else {
+        return ApiError::InvalidInput.into_response();
+    };
+    obj.insert("stream".to_owned(), Value::Bool(false));
+    execute_gateway_chat(
+        &state,
+        &db,
+        keys.as_ref(),
+        Some(&key_record),
+        FormatLabel::OpenAiResponses,
+        &headers,
+        body,
+        "/v1/responses/compact",
+    )
+    .await
+}
+
+async fn filtered_models_for_api_key(
+    state: &ProductionState,
+    headers: &HeaderMap,
+) -> Result<Vec<String>, ApiError> {
+    let (db, _, key_record) = authenticate_v1_api_key(state, headers).await?;
+    let models = db.list_available_model_ids().await.map_err(map_db_error)?;
+    Ok(models
+        .into_iter()
+        .filter(|id| key_record.allows_model(id))
+        .collect())
+}
+
+async fn v1_models_info_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    let models = match filtered_models_for_api_key(&state, &headers).await {
+        Ok(items) => items,
+        Err(error) => return error.into_response(),
+    };
+    let list: Vec<Value> = models
+        .into_iter()
+        .map(|id| json!({ "id": id, "object": "model", "owned_by": "routrix" }))
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({ "object": "list", "models": list })),
+    )
+        .into_response()
+}
+
+async fn v1beta_models_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    let models = match filtered_models_for_api_key(&state, &headers).await {
+        Ok(items) => items,
+        Err(error) => return error.into_response(),
+    };
+    let list: Vec<Value> = models
+        .into_iter()
+        .map(|id| json!({ "name": format!("models/{id}"), "displayName": id }))
+        .collect();
+    (StatusCode::OK, Json(json!({ "models": list }))).into_response()
+}
+
+async fn v1_web_fetch_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authenticate_v1_api_key(&state, &headers).await {
+        return error.into_response();
+    }
+    let result = async {
+        let value = request_json(request).await?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let url = req_json_str(obj, "url")?;
+        let resp = state
+            .outbound
+            .execute(OutboundRequest::get(url).with_max_response_bytes(512 * 1024))
+            .await
+            .map_err(map_outbound_error)?;
+        let content_type = resp
+            .headers
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "status": resp.status.as_u16(),
+                    "finalUrl": resp.final_url,
+                    "contentType": content_type,
+                    "body": String::from_utf8_lossy(&resp.body).into_owned(),
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+const OUTBOUND_DATA_URL_KEYS: &[&str] = &[
+    "baseUrl",
+    "base_url",
+    "proxyUrl",
+    "proxy_url",
+    "url",
+    "endpoint",
+    "endpointUrl",
+    "endpoint_url",
+];
+
+fn collect_outbound_urls(value: &Value, out: &mut Vec<String>) -> Result<(), ApiError> {
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                if OUTBOUND_DATA_URL_KEYS.contains(&k.as_str()) {
+                    match v {
+                        Value::Null => {}
+                        Value::String(s) => out.push(s.clone()),
+                        _ => return Err(ApiError::InvalidInput),
+                    }
+                } else {
+                    collect_outbound_urls(v, out)?;
+                }
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_outbound_urls(item, out)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn validate_outbound_data_urls(
+    outbound: &OutboundClient,
+    data: &Value,
+) -> Result<(), ApiError> {
+    let mut urls = Vec::new();
+    collect_outbound_urls(data, &mut urls)?;
+    for url in urls {
+        outbound
+            .validate_target(&url)
+            .await
+            .map_err(map_outbound_error)?;
+    }
+    Ok(())
+}
+
+fn provider_connection_json(record: ProviderConnectionRecord) -> Value {
+    let mut data = record.data;
+    redact_sensitive_json_fields(&mut data);
+    json!({
+        "id": record.id,
+        "provider": record.provider,
+        "authType": record.auth_type,
+        "name": record.name,
+        "email": record.email,
+        "priority": record.priority,
+        "isActive": record.is_active,
+        "data": data,
+        "createdAt": record.created_at,
+        "updatedAt": record.updated_at,
+    })
+}
+
+fn proxy_pool_json(record: ProxyPoolRecord) -> Value {
+    let mut data = record.data;
+    redact_sensitive_json_fields(&mut data);
+    json!({
+        "id": record.id,
+        "isActive": record.is_active,
+        "testStatus": record.test_status,
+        "data": data,
+        "createdAt": record.created_at,
+        "updatedAt": record.updated_at,
+    })
+}
+
+fn combo_json(record: ComboRecord) -> Value {
+    json!({
+        "id": record.id,
+        "name": record.name,
+        "kind": record.kind,
+        "models": record.models,
+        "createdAt": record.created_at,
+        "updatedAt": record.updated_at,
+    })
+}
+
+async fn providers_get_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_provider_connections_redacted().await {
+        Ok(items) => {
+            let connections: Vec<Value> = items.into_iter().map(provider_connection_json).collect();
+            (StatusCode::OK, Json(json!({ "connections": connections }))).into_response()
+        }
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn upsert_provider_connection_request(
+    state: &ProductionState,
+    db: &Database,
+    keys: &dyn ExternalKeyProvider,
+    path_id: Option<&str>,
+    value: Value,
+) -> Result<Value, ApiError> {
+    let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+    let id = match path_id {
+        Some(id) => id.to_owned(),
+        None => req_json_str(obj, "id")?.to_owned(),
+    };
+    let existing = if path_id.is_some() {
+        Some(
+            db.get_provider_connection_redacted(&id)
+                .await
+                .map_err(map_db_error)?
+                .ok_or(ApiError::NotFound)?,
+        )
+    } else {
+        None
+    };
+    let provider = req_json_str(obj, "provider")?.to_owned();
+    let auth_type = obj
+        .get("authType")
+        .and_then(Value::as_str)
+        .unwrap_or("apikey")
+        .to_owned();
+    let name = req_json_str(obj, "name")?.to_owned();
+    let email = obj.get("email").and_then(Value::as_str).map(str::to_owned);
+    let priority = obj.get("priority").and_then(Value::as_i64).unwrap_or(1);
+    let is_active = obj.get("isActive").and_then(Value::as_bool).unwrap_or(true);
+    let data = obj.get("data").cloned().ok_or(ApiError::InvalidInput)?;
+    if !data.is_object() {
+        return Err(ApiError::InvalidInput);
+    }
+    validate_outbound_data_urls(&state.outbound, &data).await?;
+    let (_, now) = format_epoch_utc(state.clock.now());
+    let created_at = existing
+        .map(|rec| rec.created_at)
+        .unwrap_or_else(|| now.clone());
+    let input = ProviderConnectionInput {
+        id: id.clone(),
+        provider,
+        auth_type,
+        name,
+        email,
+        priority,
+        is_active,
+        data,
+        created_at,
+        updated_at: now,
+    };
+    db.upsert_provider_connection(keys, &input)
+        .await
+        .map_err(map_db_error)?;
+    let saved = db
+        .get_provider_connection_redacted(&id)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::NotFound)?;
+    Ok(provider_connection_json(saved))
+}
+
+async fn providers_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let connection =
+            upsert_provider_connection_request(&state, &db, keys.as_ref(), None, value).await?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::CREATED,
+                Json(json!({ "connection": connection })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn providers_get_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.get_provider_connection_redacted(&id).await {
+        Ok(Some(rec)) => (
+            StatusCode::OK,
+            Json(json!({ "connection": provider_connection_json(rec) })),
+        )
+            .into_response(),
+        Ok(None) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn providers_put_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let connection =
+            upsert_provider_connection_request(&state, &db, keys.as_ref(), Some(&id), value)
+                .await?;
+        Ok::<Response, ApiError>(
+            (StatusCode::OK, Json(json!({ "connection": connection }))).into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn providers_delete_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.delete_provider_connection(&id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(false) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn provider_nodes_put_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let existing = db
+            .get_provider_node(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        let object = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let node_type = req_json_str(object, "type")?.to_owned();
+        let name = req_json_str(object, "name")?.to_owned();
+        let data = extract_provider_node_data(object)?;
+        let base_url = data
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .ok_or(ApiError::InvalidInput)?;
+        state
+            .outbound
+            .validate_target(base_url)
+            .await
+            .map_err(map_outbound_error)?;
+        validate_outbound_data_urls(&state.outbound, &data).await?;
+        let now = state.clock.now().to_string();
+        db.upsert_provider_node(&ProviderNodeInput {
+            id: id.clone(),
+            node_type: node_type.clone(),
+            name: name.clone(),
+            data: data.clone(),
+            created_at: existing.created_at,
+            updated_at: now.clone(),
+        })
+        .await
+        .map_err(map_db_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "node": {
+                        "id": id,
+                        "type": node_type,
+                        "name": name,
+                        "data": data,
+                        "updatedAt": now,
+                    }
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn provider_nodes_delete_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.delete_provider_node(&id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(false) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn combos_get_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.get_combo(&id).await {
+        Ok(Some(combo)) => {
+            (StatusCode::OK, Json(json!({ "combo": combo_json(combo) }))).into_response()
+        }
+        Ok(None) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn combos_put_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let existing = db
+            .get_combo(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let name = req_json_str(obj, "name")?.to_owned();
+        let kind = obj
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("fallback")
+            .to_owned();
+        let models = obj.get("models").cloned().ok_or(ApiError::InvalidInput)?;
+        if !models.is_array() {
+            return Err(ApiError::InvalidInput);
+        }
+        let (_, now) = format_epoch_utc(state.clock.now());
+        db.upsert_combo(&ComboInput {
+            id: id.clone(),
+            name,
+            kind,
+            models,
+            created_at: existing.created_at,
+            updated_at: now,
+        })
+        .await
+        .map_err(map_db_error)?;
+        let saved = db
+            .get_combo(&id)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        Ok::<Response, ApiError>(
+            (StatusCode::OK, Json(json!({ "combo": combo_json(saved) }))).into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn combos_delete_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.delete_combo(&id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(false) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn upsert_proxy_pool_request(
+    state: &ProductionState,
+    db: &Database,
+    path_id: Option<&str>,
+    value: Value,
+) -> Result<Value, ApiError> {
+    let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+    let id = match path_id {
+        Some(id) => id.to_owned(),
+        None => req_json_str(obj, "id")?.to_owned(),
+    };
+    let existing = if path_id.is_some() {
+        Some(
+            db.get_proxy_pool(&id)
+                .await
+                .map_err(map_db_error)?
+                .ok_or(ApiError::NotFound)?,
+        )
+    } else {
+        None
+    };
+    let is_active = obj.get("isActive").and_then(Value::as_bool).unwrap_or(true);
+    let test_status = obj
+        .get("testStatus")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let data = obj.get("data").cloned().ok_or(ApiError::InvalidInput)?;
+    if !data.is_object() {
+        return Err(ApiError::InvalidInput);
+    }
+    validate_outbound_data_urls(&state.outbound, &data).await?;
+    let (_, now) = format_epoch_utc(state.clock.now());
+    let created_at = existing
+        .map(|rec| rec.created_at)
+        .unwrap_or_else(|| now.clone());
+    db.upsert_proxy_pool(&ProxyPoolInput {
+        id: id.clone(),
+        is_active,
+        test_status,
+        data,
+        created_at,
+        updated_at: now,
+    })
+    .await
+    .map_err(map_db_error)?;
+    let saved = db
+        .get_proxy_pool(&id)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::NotFound)?;
+    Ok(proxy_pool_json(saved))
+}
+
+async fn proxy_pools_get_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_proxy_pools().await {
+        Ok(items) => {
+            let proxy_pools: Vec<Value> = items.into_iter().map(proxy_pool_json).collect();
+            (StatusCode::OK, Json(json!({ "proxyPools": proxy_pools }))).into_response()
+        }
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn proxy_pools_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let pool = upsert_proxy_pool_request(&state, &db, None, value).await?;
+        Ok::<Response, ApiError>(
+            (StatusCode::CREATED, Json(json!({ "proxyPool": pool }))).into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn proxy_pools_get_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.get_proxy_pool(&id).await {
+        Ok(Some(pool)) => (
+            StatusCode::OK,
+            Json(json!({ "proxyPool": proxy_pool_json(pool) })),
+        )
+            .into_response(),
+        Ok(None) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn proxy_pools_put_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let pool = upsert_proxy_pool_request(&state, &db, Some(&id), value).await?;
+        Ok::<Response, ApiError>(
+            (StatusCode::OK, Json(json!({ "proxyPool": pool }))).into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn proxy_pools_delete_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.delete_proxy_pool(&id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(false) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn api_keys_get_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.get_api_key_metadata(&id).await {
+        Ok(Some(meta)) => (StatusCode::OK, Json(json!({ "apiKey": meta }))).into_response(),
+        Ok(None) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn api_keys_put_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let name = match obj.get("name") {
+            None => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => return Err(ApiError::InvalidInput),
+        };
+        let is_active = match obj.get("isActive") {
+            None => None,
+            Some(Value::Bool(b)) => Some(*b),
+            _ => return Err(ApiError::InvalidInput),
+        };
+        let access_restricted = match obj.get("accessRestricted") {
+            None => None,
+            Some(Value::Bool(b)) => Some(*b),
+            _ => return Err(ApiError::InvalidInput),
+        };
+        let access_allow_owned = if obj.contains_key("accessAllow") {
+            Some(parse_access_allow(obj.get("accessAllow"))?)
+        } else {
+            None
+        };
+        let access_allow_ref = access_allow_owned.as_ref().map(|inner| inner.as_deref());
+        let updated = db
+            .update_api_key_metadata(&id, name, is_active, access_restricted, access_allow_ref)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        Ok::<Response, ApiError>(
+            (StatusCode::OK, Json(json!({ "apiKey": updated }))).into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn api_keys_delete_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.delete_api_key(&id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(false) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn usage_stats_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    usage_get_route(State(state), headers).await
+}
+
+async fn usage_history_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.query_usage_summary().await {
+        Ok(summary) => {
+            let history: Vec<Value> = summary
+                .history
+                .into_iter()
+                .map(usage_history_json)
+                .collect();
+            (StatusCode::OK, Json(json!({ "history": history }))).into_response()
+        }
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+async fn usage_request_details_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_request_details_sanitized(100).await {
+        Ok(records) => {
+            let details: Vec<Value> = records
+                .into_iter()
+                .map(|d| {
+                    json!({
+                        "id": d.id,
+                        "timestamp": d.timestamp,
+                        "provider": d.provider,
+                        "model": d.model,
+                        "connectionId": d.connection_id,
+                        "status": d.status,
+                        "data": d.data,
+                    })
+                })
+                .collect();
+            (StatusCode::OK, Json(json!({ "details": details }))).into_response()
+        }
+        Err(error) => map_db_error(error).into_response(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4826,6 +5932,449 @@ mod tests {
 
         h1.abort();
         h2.abort();
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_and_crud_auth() {
+        use crate::outbound::{OutboundClientConfig, StaticDnsResolver};
+        use std::net::Ipv4Addr;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-api-p5-compat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        let keys: Arc<dyn ExternalKeyProvider> =
+            Arc::new(crate::keys::InMemoryKeyProvider::single(1, [71u8; 32]).unwrap());
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let clock = Arc::new(ManualClock::new(1_765_330_000));
+
+        // Local web fixture listener + local OpenAI Responses upstream for compact.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req_text = String::from_utf8_lossy(&buf[..n]);
+                    let (ctype, body) = if req_text.starts_with("GET ") {
+                        ("text/plain", "fetched-public-doc".to_owned())
+                    } else {
+                        (
+                            "application/json",
+                            json!({
+                                "id": "resp-compact-1",
+                                "object": "response",
+                                "status": "completed",
+                                "model": "gpt-4o",
+                                "output": [{ "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "compacted" }] }],
+                                "usage": { "input_tokens": 4, "output_tokens": 2 }
+                            })
+                            .to_string(),
+                        )
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let dns = Arc::new(StaticDnsResolver::new(vec![(
+            "public.example.test".to_owned(),
+            vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        )]));
+        let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+            dns,
+            OutboundClientConfig::default(),
+            vec![port],
+        ));
+        let router = production_router_with_outbound(
+            Some(config),
+            Some(db.clone()),
+            Some(keys.clone()),
+            outbound,
+            clock,
+        )
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            "127.0.0.1:4311".parse::<SocketAddr>().unwrap(),
+        ));
+
+        // Health & require-login endpoints work safely without exposing secrets.
+        let health = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::NO_CONTENT);
+
+        let req_login = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/settings/require-login")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(req_login.status(), StatusCode::OK);
+        let req_login_json: Value =
+            serde_json::from_slice(&to_bytes(req_login.into_body(), 1024).await.unwrap()).unwrap();
+        assert_eq!(req_login_json["requireLogin"], true);
+
+        // Seed API key + provider via authenticated session.
+        let login_res = login(&router, PASSWORD).await;
+        let cookie = cookie_from(&login_res);
+        let csrf = csrf_for(&router, &cookie).await;
+
+        let unauth_models = router
+            .clone()
+            .oneshot(production_request(
+                Method::PUT,
+                "/api/models",
+                r#"{"alias":"fast","model":"openai/gpt-4o-mini"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(unauth_models.status(), StatusCode::UNAUTHORIZED);
+
+        // T0.10 alias ordering fix via PUT /api/models: alias="fast" -> model="openai/gpt-4o-mini".
+        let mut put_alias = production_request(
+            Method::PUT,
+            "/api/models",
+            r#"{"alias":"fast","model":"openai/gpt-4o-mini"}"#,
+        );
+        put_alias
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        put_alias
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let put_alias_res = router.clone().oneshot(put_alias).await.unwrap();
+        assert_eq!(put_alias_res.status(), StatusCode::OK);
+        assert_eq!(
+            db.get_alias("fast").await.unwrap().as_deref(),
+            Some("openai/gpt-4o-mini")
+        );
+        assert_eq!(db.get_alias("openai/gpt-4o-mini").await.unwrap(), None);
+
+        // Create API key via /api/keys and ensure plaintext key is never leaked on GET /api/keys or /api/keys/{id}.
+        let mut create_key = production_request(
+            Method::POST,
+            "/api/keys",
+            r#"{"id":"k-p5","name":"Compat Key","plaintextKey":"sk-compat-key"}"#,
+        );
+        create_key
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        create_key
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        assert_eq!(
+            router.clone().oneshot(create_key).await.unwrap().status(),
+            StatusCode::CREATED
+        );
+
+        let keys_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/keys")
+                    .header(COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(keys_res.status(), StatusCode::OK);
+        let keys_body = String::from_utf8(
+            to_bytes(keys_res.into_body(), 16 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!keys_body.contains("sk-compat-key"));
+
+        // Create provider via /api/providers and verify GET /api/providers + GET /api/providers/{id} redact credentials.
+        let mut create_provider = production_request(
+            Method::POST,
+            "/api/providers",
+            &json!({
+                "id": "prov-p5",
+                "provider": "openai-responses",
+                "authType": "apikey",
+                "name": "Compat OpenAI",
+                "priority": 1,
+                "isActive": true,
+                "data": {
+                    "apiKey": "sk-upstream-secret-p5",
+                    "baseUrl": format!("http://public.example.test:{port}/v1")
+                }
+            })
+            .to_string(),
+        );
+        create_provider
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        create_provider
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        let cp_res = router.clone().oneshot(create_provider).await.unwrap();
+        assert_eq!(cp_res.status(), StatusCode::CREATED);
+        let cp_text = String::from_utf8(
+            to_bytes(cp_res.into_body(), 16 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!cp_text.contains("sk-upstream-secret-p5"));
+
+        // /v1/messages/count_tokens requires API key, rejects invalid JSON (400), computes ceil(chars / 4).
+        let ct_unauth = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/messages/count_tokens")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from("{invalid"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ct_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let ct_bad = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/messages/count_tokens")
+                    .header(AUTHORIZATION, "Bearer sk-compat-key")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from("{invalid"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ct_bad.status(), StatusCode::BAD_REQUEST);
+
+        let raw_payload =
+            r#"{"model":"claude-sonnet","messages":[{"role":"user","content":"hello world"}]}"#;
+        let expected_tokens = raw_payload.len().div_ceil(4);
+        let ct_ok = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/messages/count_tokens")
+                    .header("x-api-key", "sk-compat-key")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(raw_payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ct_ok.status(), StatusCode::OK);
+        let ct_json: Value =
+            serde_json::from_slice(&to_bytes(ct_ok.into_body(), 1024).await.unwrap()).unwrap();
+        assert_eq!(ct_json["input_tokens"], expected_tokens);
+
+        // /v1/web/fetch requires API key (401), blocks metadata/private IPs (400), allows validated outbound target.
+        let wf_ssrf = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/web/fetch")
+                    .header(AUTHORIZATION, "Bearer sk-compat-key")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"url":"http://169.254.169.254/latest/meta-data"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wf_ssrf.status(), StatusCode::BAD_REQUEST);
+
+        let wf_ok = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/web/fetch")
+                    .header(AUTHORIZATION, "Bearer sk-compat-key")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"url":"http://public.example.test:{port}/doc"}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wf_ok.status(), StatusCode::OK);
+        let wf_json: Value =
+            serde_json::from_slice(&to_bytes(wf_ok.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        assert_eq!(wf_json["body"], "fetched-public-doc");
+
+        // /v1/responses/compact forwards cleanly via gateway execution & records usage detail.
+        let compact_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/responses/compact")
+                    .header(AUTHORIZATION, "Bearer sk-compat-key")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"model":"openai-responses/gpt-4o","input":"hi"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(compact_res.status(), StatusCode::OK);
+
+        // /api/usage/request-details returns sanitized details.
+        let details_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/usage/request-details")
+                    .header(COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(details_res.status(), StatusCode::OK);
+        let details_text = String::from_utf8(
+            to_bytes(details_res.into_body(), 16 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!details_text.contains("sk-compat-key"));
+
+        // Verify /v1, /v1/models/info, /v1beta/models, /api/models, and CRUD updates/deletes.
+        for uri in ["/v1", "/api/v1", "/v1/models/info", "/v1beta/models"] {
+            let unauth = router
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+            let ok = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header(AUTHORIZATION, "Bearer sk-compat-key")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(ok.status(), StatusCode::OK);
+        }
+
+        // Proxy pools CRUD + SSRF enforcement + usage stats/history.
+        let mut ssrf_pool = production_request(
+            Method::POST,
+            "/api/proxy-pools",
+            r#"{"id":"pool-bad","isActive":true,"data":{"proxyUrl":"http://127.0.0.1:8080"}}"#,
+        );
+        ssrf_pool
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        ssrf_pool
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        assert_eq!(
+            router.clone().oneshot(ssrf_pool).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut ok_pool = production_request(
+            Method::POST,
+            "/api/proxy-pools",
+            &format!(
+                r#"{{"id":"pool-1","isActive":true,"data":{{"proxyUrl":"http://public.example.test:{port}/proxy"}}}}"#
+            ),
+        );
+        ok_pool
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        ok_pool
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        assert_eq!(
+            router.clone().oneshot(ok_pool).await.unwrap().status(),
+            StatusCode::CREATED
+        );
+
+        let mut del_alias = production_request(Method::DELETE, "/api/models/alias?alias=fast", "");
+        del_alias
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        del_alias
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        assert_eq!(
+            router.clone().oneshot(del_alias).await.unwrap().status(),
+            StatusCode::OK
+        );
+
+        for uri in [
+            "/api/models",
+            "/api/providers",
+            "/api/providers/prov-p5",
+            "/api/proxy-pools",
+            "/api/proxy-pools/pool-1",
+            "/api/keys/k-p5",
+            "/api/usage/stats",
+            "/api/usage/history",
+        ] {
+            let res = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header(COOKIE, &cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "failed on {uri}");
+        }
+
+        handle.abort();
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
     }
