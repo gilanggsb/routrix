@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { formatApiError } from '../../../lib/api-client';
+  import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import { validateOutboundTarget } from '../services/providers-api';
+  import { validateTargetAction } from '../logic/providers';
 
   interface Props {
     busy: boolean;
@@ -9,22 +9,11 @@
 
   let { busy }: Props = $props();
   let validateUrl = $state('https://api.openai.com/v1');
-  let validateResult = $state('');
-  let validateError = $state('');
-  let validating = $state(false);
+  let ui = $state(createActionState());
 
   async function onSubmit(event: SubmitEvent) {
     event.preventDefault();
-    validating = true;
-    validateResult = '';
-    validateError = '';
-    const res = await validateOutboundTarget(validateUrl.trim());
-    validating = false;
-    if (!res.ok) {
-      validateError = formatApiError(res);
-      return;
-    }
-    validateResult = JSON.stringify(res.data);
+    await validateTargetAction(ui, validateUrl);
   }
 </script>
 
@@ -36,11 +25,11 @@
       <input id="validate-url" type="text" bind:value={validateUrl} required />
     </div>
     <div class="rx-actions span-all">
-      <button class="rx-btn" type="submit" disabled={busy || validating}>Validate Target</button>
+      <button class="rx-btn" type="submit" disabled={busy || ui.busy}>Validate Target</button>
     </div>
   </form>
-  <StatusBanner errorMsg={validateError} />
-  {#if validateResult}
-    <div class="rx-banner success rx-mono" role="status">{validateResult}</div>
+  <StatusBanner errorMsg={ui.errorMsg} />
+  {#if ui.notice}
+    <div class="rx-banner success rx-mono" role="status">{ui.notice}</div>
   {/if}
 </section>

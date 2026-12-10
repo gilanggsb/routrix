@@ -1,13 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { formatApiError, type ApiKeyMeta } from '../../../lib/api-client';
+  import type { ApiKeyMeta } from '../../../lib/api-client';
+  import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import {
-    deleteApiKey,
-    listApiKeys,
-    saveApiKey,
-    type CreateApiKeyPayload
-  } from '../services/keys-api';
+  import { deleteKeyAction, saveKeyAction } from '../logic/keys';
+  import { listApiKeys, type CreateApiKeyPayload } from '../services/keys-api';
   import ApiKeyForm from './ApiKeyForm.svelte';
   import ApiKeyTable from './ApiKeyTable.svelte';
   import './KeysPage.css';
@@ -15,16 +12,14 @@
   let apiKeys: ApiKeyMeta[] = $state([]);
   let editing: ApiKeyMeta | null = $state(null);
   let loading = $state(true);
-  let busy = $state(false);
-  let errorMsg = $state('');
-  let notice = $state('');
+  let ui = $state(createActionState());
 
   async function loadKeys() {
     loading = true;
     const res = await listApiKeys();
     loading = false;
     apiKeys = res.apiKeys;
-    if (res.error) errorMsg = res.error;
+    if (res.error) ui.errorMsg = res.error;
   }
 
   onMount(() => {
@@ -32,44 +27,25 @@
   });
 
   async function handleSave(payload: CreateApiKeyPayload) {
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const editingId = editing?.id ?? null;
-    const res = await saveApiKey(editingId, payload);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    notice = editingId
-      ? `Updated API key metadata for "${res.data.apiKey.id}".`
-      : `Stored encrypted API key "${res.data.apiKey.id}". Plaintext key is not retained or displayed.`;
-    editing = null;
-    await loadKeys();
+    await saveKeyAction(ui, editing?.id ?? null, payload, async () => {
+      editing = null;
+      await loadKeys();
+    });
   }
 
   async function handleDelete(id: string) {
-    busy = true;
-    errorMsg = '';
-    notice = '';
-    const res = await deleteApiKey(id);
-    busy = false;
-    if (!res.ok) {
-      errorMsg = formatApiError(res);
-      return;
-    }
-    notice = `Deleted API key "${id}".`;
-    if (editing?.id === id) editing = null;
-    await loadKeys();
+    await deleteKeyAction(ui, id, async () => {
+      if (editing?.id === id) editing = null;
+      await loadKeys();
+    });
   }
 </script>
 
 <div class="keys-page">
-  <StatusBanner {errorMsg} {notice} />
+  <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
   <ApiKeyForm
     {editing}
-    {busy}
+    busy={ui.busy}
     onsubmitKey={handleSave}
     oncancel={() => (editing = null)}
   />
