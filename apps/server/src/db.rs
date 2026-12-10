@@ -1919,27 +1919,56 @@ impl Database {
             rotated += 1;
         }
 
-        let conn_rows = sqlx::query("SELECT id, data FROM providerConnections")
-            .fetch_all(&mut *tx)
-            .await?;
-        for row in conn_rows {
+        rotated += Self::rotate_json_table(
+            &mut tx,
+            "SELECT id, data FROM providerConnections",
+            "UPDATE providerConnections SET data = ? WHERE id = ?",
+            key_provider,
+            &target_key,
+            allow_legacy_plaintext,
+        )
+        .await?;
+
+        rotated += Self::rotate_json_table(
+            &mut tx,
+            "SELECT id, data FROM proxyPools",
+            "UPDATE proxyPools SET data = ? WHERE id = ?",
+            key_provider,
+            &target_key,
+            allow_legacy_plaintext,
+        )
+        .await?;
+
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(rotated)
+    }
+
+    async fn rotate_json_table(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        select_sql: &'static str,
+        update_sql: &'static str,
+        key_provider: &dyn ExternalKeyProvider,
+        target_key: &crate::keys::KeyMaterial,
+        allow_legacy_plaintext: bool,
+    ) -> Result<usize, DbError> {
+        let rows = sqlx::query(select_sql).fetch_all(&mut **tx).await?;
+        let mut rotated = 0usize;
+        for row in rows {
             let id: String = row.get("id");
             let raw_data: String = row.get("data");
             let mut parsed: Value =
                 serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
             let _ = open_sensitive_json_fields(&mut parsed, key_provider, allow_legacy_plaintext)?;
-            seal_sensitive_json_fields(&mut parsed, &target_key)?;
+            seal_sensitive_json_fields(&mut parsed, target_key)?;
             let encoded = serde_json::to_string(&parsed).map_err(|_| DbError::InvalidInput)?;
-            sqlx::query("UPDATE providerConnections SET data = ? WHERE id = ?")
+            sqlx::query(update_sql)
                 .bind(encoded)
                 .bind(id)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             rotated += 1;
         }
-
-        tx.commit().await?;
-        self.enforce_sidecar_modes()?;
         Ok(rotated)
     }
 
@@ -3760,6 +3789,43 @@ mod tests {
         assert!(!export_str.contains("raw-sql-secret"));
         assert!(export_str.contains("rtxe:v1:"));
         db.import_database(&keys, &exported).await.unwrap();
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn rotate_encryption_key_reseals_imported_proxy_pools_across_key_retirement() {
+        let root = unique_dir("p6-rotate-proxy-pool");
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        let mut keys = InMemoryKeyProvider::single(1, [0x11u8; 32]).unwrap();
+        db.upsert_proxy_pool(&ProxyPoolInput {
+            id: "pool-rot".to_owned(),
+            is_active: true,
+            test_status: None,
+            data: json!({
+                "proxyUrl": "https://proxy.example.com:8443",
+                "password": "pool-rot-secret"
+            }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+
+        let exported_v1 = db.export_database(&keys).await.unwrap();
+        db.import_database(&keys, &exported_v1).await.unwrap();
+
+        keys.add_version(2, [0x22u8; 32], true).unwrap();
+        assert_eq!(db.rotate_encryption_key(&keys, 2, false).await.unwrap(), 1);
+
+        let keys_v2_only = InMemoryKeyProvider::single(2, [0x22u8; 32]).unwrap();
+        let exported_v2 = db.export_database(&keys_v2_only).await.unwrap();
+        let encoded = serde_json::to_string(&exported_v2).unwrap();
+        assert!(!encoded.contains("pool-rot-secret"));
+        assert!(encoded.contains("rtxe:v1:00000002:"));
 
         db.close().await;
         let _ = fs::remove_dir_all(&root);

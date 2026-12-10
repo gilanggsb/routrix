@@ -15,22 +15,31 @@ fn frontend_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/build")
 }
 
+const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
+    ("/dashboard", "dashboard.html"),
+    ("/dashboard/chat", "dashboard/chat.html"),
+    ("/dashboard/login", "dashboard/login.html"),
+    ("/dashboard/fixture", "dashboard/fixture.html"),
+    ("/dashboard/providers", "dashboard/providers.html"),
+    ("/dashboard/keys", "dashboard/keys.html"),
+    ("/dashboard/models", "dashboard/models.html"),
+    ("/dashboard/proxy-pools", "dashboard/proxy-pools.html"),
+    ("/dashboard/usage", "dashboard/usage.html"),
+    ("/dashboard/settings", "dashboard/settings.html"),
+];
+
 fn with_static(api_router: Router) -> Router {
     let frontend = frontend_directory();
     let static_files = ServeDir::new(&frontend)
         .precompressed_br()
         .precompressed_gzip()
         .not_found_service(get(not_found));
-    let dashboard_chat_refresh = ServeFile::new(frontend.join("dashboard/chat.html"));
-    let dashboard_login_refresh = ServeFile::new(frontend.join("dashboard/login.html"));
-    let dashboard_fixture_refresh = ServeFile::new(frontend.join("dashboard/fixture.html"));
 
-    api_router
-        .route("/health", get(health))
-        .route_service("/dashboard/chat", dashboard_chat_refresh)
-        .route_service("/dashboard/login", dashboard_login_refresh)
-        .route_service("/dashboard/fixture", dashboard_fixture_refresh)
-        .fallback_service(static_files)
+    let mut router = api_router.route("/health", get(health));
+    for (route, rel_path) in DASHBOARD_HTML_ROUTES {
+        router = router.route_service(route, ServeFile::new(frontend.join(rel_path)));
+    }
+    router.fallback_service(static_files)
 }
 
 pub fn app() -> Router {
