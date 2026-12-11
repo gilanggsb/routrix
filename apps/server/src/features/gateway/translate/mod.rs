@@ -1,0 +1,208 @@
+mod request_parse;
+mod request_parse_helpers;
+mod request_render;
+mod response;
+mod response_from_openai;
+mod sse_from_claude;
+mod sse_from_responses;
+mod sse_from_upstream;
+mod sse_to_client;
+#[cfg(test)]
+mod tests;
+
+use serde_json::Value;
+
+use crate::stream::{SseFrame, StreamError, aggregate_openai_sse_to_json};
+
+use request_parse::parse_request;
+use request_render::render_request;
+use response::response_to_openai;
+use response_from_openai::openai_to_response;
+use sse_from_claude::claude_sse_to_openai;
+use sse_from_responses::responses_sse_to_openai;
+pub use sse_to_client::render_json_as_sse_frames;
+use sse_to_client::{finish_frames_for, openai_sse_to_claude, openai_sse_to_responses};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatLabel {
+    OpenAi,
+    Claude,
+    OpenAiResponses,
+}
+
+impl FormatLabel {
+    pub fn from_provider(provider: &str) -> Self {
+        let lower = provider.trim().to_ascii_lowercase();
+        if lower == "claude" || lower == "anthropic" || lower.starts_with("anthropic-compatible") {
+            Self::Claude
+        } else if lower == "openai-responses"
+            || lower == "codex"
+            || lower == "responses"
+            || lower.starts_with("openai-responses")
+        {
+            Self::OpenAiResponses
+        } else {
+            Self::OpenAi
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TranslationError {
+    InvalidPayload,
+    UnsupportedFormat,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedChatRequest {
+    pub model: String,
+    pub system: Option<String>,
+    pub messages: Vec<NormalizedMessage>,
+    pub tools: Vec<NormalizedTool>,
+    pub stream: bool,
+    pub temperature: Option<f64>,
+    pub max_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalizedMessage {
+    pub role: String,
+    pub content: String,
+    pub reasoning_content: Option<String>,
+    pub tool_calls: Vec<NormalizedToolCall>,
+    pub tool_call_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalizedToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedTool {
+    pub name: String,
+    pub description: Option<String>,
+    pub parameters: Value,
+}
+
+#[derive(Debug, Default)]
+pub struct StreamTranslatorState {
+    pub response_id: Option<String>,
+    pub model: Option<String>,
+    pub input_tokens: i64,
+    pub started: bool,
+    pub sent_done: bool,
+    pub tool_ids_by_index: Vec<(usize, String, String)>,
+}
+
+pub fn translate_request(
+    from: FormatLabel,
+    to: FormatLabel,
+    body: &Value,
+) -> Result<Value, TranslationError> {
+    let normalized = parse_request(from, body)?;
+    Ok(render_request(to, &normalized))
+}
+
+pub fn translate_response(
+    from: FormatLabel,
+    to: FormatLabel,
+    body: &Value,
+) -> Result<Value, TranslationError> {
+    let openai = response_to_openai(from, body)?;
+    Ok(openai_to_response(to, &openai))
+}
+
+pub fn translate_sse_event(
+    from: FormatLabel,
+    to: FormatLabel,
+    frame: &SseFrame,
+    state: &mut StreamTranslatorState,
+) -> Vec<SseFrame> {
+    if from == to {
+        return vec![frame.clone()];
+    }
+    if frame.is_done() {
+        if state.sent_done {
+            return Vec::new();
+        }
+        state.sent_done = true;
+        return finish_frames_for(to, state);
+    }
+
+    let openai_frames = match from {
+        FormatLabel::OpenAi => vec![frame.clone()],
+        FormatLabel::Claude => claude_sse_to_openai(frame, state),
+        FormatLabel::OpenAiResponses => responses_sse_to_openai(frame, state),
+    };
+
+    match to {
+        FormatLabel::OpenAi => openai_frames,
+        FormatLabel::Claude => openai_frames
+            .iter()
+            .flat_map(|oa| openai_sse_to_claude(oa, state))
+            .collect(),
+        FormatLabel::OpenAiResponses => openai_frames
+            .iter()
+            .flat_map(|oa| openai_sse_to_responses(oa, state))
+            .collect(),
+    }
+}
+
+pub fn aggregate_sse_to_client_json(
+    provider_fmt: FormatLabel,
+    client_fmt: FormatLabel,
+    frames: &[SseFrame],
+) -> Result<Value, StreamError> {
+    let openai_json = if provider_fmt == FormatLabel::OpenAi {
+        aggregate_openai_sse_to_json(frames)?
+    } else {
+        let mut state = StreamTranslatorState::default();
+        let mut openai_frames = Vec::new();
+        for frame in frames {
+            openai_frames.extend(translate_sse_event(
+                provider_fmt,
+                FormatLabel::OpenAi,
+                frame,
+                &mut state,
+            ));
+        }
+        aggregate_openai_sse_to_json(&openai_frames)?
+    };
+    translate_response(FormatLabel::OpenAi, client_fmt, &openai_json)
+        .map_err(|_| StreamError::InvalidJson)
+}
+
+pub fn extract_usage_tokens(format: FormatLabel, response_json: &Value) -> (i64, i64) {
+    let Some(usage) = response_json.get("usage").and_then(Value::as_object) else {
+        return (0, 0);
+    };
+    match format {
+        FormatLabel::OpenAi => (
+            usage
+                .get("prompt_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0),
+            usage
+                .get("completion_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0),
+        ),
+        FormatLabel::Claude | FormatLabel::OpenAiResponses => (
+            usage
+                .get("input_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0),
+            usage
+                .get("output_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0),
+        ),
+    }
+}

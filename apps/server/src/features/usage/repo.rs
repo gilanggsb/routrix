@@ -1,0 +1,255 @@
+use serde_json::{Map, Value, json};
+use sqlx::Row;
+
+use crate::shared::db_core::{
+    Database, DbError, RequestDetailRecord, UsageDailyRecord, UsageHistoryRecord, UsageRecordInput,
+    UsageSummary,
+    helpers::{opt_str, req_str},
+    sanitize_request_details_json,
+};
+
+impl Database {
+    pub async fn record_usage_and_detail(&self, input: &UsageRecordInput) -> Result<(), DbError> {
+        if input.timestamp.trim().is_empty()
+            || input.date_key.trim().is_empty()
+            || input.detail_id.trim().is_empty()
+        {
+            return Err(DbError::InvalidInput);
+        }
+        let mut sanitized_detail = input.detail_data.clone();
+        sanitize_request_details_json(&mut sanitized_detail);
+        let encoded_detail =
+            serde_json::to_string(&sanitized_detail).map_err(|_| DbError::InvalidInput)?;
+
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+        )
+        .bind(&input.timestamp)
+        .bind(&input.provider)
+        .bind(&input.model)
+        .bind(&input.connection_id)
+        .bind(&input.api_key_id)
+        .bind(&input.endpoint)
+        .bind(input.prompt_tokens)
+        .bind(input.completion_tokens)
+        .bind(input.cost)
+        .execute(&mut *tx)
+        .await?;
+
+        upsert_daily_usage_rollup(&mut tx, input).await?;
+
+        sqlx::query(
+            "INSERT OR REPLACE INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&input.detail_id)
+        .bind(&input.timestamp)
+        .bind(&input.provider)
+        .bind(&input.model)
+        .bind(&input.connection_id)
+        .bind(input.status)
+        .bind(encoded_detail)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+
+    pub async fn query_usage_summary(&self) -> Result<UsageSummary, DbError> {
+        let mut tx = self.pool.begin().await?;
+        let agg = sqlx::query(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(promptTokens), 0) AS p_tok, COALESCE(SUM(completionTokens), 0) AS c_tok, COALESCE(SUM(cost), 0.0) AS t_cost FROM usageHistory",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let daily_rows =
+            sqlx::query("SELECT dateKey, data FROM usageDaily ORDER BY dateKey DESC LIMIT 90")
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut daily = Vec::with_capacity(daily_rows.len());
+        for row in daily_rows {
+            let raw: String = row.get("data");
+            let data: Value =
+                serde_json::from_str(&raw).map_err(|_| DbError::UnsupportedVersion)?;
+            daily.push(UsageDailyRecord {
+                date_key: row.get("dateKey"),
+                data,
+            });
+        }
+        let hist_rows = sqlx::query(
+            "SELECT id, timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta FROM usageHistory ORDER BY id DESC LIMIT 100",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let history = hist_rows.into_iter().map(usage_history_from_row).collect();
+        tx.commit().await?;
+        Ok(UsageSummary {
+            total_requests: agg.get("cnt"),
+            total_prompt_tokens: agg.get("p_tok"),
+            total_completion_tokens: agg.get("c_tok"),
+            total_cost: agg.get("t_cost"),
+            daily,
+            history,
+        })
+    }
+
+    pub async fn list_request_details_sanitized(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<RequestDetailRecord>, DbError> {
+        let bounded = limit.clamp(1, 500);
+        let rows = sqlx::query(
+            "SELECT id, timestamp, provider, model, connectionId, status, data FROM requestDetails ORDER BY timestamp DESC, id DESC LIMIT ?",
+        )
+        .bind(bounded)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let raw_data: String = row.get("data");
+            let mut data: Value =
+                serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+            sanitize_request_details_json(&mut data);
+            out.push(RequestDetailRecord {
+                id: row.get("id"),
+                timestamp: row.get("timestamp"),
+                provider: row.get("provider"),
+                model: row.get("model"),
+                connection_id: row.get("connectionId"),
+                status: row.get("status"),
+                data,
+            });
+        }
+        Ok(out)
+    }
+}
+
+async fn upsert_daily_usage_rollup(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    input: &UsageRecordInput,
+) -> Result<(), DbError> {
+    let existing_daily: Option<String> =
+        sqlx::query_scalar("SELECT data FROM usageDaily WHERE dateKey = ?")
+            .bind(&input.date_key)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let mut daily_map = match existing_daily {
+        Some(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(map)) => map,
+            _ => return Err(DbError::UnsupportedVersion),
+        },
+        None => Map::new(),
+    };
+    let prev_req = daily_map
+        .get("requests")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let prev_prompt = daily_map
+        .get("promptTokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let prev_comp = daily_map
+        .get("completionTokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let prev_cost = daily_map.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+
+    let next_prompt = prev_prompt.saturating_add(input.prompt_tokens);
+    let next_comp = prev_comp.saturating_add(input.completion_tokens);
+    daily_map.insert("requests".to_owned(), json!(prev_req.saturating_add(1)));
+    daily_map.insert("promptTokens".to_owned(), json!(next_prompt));
+    daily_map.insert("completionTokens".to_owned(), json!(next_comp));
+    daily_map.insert(
+        "totalTokens".to_owned(),
+        json!(next_prompt.saturating_add(next_comp)),
+    );
+    daily_map.insert("cost".to_owned(), json!(prev_cost + input.cost));
+
+    let encoded_daily =
+        serde_json::to_string(&Value::Object(daily_map)).map_err(|_| DbError::InvalidInput)?;
+    sqlx::query("INSERT OR REPLACE INTO usageDaily (dateKey, data) VALUES (?, ?)")
+        .bind(&input.date_key)
+        .bind(encoded_daily)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+fn usage_history_from_row(row: sqlx::sqlite::SqliteRow) -> UsageHistoryRecord {
+    UsageHistoryRecord {
+        id: row.get("id"),
+        timestamp: row.get("timestamp"),
+        provider: row.get("provider"),
+        model: row.get("model"),
+        connection_id: row.get("connectionId"),
+        api_key_id: row.get("apiKeyId"),
+        endpoint: row.get("endpoint"),
+        prompt_tokens: row.get("promptTokens"),
+        completion_tokens: row.get("completionTokens"),
+        cost: row.get("cost"),
+        meta: row.get("meta"),
+    }
+}
+
+pub(crate) async fn insert_usage_history_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &Value,
+) -> Result<(), DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    sqlx::query(
+        "INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(req_str(obj, "timestamp")?)
+    .bind(opt_str(obj, "provider")?)
+    .bind(opt_str(obj, "model")?)
+    .bind(opt_str(obj, "connectionId")?)
+    .bind(opt_str(obj, "apiKeyId")?)
+    .bind(opt_str(obj, "endpoint")?)
+    .bind(obj.get("promptTokens").and_then(Value::as_i64).unwrap_or(0))
+    .bind(obj.get("completionTokens").and_then(Value::as_i64).unwrap_or(0))
+    .bind(obj.get("cost").and_then(Value::as_f64).unwrap_or(0.0))
+    .bind(opt_str(obj, "meta")?)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn insert_usage_daily_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &Value,
+) -> Result<(), DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    let data = serde_json::to_string(obj.get("data").ok_or(DbError::InvalidInput)?)
+        .map_err(|_| DbError::InvalidInput)?;
+    sqlx::query("INSERT INTO usageDaily (dateKey, data) VALUES (?, ?)")
+        .bind(req_str(obj, "dateKey")?)
+        .bind(data)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn insert_request_detail_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &Value,
+) -> Result<(), DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    let mut data_val = obj.get("data").cloned().ok_or(DbError::InvalidInput)?;
+    sanitize_request_details_json(&mut data_val);
+    let data = serde_json::to_string(&data_val).map_err(|_| DbError::InvalidInput)?;
+    sqlx::query(
+        "INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(req_str(obj, "id")?)
+    .bind(req_str(obj, "timestamp")?)
+    .bind(opt_str(obj, "provider")?)
+    .bind(opt_str(obj, "model")?)
+    .bind(opt_str(obj, "connectionId")?)
+    .bind(obj.get("status").and_then(Value::as_i64).ok_or(DbError::InvalidInput)?)
+    .bind(data)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}

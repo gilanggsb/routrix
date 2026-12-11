@@ -3,6 +3,50 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+Latest plan: .grimoire/plans/20261211-06-rust-feature-first-phase4.md (done; T1–T5 verified)
+
+## Done: Rust Backend Feature-First Refactor — Phase 4
+
+**Completed:** 2026-12-11 20:26 (WIB) | **Started:** 2026-12-11 (WIB)
+**Summary:** Completed the Phase 4 feature-first Rust backend refactor under `apps/server/src/`: extracted `features/usage/{mod,pricing,repo,handlers}.rs`, `features/settings/{mod,repo,export_repo,import_repo,legacy_9router,handlers}.rs`, `features/auth/{password_body,handlers}.rs`, and `features/gateway/{mod,handlers,executor,executor_io,streaming,translate/{mod,request_parse,request_parse_helpers,request_render,response,response_from_openai,sse_from_upstream,sse_from_claude,sse_from_responses,sse_to_client,tests}}.rs`; split monolithic test modules into `db_tests/` (8 files), `api_tests/` (19 files), and `main_tests/` (3 files); replaced `db.rs` (15L), `translate.rs` (5L), `storage.rs` (6L), and slimmed `api.rs` (240L) and `main.rs` (165L) while preserving all `server::*` public module paths. Every `.rs` file in `apps/server/src/` (143 files, 24,203 lines total) is audited `<= 297` lines.
+**Decisions:** Decomposed large runtime modules (`gateway/executor` -> `executor.rs` + `executor_io.rs`; `gateway/translate` split per parser/renderer/response/SSE direction) and oversized integration-style unit tests (`api_tests/*_checks.rs`, `db_tests/usage_sanitization_tests.rs`, `main_tests/*`) so every source and test module stays under 300 lines cleanly while preserving 100% of assertions and security gates.
+**Evidence:** Commands run after final code edits: `cargo fmt --check`, `cargo check --workspace --tests --offline --locked` (0 warnings), `cargo check --workspace --tests --features server/e2e-fixture --offline --locked` (0 warnings), `cargo test --workspace --offline --locked` (128 lib + 4 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 139 passed; `BypassSandbox: true`), `cargo test --workspace --features server/e2e-fixture --offline --locked` (128 lib + 6 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 141 passed; `BypassSandbox: true`), line-count audit across all `.rs` files in `apps/server/src/` (max 297 lines) | Not run: frontend/E2E suites (zero API contract or frontend edits in Phase 4).
+
+---
+
+Latest plan: .grimoire/plans/20261211-05-rust-feature-first-phase3.md (done; T1–T4 verified)
+
+## Done: Rust Backend Feature-First Refactor — Phase 3
+
+**Completed:** 2026-12-11 16:54 (WIB) | **Started:** 2026-12-11 (WIB)
+**Summary:** Extracted 4 vertical domain slices into `apps/server/src/features/` plus `shared/http/guards.rs` (186 lines): `features/providers/{mod.rs,repo.rs,node_repo.rs,legacy_9router.rs,handlers.rs,node_handlers.rs,validate_handlers.rs}`, `features/proxy_pools/{mod.rs,repo.rs,helpers.rs,handlers.rs,probe_handlers.rs}`, `features/keys/{mod.rs,repo.rs,handlers.rs}`, and `features/models/{mod.rs,repo.rs,candidate_repo.rs,handlers.rs,combo_handlers.rs}`, updating `shared/db_core/legacy_import.rs` to call feature importers directly while keeping `server::db::*` and `server::api::*` public contracts intact. Every Phase 3 file is <= 281 lines; `db.rs` shrank from 4,167 -> 2,698 lines and `api.rs` from 7,078 -> 5,546 lines.
+**Decisions:** Split validation/probe/candidate/combo sub-modules cleanly so no handler or repository file exceeds ~300 lines; keep all remaining domain extraction (`usage`, `settings`, `auth` HTTP routes, `gateway` + `translate/`, and unit test module splitting) scoped cleanly for Phase 4.
+**Evidence:** Commands run after final edits: `cargo fmt --check`, `cargo check --workspace --tests --offline --locked`, `cargo check --workspace --tests --features server/e2e-fixture --offline --locked`, `cargo test --workspace --offline --locked` (128 lib + 4 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 139 passed; `BypassSandbox: true`), `cargo test --workspace --features server/e2e-fixture --offline --locked` (128 lib + 6 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 141 passed; `BypassSandbox: true`) | Not run: frontend/E2E suites (zero API contract or frontend edits in Phase 3).
+
+---
+
+Latest plan: .grimoire/plans/20261211-04-rust-feature-first-phase2.md (done; T1–T4 verified)
+
+## Done: Rust Backend Feature-First Refactor — Phase 2
+
+**Completed:** 2026-12-11 16:26 (WIB) | **Started:** 2026-12-11 (WIB)
+**Summary:** Extracted shared backend infrastructure into feature-first `apps/server/src/shared/` slices with backward-compatible facades: `shared/outbound/{mod.rs,types.rs,dns.rs,proxy.rs,stream_pump.rs,http_client.rs,request_builder.rs,tests/{mod.rs,pinning_redirect_tests.rs,stream_proxy_tests.rs}}` + `outbound.rs` (9 lines), `shared/stream/{mod.rs,aggregate.rs,tests.rs}` + `stream.rs` (1 line), `shared/db_core/{mod.rs,helpers.rs,models.rs,routing_models.rs,usage_models.rs,sanitize.rs,migrations.rs,legacy_import.rs,legacy_backup.rs}` (trimmed 1,131 lines from `db.rs`), and `shared/http/{mod.rs,clock.rs,state.rs,extractors.rs,reauth.rs,legacy_fixture.rs}`. Every Phase 2 file under `shared/{outbound,stream,db_core,http}` is <= 297 lines.
+**Decisions:** Expose `pub(crate)` DB pool/helpers/models from `shared/db_core` and HTTP state/extractors/reauth/fixture helpers from `shared/http` while preserving `outbound.rs`, `stream.rs`, `db.rs`, and `api.rs` public items so integration tests and Phase 3–4 vertical extractions remain seamless.
+**Evidence:** Commands run after final edits: `cargo fmt --check`, `cargo check --workspace --tests --offline --locked`, `cargo check --workspace --tests --features server/e2e-fixture --offline --locked`, `cargo test --workspace --offline --locked` (128 lib + 4 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 139 passed; `BypassSandbox: true`), `cargo test --workspace --features server/e2e-fixture --offline --locked` (128 lib + 6 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 141 passed; `BypassSandbox: true`) | Not run: frontend/E2E suites (zero API contract or frontend edits in Phase 2).
+
+---
+
+Latest plan: .grimoire/plans/20261211-03-rust-feature-first-phase1.md (done; T1–T4 verified)
+
+## Done: Rust Backend Feature-First Refactor — Phase 1
+
+**Completed:** 2026-12-11 15:52 (WIB) | **Started:** 2026-12-11 15:17 (WIB)
+**Summary:** Established feature-first Rust backend layout (`apps/server/src/shared/` + `apps/server/src/features/`) with thin backward-compatible re-export facades (`security.rs`, `keys.rs`, `storage.rs`, `auth.rs`) and `lib.rs` wiring. Split `security` -> `shared/security/{mod.rs,redaction.rs,ssrf.rs,fs_private.rs,tests/{mod.rs,crypto_tests.rs,fs_tests.rs,ssrf_tests.rs}}`, `keys` -> `shared/keys/{mod.rs,providers.rs,tests.rs}`, `storage` -> `shared/storage/{mod.rs,backup.rs,json_secrets.rs,json_preserve.rs,tests/{mod.rs,credentials_tests.rs,backup_json_tests.rs}}`, and `auth` -> `features/auth/{mod.rs,config.rs,config_codec.rs,cookies.rs,session.rs,refresh.rs,tests/{mod.rs,config_tests.rs,cookie_tests.rs,session_tests.rs}}`, decomposing oversized/nested helpers (`seal_preserving_sensitive_json_fields`, `AuthConfig::parse`, `parse_cookie_headers_for`, `create_private_dir`, `write_private_file`) so every Phase 1 file is <= 288 lines.
+**Decisions:** Keep `pub use` facades in `security.rs`, `keys.rs`, `storage.rs`, `auth.rs` so `main.rs`, `provision_test_auth.rs`, and `apps/server/tests/*.rs` compile with zero path changes while feature-first modules live under `shared/` and `features/`.
+**Evidence:** Commands run after final code edits: `cargo fmt --check`, `cargo test --workspace --offline --locked` (128 lib + 4 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 139 passed; `BypassSandbox: true`), `cargo test --workspace --features server/e2e-fixture --offline --locked` (128 lib + 6 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 141 passed; `BypassSandbox: true`) | Not run: frontend/E2E suites (zero frontend/API behavior changes in Phase 1).
+
+---
+
 Latest plan: .grimoire/plans/20261211-02-fix-chat-redirect-loop-and-upstream-fallback.md (done; T1–T3 independently APPROVED)
 
 ## Done: P13 Fix Local Chat Redirect Loop & Upstream Auth/Quota Fallback

@@ -1,10 +1,12 @@
 pub mod api;
 pub mod auth;
 pub mod db;
+pub mod features;
 pub mod keys;
 pub mod outbound;
 pub mod routes;
 pub mod security;
+pub mod shared;
 pub mod storage;
 pub mod stream;
 pub mod translate;

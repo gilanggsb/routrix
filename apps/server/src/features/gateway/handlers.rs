@@ -1,0 +1,248 @@
+//! HTTP route handlers for dashboard chat, `/v1/*` gateway dispatch, and web-fetch.
+
+use axum::{
+    Json,
+    body::to_bytes,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+
+use crate::{
+    outbound::OutboundRequest,
+    routes,
+    shared::http::{
+        ApiError, MAX_BODY_BYTES, ProductionState, authenticate_v1_api_key, authorize_mutation,
+        map_outbound_error, req_json_str, request_json, require_json,
+    },
+};
+
+use super::{executor::execute_gateway_chat, translate::FormatLabel};
+
+pub(crate) async fn production_chat_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let value = match request_json(request).await {
+        Ok(val) => val,
+        Err(error) => return error.into_response(),
+    };
+    let Some(obj) = value.as_object() else {
+        return ApiError::InvalidInput.into_response();
+    };
+    if !obj.contains_key("messages") {
+        // Synthetic dashboard smoke payload (`{requireLogin, modelAlias}`) stays fail-closed 503 when unconfigured.
+        return ApiError::Unavailable.into_response();
+    }
+    execute_gateway_chat(
+        &state,
+        &db,
+        keys.as_ref(),
+        None,
+        FormatLabel::OpenAi,
+        &headers,
+        value,
+        routes::DASHBOARD_CHAT_COMPLETIONS,
+    )
+    .await
+}
+
+pub(crate) async fn v1_chat_completions_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    v1_dispatch_route(
+        state,
+        headers,
+        request,
+        FormatLabel::OpenAi,
+        routes::V1_CHAT_COMPLETIONS,
+    )
+    .await
+}
+
+pub(crate) async fn v1_messages_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    v1_dispatch_route(
+        state,
+        headers,
+        request,
+        FormatLabel::Claude,
+        routes::V1_MESSAGES,
+    )
+    .await
+}
+
+pub(crate) async fn v1_responses_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    v1_dispatch_route(
+        state,
+        headers,
+        request,
+        FormatLabel::OpenAiResponses,
+        routes::V1_RESPONSES,
+    )
+    .await
+}
+
+async fn v1_dispatch_route(
+    state: ProductionState,
+    headers: HeaderMap,
+    request: Request,
+    client_format: FormatLabel,
+    endpoint: &'static str,
+) -> Response {
+    let (db, keys, key_record) = match authenticate_v1_api_key(&state, &headers).await {
+        Ok(tuple) => tuple,
+        Err(error) => return error.into_response(),
+    };
+    let body = match request_json(request).await {
+        Ok(val) => val,
+        Err(error) => return error.into_response(),
+    };
+    execute_gateway_chat(
+        &state,
+        &db,
+        keys.as_ref(),
+        Some(&key_record),
+        client_format,
+        &headers,
+        body,
+        endpoint,
+    )
+    .await
+}
+
+pub(crate) async fn v1_root_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_v1_api_key(&state, &headers).await {
+        return error.into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "object": "gateway",
+            "status": "ok",
+            "endpoints": routes::V1_ADVERTISED_ENDPOINTS
+        })),
+    )
+        .into_response()
+}
+
+pub(crate) async fn v1_messages_count_tokens_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authenticate_v1_api_key(&state, &headers).await {
+        return error.into_response();
+    }
+    if let Err(error) = require_json(request.headers()) {
+        return error.into_response();
+    }
+    let Ok(bytes) = to_bytes(request.into_body(), MAX_BODY_BYTES).await else {
+        return ApiError::InvalidInput.into_response();
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return ApiError::InvalidInput.into_response();
+    };
+    if !value.is_object() {
+        return ApiError::InvalidInput.into_response();
+    }
+    let char_count = std::str::from_utf8(&bytes)
+        .map(|s| s.chars().count())
+        .unwrap_or(bytes.len());
+    let input_tokens = char_count.div_ceil(4);
+    (
+        StatusCode::OK,
+        Json(json!({ "input_tokens": input_tokens })),
+    )
+        .into_response()
+}
+
+pub(crate) async fn v1_responses_compact_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    let (db, keys, key_record) = match authenticate_v1_api_key(&state, &headers).await {
+        Ok(tuple) => tuple,
+        Err(error) => return error.into_response(),
+    };
+    let mut body = match request_json(request).await {
+        Ok(val) => val,
+        Err(error) => return error.into_response(),
+    };
+    let Some(obj) = body.as_object_mut() else {
+        return ApiError::InvalidInput.into_response();
+    };
+    obj.insert("stream".to_owned(), Value::Bool(false));
+    execute_gateway_chat(
+        &state,
+        &db,
+        keys.as_ref(),
+        Some(&key_record),
+        FormatLabel::OpenAiResponses,
+        &headers,
+        body,
+        routes::V1_RESPONSES_COMPACT,
+    )
+    .await
+}
+
+pub(crate) async fn v1_web_fetch_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authenticate_v1_api_key(&state, &headers).await {
+        return error.into_response();
+    }
+    let result = async {
+        let value = request_json(request).await?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let url = req_json_str(obj, "url")?;
+        let resp = state
+            .outbound
+            .execute(OutboundRequest::get(url).with_max_response_bytes(512 * 1024))
+            .await
+            .map_err(map_outbound_error)?;
+        let content_type = resp
+            .headers
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "status": resp.status.as_u16(),
+                    "finalUrl": resp.final_url,
+                    "contentType": content_type,
+                    "body": String::from_utf8_lossy(&resp.body).into_owned(),
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}

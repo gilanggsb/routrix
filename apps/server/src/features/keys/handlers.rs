@@ -1,0 +1,204 @@
+use axum::{
+    Json,
+    extract::{Path, Request, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+
+use crate::shared::{
+    db_core::ApiKeyInput,
+    http::{
+        ApiError, ProductionState, authenticate_production, authorize_mutation,
+        clear_cookie_on_denied, format_epoch_utc, map_db_error, req_json_str, request_json,
+    },
+};
+
+pub(crate) async fn api_keys_get_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.list_api_key_metadata().await {
+        Ok(keys) => (StatusCode::OK, Json(json!({ "apiKeys": keys }))).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+pub(crate) async fn api_keys_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, keys) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let (_, timestamp) = format_epoch_utc(state.clock.now());
+        let input = parse_api_key_post_input(&value, &timestamp)?;
+        db.upsert_api_key(keys.as_ref(), &input)
+            .await
+            .map_err(map_db_error)?;
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "apiKey": {
+                        "id": input.id,
+                        "name": input.name,
+                        "isActive": input.is_active,
+                        "accessRestricted": input.access_restricted,
+                        "accessAllow": input.access_allow,
+                        "createdAt": input.created_at,
+                    }
+                })),
+            )
+                .into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+fn parse_api_key_post_input(value: &Value, timestamp: &str) -> Result<ApiKeyInput, ApiError> {
+    let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+    let id = req_json_str(obj, "id")?.to_owned();
+    let name = req_json_str(obj, "name")?.to_owned();
+    let plaintext_key = obj
+        .get("plaintextKey")
+        .or_else(|| obj.get("key"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or(ApiError::InvalidInput)?
+        .to_owned();
+    let is_active = obj.get("isActive").and_then(Value::as_bool).unwrap_or(true);
+    let access_restricted = obj
+        .get("accessRestricted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let access_allow = parse_access_allow(obj.get("accessAllow"))?;
+    Ok(ApiKeyInput {
+        id,
+        plaintext_key,
+        name,
+        machine_id: None,
+        is_active,
+        created_at: timestamp.to_owned(),
+        access_restricted,
+        access_allow,
+    })
+}
+
+fn parse_access_allow(value: Option<&Value>) -> Result<Option<String>, ApiError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(Value::Array(arr)) => serde_json::to_string(arr)
+            .map(Some)
+            .map_err(|_| ApiError::InvalidInput),
+        _ => Err(ApiError::InvalidInput),
+    }
+}
+
+pub(crate) async fn api_keys_get_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.get_api_key_metadata(&id).await {
+        Ok(Some(meta)) => (StatusCode::OK, Json(json!({ "apiKey": meta }))).into_response(),
+        Ok(None) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+pub(crate) async fn api_keys_put_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let result = async {
+        let value = request_json(request).await?;
+        let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+        let name = match obj.get("name") {
+            None => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => return Err(ApiError::InvalidInput),
+        };
+        let is_active = opt_json_bool(obj, "isActive")?;
+        let access_restricted = opt_json_bool(obj, "accessRestricted")?;
+        let access_allow_owned = if obj.contains_key("accessAllow") {
+            Some(parse_access_allow(obj.get("accessAllow"))?)
+        } else {
+            None
+        };
+        let access_allow_ref = access_allow_owned.as_ref().map(|inner| inner.as_deref());
+        let updated = db
+            .update_api_key_metadata(&id, name, is_active, access_restricted, access_allow_ref)
+            .await
+            .map_err(map_db_error)?
+            .ok_or(ApiError::NotFound)?;
+        Ok::<Response, ApiError>(
+            (StatusCode::OK, Json(json!({ "apiKey": updated }))).into_response(),
+        )
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+fn opt_json_bool(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<bool>, ApiError> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        _ => Err(ApiError::InvalidInput),
+    }
+}
+
+pub(crate) async fn api_keys_delete_id_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.delete_api_key(&id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(false) => ApiError::NotFound.into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}

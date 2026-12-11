@@ -1,0 +1,207 @@
+use std::fs;
+
+use serde_json::json;
+
+use crate::{
+    db::{Database, DbError, SCHEMA_VERSION},
+    keys::InMemoryKeyProvider,
+    security::{create_new_private_file, create_private_dir},
+    shared::db_core::MigrationFailpoint,
+};
+
+use super::unique_dir;
+
+#[tokio::test]
+async fn fresh_open_migrate_creates_restrictive_modes_and_v2_tables() {
+    let root = unique_dir("fresh");
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&root).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(root.join("db")).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(db.db_path()).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        tables,
+        vec![
+            "_meta",
+            "apiKeys",
+            "combos",
+            "kv",
+            "providerConnections",
+            "providerNodes",
+            "proxyPools",
+            "requestDetails",
+            "settings",
+            "usageDaily",
+            "usageHistory",
+        ]
+    );
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn migration_rolls_back_and_creates_pre_schema_backup_from_v1() {
+    let root = unique_dir("v1-upgrade");
+    let db = Database::open(&root).await.unwrap();
+    sqlx::query("CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO _meta (key, value) VALUES ('schema_version', '1')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    assert!(
+        db.migrate_inner(MigrationFailpoint::BeforeCommit)
+            .await
+            .is_err()
+    );
+    assert_eq!(db.schema_version().await.unwrap(), 1);
+    assert!(root.join("backups/pre-schema-v1.sqlite").exists());
+
+    db.migrate().await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), 2);
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn unsupported_future_schema_fails_closed() {
+    let root = unique_dir("future-schema");
+    let db = Database::open(&root).await.unwrap();
+    sqlx::query("CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO _meta (key, value) VALUES ('schema_version', '99')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(db.migrate().await.unwrap_err(), DbError::UnsupportedVersion);
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
+    let root = unique_dir("legacy-import");
+    create_private_dir(&root).unwrap();
+    let legacy_db = json!({
+        "settings": {
+            "theme": "dark",
+            "mitmSudoEncrypted": "legacy-iv:tag:ct",
+            "password": "legacy-settings-password",
+            "oidcClientSecret": "legacy-oidc-secret"
+        },
+        "providerConnections": [{
+            "id": "conn-1",
+            "provider": "openai",
+            "authType": "apikey",
+            "name": "primary",
+            "data": {
+                "apiKey": "synthetic-provider-key",
+                "nested": {"refreshToken": "synthetic-refresh-token"},
+                "token": {"accessToken": "nested-under-sensitive-key"},
+                "region": "us"
+            }
+        }],
+        "apiKeys": [{
+            "id": "key-1",
+            "key": "synthetic-issued-api-key",
+            "name": "cli"
+        }]
+    });
+    create_new_private_file(
+        &root.join("db.json"),
+        serde_json::to_vec(&legacy_db).unwrap().as_slice(),
+    )
+    .unwrap();
+
+    let keys = InMemoryKeyProvider::single(1, [5u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+
+    // Count mismatch rolls back completely without writing marker or legacy backup.
+    assert!(
+        db.import_legacy_json_inner(&keys, MigrationFailpoint::LegacyCountMismatch)
+            .await
+            .is_err()
+    );
+    assert!(!root.join("db/.migrated-from-json").exists());
+    assert!(!root.join("backups/legacy-db.json").exists());
+    let count_after_fail: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM providerConnections")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(count_after_fail, 0);
+
+    assert!(db.import_legacy_json_if_needed(&keys).await.unwrap());
+    assert!(root.join("db/.migrated-from-json").exists());
+    assert!(root.join("backups/legacy-db.json").exists());
+    let backup_text = fs::read_to_string(root.join("backups/legacy-db.json")).unwrap();
+    assert!(!backup_text.contains("synthetic-issued-api-key"));
+    assert!(!backup_text.contains("synthetic-provider-key"));
+    assert!(!backup_text.contains("synthetic-refresh-token"));
+    assert!(!backup_text.contains("nested-under-sensitive-key"));
+    assert!(!backup_text.contains("legacy-iv:tag:ct"));
+    assert!(!backup_text.contains("legacy-settings-password"));
+    assert!(!backup_text.contains("legacy-oidc-secret"));
+    let projected_settings = db.get_settings_projected().await.unwrap();
+    assert_eq!(projected_settings["mitmSudoConfigured"], true);
+    assert!(projected_settings.get("password").is_none());
+    assert!(projected_settings.get("oidcClientSecret").is_none());
+    // Second call is a no-op.
+    assert!(!db.import_legacy_json_if_needed(&keys).await.unwrap());
+
+    let raw_api_key: String = sqlx::query_scalar("SELECT key FROM apiKeys WHERE id = 'key-1'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(raw_api_key.starts_with("rtxe:v1:"));
+    assert!(!raw_api_key.contains("synthetic-issued-api-key"));
+    assert_eq!(
+        db.get_api_key_decrypted(&keys, "key-1", false)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("synthetic-issued-api-key")
+    );
+
+    let conn = db
+        .get_provider_connection_decrypted(&keys, "conn-1", false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(conn.data["apiKey"], "synthetic-provider-key");
+    assert_eq!(
+        conn.data["nested"]["refreshToken"],
+        "synthetic-refresh-token"
+    );
+    assert_eq!(conn.data["region"], "us");
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
