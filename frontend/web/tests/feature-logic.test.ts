@@ -12,12 +12,35 @@ import {
   probeHealth
 } from '../src/features/dashboard/logic/shell.ts';
 import {
+  appendModelsPathIfEligible,
   buildConnectionPayload,
+  buildDraftConnectionValidationPayload,
   buildNodePayload,
+  buildProviderCatalog,
+  computeReorderedConnectionPriorities,
   connectionDraftFromModel,
-  nodeDraftFromModel
+  extractProviderModelRows,
+  filterProviderCards,
+  findNewImportedModelIds,
+  generateUniqueEntityId,
+  nodeDraftFromModel,
+  normalizeProviderModelIds,
+  parseFetchedModelIds,
+  resolveProviderModelPrefix,
+  summarizeProviderStats
 } from '../src/features/providers/logic/providers-pure.ts';
-import { buildApiKeyPayload, keyDraftFromMeta } from '../src/features/keys/logic/keys-pure.ts';
+import {
+  buildApiKeyPayload,
+  buildKeyAccessCatalog,
+  filterKeyAccessGroups,
+  generatePlaintextApiKey,
+  generateUniqueKeyId,
+  keyDraftFromMeta,
+  matchesKeyAccessSearch,
+  parseAllowList,
+  serializeAllowList,
+  toggleAllowEntry
+} from '../src/features/keys/logic/keys-pure.ts';
 import {
   buildComboPayload,
   comboDraftFromModel,
@@ -156,6 +179,64 @@ describe('providers and keys pure logic', () => {
     });
   });
 
+  it('auto-generates unique IDs and builds draft validation payloads', () => {
+    const connA = connectionDraftFromModel(null);
+    const connB = connectionDraftFromModel(null);
+    assert.ok(/^conn-[a-z0-9-]+$/i.test(connA.id));
+    assert.ok(connA.id !== connB.id);
+
+    const oaiNode = nodeDraftFromModel(null, 'openai-compatible');
+    const antNode = nodeDraftFromModel(null, 'anthropic-compatible');
+    assert.ok(/^openai-compatible-chat-[a-z0-9-]+$/i.test(oaiNode.id));
+    assert.ok(/^anthropic-compatible-[a-z0-9-]+$/i.test(antNode.id));
+    assert.ok(/^custom-[a-z0-9-]+$/i.test(generateUniqueEntityId('custom')));
+
+    assert.deepEqual(
+      buildDraftConnectionValidationPayload(null, { baseUrl: ' https://api.openai.com/v1 ' }, ' sk-1 '),
+      { baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-1' }
+    );
+
+    const existingConn = {
+      id: 'conn-existing',
+      provider: 'openai',
+      authType: 'apikey',
+      name: 'Existing',
+      email: null,
+      priority: 1,
+      isActive: true,
+      data: { baseUrl: 'https://api.openai.com/v1' },
+      createdAt: '',
+      updatedAt: ''
+    };
+    assert.deepEqual(
+      buildDraftConnectionValidationPayload(existingConn, { baseUrl: 'https://api.openai.com/v1' }, ''),
+      { connectionId: 'conn-existing' }
+    );
+    assert.deepEqual(
+      buildDraftConnectionValidationPayload(existingConn, { baseUrl: 'https://api.openai.com/v1' }, ' sk-new '),
+      { baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-new' }
+    );
+
+    assert.equal(
+      appendModelsPathIfEligible('https://weizerouter.web.id/v1/'),
+      'https://weizerouter.web.id/v1/models'
+    );
+    assert.equal(appendModelsPathIfEligible('https://weizerouter.web.id/v1/models'), null);
+
+    const conn1 = { ...existingConn, id: 'c1', priority: 1 };
+    const conn2 = { ...existingConn, id: 'c2', priority: 2 };
+    const conn3 = { ...existingConn, id: 'c3', priority: 3 };
+    const reordered = computeReorderedConnectionPriorities([conn1, conn2, conn3], 'c2', 'up');
+    assert.deepEqual(
+      reordered.map((u) => ({ id: u.connection.id, priority: u.priority })),
+      [
+        { id: 'c2', priority: 1 },
+        { id: 'c1', priority: 2 }
+      ]
+    );
+    assert.deepEqual(computeReorderedConnectionPriorities([conn1, conn2], 'c1', 'up'), []);
+  });
+
   it('builds provider node draft and trimmed payload', () => {
     const draft = nodeDraftFromModel(null);
     const payload = buildNodePayload({
@@ -163,6 +244,7 @@ describe('providers and keys pure logic', () => {
       id: ' n1 ',
       type: ' openai-compatible ',
       name: ' Local Node ',
+      prefix: ' weize ',
       baseUrl: ' https://api.openai.com/v1 ',
       proxyUrl: ''
     });
@@ -170,8 +252,138 @@ describe('providers and keys pure logic', () => {
       id: 'n1',
       type: 'openai-compatible',
       name: 'Local Node',
-      data: { baseUrl: 'https://api.openai.com/v1' }
+      data: { baseUrl: 'https://api.openai.com/v1', prefix: 'weize' }
     });
+  });
+
+  it('resolves provider prefixes, extracts model rows, and deduplicates /models imports', () => {
+    const customCard = { id: 'openai-compatible-chat-5963', prefix: 'weize' };
+    assert.equal(resolveProviderModelPrefix(customCard), 'weize');
+    assert.deepEqual(normalizeProviderModelIds('weize', 'gpt-4o'), {
+      modelId: 'gpt-4o',
+      fullModel: 'weize/gpt-4o'
+    });
+    assert.deepEqual(normalizeProviderModelIds('weize', 'weize/wz/gpt-6-luna'), {
+      modelId: 'wz/gpt-6-luna',
+      fullModel: 'weize/wz/gpt-6-luna'
+    });
+
+    const rows = extractProviderModelRows(
+      customCard,
+      {
+        'weize/wz/gpt-6-luna': 'weize/wz/gpt-6-luna',
+        quick: 'weize/wz/deepseek-v4.1-flash',
+        other: 'openai/gpt-4o'
+      },
+      ['weize/wz/gpt-6-luna', 'openai-compatible-chat-5963/legacy-m1', 'unrelated-combo']
+    );
+    assert.deepEqual(
+      rows.map((r) => ({ id: r.id, fullModel: r.fullModel, aliasBadge: r.aliasBadge, source: r.source })),
+      [
+        { id: 'legacy-m1', fullModel: 'openai-compatible-chat-5963/legacy-m1', aliasBadge: null, source: 'custom' },
+        { id: 'wz/deepseek-v4.1-flash', fullModel: 'weize/wz/deepseek-v4.1-flash', aliasBadge: 'quick', source: 'alias' },
+        { id: 'wz/gpt-6-luna', fullModel: 'weize/wz/gpt-6-luna', aliasBadge: null, source: 'alias' }
+      ]
+    );
+
+    const parsed = parseFetchedModelIds({
+      data: [{ id: 'wz/gpt-6-luna' }, { id: 'gpt-4o' }, { name: 'gpt-4o' }, { model: 'claude-3-7' }]
+    });
+    assert.deepEqual(parsed, ['wz/gpt-6-luna', 'gpt-4o', 'claude-3-7']);
+
+    assert.deepEqual(findNewImportedModelIds(rows, parsed, 'weize'), [
+      { modelId: 'gpt-4o', fullModel: 'weize/gpt-4o' },
+      { modelId: 'claude-3-7', fullModel: 'weize/claude-3-7' }
+    ]);
+    assert.equal(API_ROUTES.providerModelsById('a/b'), '/api/providers/a%2Fb/models');
+  });
+
+  it('builds provider catalog cards, stats, and search/status filters accurately', () => {
+    const nodes = [
+      {
+        id: 'openai-compatible-chat-5963',
+        type: 'openai-compatible',
+        name: 'Weize Router',
+        data: { baseUrl: 'https://weizerouter.web.id/v1', apiType: 'chat' },
+        createdAt: '',
+        updatedAt: ''
+      }
+    ];
+    const connections = [
+      {
+        id: 'c-oa-1',
+        provider: 'openai',
+        authType: 'apikey',
+        name: 'OpenAI Primary',
+        email: null,
+        priority: 2,
+        isActive: true,
+        data: { baseUrl: 'https://api.openai.com/v1' },
+        createdAt: '',
+        updatedAt: ''
+      },
+      {
+        id: 'c-oa-2',
+        provider: 'openai',
+        authType: 'apikey',
+        name: 'OpenAI Backup',
+        email: null,
+        priority: 1,
+        isActive: false,
+        data: { baseUrl: 'https://api.openai.com/v1' },
+        createdAt: '',
+        updatedAt: ''
+      },
+      {
+        id: 'c-custom-1',
+        provider: 'openai-compatible-chat-5963',
+        authType: 'apikey',
+        name: 'premkey',
+        email: null,
+        priority: 1,
+        isActive: true,
+        data: { baseUrl: 'https://weizerouter.web.id/v1' },
+        createdAt: '',
+        updatedAt: ''
+      },
+      {
+        id: 'c-orphan-1',
+        provider: 'custom-legacy',
+        authType: 'apikey',
+        name: 'Orphan Conn',
+        email: null,
+        priority: 1,
+        isActive: false,
+        data: { baseUrl: 'https://legacy.example.com/v1' },
+        createdAt: '',
+        updatedAt: ''
+      }
+    ];
+
+    const catalog = buildProviderCatalog(connections, nodes);
+    assert.equal(catalog.customCards.length, 1);
+    assert.equal(catalog.customCards[0].id, 'openai-compatible-chat-5963');
+    assert.equal(catalog.customCards[0].badgeLabel, 'Chat');
+    assert.equal(catalog.customCards[0].stats.connectedCount, 1);
+
+    const openaiCard = catalog.builtinCards.find((card) => card.id === 'openai');
+    assert.ok(openaiCard);
+    assert.deepEqual(openaiCard.connections.map((c) => c.id), ['c-oa-2', 'c-oa-1']);
+    assert.deepEqual(summarizeProviderStats(openaiCard.connections), {
+      connectedCount: 1,
+      disabledCount: 1,
+      totalCount: 2,
+      allDisabled: false
+    });
+
+    const orphanCard = catalog.builtinCards.find((card) => card.id === 'custom-legacy');
+    assert.ok(orphanCard);
+    assert.equal(orphanCard.stats.allDisabled, true);
+
+    assert.equal(filterProviderCards(catalog.builtinCards, 'premkey', 'all').length, 0);
+    assert.equal(filterProviderCards(catalog.customCards, 'premkey', 'connected').length, 1);
+    assert.equal(filterProviderCards(catalog.builtinCards, '', 'disabled').map((c) => c.id).join(','), 'custom-legacy');
+    assert.equal(filterProviderCards(catalog.builtinCards, 'claude', 'empty').length, 1);
   });
 
   it('builds api key draft and converts blank accessAllow to null', () => {
@@ -188,6 +400,50 @@ describe('providers and keys pure logic', () => {
       accessRestricted: false,
       accessAllow: null
     });
+  });
+
+  it('generates keys, parses/toggles allow lists, and filters access picker groups', () => {
+    assert.ok(/^key-[a-z0-9-]+$/i.test(generateUniqueKeyId()));
+    assert.ok(/^sk-[0-9a-f]{12}-[0-9a-f]{12}-[0-9a-f]{12}$/i.test(generatePlaintextApiKey()));
+
+    assert.deepEqual(parseAllowList('openai/*, fast , openai/*'), ['openai/*', 'fast']);
+    assert.deepEqual(parseAllowList('["claude/*", "Fast"]'), ['claude/*', 'Fast']);
+    assert.equal(serializeAllowList([' openai/* ', 'fast', 'OPENAI/*']), 'openai/*,fast');
+    assert.equal(serializeAllowList([]), null);
+
+    assert.deepEqual(toggleAllowEntry(['Fast', 'openai/gpt-4o'], 'fast'), ['openai/gpt-4o']);
+    assert.deepEqual(toggleAllowEntry(['Fast'], 'claude/sonnet'), ['Fast', 'claude/sonnet']);
+
+    assert.equal(matchesKeyAccessSearch('anthropic/claude-opus-4', 'claude -haiku'), true);
+    assert.equal(matchesKeyAccessSearch('anthropic/claude-haiku-4', 'claude -haiku'), false);
+    assert.equal(matchesKeyAccessSearch('openai/text-embedding-3', '!embed'), false);
+    assert.equal(matchesKeyAccessSearch('weize/wz/gpt-6-luna', '/gpt-\\d+/'), true);
+
+    const groups = buildKeyAccessCatalog({
+      combos: [{ id: 'c1', name: 'Fast', kind: 'fallback', models: ['openai/gpt-4o'], createdAt: '', updatedAt: '' }],
+      aliases: { 'weize/wz/gpt-6-luna': 'weize/wz/gpt-6-luna', quick: 'Fast' },
+      models: ['Fast', 'openai/gpt-4o', 'weize/wz/gpt-6-luna'],
+      connections: [],
+      nodes: [
+        {
+          id: 'n-weize',
+          type: 'openai-compatible',
+          name: 'Weize Router',
+          data: { baseUrl: 'https://weizerouter.web.id/v1', prefix: 'weize' },
+          createdAt: '',
+          updatedAt: ''
+        }
+      ]
+    });
+
+    assert.equal(groups[0].label, 'Combos');
+    assert.deepEqual(groups[0].items, ['Fast']);
+    const weizeGroup = groups.find((g) => g.label === 'Weize Router');
+    assert.ok(weizeGroup);
+    assert.deepEqual(weizeGroup.items, ['weize/wz/gpt-6-luna']);
+
+    const filtered = filterKeyAccessGroups(groups, '/luna/');
+    assert.deepEqual(filtered.visibleItems, ['weize/wz/gpt-6-luna']);
   });
 });
 

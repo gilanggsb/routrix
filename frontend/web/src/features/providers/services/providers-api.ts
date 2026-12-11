@@ -101,11 +101,73 @@ export async function validateProviderConnection(
   });
 }
 
+export async function validateConnectionDraft(payload: {
+  connectionId?: string;
+  baseUrl?: string;
+  apiKey?: string;
+}): Promise<ApiCallResult<{ valid: boolean; status: number }>> {
+  return apiRequest<{ valid: boolean; status: number }>(API_ROUTES.providersValidate, {
+    method: 'POST',
+    body: payload
+  });
+}
+
 export async function validateProviderNode(
   nodeId: string
 ): Promise<ApiCallResult<{ valid: boolean; status: number }>> {
   return apiRequest<{ valid: boolean; status: number }>(API_ROUTES.providerNodesValidate, {
     method: 'POST',
     body: { nodeId }
+  });
+}
+
+export async function fetchProviderModelCatalog(): Promise<{
+  aliases: Record<string, string>;
+  models: string[];
+  error: string;
+}> {
+  const res = await apiRequest<{ aliases: Record<string, string>; models: string[] }>(
+    API_ROUTES.models
+  );
+  return {
+    aliases: res.ok && res.data.aliases ? res.data.aliases : {},
+    models: res.ok && Array.isArray(res.data.models) ? res.data.models : [],
+    error: res.ok ? '' : formatApiError(res)
+  };
+}
+
+export async function fetchProviderUpstreamModels(
+  connectionId: string
+): Promise<ApiCallResult<unknown>> {
+  return apiRequest<unknown>(API_ROUTES.providerModelsById(connectionId));
+}
+
+export async function saveProviderModel(
+  fullModel: string
+): Promise<ApiCallResult<{ alias: string; model: string }>> {
+  return apiRequest<{ alias: string; model: string }>(API_ROUTES.models, {
+    method: 'PUT',
+    body: { alias: fullModel, model: fullModel }
+  });
+}
+
+export async function deleteProviderModel(aliasKey: string): Promise<ApiCallResult<unknown>> {
+  return apiRequest(API_ROUTES.modelAlias, {
+    method: 'DELETE',
+    body: { alias: aliasKey }
+  });
+}
+
+export async function testProviderModel(
+  fullModel: string
+): Promise<ApiCallResult<Record<string, unknown>>> {
+  return apiRequest<Record<string, unknown>>(API_ROUTES.dashboardChatCompletions, {
+    method: 'POST',
+    body: {
+      model: fullModel,
+      messages: [{ role: 'user', content: 'ping' }],
+      max_tokens: 1,
+      stream: false
+    }
   });
 }

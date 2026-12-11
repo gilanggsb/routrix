@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ShieldCheck } from '@lucide/svelte';
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { validateTargetAction } from '../logic/providers';
@@ -17,17 +18,27 @@
   }
 </script>
 
-<section class="rx-card" aria-labelledby="ssrf-validate-heading">
-  <h2 id="ssrf-validate-heading">Outbound Target SSRF Validation</h2>
-  <form class="rx-form-grid" onsubmit={onSubmit}>
-    <div class="rx-field span-all">
-      <label for="validate-url">Target Base URL</label>
-      <input id="validate-url" type="text" bind:value={validateUrl} required />
+<section class="rx-card ssrf-bar-card" aria-labelledby="ssrf-validate-heading">
+  <div class="card-header-bar compact">
+    <div class="card-header-title">
+      <ShieldCheck size={18} class="card-header-icon" />
+      <h2 id="ssrf-validate-heading">Outbound Target SSRF Validation</h2>
     </div>
-    <div class="rx-actions span-all">
-      <button class="rx-btn" type="submit" disabled={busy || ui.busy}>Validate Target</button>
-    </div>
+  </div>
+
+  <form class="ssrf-inline-form" onsubmit={onSubmit}>
+    <label class="ssrf-pill-label" for="validate-url">Target URL</label>
+    <input
+      id="validate-url"
+      class="ssrf-url-input"
+      type="text"
+      bind:value={validateUrl}
+      aria-label="Target Base URL"
+      required
+    />
+    <button class="rx-btn small" type="submit" disabled={busy || ui.busy}>Validate Target</button>
   </form>
+
   <StatusBanner errorMsg={ui.errorMsg} />
   {#if ui.notice}
     <div class="rx-banner success rx-mono" role="status">{ui.notice}</div>

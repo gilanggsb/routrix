@@ -1,5 +1,7 @@
+import type { ApiKeyMeta } from '../../../lib/api-client';
 import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
 import { deleteApiKey, saveApiKey, type CreateApiKeyPayload } from '../services/keys-api';
+import { generatePlaintextApiKey, generateUniqueKeyId } from './keys-pure';
 
 export * from './keys-pure';
 
@@ -13,8 +15,65 @@ export function saveKeyAction(
   return runApiAction(ui, () => saveApiKey(editingId, payload), {
     successNotice: (data) =>
       editingId
-        ? `Updated API key metadata for "${data.apiKey.id}".`
-        : `Stored encrypted API key "${data.apiKey.id}". Plaintext key is not retained or displayed.`,
+        ? `Updated API key metadata for "${data.apiKey.name}".`
+        : `Created API key "${data.apiKey.name}".`,
+    onSuccess
+  });
+}
+
+/** Generate a new unique API key and return its one-time plaintext secret via callback. */
+export async function createGeneratedKeyAction(
+  ui: ActionState,
+  rawName: string,
+  onCreated: (plaintextKey: string, created: ApiKeyMeta) => Promise<void>
+): Promise<boolean> {
+  const name = rawName.trim();
+  if (!name) {
+    ui.errorMsg = 'Key name is required.';
+    ui.notice = '';
+    return false;
+  }
+
+  const id = generateUniqueKeyId();
+  const plaintextKey = generatePlaintextApiKey();
+  const res = await runApiAction(
+    ui,
+    () =>
+      saveApiKey(null, {
+        id,
+        name,
+        plaintextKey,
+        isActive: true,
+        accessRestricted: false,
+        accessAllow: null
+      }),
+    {
+      successNotice: `Created API key "${name}".`,
+      onSuccess: async (data) => {
+        await onCreated(plaintextKey, data.apiKey);
+      }
+    }
+  );
+  return res.ok;
+}
+
+/** Update an existing API key's active status or access restriction metadata. */
+export function updateKeyMetadataAction(
+  ui: ActionState,
+  key: ApiKeyMeta,
+  patch: Partial<Pick<ApiKeyMeta, 'name' | 'isActive' | 'accessRestricted' | 'accessAllow'>>,
+  onSuccess: () => Promise<void>
+) {
+  const payload: CreateApiKeyPayload = {
+    id: key.id,
+    name: patch.name ?? key.name,
+    plaintextKey: '',
+    isActive: patch.isActive ?? key.isActive,
+    accessRestricted: patch.accessRestricted ?? key.accessRestricted,
+    accessAllow: patch.accessAllow !== undefined ? patch.accessAllow : key.accessAllow
+  };
+  return runApiAction(ui, () => saveApiKey(key.id, payload), {
+    successNotice: `Updated "${payload.name}".`,
     onSuccess
   });
 }
@@ -26,7 +85,7 @@ export function deleteKeyAction(
   onSuccess: () => Promise<void>
 ) {
   return runApiAction(ui, () => deleteApiKey(id), {
-    successNotice: `Deleted API key "${id}".`,
+    successNotice: 'Deleted API key.',
     onSuccess
   });
 }

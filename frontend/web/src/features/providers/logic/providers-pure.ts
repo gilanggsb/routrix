@@ -17,19 +17,110 @@ export interface NodeDraft {
   id: string;
   type: string;
   name: string;
+  prefix: string;
   baseUrl: string;
   proxyUrl: string;
 }
 
+export type ProviderStatusFilter = 'all' | 'connected' | 'disabled' | 'empty';
+
+export interface ProviderStatsSummary {
+  connectedCount: number;
+  disabledCount: number;
+  totalCount: number;
+  allDisabled: boolean;
+}
+
+export interface ProviderCardItem {
+  id: string;
+  name: string;
+  kind: 'custom' | 'builtin';
+  subtitle: string;
+  badgeLabel: string;
+  shortCode: string;
+  prefix: string;
+  defaultBaseUrl: string;
+  node: ProviderNode | null;
+  connections: ProviderConnection[];
+  stats: ProviderStatsSummary;
+}
+
+export interface ProviderModelRow {
+  id: string;
+  fullModel: string;
+  aliasKey: string | null;
+  aliasBadge: string | null;
+  source: 'alias' | 'custom';
+}
+
+export interface BuiltinProviderDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  badgeLabel: string;
+  shortCode: string;
+  defaultBaseUrl: string;
+}
+
+export const BUILTIN_PROVIDER_DEFS: ReadonlyArray<BuiltinProviderDef> = [
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    subtitle: 'Chat Completions API',
+    badgeLabel: 'API Key',
+    shortCode: 'OA',
+    defaultBaseUrl: 'https://api.openai.com/v1'
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    subtitle: 'Anthropic Messages API',
+    badgeLabel: 'API Key',
+    shortCode: 'CL',
+    defaultBaseUrl: 'https://api.anthropic.com/v1'
+  },
+  {
+    id: 'openai-responses',
+    name: 'OpenAI Responses',
+    subtitle: 'Responses & Codex API',
+    badgeLabel: 'Responses',
+    shortCode: 'OR',
+    defaultBaseUrl: 'https://api.openai.com/v1'
+  },
+  {
+    id: 'openai-compatible',
+    name: 'OpenAI Compatible',
+    subtitle: 'Generic Compatible Endpoint',
+    badgeLabel: 'Compatible',
+    shortCode: 'OC',
+    defaultBaseUrl: 'https://api.openai.com/v1'
+  }
+];
+
+/** Generate a unique entity ID with a stable readable prefix. */
+export function generateUniqueEntityId(prefix: string): string {
+  const cleanPrefix = prefix.trim() || 'item';
+  const uuid =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${cleanPrefix}-${uuid}`;
+}
+
 /** Build form draft state from an existing provider connection or defaults. */
-export function connectionDraftFromModel(editing: ProviderConnection | null): ConnectionDraft {
+export function connectionDraftFromModel(
+  editing: ProviderConnection | null,
+  defaults?: { provider?: string; baseUrl?: string }
+): ConnectionDraft {
   if (!editing) {
+    const provider = defaults?.provider?.trim() || 'openai';
+    const matchedDef = BUILTIN_PROVIDER_DEFS.find((def) => def.id === provider);
     return {
-      id: '',
-      provider: 'openai',
+      id: generateUniqueEntityId('conn'),
+      provider,
       authType: 'apikey',
       name: '',
-      baseUrl: 'https://api.openai.com/v1',
+      baseUrl: defaults?.baseUrl?.trim() || matchedDef?.defaultBaseUrl || 'https://api.openai.com/v1',
       proxyUrl: '',
       apiKey: '',
       priority: 1,
@@ -46,6 +137,27 @@ export function connectionDraftFromModel(editing: ProviderConnection | null): Co
     apiKey: '',
     priority: editing.priority,
     isActive: editing.isActive
+  };
+}
+
+/** Build validation payload for testing a connection draft in the modal before or after saving. */
+export function buildDraftConnectionValidationPayload(
+  editing: ProviderConnection | null,
+  draft: Pick<ConnectionDraft, 'baseUrl'>,
+  secretApiKey: string
+): { connectionId?: string; baseUrl?: string; apiKey?: string } {
+  const secret = secretApiKey.trim();
+  const baseUrl = draft.baseUrl.trim();
+  const existingBaseUrl =
+    editing && typeof editing.data.baseUrl === 'string' ? editing.data.baseUrl.trim() : '';
+
+  if (editing && !secret && baseUrl === existingBaseUrl) {
+    return { connectionId: editing.id };
+  }
+
+  return {
+    baseUrl,
+    ...(secret ? { apiKey: secret } : {})
   };
 }
 
@@ -72,13 +184,22 @@ export function buildConnectionPayload(
 }
 
 /** Build form draft state from an existing provider node or defaults. */
-export function nodeDraftFromModel(editing: ProviderNode | null): NodeDraft {
+export function nodeDraftFromModel(
+  editing: ProviderNode | null,
+  defaultType: 'openai-compatible' | 'anthropic-compatible' = 'openai-compatible'
+): NodeDraft {
   if (!editing) {
+    const idPrefix =
+      defaultType === 'anthropic-compatible' ? 'anthropic-compatible' : 'openai-compatible-chat';
     return {
-      id: '',
-      type: 'openai-compatible',
+      id: generateUniqueEntityId(idPrefix),
+      type: defaultType,
       name: '',
-      baseUrl: 'https://api.openai.com/v1',
+      prefix: '',
+      baseUrl:
+        defaultType === 'anthropic-compatible'
+          ? 'https://api.anthropic.com/v1'
+          : 'https://api.openai.com/v1',
       proxyUrl: ''
     };
   }
@@ -86,6 +207,7 @@ export function nodeDraftFromModel(editing: ProviderNode | null): NodeDraft {
     id: editing.id,
     type: editing.type,
     name: editing.name,
+    prefix: typeof editing.data.prefix === 'string' ? editing.data.prefix : '',
     baseUrl: typeof editing.data.baseUrl === 'string' ? editing.data.baseUrl : '',
     proxyUrl: typeof editing.data.proxyUrl === 'string' ? editing.data.proxyUrl : ''
   };
@@ -94,6 +216,8 @@ export function nodeDraftFromModel(editing: ProviderNode | null): NodeDraft {
 /** Build trimmed API payload for provider node create/update. */
 export function buildNodePayload(draft: NodeDraft): ProviderNodePayload {
   const data: Record<string, unknown> = { baseUrl: draft.baseUrl.trim() };
+  const prefix = draft.prefix.trim();
+  if (prefix) data.prefix = prefix;
   const proxyUrl = draft.proxyUrl.trim();
   if (proxyUrl) data.proxyUrl = proxyUrl;
 
@@ -103,4 +227,345 @@ export function buildNodePayload(draft: NodeDraft): ProviderNodePayload {
     name: draft.name.trim(),
     data
   };
+}
+
+/** Compute active/disabled connection stats for a provider card. */
+export function summarizeProviderStats(connections: ReadonlyArray<ProviderConnection>): ProviderStatsSummary {
+  const totalCount = connections.length;
+  const connectedCount = connections.filter((conn) => conn.isActive).length;
+  const disabledCount = totalCount - connectedCount;
+  return {
+    connectedCount,
+    disabledCount,
+    totalCount,
+    allDisabled: totalCount > 0 && connectedCount === 0
+  };
+}
+
+function customNodeMeta(node: ProviderNode): { subtitle: string; badgeLabel: string; shortCode: string } {
+  if (node.type === 'anthropic-compatible') {
+    return { subtitle: 'Anthropic Compatible', badgeLabel: 'Messages', shortCode: 'AC' };
+  }
+  const apiType = typeof node.data.apiType === 'string' ? node.data.apiType : '';
+  return {
+    subtitle: 'OpenAI Compatible',
+    badgeLabel: apiType === 'responses' ? 'Responses' : 'Chat',
+    shortCode: 'OC'
+  };
+}
+
+function extractConnectionPrefix(conns: ReadonlyArray<ProviderConnection>): string {
+  for (const conn of conns) {
+    if (typeof conn.data.prefix === 'string' && conn.data.prefix.trim()) {
+      return conn.data.prefix.trim();
+    }
+    const specific = conn.data.providerSpecificData;
+    if (
+      specific &&
+      typeof specific === 'object' &&
+      'prefix' in specific &&
+      typeof (specific as { prefix?: unknown }).prefix === 'string'
+    ) {
+      const val = (specific as { prefix: string }).prefix.trim();
+      if (val) return val;
+    }
+  }
+  return '';
+}
+
+/** Group provider connections and custom nodes into 9router-style Custom + Built-in provider cards. */
+export function buildProviderCatalog(
+  connections: ReadonlyArray<ProviderConnection>,
+  nodes: ReadonlyArray<ProviderNode>
+): { customCards: ProviderCardItem[]; builtinCards: ProviderCardItem[] } {
+  const nodeIds = new Set(nodes.map((node) => node.id));
+  const byProvider = new Map<string, ProviderConnection[]>();
+
+  for (const conn of connections) {
+    const existing = byProvider.get(conn.provider);
+    if (existing) existing.push(conn);
+    else byProvider.set(conn.provider, [conn]);
+  }
+
+  for (const list of byProvider.values()) {
+    list.sort((a, b) => (a.priority - b.priority) || a.name.localeCompare(b.name));
+  }
+
+  const customCards: ProviderCardItem[] = nodes.map((node) => {
+    const meta = customNodeMeta(node);
+    const nodeConns = byProvider.get(node.id) ?? [];
+    const baseUrl = typeof node.data.baseUrl === 'string' ? node.data.baseUrl : '';
+    const nodePrefix =
+      typeof node.data.prefix === 'string' && node.data.prefix.trim()
+        ? node.data.prefix.trim()
+        : extractConnectionPrefix(nodeConns);
+    return {
+      id: node.id,
+      name: node.name || node.id,
+      kind: 'custom',
+      subtitle: meta.subtitle,
+      badgeLabel: meta.badgeLabel,
+      shortCode: meta.shortCode,
+      prefix: nodePrefix,
+      defaultBaseUrl: baseUrl || 'https://api.openai.com/v1',
+      node,
+      connections: nodeConns,
+      stats: summarizeProviderStats(nodeConns)
+    };
+  });
+
+  const seenBuiltinIds = new Set<string>();
+  const builtinCards: ProviderCardItem[] = BUILTIN_PROVIDER_DEFS.map((def) => {
+    seenBuiltinIds.add(def.id);
+    const providerConns = byProvider.get(def.id) ?? [];
+    return {
+      id: def.id,
+      name: def.name,
+      kind: 'builtin',
+      subtitle: def.subtitle,
+      badgeLabel: def.badgeLabel,
+      shortCode: def.shortCode,
+      prefix: extractConnectionPrefix(providerConns),
+      defaultBaseUrl: def.defaultBaseUrl,
+      node: null,
+      connections: providerConns,
+      stats: summarizeProviderStats(providerConns)
+    };
+  });
+
+  // Preserve connections whose provider ID is neither a registered node nor a built-in preset.
+  for (const [providerId, providerConns] of byProvider.entries()) {
+    if (nodeIds.has(providerId) || seenBuiltinIds.has(providerId)) continue;
+    const firstUrl = providerConns.find((c) => typeof c.data.baseUrl === 'string')?.data.baseUrl;
+    builtinCards.push({
+      id: providerId,
+      name: providerId,
+      kind: 'builtin',
+      subtitle: 'Configured Provider',
+      badgeLabel: 'Custom ID',
+      shortCode: providerId.slice(0, 2).toUpperCase() || 'PR',
+      prefix: extractConnectionPrefix(providerConns),
+      defaultBaseUrl: typeof firstUrl === 'string' ? firstUrl : 'https://api.openai.com/v1',
+      node: null,
+      connections: providerConns,
+      stats: summarizeProviderStats(providerConns)
+    });
+  }
+
+  return { customCards, builtinCards };
+}
+
+/** Filter provider cards by search query and connection status. */
+export function filterProviderCards(
+  cards: ReadonlyArray<ProviderCardItem>,
+  query: string,
+  statusFilter: ProviderStatusFilter
+): ProviderCardItem[] {
+  const needle = query.trim().toLowerCase();
+  return cards.filter((card) => {
+    if (statusFilter === 'connected' && card.stats.connectedCount === 0) return false;
+    if (statusFilter === 'disabled' && !card.stats.allDisabled) return false;
+    if (statusFilter === 'empty' && card.stats.totalCount > 0) return false;
+    if (!needle) return true;
+
+    if (
+      card.name.toLowerCase().includes(needle) ||
+      card.id.toLowerCase().includes(needle) ||
+      card.subtitle.toLowerCase().includes(needle) ||
+      card.defaultBaseUrl.toLowerCase().includes(needle)
+    ) {
+      return true;
+    }
+    return card.connections.some(
+      (conn) => conn.name.toLowerCase().includes(needle) || conn.id.toLowerCase().includes(needle)
+    );
+  });
+}
+
+/** Resolve routing prefix for a provider card (node/connection prefix or fallback provider ID). */
+export function resolveProviderModelPrefix(card: Pick<ProviderCardItem, 'id' | 'prefix'>): string {
+  return card.prefix.trim() || card.id.trim();
+}
+
+/** Normalize raw model input against a provider routing prefix without double-prefixing. */
+export function normalizeProviderModelIds(
+  prefix: string,
+  rawModelInput: string
+): { modelId: string; fullModel: string } {
+  const cleanPrefix = prefix.trim();
+  const cleanInput = rawModelInput.trim();
+  if (!cleanInput) return { modelId: '', fullModel: '' };
+  if (!cleanPrefix) return { modelId: cleanInput, fullModel: cleanInput };
+
+  const prefixSlash = `${cleanPrefix}/`;
+  if (cleanInput.toLowerCase().startsWith(prefixSlash.toLowerCase())) {
+    const stripped = cleanInput.slice(prefixSlash.length).trim();
+    return {
+      modelId: stripped || cleanInput,
+      fullModel: `${cleanPrefix}/${stripped || cleanInput}`
+    };
+  }
+  return {
+    modelId: cleanInput,
+    fullModel: `${cleanPrefix}/${cleanInput}`
+  };
+}
+
+function matchScopedModel(value: string, prefixes: ReadonlyArray<string>): { prefix: string; modelId: string } | null {
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  for (const prefix of prefixes) {
+    if (!prefix) continue;
+    const marker = `${prefix.toLowerCase()}/`;
+    if (lower.startsWith(marker)) {
+      const rest = trimmed.slice(marker.length).trim();
+      if (rest) return { prefix, modelId: rest };
+    }
+  }
+  return null;
+}
+
+/** Extract provider-scoped model rows from saved aliases and available models. */
+export function extractProviderModelRows(
+  card: Pick<ProviderCardItem, 'id' | 'prefix'>,
+  aliases: Record<string, string>,
+  availableModels: ReadonlyArray<string>
+): ProviderModelRow[] {
+  const primaryPrefix = resolveProviderModelPrefix(card);
+  const candidatePrefixes = primaryPrefix.toLowerCase() === card.id.toLowerCase()
+    ? [primaryPrefix]
+    : [primaryPrefix, card.id];
+
+  const rows: ProviderModelRow[] = [];
+  const seenFull = new Set<string>();
+
+  for (const [aliasKey, targetModel] of Object.entries(aliases)) {
+    const matchedTarget = matchScopedModel(targetModel, candidatePrefixes);
+    const matchedAlias = matchScopedModel(aliasKey, candidatePrefixes);
+    if (!matchedTarget && !matchedAlias) continue;
+
+    const modelId = matchedTarget?.modelId ?? matchedAlias?.modelId ?? targetModel;
+    const fullModel = matchedTarget ? targetModel.trim() : `${primaryPrefix}/${modelId}`;
+    const keyLower = fullModel.toLowerCase();
+    if (seenFull.has(keyLower)) continue;
+    seenFull.add(keyLower);
+
+    rows.push({
+      id: modelId,
+      fullModel,
+      aliasKey,
+      aliasBadge: aliasKey !== fullModel ? aliasKey : null,
+      source: 'alias'
+    });
+  }
+
+  for (const model of availableModels) {
+    const matched = matchScopedModel(model, candidatePrefixes);
+    if (!matched) continue;
+    const fullModel = model.trim();
+    const keyLower = fullModel.toLowerCase();
+    if (seenFull.has(keyLower)) continue;
+    seenFull.add(keyLower);
+
+    rows.push({
+      id: matched.modelId,
+      fullModel,
+      aliasKey: null,
+      aliasBadge: null,
+      source: 'custom'
+    });
+  }
+
+  return rows.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Parse model IDs from upstream `/models` payload shapes (`{ models }`, `{ data }`, or array). */
+export function parseFetchedModelIds(payload: unknown): string[] {
+  let rawList: unknown[] = [];
+  if (Array.isArray(payload)) {
+    rawList = payload;
+  } else if (payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    if (Array.isArray(obj.models)) rawList = obj.models;
+    else if (Array.isArray(obj.data)) rawList = obj.data;
+    else if (Array.isArray(obj.results)) rawList = obj.results;
+  }
+
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const item of rawList) {
+    let rawId = '';
+    if (typeof item === 'string') {
+      rawId = item;
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const candidate = rec.id ?? rec.name ?? rec.model;
+      if (typeof candidate === 'string') rawId = candidate;
+    }
+    const trimmed = rawId.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ids.push(trimmed);
+  }
+  return ids;
+}
+
+/** Filter fetched upstream model IDs down to models not yet present for the provider. */
+export function findNewImportedModelIds(
+  existingRows: ReadonlyArray<ProviderModelRow>,
+  fetchedIds: ReadonlyArray<string>,
+  prefix: string
+): Array<{ modelId: string; fullModel: string }> {
+  const existingIds = new Set(existingRows.map((row) => row.id.toLowerCase()));
+  const existingFull = new Set(existingRows.map((row) => row.fullModel.toLowerCase()));
+  const additions: Array<{ modelId: string; fullModel: string }> = [];
+
+  for (const raw of fetchedIds) {
+    const normalized = normalizeProviderModelIds(prefix, raw);
+    if (!normalized.modelId) continue;
+    if (
+      existingIds.has(normalized.modelId.toLowerCase()) ||
+      existingFull.has(normalized.fullModel.toLowerCase())
+    ) {
+      continue;
+    }
+    existingIds.add(normalized.modelId.toLowerCase());
+    existingFull.add(normalized.fullModel.toLowerCase());
+    additions.push(normalized);
+  }
+  return additions;
+}
+
+/** Return `<baseUrl>/models` when a draft URL does not already end with `/models`. */
+export function appendModelsPathIfEligible(baseUrl: string): string | null {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed.toLowerCase().endsWith('/models')) return null;
+  return `${trimmed}/models`;
+}
+
+/** Swap a connection up or down in order and return only items whose priority changed. */
+export function computeReorderedConnectionPriorities(
+  connections: ReadonlyArray<ProviderConnection>,
+  connectionId: string,
+  direction: 'up' | 'down'
+): Array<{ connection: ProviderConnection; priority: number }> {
+  const index = connections.findIndex((conn) => conn.id === connectionId);
+  if (index < 0) return [];
+  const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  if (targetIndex < 0 || targetIndex >= connections.length) return [];
+
+  const reordered = [...connections];
+  const [moved] = reordered.splice(index, 1);
+  reordered.splice(targetIndex, 0, moved);
+
+  const updates: Array<{ connection: ProviderConnection; priority: number }> = [];
+  for (let i = 0; i < reordered.length; i += 1) {
+    const nextPriority = i + 1;
+    if (reordered[i].priority !== nextPriority) {
+      updates.push({ connection: reordered[i], priority: nextPriority });
+    }
+  }
+  return updates;
 }

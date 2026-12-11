@@ -118,49 +118,127 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page).toHaveURL(/\/dashboard\/chat$/);
   await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible();
 
-  // Providers & Nodes: SSRF validation error + redacted credentials.
+  // Providers & Nodes: Grid -> Detail layout, SSRF validation error, and redacted credentials.
   await page.goto('/dashboard/providers');
-  await expect(page.getByRole('heading', { name: /Providers/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Providers & Nodes', level: 1 })).toBeVisible();
   await page.locator('#validate-url').fill('http://169.254.169.254/latest/meta-data');
   await page.getByRole('button', { name: 'Validate Target' }).click();
   await expect(page.getByRole('alert')).toContainText(/Request rejected \(400\)/i);
 
   const providerSecret = 'sk-e2e-upstream-provider-secret';
-  await page.locator('#conn-id').fill('conn-ui-1');
+  await page.locator('[data-provider-card="openai"]').click();
+  await expect(page).toHaveURL(/\/dashboard\/providers\?provider=openai$/);
+  await page.getByRole('button', { name: 'Add Connection' }).first().click();
+
+  // Verify modal layout: no manual ID input, aligned Proxy/API key inputs, bounded Provider select, and Test Connection button.
+  await expect(page.locator('#conn-id')).toHaveCount(0);
+  const modalBox = await page.locator('.rx-modal').boundingBox();
+  const selectBox = await page.locator('#conn-provider').boundingBox();
+  const proxyBox = await page.locator('#conn-proxy-url').boundingBox();
+  const apiKeyBox = await page.locator('#conn-api-key').boundingBox();
+  expect(modalBox && selectBox).toBeTruthy();
+  expect(selectBox!.x + selectBox!.width).toBeLessThanOrEqual(modalBox!.x + modalBox!.width + 1);
+  expect(proxyBox && apiKeyBox).toBeTruthy();
+  expect(Math.abs(proxyBox!.y - apiKeyBox!.y)).toBeLessThanOrEqual(2);
+  expect(Math.abs(proxyBox!.height - apiKeyBox!.height)).toBeLessThanOrEqual(2);
+
   await page.locator('#conn-name').fill('UI OpenAI');
+  await page.locator('#conn-base-url').fill('http://127.0.0.1:8080/v1');
+  const testBtnBox = await page.getByRole('button', { name: 'Test Connection' }).boundingBox();
+  const createBtnBox = await page.getByRole('button', { name: 'Create Connection' }).boundingBox();
+  expect(testBtnBox && createBtnBox).toBeTruthy();
+  expect(Math.abs(testBtnBox!.y - createBtnBox!.y)).toBeLessThanOrEqual(2);
+
+  await page.getByRole('button', { name: 'Test Connection' }).click();
+  await expect(page.locator('.rx-modal').getByRole('alert')).toContainText(/Request rejected \(400\)/i);
+
   await page.locator('#conn-base-url').fill('https://93.184.216.34/v1');
   await page.locator('#conn-api-key').fill(providerSecret);
   await page.getByRole('button', { name: 'Create Connection' }).click();
-  await expect(page.getByRole('cell', { name: 'conn-ui-1', exact: true })).toBeVisible();
-  await expect(page.getByText('apiKey: [REDACTED]')).toBeVisible();
+  const connRow = page.locator('.conn-row', { hasText: 'UI OpenAI' });
+  await expect(connRow).toBeVisible();
+  await expect(connRow).not.toContainText(/conn-[0-9a-f]{8}-/i);
+  await expect(connRow).toContainText('apiKey: [REDACTED]');
+  await expect(page.getByLabel('Select All')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
   // Partial edit of existing connection without re-entering apiKey preserves redacted secret.
-  await page.locator('tr', { hasText: 'conn-ui-1' }).getByRole('button', { name: 'Edit' }).click();
+  await connRow.getByRole('button', { name: 'Edit' }).click();
   await page.locator('#conn-name').fill('UI OpenAI Updated');
   await page.getByRole('button', { name: 'Save Connection' }).click();
-  await expect(page.locator('tr', { hasText: 'conn-ui-1' })).toContainText('UI OpenAI Updated');
-  await expect(page.locator('tr', { hasText: 'conn-ui-1' })).toContainText('apiKey: [REDACTED]');
+  const updatedConnRow = page.locator('.conn-row', { hasText: 'UI OpenAI Updated' });
+  await expect(updatedConnRow).toContainText('UI OpenAI Updated');
+  await expect(updatedConnRow).toContainText('apiKey: [REDACTED]');
+  await expect(updatedConnRow.getByRole('button', { name: 'Test' })).toBeVisible();
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
-  await page.locator('#node-id').fill('node-ui-1');
+  // Available Models card: manual Add + Delete model under provider prefix and Import button availability.
+  await expect(page.getByRole('button', { name: 'Import from /models' })).toBeEnabled();
+  await page.locator('#provider-model-input').fill('gpt-4o-mini');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  const addedModelRow = page.locator('[data-model-row="openai/gpt-4o-mini"]');
+  await expect(addedModelRow).toBeVisible();
+  await addedModelRow.getByRole('button', { name: 'Remove gpt-4o-mini' }).click();
+  await expect(addedModelRow).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Back to Providers' }).click();
+  await expect(page.locator('[data-provider-card="openai"]')).toContainText('1 Connected');
+
+  await page.getByRole('button', { name: 'Add OpenAI Compatible' }).click();
+  await expect(page.locator('#node-id')).toHaveCount(0);
   await page.locator('#node-name').fill('UI Node');
+  await page.locator('#node-prefix').fill('uinode');
   await page.locator('#node-base-url').fill('https://93.184.216.34/v1');
   await page.getByRole('button', { name: 'Create Node' }).click();
-  await expect(page.getByRole('cell', { name: 'node-ui-1', exact: true })).toBeVisible();
-  await expect(page.locator('tr', { hasText: 'conn-ui-1' }).getByRole('button', { name: 'Test' })).toBeVisible();
-  await expect(page.locator('tr', { hasText: 'node-ui-1' }).getByRole('button', { name: 'Test' })).toBeVisible();
+  const nodeCard = page.locator('[data-provider-card^="openai-compatible-chat-"]', { hasText: 'UI Node' });
+  await expect(nodeCard).toBeVisible();
+  await nodeCard.click();
+  await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Test Node' })).toBeVisible();
+  await expect(page.getByText('prefix: uinode')).toBeVisible();
 
-  // API Keys: metadata-only projection without raw key leakage.
+  // API Keys: endpoint card, generated key modal (shown once), restrict access picker modal, toggle, and delete.
   await page.goto('/dashboard/keys');
-  const clientSecret = 'sk-e2e-client-key-secret';
-  await page.locator('#key-id').fill('key-ui-1');
+  await expect(page.getByRole('heading', { name: 'API Endpoint' })).toBeVisible();
+  await expect(page.getByText('Require API key')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Create Key' }).first().click();
   await page.locator('#key-name').fill('UI Key');
-  await page.locator('#key-secret').fill(clientSecret);
-  await page.locator('#key-allow').fill('openai/*,fast');
-  await page.getByRole('button', { name: 'Create Key' }).click();
-  await expect(page.getByRole('cell', { name: 'key-ui-1', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+
+  await expect(page.getByRole('heading', { name: 'API Key Created' })).toBeVisible();
+  const clientSecret = await page.locator('#created-key-value').inputValue();
+  expect(clientSecret).toMatch(/^sk-/);
+  await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.locator('body')).not.toContainText(clientSecret);
+
+  const keyRow = page.locator('[data-key-row="UI Key"]');
+  await expect(keyRow).toBeVisible();
+  await expect(keyRow).toContainText('[REDACTED]');
+
+  await keyRow.getByRole('switch', { name: 'Restrict access for UI Key' }).click();
+  await expect(keyRow).toContainText('No combos or models allowed — this key can call nothing.');
+  await keyRow.getByRole('button', { name: 'Add combo or model' }).click();
+  await expect(page.getByRole('dialog', { name: 'Allowed for "UI Key"' })).toBeVisible();
+  await page.locator('#key-custom-pattern').fill('openai/*');
+  await page.getByRole('button', { name: 'Add pattern' }).click();
+  await page.getByRole('button', { name: 'Close modal' }).click();
+  await expect(keyRow).toContainText('openai/*');
+
+  await keyRow.getByRole('switch', { name: 'Disable UI Key' }).click();
+  await expect(keyRow).toContainText('Paused');
+  await keyRow.getByRole('switch', { name: 'Enable UI Key' }).click();
+  await expect(keyRow).not.toContainText('Paused');
+
+  // Create and delete a temporary key to verify Delete flow cleanly.
+  await page.getByRole('button', { name: 'Create Key' }).first().click();
+  await page.locator('#key-name').fill('Temp Key');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Done' }).click();
+  const tempKeyRow = page.locator('[data-key-row="Temp Key"]');
+  await expect(tempKeyRow).toBeVisible();
+  await tempKeyRow.getByRole('button', { name: 'Delete Temp Key' }).click();
+  await expect(tempKeyRow).toHaveCount(0);
 
   // Models & Combos: T0.10 alias ordering + combo creation.
   await page.goto('/dashboard/models');
@@ -317,8 +395,12 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByRole('status')).toContainText('Imported encrypted database snapshot atomically.');
 
   await page.goto('/dashboard/providers');
-  await expect(page.getByRole('cell', { name: 'conn-9router-weize', exact: true })).toBeVisible();
-  await expect(page.locator('tr', { hasText: 'conn-9router-weize' })).toContainText('[REDACTED]');
+  const importedNodeCard = page.locator('[data-provider-card="openai-compatible-chat-5963"]');
+  await expect(importedNodeCard).toBeVisible();
+  await importedNodeCard.click();
+  const importedConnRow = page.locator('[data-connection-id="conn-9router-weize"]');
+  await expect(importedConnRow).toBeVisible();
+  await expect(importedConnRow).toContainText('[REDACTED]');
   await expect(page.locator('body')).not.toContainText(nineRouterSecret);
 
   await page.goto('/dashboard/models');

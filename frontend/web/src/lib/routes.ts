@@ -24,6 +24,7 @@ export const API_ROUTES = {
   dashboardChatCompletions: '/api/dashboard/chat/completions',
   providers: '/api/providers',
   providerById: (id: string) => `/api/providers/${encodeURIComponent(id)}`,
+  providerModelsById: (id: string) => `/api/providers/${encodeURIComponent(id)}/models`,
   providersValidate: '/api/providers/validate',
   providerNodes: '/api/provider-nodes',
   providerNodeById: (id: string) => `/api/provider-nodes/${encodeURIComponent(id)}`,
