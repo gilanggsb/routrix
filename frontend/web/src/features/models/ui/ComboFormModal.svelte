@@ -1,0 +1,247 @@
+<script lang="ts">
+  import { ArrowDown, ArrowUp, GripVertical, Layers, Plus, X } from '@lucide/svelte';
+  import type { ComboItem } from '../../../lib/api-client';
+  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
+  import { buildModelPickerCatalog, type ModelPickerGroup } from '../../dashboard/logic/model-picker';
+  import { fetchModelPickerCatalog } from '../../dashboard/services/model-picker-api';
+  import { generateUniqueEntityId } from '../../providers/logic/providers-pure';
+  import {
+    comboModelStrings,
+    moveComboModel,
+    validateComboName
+  } from '../logic/models-pure';
+  import type { ComboPayload } from '../services/models-api';
+
+  interface Props {
+    open: boolean;
+    editing: ComboItem | null;
+    busy: boolean;
+    onsubmitCombo: (payload: ComboPayload) => Promise<boolean>;
+    onclose: () => void;
+  }
+
+  let { open, editing, busy, onsubmitCombo, onclose }: Props = $props();
+
+  let comboId = $state('');
+  let name = $state('');
+  let kind = $state('fallback');
+  let models: string[] = $state([]);
+  let touchedName = $state(false);
+  let dragIndex: number | null = $state(null);
+
+  let showPicker = $state(false);
+  let pickerGroups: ModelPickerGroup[] = $state([]);
+  let loadingCatalog = $state(false);
+
+  $effect(() => {
+    if (!open) return;
+    if (editing) {
+      comboId = editing.id;
+      name = editing.name;
+      kind = editing.kind || 'fallback';
+      models = comboModelStrings(editing);
+    } else {
+      comboId = generateUniqueEntityId('combo');
+      name = '';
+      kind = 'fallback';
+      models = [];
+    }
+    touchedName = false;
+    dragIndex = null;
+  });
+
+  let nameError = $derived(touchedName ? validateComboName(name) : '');
+  let canSubmit = $derived(!validateComboName(name) && !busy);
+
+  async function openModelPicker() {
+    showPicker = true;
+    loadingCatalog = true;
+    const catalog = await fetchModelPickerCatalog();
+    loadingCatalog = false;
+    pickerGroups = buildModelPickerCatalog({
+      ...catalog,
+      excludeComboName: editing?.name ?? name
+    });
+  }
+
+  function toggleModelEntry(entry: string) {
+    const clean = entry.trim();
+    if (!clean) return;
+    const exists = models.some((m) => m.toLowerCase() === clean.toLowerCase());
+    models = exists
+      ? models.filter((m) => m.toLowerCase() !== clean.toLowerCase())
+      : [...models, clean];
+  }
+
+  function selectBatch(entries: string[]) {
+    const next = [...models];
+    for (const entry of entries) {
+      if (!next.some((m) => m.toLowerCase() === entry.toLowerCase())) {
+        next.push(entry);
+      }
+    }
+    models = next;
+  }
+
+  function deselectBatch(entries: string[]) {
+    const removeSet = new Set(entries.map((e) => e.toLowerCase()));
+    models = models.filter((m) => !removeSet.has(m.toLowerCase()));
+  }
+
+  function moveItem(fromIndex: number, toIndex: number) {
+    models = moveComboModel(models, fromIndex, toIndex);
+  }
+
+  function removeItem(index: number) {
+    models = models.filter((_, idx) => idx !== index);
+  }
+
+  function handleDragStart(index: number) {
+    dragIndex = index;
+  }
+
+  function handleDragOver(event: DragEvent) {
+    event.preventDefault();
+  }
+
+  function handleDrop(targetIndex: number) {
+    if (dragIndex !== null && dragIndex !== targetIndex) {
+      moveItem(dragIndex, targetIndex);
+    }
+    dragIndex = null;
+  }
+
+  async function handleSubmit(event: SubmitEvent) {
+    event.preventDefault();
+    touchedName = true;
+    if (validateComboName(name) || busy) return;
+    await onsubmitCombo({
+      id: comboId,
+      name: name.trim(),
+      kind,
+      models
+    });
+  }
+</script>
+
+<ModalDialog {open} title={editing ? 'Edit Combo' : 'Create Combo'} {onclose}>
+  <form class="combo-modal-form" onsubmit={handleSubmit}>
+    <div class="rx-field">
+      <label for="combo-name">Combo Name</label>
+      <input
+        id="combo-name"
+        type="text"
+        bind:value={name}
+        placeholder="my-combo"
+        oninput={() => (touchedName = true)}
+        required
+      />
+      {#if nameError}
+        <span class="combo-field-error">{nameError}</span>
+      {:else}
+        <span class="rx-field-hint">Only letters, numbers, -, _ and . allowed</span>
+      {/if}
+    </div>
+
+    <div class="rx-field">
+      <label for="combo-kind">Strategy</label>
+      <select id="combo-kind" bind:value={kind}>
+        <option value="fallback">Fallback — tries models in order</option>
+        <option value="round-robin">Round Robin — rotates models across requests</option>
+      </select>
+    </div>
+
+    <div class="combo-models-section">
+      <span class="combo-section-label">Models</span>
+
+      {#if models.length === 0}
+        <div class="combo-empty-models">
+          <Layers size={22} />
+          <span>No models added yet</span>
+        </div>
+      {:else}
+        <div class="combo-draft-list">
+          {#each models as model, index (model + '-' + index)}
+            <div
+              class="combo-draft-row"
+              class:is-dragging={dragIndex === index}
+              draggable="true"
+              ondragstart={() => handleDragStart(index)}
+              ondragover={handleDragOver}
+              ondrop={() => handleDrop(index)}
+              ondragend={() => (dragIndex = null)}
+              role="listitem"
+            >
+              <span class="combo-drag-handle" title="Drag to reorder" aria-hidden="true">
+                <GripVertical size={15} />
+              </span>
+              <span class="combo-draft-index">{index + 1}</span>
+              <code class="rx-mono combo-draft-model">{model}</code>
+              <div class="combo-draft-controls">
+                <button
+                  type="button"
+                  class="rx-icon-btn small"
+                  disabled={index === 0 || busy}
+                  aria-label={`Move ${model} up`}
+                  onclick={() => moveItem(index, index - 1)}
+                >
+                  <ArrowUp size={13} />
+                </button>
+                <button
+                  type="button"
+                  class="rx-icon-btn small"
+                  disabled={index === models.length - 1 || busy}
+                  aria-label={`Move ${model} down`}
+                  onclick={() => moveItem(index, index + 1)}
+                >
+                  <ArrowDown size={13} />
+                </button>
+                <button
+                  type="button"
+                  class="rx-icon-btn small danger"
+                  disabled={busy}
+                  aria-label={`Remove ${model}`}
+                  onclick={() => removeItem(index)}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      <button
+        type="button"
+        class="combo-add-model-btn"
+        disabled={busy}
+        onclick={() => void openModelPicker()}
+      >
+        <Plus size={15} />
+        <span>Add Model</span>
+      </button>
+    </div>
+
+    <div class="rx-modal-actions">
+      <button type="button" class="rx-btn secondary" onclick={onclose}>Cancel</button>
+      <button type="submit" class="rx-btn" disabled={!canSubmit}>
+        {editing ? 'Save' : 'Create'}
+      </button>
+    </div>
+  </form>
+</ModalDialog>
+
+<ModelPickerModal
+  open={showPicker}
+  title="Add Model to Combo"
+  groups={pickerGroups}
+  selectedEntries={models}
+  {loadingCatalog}
+  {busy}
+  customPatternPlaceholder="Add custom model ID (e.g. openai/gpt-4o)"
+  ontoggleEntry={toggleModelEntry}
+  onselectBatch={selectBatch}
+  ondeselectBatch={deselectBatch}
+  onclose={() => (showPicker = false)}
+/>

@@ -4,12 +4,12 @@
 </script>
 
 <svelte:head>
-  <title>Models &amp; Combos | Routrix</title>
+  <title>Combos | Routrix</title>
 </svelte:head>
 
 <DashboardShell
-  title="Models, Aliases &amp; Combos"
-  subtitle="Configure deterministic model aliases (T0.10 alias-to-model mapping) and ordered fallback combos."
+  title="Combos"
+  subtitle="Model combos with fallback and round-robin routing."
 >
   <ModelsPage />
 </DashboardShell>

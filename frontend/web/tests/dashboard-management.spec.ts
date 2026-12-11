@@ -240,17 +240,32 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await tempKeyRow.getByRole('button', { name: 'Delete Temp Key' }).click();
   await expect(tempKeyRow).toHaveCount(0);
 
-  // Models & Combos: T0.10 alias ordering + combo creation.
+  // Combos: T0.10 alias ordering + modal combo creation with ModelPickerModal, reorder, and strategy switch.
   await page.goto('/dashboard/models');
+  await expect(page.getByRole('heading', { name: 'Combos', level: 1 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Combos' })).toBeVisible();
   await page.locator('#alias-name').fill('fast');
   await page.locator('#alias-target').fill('openai/gpt-4o');
   await page.getByRole('button', { name: 'Save Alias' }).click();
   await expect(page.getByText('Mapped alias "fast" -> "openai/gpt-4o".')).toBeVisible();
 
-  await page.locator('#combo-id').fill('combo-ui-1');
+  await page.getByRole('button', { name: 'Create Combo' }).first().click();
   await page.locator('#combo-name').fill('smart-ui');
-  await page.getByRole('button', { name: 'Create Combo' }).click();
-  await expect(page.getByRole('cell', { name: 'combo-ui-1', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Add Model' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add Model to Combo' })).toBeVisible();
+  await page.locator('#key-custom-pattern').fill('openai/gpt-4o');
+  await page.getByRole('button', { name: 'Add pattern' }).click();
+  await page.locator('#key-custom-pattern').fill('claude/sonnet');
+  await page.getByRole('button', { name: 'Add pattern' }).click();
+  await page.getByRole('dialog', { name: 'Add Model to Combo' }).getByRole('button', { name: 'Close modal' }).click();
+
+  await page.getByRole('button', { name: 'Move claude/sonnet up' }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  const comboRow = page.locator('[data-combo-row="smart-ui"]');
+  await expect(comboRow).toBeVisible();
+  await expect(comboRow).toContainText('claude/sonnet');
+  await comboRow.getByLabel('Strategy for smart-ui').selectOption('round-robin');
+  await expect(comboRow.getByLabel('Strategy for smart-ui')).toHaveValue('round-robin');
 
   // Proxy Pools: SSRF block + redacted password.
   await page.goto('/dashboard/proxy-pools');
@@ -405,7 +420,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   await page.goto('/dashboard/models');
   await expect(page.locator('tr', { hasText: 'quick' })).toContainText('Fast');
-  await expect(page.getByRole('cell', { name: 'Fast', exact: true }).first()).toBeVisible();
+  await expect(page.locator('[data-combo-row="Fast"]')).toBeVisible();
 
   // Sign out cleanly returns to login.
   await page.getByRole('button', { name: 'Sign out' }).click();

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { KeyRound, Plus } from '@lucide/svelte';
   import type { ApiKeyMeta } from '../../../lib/api-client';
+  import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
@@ -20,7 +21,6 @@
   import ApiKeyRow from './ApiKeyRow.svelte';
   import CreatedKeyModal from './CreatedKeyModal.svelte';
   import CreateKeyModal from './CreateKeyModal.svelte';
-  import KeyAccessModal from './KeyAccessModal.svelte';
   import './KeysPage.css';
 
   let apiKeys: ApiKeyMeta[] = $state([]);
@@ -217,11 +217,14 @@
     onclose={() => (createdPlaintextKey = null)}
   />
 
-  <KeyAccessModal
-    apiKey={accessPickerKey}
+  <ModelPickerModal
+    open={accessPickerKey !== null}
+    title={accessPickerKey ? `Allowed for "${accessPickerKey.name}"` : 'Allowed models'}
     groups={accessCatalogGroups}
+    selectedEntries={accessPickerKey ? parseAllowList(accessPickerKey.accessAllow) : []}
     {loadingCatalog}
     busy={ui.busy}
+    customPatternPlaceholder="Add wildcard or custom pattern (e.g. openai/*)"
     ontoggleEntry={(entry) => void handleToggleAllowEntry(entry)}
     onselectBatch={(entries) => void handleSelectBatch(entries)}
     ondeselectBatch={(entries) => void handleDeselectBatch(entries)}

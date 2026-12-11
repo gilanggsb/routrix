@@ -1,10 +1,17 @@
-import type { ApiKeyMeta, ComboItem, ProviderConnection, ProviderNode } from '../../../lib/api-client';
+import type { ApiKeyMeta } from '../../../lib/api-client';
 import {
-  buildProviderCatalog,
-  extractProviderModelRows,
-  generateUniqueEntityId
-} from '../../providers/logic/providers-pure.ts';
+  buildModelPickerCatalog,
+  filterModelPickerGroups,
+  matchesModelPickerSearch,
+  type ModelPickerGroup
+} from '../../dashboard/logic/model-picker.ts';
+import { generateUniqueEntityId } from '../../providers/logic/providers-pure.ts';
 import type { CreateApiKeyPayload } from '../services/keys-api.ts';
+
+export type KeyAccessGroup = ModelPickerGroup;
+export const matchesKeyAccessSearch = matchesModelPickerSearch;
+export const buildKeyAccessCatalog = buildModelPickerCatalog;
+export const filterKeyAccessGroups = filterModelPickerGroups;
 
 export interface ApiKeyDraft {
   id: string;
@@ -13,13 +20,6 @@ export interface ApiKeyDraft {
   isActive: boolean;
   accessRestricted: boolean;
   accessAllow: string;
-}
-
-export interface KeyAccessGroup {
-  id: string;
-  label: string;
-  kind: 'combos' | 'provider';
-  items: string[];
 }
 
 /** Generate a unique API key metadata ID. */
@@ -105,126 +105,6 @@ export function formatKeyCreatedDate(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso || '-';
   return parsed.toLocaleDateString();
-}
-
-/** Match a model or combo ID against a search query supporting `-exclude`, `!exclude`, and `/regex/`. */
-export function matchesKeyAccessSearch(value: string, query: string): boolean {
-  const trimmed = query.trim();
-  if (!trimmed) return true;
-
-  const regexMatch = /^\/(.+)\/([a-z]*)$/i.exec(trimmed);
-  if (regexMatch) {
-    try {
-      const flags = regexMatch[2].includes('i') ? regexMatch[2] : `${regexMatch[2]}i`;
-      return new RegExp(regexMatch[1], flags).test(value);
-    } catch {
-      return value.toLowerCase().includes(trimmed.toLowerCase());
-    }
-  }
-
-  const lowerValue = value.toLowerCase();
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
-  for (const token of tokens) {
-    if ((token.startsWith('-') || token.startsWith('!')) && token.length > 1) {
-      const excluded = token.slice(1).toLowerCase();
-      if (lowerValue.includes(excluded)) return false;
-    } else if (!lowerValue.includes(token.toLowerCase())) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Group combos and provider-scoped models for the `Allowed for "<key>"` picker modal. */
-export function buildKeyAccessCatalog(input: {
-  combos: ReadonlyArray<ComboItem>;
-  aliases: Record<string, string>;
-  models: ReadonlyArray<string>;
-  connections: ReadonlyArray<ProviderConnection>;
-  nodes: ReadonlyArray<ProviderNode>;
-}): KeyAccessGroup[] {
-  const groups: KeyAccessGroup[] = [];
-  const assigned = new Set<string>();
-
-  const comboNames: string[] = [];
-  for (const combo of input.combos) {
-    const clean = combo.name.trim();
-    if (!clean || assigned.has(clean.toLowerCase())) continue;
-    assigned.add(clean.toLowerCase());
-    comboNames.push(clean);
-  }
-  if (comboNames.length > 0) {
-    groups.push({
-      id: 'combos',
-      label: 'Combos',
-      kind: 'combos',
-      items: comboNames
-    });
-  }
-
-  const nonComboModels = input.models.filter((m) => !assigned.has(m.trim().toLowerCase()));
-  const catalog = buildProviderCatalog(input.connections, input.nodes);
-  const allCards = [...catalog.customCards, ...catalog.builtinCards];
-
-  for (const card of allCards) {
-    const rows = extractProviderModelRows(card, input.aliases, nonComboModels);
-    const items: string[] = [];
-    for (const row of rows) {
-      const lower = row.fullModel.toLowerCase();
-      if (assigned.has(lower)) continue;
-      assigned.add(lower);
-      items.push(row.fullModel);
-    }
-    if (items.length > 0) {
-      groups.push({
-        id: card.id,
-        label: card.name,
-        kind: 'provider',
-        items
-      });
-    }
-  }
-
-  const otherItems: string[] = [];
-  for (const aliasKey of Object.keys(input.aliases)) {
-    const clean = aliasKey.trim();
-    if (!clean || assigned.has(clean.toLowerCase())) continue;
-    assigned.add(clean.toLowerCase());
-    otherItems.push(clean);
-  }
-  for (const model of nonComboModels) {
-    const clean = model.trim();
-    if (!clean || assigned.has(clean.toLowerCase())) continue;
-    assigned.add(clean.toLowerCase());
-    otherItems.push(clean);
-  }
-  if (otherItems.length > 0) {
-    groups.push({
-      id: 'other',
-      label: 'Other Models & Aliases',
-      kind: 'provider',
-      items: otherItems.sort((a, b) => a.localeCompare(b))
-    });
-  }
-
-  return groups;
-}
-
-/** Filter access picker groups by search query and flatten visible items. */
-export function filterKeyAccessGroups(
-  groups: ReadonlyArray<KeyAccessGroup>,
-  query: string
-): { groups: KeyAccessGroup[]; visibleItems: string[] } {
-  const filteredGroups: KeyAccessGroup[] = [];
-  const visibleItems: string[] = [];
-
-  for (const group of groups) {
-    const items = group.items.filter((item) => matchesKeyAccessSearch(item, query));
-    if (items.length === 0) continue;
-    filteredGroups.push({ ...group, items });
-    visibleItems.push(...items);
-  }
-  return { groups: filteredGroups, visibleItems };
 }
 
 /** Build form draft state from existing API key metadata or defaults. */

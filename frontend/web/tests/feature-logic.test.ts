@@ -44,8 +44,11 @@ import {
 import {
   buildComboPayload,
   comboDraftFromModel,
+  filterCombos,
   formatComboModels,
-  parseComboModels
+  moveComboModel,
+  parseComboModels,
+  validateComboName
 } from '../src/features/models/logic/models-pure.ts';
 import {
   buildProxyPoolPayload,
@@ -470,6 +473,19 @@ describe('models and proxy-pools pure logic', () => {
       kind: 'round-robin',
       models: ['a', 'b']
     });
+
+    assert.equal(validateComboName('my-combo_1.0'), '');
+    assert.ok(validateComboName('bad combo!').length > 0);
+    assert.ok(/^combo-[a-z0-9-]+$/i.test(comboDraftFromModel(null).id));
+    assert.deepEqual(moveComboModel(['m1', 'm2', 'm3'], 2, 0), ['m3', 'm1', 'm2']);
+    assert.deepEqual(moveComboModel(['m1', 'm2'], 0, 5), ['m1', 'm2']);
+
+    const comboItems = [
+      { id: 'c1', name: 'Fast', kind: 'fallback', models: ['weize/wz/gpt-6-luna'], createdAt: '', updatedAt: '' },
+      { id: 'c2', name: 'Code', kind: 'round-robin', models: ['openai/gpt-4o'], createdAt: '', updatedAt: '' }
+    ];
+    assert.deepEqual(filterCombos(comboItems, 'gpt-6').map((c) => c.name), ['Fast']);
+    assert.deepEqual(filterCombos(comboItems, 'code').map((c) => c.name), ['Code']);
   });
 
   it('builds proxy pool draft without echoing password and omits empty secret/status', () => {

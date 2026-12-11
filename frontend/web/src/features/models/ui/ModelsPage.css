@@ -8,3 +8,330 @@
   gap: 0.45rem;
   flex-wrap: wrap;
 }
+
+/* Combos header & toolbar */
+.models-page .combos-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.models-page .combos-strategy-guide {
+  flex: 1 1 22rem;
+  min-width: 0;
+  font-size: 0.88rem;
+  color: var(--rx-text-muted);
+}
+
+.models-page .combos-strategy-guide p {
+  margin: 0 0 0.4rem;
+  color: var(--rx-text-soft);
+}
+
+.models-page .combos-strategy-guide ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.models-page .combos-strategy-guide strong {
+  color: #fff;
+}
+
+.models-page .combos-toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.55rem;
+  min-width: 15.5rem;
+}
+
+.models-page .combos-search-wrap {
+  position: relative;
+}
+
+.models-page .combos-search-icon {
+  position: absolute;
+  left: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--rx-text-muted);
+  pointer-events: none;
+}
+
+.models-page .combos-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 2.3rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.75rem 0.35rem 2.15rem;
+  background: var(--rx-input-bg);
+  color: var(--rx-text);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+/* Select all & Combo rows */
+.models-page .combos-list-wrap {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.models-page .combos-select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.65rem;
+  background: var(--rx-surface-muted);
+}
+
+.models-page .combos-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--rx-text-muted);
+  cursor: pointer;
+}
+
+.models-page .combos-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.models-page .combo-row-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.95rem 1.1rem;
+}
+
+.models-page .combo-row-left {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+  flex: 1 1 18rem;
+}
+
+.models-page .combo-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.55rem;
+  background: rgba(120, 212, 255, 0.12);
+  border: 1px solid rgba(120, 212, 255, 0.28);
+  color: var(--rx-accent);
+  flex-shrink: 0;
+}
+
+.models-page .combo-row-meta {
+  min-width: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.models-page .combo-row-meta strong {
+  color: #fff;
+  font-size: 0.96rem;
+}
+
+.models-page .combo-row-models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.models-page .combo-model-chip {
+  padding: 0.14rem 0.5rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--rx-border);
+  background: var(--rx-input-bg);
+  color: var(--rx-text-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+}
+
+.models-page .combo-row-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.models-page .combo-strategy-select {
+  min-height: 2.2rem;
+  border: 1px solid var(--rx-border-strong);
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.7rem;
+  background: var(--rx-input-bg);
+  color: var(--rx-text);
+  font: inherit;
+  font-size: 0.84rem;
+}
+
+.models-page .combo-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.models-page .rx-icon-btn.danger {
+  color: var(--rx-danger);
+}
+
+.models-page .rx-icon-btn.danger:hover {
+  background: var(--rx-danger-bg);
+}
+
+/* Empty State */
+.models-page .combos-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 0.55rem;
+  padding: 2rem 1rem;
+  text-align: center;
+}
+
+.models-page .combos-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 999px;
+  background: rgba(120, 212, 255, 0.12);
+  color: var(--rx-accent);
+}
+
+.models-page .combos-empty-title {
+  margin: 0;
+  font-weight: 700;
+  color: #fff;
+}
+
+/* Combo Create / Edit Modal */
+.models-page .combo-modal-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.models-page .combo-field-error {
+  font-size: 0.78rem;
+  color: var(--rx-danger);
+}
+
+.models-page .combo-models-section {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.models-page .combo-section-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--rx-text-soft);
+}
+
+.models-page .combo-empty-models {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 1.35rem 1rem;
+  border: 1px dashed var(--rx-border);
+  border-radius: 0.6rem;
+  background: var(--rx-surface-muted);
+  color: var(--rx-text-muted);
+  font-size: 0.85rem;
+}
+
+.models-page .combo-draft-list {
+  display: grid;
+  gap: 0.45rem;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.models-page .combo-draft-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.5rem;
+  background: var(--rx-surface-muted);
+}
+
+.models-page .combo-draft-row.is-dragging {
+  opacity: 0.55;
+  border-color: var(--rx-accent);
+}
+
+.models-page .combo-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  color: var(--rx-text-muted);
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.models-page .combo-draft-index {
+  width: 1.1rem;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--rx-text-muted);
+  flex-shrink: 0;
+}
+
+.models-page .combo-draft-model {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f5f9ff;
+  font-size: 0.84rem;
+}
+
+.models-page .combo-draft-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+
+.models-page .combo-add-model-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 1px dashed var(--rx-border-strong);
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--rx-accent);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.models-page .combo-add-model-btn:hover {
+  border-color: var(--rx-accent);
+  background: rgba(120, 212, 255, 0.08);
+}
