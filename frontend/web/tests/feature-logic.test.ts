@@ -68,7 +68,9 @@ import {
 } from '../src/features/usage/logic/usage-pure.ts';
 import {
   buildExportSummary,
+  buildSettingsPatch,
   detectImportBundleFormat,
+  extractSettingsFormValues,
   parseImportPayload,
   parseSettingsObject,
   summarizeImportCandidate
@@ -614,6 +616,16 @@ describe('usage and settings pure logic', () => {
         requestDetails: 0
       }
     );
+
+    assert.deepEqual(extractSettingsFormValues({ fallbackStrategy: 'round-robin' }), {
+      fallbackStrategy: 'round-robin'
+    });
+    assert.deepEqual(extractSettingsFormValues({}), { fallbackStrategy: 'fallback' });
+    assert.deepEqual(buildSettingsPatch({ fallbackStrategy: 'round-robin' }, '{"custom":true}'), {
+      ok: true,
+      value: { custom: true, fallbackStrategy: 'round-robin' }
+    });
+    assert.equal(buildSettingsPatch({ fallbackStrategy: 'fallback' }, '{invalid').ok, false);
   });
 });
 

@@ -4,9 +4,11 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
     exportDatabaseAction,
+    extractSettingsFormValues,
     importDatabaseAction,
     loadImportJsonFile,
-    saveSettingsAction
+    saveSettingsFormAction,
+    type SettingsFormValues
   } from '../logic/settings';
   import { fetchProjectedSettings } from '../services/settings-api';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
@@ -15,7 +17,9 @@
 
   let requireLogin = $state(true);
   let mitmSudoConfigured = $state(false);
+  let settingsForm: SettingsFormValues = $state({ fallbackStrategy: 'fallback' });
   let settingsJsonText = $state('{}');
+  let exportedJsonText = $state('');
   let importJsonText = $state('');
   let exportSummary: Record<string, unknown> | null = $state(null);
   let loading = $state(true);
@@ -28,6 +32,7 @@
     loading = false;
     requireLogin = res.requireLogin;
     mitmSudoConfigured = res.mitmSudoConfigured;
+    settingsForm = extractSettingsFormValues(res.settingsBody);
     settingsJsonText = JSON.stringify(res.settingsBody, null, 2);
     if (res.error) ui.errorMsg = res.error;
   }
@@ -36,26 +41,32 @@
     void loadSettings();
   });
 
-  async function handleSaveSettings(nextJsonText: string) {
-    await saveSettingsAction(ui, nextJsonText, loadSettings);
+  async function handleSaveSettings(
+    values: SettingsFormValues,
+    advancedJsonText?: string
+  ): Promise<boolean> {
+    return saveSettingsFormAction(ui, values, loadSettings, advancedJsonText);
   }
 
-  async function handleExport(pwd: string) {
+  async function handleExport(pwd: string): Promise<boolean> {
     const exported = await exportDatabaseAction(ui, pwd);
-    if (!exported) return;
+    if (!exported) return false;
     exportSummary = exported.summary;
-    importJsonText = exported.jsonText;
+    exportedJsonText = exported.jsonText;
+    return true;
   }
 
-  async function handleImport(pwd: string, jsonText: string) {
-    await importDatabaseAction(ui, pwd, jsonText, loadSettings);
+  async function handleImport(pwd: string, jsonText: string): Promise<boolean> {
+    return importDatabaseAction(ui, pwd, jsonText, loadSettings);
   }
 
-  async function handleLoadFile(file: File) {
+  async function handleLoadFile(file: File): Promise<boolean> {
     const loaded = await loadImportJsonFile(ui, file);
     if (loaded !== null) {
       importJsonText = loaded;
+      return true;
     }
+    return false;
   }
 </script>
 
@@ -64,6 +75,7 @@
   <SettingsConfigCard
     {requireLogin}
     {mitmSudoConfigured}
+    initialValues={settingsForm}
     {settingsJsonText}
     {loading}
     busy={ui.busy}
@@ -71,8 +83,15 @@
   />
   <DatabaseRecoveryCard
     busy={ui.busy}
+    modalError={ui.errorMsg}
+    modalNotice={ui.notice}
     {exportSummary}
+    {exportedJsonText}
     bind:importJsonText
+    onclearfeedback={() => {
+      ui.errorMsg = '';
+      ui.notice = '';
+    }}
     onexport={handleExport}
     onimport={handleImport}
     onloadfile={handleLoadFile}
