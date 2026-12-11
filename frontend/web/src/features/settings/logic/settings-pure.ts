@@ -1,4 +1,31 @@
 export const DATABASE_EXPORT_FILENAME = 'routrix-database-export.json';
+export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
+
+export type ImportFormatKind = 'routrix-v1' | 'legacy-9router' | 'unknown';
+
+export interface ImportPreviewSummary {
+  valid: boolean;
+  format: ImportFormatKind;
+  error: string;
+  counts?: {
+    connections: number;
+    nodes: number;
+    proxyPools: number;
+    keys: number;
+    combos: number;
+    customModels: number;
+  };
+}
+
+const LEGACY_9ROUTER_KEYS = [
+  'providerConnections',
+  'providerNodes',
+  'apiKeys',
+  'combos',
+  'modelAliases',
+  'customModels',
+  'settings'
+] as const;
 
 /** Parse and validate that settings text represents a JSON object. */
 export function parseSettingsObject(
@@ -54,4 +81,53 @@ export function downloadJsonFile(filename: string, text: string): void {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+/** Detect whether a parsed JSON value matches Routrix export v1 or legacy 9router db.json. */
+export function detectImportBundleFormat(value: unknown): ImportFormatKind {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return 'unknown';
+  }
+  const obj = value as Record<string, unknown>;
+  if ('format' in obj || 'schemaVersion' in obj) {
+    return obj.format === 'routrix-encrypted-export-v1' && obj.schemaVersion === 2
+      ? 'routrix-v1'
+      : 'unknown';
+  }
+  return LEGACY_9ROUTER_KEYS.some((key) => key in obj) ? 'legacy-9router' : 'unknown';
+}
+
+/** Summarize an import JSON string for live UI preview before submitting. */
+export function summarizeImportCandidate(jsonText: string): ImportPreviewSummary {
+  if (!jsonText.trim()) {
+    return { valid: false, format: 'unknown', error: '' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { valid: false, format: 'unknown', error: 'Import payload must be valid JSON.' };
+  }
+  const format = detectImportBundleFormat(parsed);
+  if (format === 'unknown' || typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {
+      valid: false,
+      format: 'unknown',
+      error: 'Unrecognized JSON format. Expected Routrix export v1 or legacy 9router db.json.'
+    };
+  }
+  const obj = parsed as Record<string, unknown>;
+  return {
+    valid: true,
+    format,
+    error: '',
+    counts: {
+      connections: Array.isArray(obj.providerConnections) ? obj.providerConnections.length : 0,
+      nodes: Array.isArray(obj.providerNodes) ? obj.providerNodes.length : 0,
+      proxyPools: Array.isArray(obj.proxyPools) ? obj.proxyPools.length : 0,
+      keys: Array.isArray(obj.apiKeys) ? obj.apiKeys.length : 0,
+      combos: Array.isArray(obj.combos) ? obj.combos.length : 0,
+      customModels: Array.isArray(obj.customModels) ? obj.customModels.length : 0
+    }
+  };
 }

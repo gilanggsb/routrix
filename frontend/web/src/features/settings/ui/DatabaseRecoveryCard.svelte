@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { DATABASE_EXPORT_FILENAME, downloadJsonFile } from '../logic/settings-pure';
+  import {
+    DATABASE_EXPORT_FILENAME,
+    downloadJsonFile,
+    summarizeImportCandidate
+  } from '../logic/settings-pure';
 
   interface Props {
     busy: boolean;
@@ -7,15 +11,31 @@
     importJsonText: string;
     onexport: (password: string) => Promise<void>;
     onimport: (password: string, jsonText: string) => Promise<void>;
+    onloadfile: (file: File) => Promise<void>;
   }
 
-  let { busy, exportSummary, importJsonText = $bindable(''), onexport, onimport }: Props = $props();
+  let {
+    busy,
+    exportSummary,
+    importJsonText = $bindable(''),
+    onexport,
+    onimport,
+    onloadfile
+  }: Props = $props();
   let reauthPassword = $state('');
+  let preview = $derived(summarizeImportCandidate(importJsonText));
 
   function triggerExport() {
     const pwd = reauthPassword;
     reauthPassword = '';
     void onexport(pwd);
+  }
+
+  async function handleFileChange(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) await onloadfile(file);
   }
 
   async function handleImport(event: SubmitEvent) {
@@ -53,9 +73,33 @@
       {/if}
     </div>
     <div class="rx-field span-all">
-      <label for="db-import-json">Database Bundle JSON</label>
+      <label for="db-import-file">Load JSON File (Routrix export v1 or legacy 9router db.json)</label>
+      <input
+        id="db-import-file"
+        type="file"
+        accept=".json,application/json"
+        onchange={handleFileChange}
+        disabled={busy}
+      />
+    </div>
+    <div class="rx-field span-all">
+      <label for="db-import-json">Database Bundle JSON (supports Routrix v1 &amp; 9router db.json)</label>
       <textarea id="db-import-json" bind:value={importJsonText}></textarea>
     </div>
+    {#if importJsonText.trim()}
+      <div class="span-all import-preview-meta" aria-label="Import candidate summary">
+        {#if preview.valid && preview.counts}
+          <span class="rx-badge ok">
+            {preview.format === 'legacy-9router' ? 'Legacy 9router db.json' : 'Routrix Export v1'}
+          </span>
+          <span class="rx-muted">
+            {preview.counts.connections} connections · {preview.counts.nodes} nodes · {preview.counts.keys} keys · {preview.counts.combos} combos · {preview.counts.customModels} custom models
+          </span>
+        {:else if preview.error}
+          <span class="rx-badge redacted">{preview.error}</span>
+        {/if}
+      </div>
+    {/if}
     <div class="rx-actions span-all">
       <button class="rx-btn" type="submit" disabled={busy || !importJsonText.trim()}>
         Import Database Atomically

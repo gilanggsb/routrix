@@ -34,9 +34,9 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::{
     auth::{AuthConfig, CsrfToken, MAX_SECRET_BYTES, SessionClaims},
     db::{
-        ApiKeyAccessRecord, ApiKeyInput, ComboInput, ComboRecord, Database, DbError,
-        OUTBOUND_URL_KEYS, PricingRate, ProviderConnectionInput, ProviderConnectionRecord,
-        ProviderNodeInput, ProviderNodeRecord, ProxyPoolInput, ProxyPoolRecord, UsageRecordInput,
+        ApiKeyAccessRecord, ApiKeyInput, ComboInput, ComboRecord, Database, DbError, PricingRate,
+        ProviderConnectionInput, ProviderConnectionRecord, ProviderNodeInput, ProviderNodeRecord,
+        ProxyPoolInput, ProxyPoolRecord, UsageRecordInput,
     },
     keys::{ExternalKeyProvider, KeyError},
     outbound::{
@@ -2269,38 +2269,12 @@ async fn v1_web_fetch_route(
     result.unwrap_or_else(IntoResponse::into_response)
 }
 
-fn collect_outbound_urls(value: &Value, out: &mut Vec<String>) -> Result<(), ApiError> {
-    match value {
-        Value::Object(map) => {
-            for (k, v) in map {
-                if OUTBOUND_URL_KEYS.contains(&k.as_str()) {
-                    match v {
-                        Value::Null => {}
-                        Value::String(s) => out.push(s.clone()),
-                        _ => return Err(ApiError::InvalidInput),
-                    }
-                } else {
-                    collect_outbound_urls(v, out)?;
-                }
-            }
-            Ok(())
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_outbound_urls(item, out)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
-
 async fn validate_outbound_data_urls(
     outbound: &OutboundClient,
     data: &Value,
 ) -> Result<(), ApiError> {
     let mut urls = Vec::new();
-    collect_outbound_urls(data, &mut urls)?;
+    crate::db::collect_outbound_url_strings(data, &mut urls).map_err(map_db_error)?;
     for url in urls {
         outbound
             .validate_target(&url)
@@ -7089,6 +7063,186 @@ mod tests {
         assert_eq!(del_res.status(), StatusCode::OK);
 
         h_proxy.abort();
+        h_up.abort();
+        db.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn database_import_9router_routes_prefix_combo_end_to_end() {
+        use crate::outbound::{OutboundClientConfig, StaticDnsResolver};
+        use crate::security::REDACTED;
+        use std::net::Ipv4Addr;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-p12-9router-api-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Arc::new(Database::open(&root).await.unwrap());
+        db.migrate().await.unwrap();
+        let keys: Arc<dyn ExternalKeyProvider> =
+            Arc::new(crate::keys::InMemoryKeyProvider::single(1, [0x91u8; 32]).unwrap());
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let clock = Arc::new(ManualClock::new(1_765_400_000));
+
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+        let h_up = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = upstream_listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let read_len = sock.read(&mut buf).await.unwrap_or(0);
+                    let req_text = String::from_utf8_lossy(&buf[..read_len]);
+                    let has_expected_model = req_text.contains("\"wz/deepseek-v4.1-flash\"");
+                    let body = json!({
+                        "id": "chatcmpl-9router-import",
+                        "object": "chat.completion",
+                        "model": "wz/deepseek-v4.1-flash",
+                        "choices": [{
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": if has_expected_model { "prefix ok" } else { "wrong model" }
+                            },
+                            "finish_reason": "stop"
+                        }],
+                        "usage": { "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15 }
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let dns = Arc::new(StaticDnsResolver::new(vec![(
+            "upstream.example.test".to_owned(),
+            vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        )]));
+        let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+            dns,
+            OutboundClientConfig::default(),
+            vec![upstream_port],
+        ));
+        let router = production_router_with_outbound(
+            Some(config),
+            Some(db.clone()),
+            Some(keys.clone()),
+            outbound,
+            clock,
+        )
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            "127.0.0.1:4320".parse::<SocketAddr>().unwrap(),
+        ));
+
+        let login_res = login(&router, PASSWORD).await;
+        let cookie = cookie_from(&login_res);
+        let csrf = csrf_for(&router, &cookie).await;
+
+        let import_body = json!({
+            "settings": {
+                "password": "$2b$10$legacybcryptpasswordplaceholder",
+                "fallbackStrategy": "round-robin"
+            },
+            "providerConnections": [{
+                "id": "conn-weize",
+                "provider": "openai-compatible-chat-5963",
+                "authType": "apikey",
+                "name": "premkey",
+                "priority": 1,
+                "isActive": true,
+                "apiKey": "weize-upstream-secret",
+                "providerSpecificData": {
+                    "prefix": "weize",
+                    "baseUrl": format!("http://upstream.example.test:{upstream_port}/v1"),
+                    "connectionProxyEnabled": false,
+                    "connectionProxyUrl": ""
+                }
+            }],
+            "providerNodes": [{
+                "id": "openai-compatible-chat-5963",
+                "type": "openai-compatible",
+                "name": "Weize Router",
+                "prefix": "weize",
+                "baseUrl": format!("http://upstream.example.test:{upstream_port}/v1")
+            }],
+            "proxyPools": [],
+            "apiKeys": [{
+                "id": "key-1",
+                "key": "sk-9router-client-1",
+                "name": "MacHost",
+                "isActive": true,
+                "access": { "restricted": true, "allow": ["Fast", "weize/*"] }
+            }],
+            "combos": [{
+                "id": "combo-fast",
+                "name": "Fast",
+                "kind": null,
+                "models": ["weize/wz/deepseek-v4.1-flash"]
+            }],
+            "modelAliases": { "quick": "Fast" },
+            "customModels": [{ "id": "wz/deepseek-v4.1-flash", "name": "wz/deepseek-v4.1-flash" }],
+            "pricing": {}
+        });
+
+        let mut import_req = production_request(
+            Method::POST,
+            "/api/settings/database",
+            &import_body.to_string(),
+        );
+        import_req
+            .headers_mut()
+            .insert(COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        import_req
+            .headers_mut()
+            .insert(CSRF_HEADER, HeaderValue::from_str(&csrf).unwrap());
+        import_req
+            .headers_mut()
+            .insert(REAUTH_PASSWORD_HEADER, HeaderValue::from_static(PASSWORD));
+        let import_res = router.clone().oneshot(import_req).await.unwrap();
+        assert_eq!(import_res.status(), StatusCode::OK);
+
+        let providers_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/providers")
+                    .header(COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(providers_res.status(), StatusCode::OK);
+        let providers_json = response_json(providers_res).await;
+        assert_eq!(providers_json["connections"][0]["data"]["apiKey"], REDACTED);
+
+        let chat_req = Request::builder()
+            .method(Method::POST)
+            .uri("/v1/chat/completions")
+            .header(AUTHORIZATION, "Bearer sk-9router-client-1")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"model":"Fast","messages":[{"role":"user","content":"hi"}]}"#,
+            ))
+            .unwrap();
+        let chat_res = router.clone().oneshot(chat_req).await.unwrap();
+        assert_eq!(chat_res.status(), StatusCode::OK);
+        let chat_json = response_json(chat_res).await;
+        assert_eq!(chat_json["choices"][0]["message"]["content"], "prefix ok");
+
         h_up.abort();
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);

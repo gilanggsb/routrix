@@ -38,8 +38,10 @@ import {
 } from '../src/features/usage/logic/usage-pure.ts';
 import {
   buildExportSummary,
+  detectImportBundleFormat,
   parseImportPayload,
-  parseSettingsObject
+  parseSettingsObject,
+  summarizeImportCandidate
 } from '../src/features/settings/logic/settings-pure.ts';
 import {
   buildChatCompletionRequest,
@@ -493,5 +495,47 @@ describe('centralized route and endpoint constants', () => {
     assert.equal(API_ROUTES.pricingByModel('openai/gpt-4o'), '/api/pricing?model=openai%2Fgpt-4o');
     assert.equal(API_ROUTES.modelAliasByName('fast/v1'), '/api/models/alias/fast%2Fv1');
     assert.equal(AUTH_HEADERS.csrfToken, 'x-csrf-token');
+  });
+});
+
+describe('9router legacy db.json detection and preview summary', () => {
+  it('detects routrix-v1 vs legacy-9router vs invalid formats accurately', () => {
+    assert.equal(
+      detectImportBundleFormat({ format: 'routrix-encrypted-export-v1', schemaVersion: 2 }),
+      'routrix-v1'
+    );
+    assert.equal(
+      detectImportBundleFormat({ format: 'routrix-encrypted-export-v1', schemaVersion: 99 }),
+      'unknown'
+    );
+    assert.equal(
+      detectImportBundleFormat({ providerConnections: [], combos: [], modelAliases: {} }),
+      'legacy-9router'
+    );
+    assert.equal(detectImportBundleFormat({ foo: 'bar' }), 'unknown');
+
+    const preview = summarizeImportCandidate(
+      JSON.stringify({
+        providerConnections: [{ id: 'c1' }],
+        providerNodes: [{ id: 'n1' }, { id: 'n2' }],
+        apiKeys: [{ id: 'k1' }],
+        combos: [{ id: 'cb1' }],
+        customModels: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }]
+      })
+    );
+    assert.equal(preview.valid, true);
+    assert.equal(preview.format, 'legacy-9router');
+    assert.deepEqual(preview.counts, {
+      connections: 1,
+      nodes: 2,
+      proxyPools: 0,
+      keys: 1,
+      combos: 1,
+      customModels: 3
+    });
+
+    const invalid = summarizeImportCandidate('{"foo":"bar"}');
+    assert.equal(invalid.valid, false);
+    assert.equal(invalid.format, 'unknown');
   });
 });

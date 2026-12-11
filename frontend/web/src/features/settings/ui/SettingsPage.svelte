@@ -5,6 +5,7 @@
   import {
     exportDatabaseAction,
     importDatabaseAction,
+    loadImportJsonFile,
     saveSettingsAction
   } from '../logic/settings';
   import { fetchProjectedSettings } from '../services/settings-api';
@@ -49,6 +50,13 @@
   async function handleImport(pwd: string, jsonText: string) {
     await importDatabaseAction(ui, pwd, jsonText, loadSettings);
   }
+
+  async function handleLoadFile(file: File) {
+    const loaded = await loadImportJsonFile(ui, file);
+    if (loaded !== null) {
+      importJsonText = loaded;
+    }
+  }
 </script>
 
 <div class="settings-page">
@@ -67,5 +75,6 @@
     bind:importJsonText
     onexport={handleExport}
     onimport={handleImport}
+    onloadfile={handleLoadFile}
   />
 </div>

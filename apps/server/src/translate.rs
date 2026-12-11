@@ -12,9 +12,13 @@ pub enum FormatLabel {
 impl FormatLabel {
     pub fn from_provider(provider: &str) -> Self {
         let lower = provider.trim().to_ascii_lowercase();
-        if lower == "claude" || lower == "anthropic" {
+        if lower == "claude" || lower == "anthropic" || lower.starts_with("anthropic-compatible") {
             Self::Claude
-        } else if lower == "openai-responses" || lower == "codex" || lower == "responses" {
+        } else if lower == "openai-responses"
+            || lower == "codex"
+            || lower == "responses"
+            || lower.starts_with("openai-responses")
+        {
             Self::OpenAiResponses
         } else {
             Self::OpenAi
@@ -1878,6 +1882,24 @@ mod tests {
                 &json!({ "usage": { "input_tokens": 15, "output_tokens": 9 } }),
             ),
             (15, 9)
+        );
+    }
+
+    #[test]
+    fn format_label_recognizes_9router_compatible_provider_ids() {
+        assert_eq!(
+            FormatLabel::from_provider("anthropic-compatible-38f1805f-5a46-4b6f-8dce-39a67b44988e"),
+            FormatLabel::Claude
+        );
+        assert_eq!(
+            FormatLabel::from_provider(
+                "openai-compatible-chat-5963c2c0-91bb-4c99-ac83-b55a0904f397"
+            ),
+            FormatLabel::OpenAi
+        );
+        assert_eq!(
+            FormatLabel::from_provider("openai-responses-custom"),
+            FormatLabel::OpenAiResponses
         );
     }
 }

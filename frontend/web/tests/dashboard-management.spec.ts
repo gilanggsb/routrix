@@ -252,6 +252,79 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('button', { name: 'Try local chat' }).click();
   await expect(page.getByRole('status')).toContainText('Chat unavailable');
 
+  // Legacy 9router db.json import via /dashboard/settings strips password, seals secrets, and persists providers/combos/aliases.
+  await page.goto('/dashboard/settings');
+  const nineRouterSecret = 'weize-e2e-plaintext-secret';
+  const nineRouterKey = 'sk-e2e-9router-legacy-key';
+  const nineRouterBundle = JSON.stringify({
+    settings: {
+      password: '$2b$10$legacybcryptplaceholder',
+      fallbackStrategy: 'round-robin'
+    },
+    providerConnections: [
+      {
+        id: 'conn-9router-weize',
+        provider: 'openai-compatible-chat-5963',
+        authType: 'apikey',
+        name: 'premkey',
+        priority: 1,
+        isActive: true,
+        apiKey: nineRouterSecret,
+        providerSpecificData: {
+          prefix: 'weize',
+          baseUrl: 'https://weizerouter.web.id/v1',
+          connectionProxyEnabled: false,
+          connectionProxyUrl: ''
+        }
+      }
+    ],
+    providerNodes: [
+      {
+        id: 'openai-compatible-chat-5963',
+        type: 'openai-compatible',
+        name: 'Weize Router',
+        prefix: 'weize',
+        baseUrl: 'https://weizerouter.web.id/v1'
+      }
+    ],
+    proxyPools: [],
+    apiKeys: [
+      {
+        id: 'key-9router-1',
+        key: nineRouterKey,
+        name: 'MacHost',
+        isActive: true,
+        access: { restricted: true, allow: ['Fast'] }
+      }
+    ],
+    combos: [
+      {
+        id: 'combo-fast',
+        name: 'Fast',
+        kind: null,
+        models: ['weize/wz/deepseek-v4.1-flash']
+      }
+    ],
+    modelAliases: { quick: 'Fast' },
+    customModels: [{ id: 'wz/deepseek-v4.1-flash', name: 'wz/deepseek-v4.1-flash' }],
+    pricing: {}
+  });
+  await page.locator('#db-import-json').fill(nineRouterBundle);
+  await expect(page.getByLabel('Import candidate summary')).toContainText('Legacy 9router db.json');
+  await expect(page.getByLabel('Import candidate summary')).toContainText('1 connections');
+  await page.locator('#reauth-password').fill(password);
+  await page.getByRole('button', { name: 'Import Database Atomically' }).click();
+  await expect(page.getByRole('status')).toContainText('Imported encrypted database snapshot atomically.');
+
+  await page.goto('/dashboard/providers');
+  await expect(page.getByRole('cell', { name: 'conn-9router-weize', exact: true })).toBeVisible();
+  await expect(page.locator('tr', { hasText: 'conn-9router-weize' })).toContainText('[REDACTED]');
+  await expect(page.locator('body')).not.toContainText(nineRouterSecret);
+
+  await page.goto('/dashboard/models');
+  await expect(page.locator('tr', { hasText: 'quick' })).toContainText('Fast');
+  await expect(page.getByRole('cell', { name: 'Fast', exact: true }).first()).toBeVisible();
+
   // Sign out cleanly returns to login.
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/dashboard\/login$/);

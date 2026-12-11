@@ -6,8 +6,10 @@ import {
 } from '../services/settings-api';
 import {
   buildExportSummary,
+  MAX_IMPORT_FILE_BYTES,
   parseImportPayload,
-  parseSettingsObject
+  parseSettingsObject,
+  summarizeImportCandidate
 } from './settings-pure';
 
 export * from './settings-pure';
@@ -74,4 +76,23 @@ export async function importDatabaseAction(
     onSuccess
   });
   return result.ok;
+}
+
+/** Read and validate a selected JSON file before populating the DB import textarea. */
+export async function loadImportJsonFile(ui: ActionState, file: File): Promise<string | null> {
+  ui.errorMsg = '';
+  ui.notice = '';
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    ui.errorMsg = 'Selected JSON file exceeds the 2 MiB import limit.';
+    return null;
+  }
+  const text = await file.text();
+  const summary = summarizeImportCandidate(text);
+  if (!summary.valid) {
+    ui.errorMsg = summary.error || 'Selected file does not contain a valid database JSON object.';
+    return null;
+  }
+  const label = summary.format === 'legacy-9router' ? 'legacy 9router db.json' : 'Routrix export v1';
+  ui.notice = `Loaded "${file.name}" (${label}). Enter dashboard password to import.`;
+  return text;
 }

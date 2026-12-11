@@ -20,3 +20,11 @@
   font-size: 0.8rem;
   color: var(--rx-text-soft);
 }
+
+.settings-page .import-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  font-size: 0.85rem;
+}

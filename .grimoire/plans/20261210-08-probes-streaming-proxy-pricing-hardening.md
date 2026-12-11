@@ -7,6 +7,7 @@ phase: 1 of 1
 **Goal:** Add row-level connection/node/proxy-pool test actions in the dashboard UI, add SSE streaming and multi-turn conversation history to `/dashboard/chat`, implement SSRF-safe outbound HTTP CONNECT proxy tunneling (`proxyUrl` & `proxyPools`), enable real token cost metering + `/api/pricing`, and complete the P9/P10 non-blocking hardening cleanups.
 **Branch:** feat/initial-skeleton
 **Previous phase:** `.grimoire/plans/20261210-07-centralize-routes-and-constants.md` (`done`, committed at `559c6df`)
+**Next phase:** `.grimoire/plans/20261211-01-9router-db-import-and-prefix-routing.md` (`done`, independently APPROVED)
 
 ## Approved Decisions (2026-12-10)
 

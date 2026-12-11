@@ -2,6 +2,7 @@
 //! import, at-rest secret encryption, and fsync-consistent live backup/restore.
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fmt, fs,
     io::Read,
@@ -782,35 +783,41 @@ impl Database {
             if let Some(connections) = db_doc.get("providerConnections") {
                 let items = connections.as_array().ok_or(DbError::InvalidInput)?;
                 for item in items {
-                    insert_legacy_connection(&mut tx, item, key_provider, &active_key).await?;
+                    let normalized = normalize_9router_connection(item)?;
+                    insert_legacy_connection(&mut tx, &normalized, key_provider, &active_key)
+                        .await?;
                 }
                 expected_counts.push(("providerConnections", items.len() as i64));
             }
             if let Some(nodes) = db_doc.get("providerNodes") {
                 let items = nodes.as_array().ok_or(DbError::InvalidInput)?;
                 for item in items {
-                    insert_provider_node_row(&mut tx, item).await?;
+                    let normalized = normalize_9router_node(item)?;
+                    insert_provider_node_row(&mut tx, &normalized).await?;
                 }
                 expected_counts.push(("providerNodes", items.len() as i64));
             }
             if let Some(pools) = db_doc.get("proxyPools") {
                 let items = pools.as_array().ok_or(DbError::InvalidInput)?;
                 for item in items {
-                    insert_proxy_pool_row(&mut tx, item).await?;
+                    let normalized = normalize_9router_proxy_pool(item)?;
+                    insert_proxy_pool_row(&mut tx, &normalized).await?;
                 }
                 expected_counts.push(("proxyPools", items.len() as i64));
             }
             if let Some(keys) = db_doc.get("apiKeys") {
                 let items = keys.as_array().ok_or(DbError::InvalidInput)?;
                 for item in items {
-                    insert_legacy_api_key(&mut tx, item, key_provider, &active_key).await?;
+                    let normalized = normalize_9router_api_key(item)?;
+                    insert_legacy_api_key(&mut tx, &normalized, key_provider, &active_key).await?;
                 }
                 expected_counts.push(("apiKeys", items.len() as i64));
             }
             if let Some(combos) = db_doc.get("combos") {
                 let items = combos.as_array().ok_or(DbError::InvalidInput)?;
                 for item in items {
-                    insert_combo_row(&mut tx, item).await?;
+                    let normalized = normalize_9router_combo(item)?;
+                    insert_combo_row(&mut tx, &normalized).await?;
                 }
                 expected_counts.push(("combos", items.len() as i64));
             }
@@ -1591,6 +1598,15 @@ impl Database {
                 models.push(alias);
             }
         }
+        let custom: Vec<String> =
+            sqlx::query_scalar("SELECT key FROM kv WHERE scope = 'custom_models' ORDER BY key")
+                .fetch_all(&self.pool)
+                .await?;
+        for model in custom {
+            if !models.contains(&model) {
+                models.push(model);
+            }
+        }
         Ok(models)
     }
 
@@ -1761,33 +1777,20 @@ impl Database {
             for row in &conn_rows {
                 let conn_id: String = row.get("id");
                 let provider: String = row.get("provider");
-                if let Some(req_prov) = explicit_provider
-                    && !provider.eq_ignore_ascii_case(req_prov)
-                {
-                    continue;
-                }
-
                 let raw_data: String = row.get("data");
                 let mut data: Value =
                     serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
                 let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
 
                 let data_obj = data.as_object();
-                let node_base_url = data_obj
-                    .and_then(|obj| obj.get("nodeId").and_then(Value::as_str))
-                    .and_then(|nid| nodes.iter().find(|n| n.id == nid))
-                    .and_then(|node| node.data.get("baseUrl").and_then(Value::as_str))
-                    .map(str::to_owned);
+                if let Some(req_prov) = explicit_provider
+                    && !connection_matches_provider_token(&provider, data_obj, &nodes, req_prov)
+                {
+                    continue;
+                }
 
-                let base_url = data_obj
-                    .and_then(|obj| {
-                        obj.get("baseUrl")
-                            .or_else(|| obj.get("url"))
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    })
-                    .or(node_base_url)
-                    .or_else(|| default_provider_base_url(&provider).map(str::to_owned));
+                let linked_node = find_linked_node(&provider, data_obj, &nodes);
+                let base_url = candidate_base_url(&provider, data_obj, linked_node);
                 let Some(base_url) = base_url else {
                     continue;
                 };
@@ -1806,6 +1809,7 @@ impl Database {
                 });
 
                 let proxy = resolve_candidate_proxy(data_obj, &active_pools);
+                let format = candidate_format(&provider, linked_node);
 
                 candidates.push(ExecutionCandidate {
                     connection_id: conn_id,
@@ -1813,7 +1817,7 @@ impl Database {
                     upstream_model: upstream_model.clone(),
                     base_url,
                     api_key,
-                    format: FormatLabel::from_provider(&provider),
+                    format,
                     proxy,
                 });
             }
@@ -2474,13 +2478,28 @@ impl Database {
         key_provider: &dyn ExternalKeyProvider,
         payload: &Value,
     ) -> Result<(), DbError> {
-        let object = payload.as_object().ok_or(DbError::InvalidInput)?;
-        if object.get("format").and_then(Value::as_str) != Some(EXPORT_FORMAT_V1)
-            || object.get("schemaVersion").and_then(Value::as_i64) != Some(SCHEMA_VERSION)
-        {
-            return Err(DbError::UnsupportedVersion);
-        }
+        let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
+        let (normalized_payload, allow_legacy_plaintext): (Cow<'_, Value>, bool) =
+            if raw_object.contains_key("format") || raw_object.contains_key("schemaVersion") {
+                if raw_object.get("format").and_then(Value::as_str) != Some(EXPORT_FORMAT_V1)
+                    || raw_object.get("schemaVersion").and_then(Value::as_i64)
+                        != Some(SCHEMA_VERSION)
+                {
+                    return Err(DbError::UnsupportedVersion);
+                }
+                (Cow::Borrowed(payload), false)
+            } else if is_legacy_9router_payload(raw_object) {
+                (
+                    Cow::Owned(normalize_9router_import_payload(raw_object)?),
+                    true,
+                )
+            } else {
+                return Err(DbError::UnsupportedVersion);
+            };
 
+        let object = normalized_payload
+            .as_object()
+            .ok_or(DbError::InvalidInput)?;
         let settings_in = object
             .get("settings")
             .and_then(Value::as_object)
@@ -2505,7 +2524,7 @@ impl Database {
                 return Err(DbError::InvalidInput);
             }
             validate_outbound_urls_in_json(&data, false)?;
-            let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
+            let _ = open_sensitive_json_fields(&mut data, key_provider, allow_legacy_plaintext)?;
             seal_sensitive_json_fields(&mut data, &active_key)?;
             validated_connections.push((conn, data));
         }
@@ -2520,7 +2539,7 @@ impl Database {
             let obj = item.as_object().ok_or(DbError::InvalidInput)?;
             let mut data = obj.get("data").cloned().ok_or(DbError::InvalidInput)?;
             validate_outbound_urls_in_json(&data, false)?;
-            let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
+            let _ = open_sensitive_json_fields(&mut data, key_provider, allow_legacy_plaintext)?;
             seal_sensitive_json_fields(&mut data, &active_key)?;
             validated_proxy_pools.push((obj, data));
         }
@@ -2532,7 +2551,10 @@ impl Database {
                 .get("key")
                 .and_then(Value::as_str)
                 .ok_or(DbError::InvalidInput)?;
-            let (plaintext, _) = open_string(key_provider, stored_key, false)?;
+            if stored_key.trim().is_empty() {
+                return Err(DbError::InvalidInput);
+            }
+            let (plaintext, _) = open_string(key_provider, stored_key, allow_legacy_plaintext)?;
             let resealed = seal_string(&active_key, &plaintext)?;
             validated_api_keys.push((row, resealed));
         }
@@ -2980,6 +3002,45 @@ pub const OUTBOUND_URL_KEYS: &[&str] = &[
     "endpoint_url",
 ];
 
+pub fn collect_outbound_url_strings(value: &Value, out: &mut Vec<String>) -> Result<(), DbError> {
+    match value {
+        Value::Object(map) => {
+            let conn_proxy_enabled = map
+                .get("connectionProxyEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            for (key, item) in map {
+                if OUTBOUND_URL_KEYS.contains(&key.as_str()) {
+                    match item {
+                        Value::Null => {}
+                        Value::String(raw) => out.push(raw.clone()),
+                        _ => return Err(DbError::InvalidInput),
+                    }
+                } else if key == "connectionProxyUrl" {
+                    if conn_proxy_enabled {
+                        match item {
+                            Value::Null => {}
+                            Value::String(raw) if !raw.trim().is_empty() => out.push(raw.clone()),
+                            Value::String(_) => {}
+                            _ => return Err(DbError::InvalidInput),
+                        }
+                    }
+                } else {
+                    collect_outbound_url_strings(item, out)?;
+                }
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_outbound_url_strings(item, out)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn validate_outbound_urls_in_json(value: &Value, require_base_url: bool) -> Result<(), DbError> {
     let obj = value.as_object().ok_or(DbError::InvalidInput)?;
     if require_base_url {
@@ -2989,35 +3050,12 @@ fn validate_outbound_urls_in_json(value: &Value, require_base_url: bool) -> Resu
             .ok_or(DbError::InvalidInput)?;
         validate_url_literal(base_url)?;
     }
-    validate_outbound_urls_recursive(value)
-}
-
-fn validate_outbound_urls_recursive(value: &Value) -> Result<(), DbError> {
-    match value {
-        Value::Object(map) => {
-            for (key, item) in map {
-                if OUTBOUND_URL_KEYS.contains(&key.as_str()) {
-                    match item {
-                        Value::Null => {}
-                        Value::String(raw) => {
-                            validate_url_literal(raw)?;
-                        }
-                        _ => return Err(DbError::InvalidInput),
-                    }
-                } else {
-                    validate_outbound_urls_recursive(item)?;
-                }
-            }
-            Ok(())
-        }
-        Value::Array(items) => {
-            for item in items {
-                validate_outbound_urls_recursive(item)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
+    let mut urls = Vec::new();
+    collect_outbound_url_strings(value, &mut urls)?;
+    for url in urls {
+        validate_url_literal(&url)?;
     }
+    Ok(())
 }
 
 async fn insert_combo_row(
@@ -3170,8 +3208,532 @@ fn resolve_candidate_proxy(
         {
             return Some(cfg.clone());
         }
+        if let Some(specific) = obj.get("providerSpecificData").and_then(Value::as_object)
+            && specific
+                .get("connectionProxyEnabled")
+                .and_then(Value::as_bool)
+                == Some(true)
+            && let Some(url) = specific
+                .get("connectionProxyUrl")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            return Some(ProxyEndpointConfig {
+                url: url.to_owned(),
+                username: None,
+                password: None,
+            });
+        }
     }
     active_pools.first().map(|(_, cfg)| cfg.clone())
+}
+
+fn find_linked_node<'a>(
+    provider: &str,
+    data_obj: Option<&Map<String, Value>>,
+    nodes: &'a [ProviderNodeRecord],
+) -> Option<&'a ProviderNodeRecord> {
+    if let Some(node_id) = data_obj.and_then(|obj| obj.get("nodeId").and_then(Value::as_str))
+        && let Some(node) = nodes.iter().find(|n| n.id == node_id)
+    {
+        return Some(node);
+    }
+    nodes.iter().find(|n| n.id == provider)
+}
+
+fn str_eq_ci(value: Option<&Value>, target: &str) -> bool {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| s.eq_ignore_ascii_case(target))
+}
+
+fn connection_matches_provider_token(
+    provider: &str,
+    data_obj: Option<&Map<String, Value>>,
+    nodes: &[ProviderNodeRecord],
+    token: &str,
+) -> bool {
+    if provider.eq_ignore_ascii_case(token) {
+        return true;
+    }
+    if let Some(obj) = data_obj {
+        if str_eq_ci(obj.get("prefix"), token) {
+            return true;
+        }
+        if let Some(specific) = obj.get("providerSpecificData").and_then(Value::as_object)
+            && str_eq_ci(specific.get("prefix"), token)
+        {
+            return true;
+        }
+    }
+    find_linked_node(provider, data_obj, nodes)
+        .is_some_and(|node| str_eq_ci(node.data.get("prefix"), token))
+}
+
+fn candidate_base_url(
+    provider: &str,
+    data_obj: Option<&Map<String, Value>>,
+    linked_node: Option<&ProviderNodeRecord>,
+) -> Option<String> {
+    data_obj
+        .and_then(|obj| {
+            obj.get("baseUrl")
+                .or_else(|| obj.get("url"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    obj.get("providerSpecificData")
+                        .and_then(Value::as_object)
+                        .and_then(|s| s.get("baseUrl").and_then(Value::as_str))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                })
+        })
+        .or_else(|| {
+            linked_node
+                .and_then(|node| node.data.get("baseUrl").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .or_else(|| default_provider_base_url(provider).map(str::to_owned))
+}
+
+fn candidate_format(provider: &str, linked_node: Option<&ProviderNodeRecord>) -> FormatLabel {
+    let direct = FormatLabel::from_provider(provider);
+    if direct != FormatLabel::OpenAi {
+        return direct;
+    }
+    linked_node
+        .map(|node| FormatLabel::from_provider(&node.node_type))
+        .unwrap_or(direct)
+}
+
+fn is_legacy_9router_payload(object: &Map<String, Value>) -> bool {
+    !object.contains_key("format")
+        && !object.contains_key("schemaVersion")
+        && [
+            "providerConnections",
+            "providerNodes",
+            "apiKeys",
+            "combos",
+            "modelAliases",
+            "customModels",
+            "settings",
+        ]
+        .iter()
+        .any(|key| object.contains_key(*key))
+}
+
+fn pack_data_excluding(obj: &Map<String, Value>, excluded: &[&str]) -> Map<String, Value> {
+    let mut data = Map::new();
+    for (key, value) in obj {
+        if !excluded.contains(&key.as_str()) {
+            data.insert(key.clone(), value.clone());
+        }
+    }
+    data
+}
+
+fn non_empty_trimmed_str(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn normalize_9router_connection(item: &Value) -> Result<Value, DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    let id = req_str(obj, "id")?;
+    let provider = req_str(obj, "provider")?;
+    let auth_type = obj
+        .get("authType")
+        .and_then(Value::as_str)
+        .unwrap_or("apikey");
+    let name = obj.get("name").and_then(Value::as_str).unwrap_or("default");
+    let priority = obj.get("priority").and_then(Value::as_i64).unwrap_or(0);
+    let is_active = bool_int(obj, "isActive", true) != 0;
+    let created_at = obj
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+    let updated_at = obj
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+
+    let mut data = match obj.get("data") {
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(DbError::InvalidInput),
+        None => pack_data_excluding(
+            obj,
+            &[
+                "id",
+                "provider",
+                "authType",
+                "name",
+                "email",
+                "priority",
+                "isActive",
+                "createdAt",
+                "updatedAt",
+            ],
+        ),
+    };
+
+    if let Some(Value::Object(specific)) = data.get("providerSpecificData").cloned() {
+        if non_empty_trimmed_str(data.get("baseUrl")).is_none()
+            && let Some(url) = non_empty_trimmed_str(specific.get("baseUrl"))
+        {
+            data.insert("baseUrl".to_owned(), Value::String(url));
+        }
+        if non_empty_trimmed_str(data.get("prefix")).is_none()
+            && let Some(prefix) = non_empty_trimmed_str(specific.get("prefix"))
+        {
+            data.insert("prefix".to_owned(), Value::String(prefix));
+        }
+        if specific
+            .get("connectionProxyEnabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+            && non_empty_trimmed_str(data.get("proxyUrl")).is_none()
+            && let Some(proxy_url) = non_empty_trimmed_str(specific.get("connectionProxyUrl"))
+        {
+            data.insert("proxyUrl".to_owned(), Value::String(proxy_url));
+        }
+    }
+
+    Ok(json!({
+        "id": id,
+        "provider": provider,
+        "authType": auth_type,
+        "name": name,
+        "email": obj.get("email").cloned().unwrap_or(Value::Null),
+        "priority": priority,
+        "isActive": is_active,
+        "data": Value::Object(data),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    }))
+}
+
+fn normalize_9router_node(item: &Value) -> Result<Value, DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    let id = req_str(obj, "id")?;
+    let node_type = req_str(obj, "type")?;
+    let name = req_str(obj, "name")?;
+    let created_at = obj
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+    let updated_at = obj
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+
+    let data = match obj.get("data") {
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(DbError::InvalidInput),
+        None => pack_data_excluding(obj, &["id", "type", "name", "createdAt", "updatedAt"]),
+    };
+
+    Ok(json!({
+        "id": id,
+        "type": node_type,
+        "name": name,
+        "data": Value::Object(data),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    }))
+}
+
+fn normalize_9router_proxy_pool(item: &Value) -> Result<Value, DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    let id = req_str(obj, "id")?;
+    let is_active = bool_int(obj, "isActive", true) != 0;
+    let test_status = obj.get("testStatus").cloned().unwrap_or(Value::Null);
+    let created_at = obj
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+    let updated_at = obj
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+
+    let data = match obj.get("data") {
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(DbError::InvalidInput),
+        None => pack_data_excluding(
+            obj,
+            &["id", "isActive", "testStatus", "createdAt", "updatedAt"],
+        ),
+    };
+
+    Ok(json!({
+        "id": id,
+        "isActive": is_active,
+        "testStatus": test_status,
+        "data": Value::Object(data),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    }))
+}
+
+fn normalize_9router_api_key(item: &Value) -> Result<Value, DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    let id = req_str(obj, "id")?;
+    let key = req_str(obj, "key")?;
+    if key.trim().is_empty() {
+        return Err(DbError::InvalidInput);
+    }
+    let name = req_str(obj, "name")?;
+    let is_active = bool_int(obj, "isActive", true) != 0;
+    let created_at = obj
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+
+    let (access_restricted, access_allow) = if let Some(Value::Object(access)) = obj.get("access") {
+        let restricted = obj
+            .get("accessRestricted")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| {
+                access
+                    .get("restricted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            });
+        let allow = if obj.contains_key("accessAllow") {
+            obj.get("accessAllow").cloned().unwrap_or(Value::Null)
+        } else if let Some(Value::Array(items)) = access.get("allow") {
+            let patterns: Vec<&str> = items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if patterns.is_empty() {
+                Value::Null
+            } else {
+                Value::String(serde_json::to_string(&patterns).map_err(|_| DbError::InvalidInput)?)
+            }
+        } else {
+            Value::Null
+        };
+        (restricted, allow)
+    } else {
+        (
+            bool_int(obj, "accessRestricted", false) != 0,
+            obj.get("accessAllow").cloned().unwrap_or(Value::Null),
+        )
+    };
+
+    Ok(json!({
+        "id": id,
+        "key": key,
+        "name": name,
+        "machineId": obj.get("machineId").cloned().unwrap_or(Value::Null),
+        "isActive": is_active,
+        "createdAt": created_at,
+        "accessRestricted": access_restricted,
+        "accessAllow": access_allow,
+    }))
+}
+
+fn normalize_9router_combo(item: &Value) -> Result<Value, DbError> {
+    let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+    let id = req_str(obj, "id")?;
+    let name = req_str(obj, "name")?;
+    let models = obj.get("models").cloned().ok_or(DbError::InvalidInput)?;
+    if !models.is_array() {
+        return Err(DbError::InvalidInput);
+    }
+    let kind = obj
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("fallback");
+    let created_at = obj
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+    let updated_at = obj
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .unwrap_or("1970-01-01T00:00:00Z");
+
+    Ok(json!({
+        "id": id,
+        "name": name,
+        "kind": kind,
+        "models": models,
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    }))
+}
+
+fn optional_array<'a>(object: &'a Map<String, Value>, key: &str) -> Result<&'a [Value], DbError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_IMPORT_ROWS {
+                return Err(DbError::InvalidInput);
+            }
+            Ok(items.as_slice())
+        }
+        _ => Err(DbError::InvalidInput),
+    }
+}
+
+fn normalize_9router_import_payload(object: &Map<String, Value>) -> Result<Value, DbError> {
+    let mut settings = match object.get("settings") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        _ => return Err(DbError::InvalidInput),
+    };
+    settings.remove("password");
+    settings.remove("oidcClientSecret");
+    settings.remove("mitmSudoEncrypted");
+    settings.remove("mitmSudoConfigured");
+
+    let raw_connections = optional_array(object, "providerConnections")?;
+    let mut connections = Vec::with_capacity(raw_connections.len());
+    for item in raw_connections {
+        connections.push(normalize_9router_connection(item)?);
+    }
+
+    let raw_nodes = optional_array(object, "providerNodes")?;
+    let mut nodes = Vec::with_capacity(raw_nodes.len());
+    for item in raw_nodes {
+        nodes.push(normalize_9router_node(item)?);
+    }
+
+    let raw_pools = optional_array(object, "proxyPools")?;
+    let mut pools = Vec::with_capacity(raw_pools.len());
+    for item in raw_pools {
+        pools.push(normalize_9router_proxy_pool(item)?);
+    }
+
+    let raw_keys = optional_array(object, "apiKeys")?;
+    let mut keys = Vec::with_capacity(raw_keys.len());
+    for item in raw_keys {
+        keys.push(normalize_9router_api_key(item)?);
+    }
+
+    let raw_combos = optional_array(object, "combos")?;
+    let mut combos = Vec::with_capacity(raw_combos.len());
+    for item in raw_combos {
+        combos.push(normalize_9router_combo(item)?);
+    }
+
+    let mut kv: Vec<Value> = optional_array(object, "kv")?.to_vec();
+
+    if let Some(aliases_val) = object.get("modelAliases")
+        && !aliases_val.is_null()
+    {
+        let aliases = aliases_val.as_object().ok_or(DbError::InvalidInput)?;
+        for (alias, target) in aliases {
+            let trimmed_alias = alias.trim();
+            let target_str = target
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or(DbError::InvalidInput)?;
+            if trimmed_alias.is_empty() {
+                return Err(DbError::InvalidInput);
+            }
+            kv.push(json!({
+                "scope": "model_aliases",
+                "key": trimmed_alias,
+                "value": target_str,
+            }));
+        }
+    }
+
+    if let Some(pricing_val) = object.get("pricing")
+        && !pricing_val.is_null()
+    {
+        let pricing = pricing_val.as_object().ok_or(DbError::InvalidInput)?;
+        for (model_key, rate_val) in pricing {
+            let trimmed_key = model_key.trim();
+            if trimmed_key.is_empty() {
+                return Err(DbError::InvalidInput);
+            }
+            let rate_obj = rate_val.as_object().ok_or(DbError::InvalidInput)?;
+            let input = rate_obj
+                .get("input")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or(DbError::InvalidInput)?;
+            let output = rate_obj
+                .get("output")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or(DbError::InvalidInput)?;
+            let encoded = serde_json::to_string(&json!({ "input": input, "output": output }))
+                .map_err(|_| DbError::InvalidInput)?;
+            kv.push(json!({
+                "scope": "pricing",
+                "key": trimmed_key,
+                "value": encoded,
+            }));
+        }
+    }
+
+    let raw_custom = optional_array(object, "customModels")?;
+    let mut seen_custom = BTreeMap::new();
+    for item in raw_custom {
+        let obj = item.as_object().ok_or(DbError::InvalidInput)?;
+        let model_id = obj
+            .get("id")
+            .or_else(|| obj.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or(DbError::InvalidInput)?;
+        seen_custom
+            .entry(model_id.to_owned())
+            .or_insert_with(|| item.clone());
+    }
+    for (model_id, item) in seen_custom {
+        let encoded = serde_json::to_string(&item).map_err(|_| DbError::InvalidInput)?;
+        kv.push(json!({
+            "scope": "custom_models",
+            "key": model_id,
+            "value": encoded,
+        }));
+    }
+
+    if kv.len() > MAX_IMPORT_ROWS {
+        return Err(DbError::InvalidInput);
+    }
+
+    let usage_history = optional_array(object, "usageHistory")?.to_vec();
+    let usage_daily = optional_array(object, "usageDaily")?.to_vec();
+    let request_details = optional_array(object, "requestDetails")?.to_vec();
+
+    Ok(json!({
+        "format": EXPORT_FORMAT_V1,
+        "schemaVersion": SCHEMA_VERSION,
+        "settings": Value::Object(settings),
+        "providerConnections": connections,
+        "providerNodes": nodes,
+        "proxyPools": pools,
+        "apiKeys": keys,
+        "combos": combos,
+        "kv": kv,
+        "usageHistory": usage_history,
+        "usageDaily": usage_daily,
+        "requestDetails": request_details,
+    }))
 }
 
 fn default_pricing_map() -> BTreeMap<String, PricingRate> {
@@ -4464,6 +5026,230 @@ mod tests {
         assert_eq!(proxy.username.as_deref(), Some("pool-user"));
         assert_eq!(proxy.password.as_deref(), Some("pool-secret-password"));
         assert!(!format!("{:?}", candidates[0]).contains("pool-secret-password"));
+
+        db.close().await;
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn import_database_supports_9router_db_json_and_prefix_routing() {
+        let root = unique_dir("p12-import-9router");
+        let keys = InMemoryKeyProvider::single(1, [19u8; 32]).unwrap();
+        let db = Database::open(&root).await.unwrap();
+        db.migrate().await.unwrap();
+
+        let nine_router_doc = json!({
+            "settings": {
+                "password": "$2b$10$legacybcryptplaceholder",
+                "mitmSudoEncrypted": "untrusted-remote-mitm",
+                "fallbackStrategy": "round-robin",
+                "requireApiKey": true
+            },
+            "providerConnections": [
+                {
+                    "id": "conn-weize",
+                    "provider": "openai-compatible-chat-5963",
+                    "authType": "apikey",
+                    "name": "premkey",
+                    "email": null,
+                    "priority": 1,
+                    "isActive": true,
+                    "apiKey": "plain-weize-secret",
+                    "providerSpecificData": {
+                        "prefix": "weize",
+                        "apiType": "chat",
+                        "baseUrl": "https://weizerouter.web.id/v1",
+                        "connectionProxyEnabled": false,
+                        "connectionProxyUrl": "",
+                        "connectionNoProxy": ""
+                    },
+                    "createdAt": "2026-10-15T01:29:01.427Z",
+                    "updatedAt": "2026-12-10T09:36:36.586Z"
+                },
+                {
+                    "id": "conn-wrclaude",
+                    "provider": "anthropic-compatible-38f1",
+                    "authType": "apikey",
+                    "name": "prod",
+                    "email": null,
+                    "priority": 1,
+                    "isActive": true,
+                    "apiKey": "plain-claude-secret",
+                    "providerSpecificData": {
+                        "prefix": "wrclaude",
+                        "baseUrl": "https://weizerouter.web.id/v1",
+                        "connectionProxyEnabled": false,
+                        "connectionProxyUrl": ""
+                    },
+                    "createdAt": "2026-11-10T07:49:14.496Z",
+                    "updatedAt": "2026-11-11T02:07:07.069Z"
+                },
+                {
+                    "id": "conn-disabled",
+                    "provider": "openai-compatible-chat-dead",
+                    "authType": "apikey",
+                    "name": "disabled",
+                    "email": null,
+                    "priority": 1,
+                    "isActive": false,
+                    "apiKey": "plain-inactive-secret",
+                    "providerSpecificData": {
+                        "prefix": "ont",
+                        "baseUrl": "https://api.ontoken.id/v1"
+                    },
+                    "createdAt": "2026-12-08T07:00:36.898Z",
+                    "updatedAt": "2026-12-09T14:16:55.659Z"
+                }
+            ],
+            "providerNodes": [
+                {
+                    "id": "openai-compatible-chat-5963",
+                    "type": "openai-compatible",
+                    "name": "Weize Router",
+                    "prefix": "weize",
+                    "apiType": "chat",
+                    "baseUrl": "https://weizerouter.web.id/v1",
+                    "createdAt": "2026-10-15T01:28:26.295Z",
+                    "updatedAt": "2026-10-15T01:28:26.295Z"
+                }
+            ],
+            "proxyPools": [],
+            "apiKeys": [
+                {
+                    "id": "key-mac",
+                    "key": "sk-legacy-client-key",
+                    "name": "MacHost",
+                    "machineId": "machine-1",
+                    "isActive": true,
+                    "createdAt": "2026-07-13T00:41:10.298Z",
+                    "access": { "restricted": true, "allow": ["Fast", "weize/*"] }
+                }
+            ],
+            "combos": [
+                {
+                    "id": "combo-fast",
+                    "name": "Fast",
+                    "kind": null,
+                    "models": ["weize/wz/deepseek-v4.1-flash", "ont/deepseek-v4.1-flash-1017"],
+                    "createdAt": "2026-07-13T00:38:26.467Z",
+                    "updatedAt": "2026-11-26T06:54:44.775Z"
+                }
+            ],
+            "modelAliases": { "quick": "Fast" },
+            "customModels": [
+                {
+                    "providerAlias": "openai-compatible-chat-5963",
+                    "id": "wz/deepseek-v4.1-flash",
+                    "type": "llm",
+                    "name": "wz/deepseek-v4.1-flash"
+                }
+            ],
+            "pricing": {
+                "wz/deepseek-v4.1-flash": { "input": 0.4, "output": 1.2 }
+            }
+        });
+
+        db.set_mitm_sudo_encrypted_for_test("local-mitm-secret")
+            .await
+            .unwrap();
+        db.import_database(&keys, &nine_router_doc).await.unwrap();
+
+        let projected = db.get_settings_projected().await.unwrap();
+        assert!(projected.get("password").is_none());
+        assert_eq!(projected["mitmSudoConfigured"], true);
+        assert_eq!(projected["fallbackStrategy"], "round-robin");
+
+        let redacted_conns = db.list_provider_connections_redacted().await.unwrap();
+        assert_eq!(redacted_conns.len(), 3);
+        let weize_redacted = redacted_conns
+            .iter()
+            .find(|c| c.id == "conn-weize")
+            .unwrap();
+        assert_eq!(weize_redacted.data["apiKey"], REDACTED);
+        assert_eq!(
+            weize_redacted.data["baseUrl"],
+            "https://weizerouter.web.id/v1"
+        );
+
+        let access = db
+            .resolve_api_key_for_request(&keys, "sk-legacy-client-key")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(access.access_restricted);
+        assert!(access.allows_model("Fast"));
+        assert!(!access.allows_model("blocked/model"));
+
+        let candidates = db
+            .resolve_execution_candidates(&keys, "quick")
+            .await
+            .unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].connection_id, "conn-weize");
+        assert_eq!(candidates[0].upstream_model, "wz/deepseek-v4.1-flash");
+        assert_eq!(candidates[0].base_url, "https://weizerouter.web.id/v1");
+        assert_eq!(candidates[0].api_key.as_deref(), Some("plain-weize-secret"));
+        assert_eq!(candidates[0].format, FormatLabel::OpenAi);
+
+        let claude_candidates = db
+            .resolve_execution_candidates(&keys, "wrclaude/claude-opus-5")
+            .await
+            .unwrap();
+        assert_eq!(claude_candidates.len(), 1);
+        assert_eq!(claude_candidates[0].connection_id, "conn-wrclaude");
+        assert_eq!(claude_candidates[0].upstream_model, "claude-opus-5");
+        assert_eq!(claude_candidates[0].format, FormatLabel::Claude);
+
+        let models = db.list_available_model_ids().await.unwrap();
+        assert!(models.contains(&"Fast".to_owned()));
+        assert!(models.contains(&"quick".to_owned()));
+        assert!(models.contains(&"wz/deepseek-v4.1-flash".to_owned()));
+
+        // Strict export/re-import roundtrip still works on the migrated DB.
+        let exported = db.export_database(&keys).await.unwrap();
+        db.import_database(&keys, &exported).await.unwrap();
+
+        // SSRF check rejects private baseUrl inside 9router payload atomically.
+        let mut ssrf_doc = nine_router_doc.clone();
+        ssrf_doc["providerConnections"][0]["providerSpecificData"]["baseUrl"] =
+            json!("http://127.0.0.1:9999/v1");
+        assert_eq!(
+            db.import_database(&keys, &ssrf_doc).await,
+            Err(DbError::InvalidInput)
+        );
+        // SSRF check also rejects enabled private connectionProxyUrl whether data.proxyUrl is absent or set.
+        let mut ssrf_proxy_doc = nine_router_doc.clone();
+        ssrf_proxy_doc["providerConnections"][0]["providerSpecificData"]["connectionProxyEnabled"] =
+            json!(true);
+        ssrf_proxy_doc["providerConnections"][0]["providerSpecificData"]["connectionProxyUrl"] =
+            json!("http://127.0.0.1:8080");
+        assert_eq!(
+            db.import_database(&keys, &ssrf_proxy_doc).await,
+            Err(DbError::InvalidInput)
+        );
+        ssrf_proxy_doc["providerConnections"][0]["proxyUrl"] =
+            json!("https://proxy.example.com:8443");
+        assert_eq!(
+            db.import_database(&keys, &ssrf_proxy_doc).await,
+            Err(DbError::InvalidInput)
+        );
+
+        // Blank/whitespace apiKeys[].key in 9router payload fails atomically.
+        let mut empty_key_doc = nine_router_doc.clone();
+        empty_key_doc["apiKeys"][0]["key"] = json!("   ");
+        assert_eq!(
+            db.import_database(&keys, &empty_key_doc).await,
+            Err(DbError::InvalidInput)
+        );
+
+        // Existing live rows remain intact after rejected imports.
+        assert_eq!(db.list_combos().await.unwrap().len(), 1);
+
+        // Unrecognized non-9router payload still returns UnsupportedVersion.
+        assert_eq!(
+            db.import_database(&keys, &json!({ "unknown": true })).await,
+            Err(DbError::UnsupportedVersion)
+        );
 
         db.close().await;
         let _ = fs::remove_dir_all(&root);
