@@ -1,0 +1,112 @@
+//! Shared HTTP constants, error mapping, clocks, production state, JSON
+//! extractors, re-auth gates, and legacy synthetic-auth fixture router.
+
+pub(crate) mod clock;
+pub(crate) mod extractors;
+pub(crate) mod guards;
+pub(crate) mod legacy_fixture;
+pub(crate) mod reauth;
+pub(crate) mod state;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+
+pub(crate) use clock::format_epoch_utc;
+pub use clock::{Clock, ManualClock, SystemClock};
+pub(crate) use extractors::{
+    headers_to_json, map_db_error, map_outbound_error, opt_json_non_empty_str,
+    optional_request_json, req_json_str, request_json, request_json_limited, require_json,
+};
+pub(crate) use guards::{
+    authenticate_production, authenticate_v1_api_key, authorize_authenticated_mutation,
+    authorize_mutation, clear_all_cookies_on_denied, clear_both_auth_cookies,
+    clear_cookie_on_denied, cookie_headers, validate_origin,
+};
+#[cfg(feature = "e2e-fixture")]
+pub use legacy_fixture::e2e_fixture_router;
+pub(crate) use legacy_fixture::strict_alias_object;
+pub use legacy_fixture::{AliasService, ChatCompletionsRequest, DashboardAuthVerifier, router};
+#[cfg(test)]
+pub(crate) use legacy_fixture::{ApiState, router_with_state};
+pub(crate) use reauth::reauth_header_gate;
+pub use reauth::{ReauthCredential, strict_reauth_credential};
+#[cfg(test)]
+pub(crate) use reauth::{verify_reauth_credential, verify_sensitive_reauth};
+#[cfg(test)]
+pub(crate) use state::production_state;
+pub(crate) use state::{
+    Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
+    production_state_with_persistence,
+};
+
+pub const DASHBOARD_AUTH_HEADER: &str = "x-routrix-dashboard-auth";
+pub const CLI_TOKEN_HEADER: &str = "x-routrix-cli-token";
+pub const REAUTH_PASSWORD_HEADER: &str = "x-routrix-reauth-password";
+pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
+pub const PBKDF2_MAX_CONCURRENCY: usize = 8;
+pub const LOGIN_FAILURE_THRESHOLD: u32 = 5;
+pub const LOGIN_FAILURE_WINDOW_SECS: u64 = 60;
+pub const LOGIN_LOCKOUT_SECS: u64 = 120;
+pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
+pub(crate) const SEC_FETCH_SITE: &str = "sec-fetch-site";
+
+static NEXT_REQUEST_DETAIL_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_detail_id(prefix: &str, now_secs: u64) -> String {
+    let seq = NEXT_REQUEST_DETAIL_ID.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{now_secs}-{seq}")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiError {
+    Unavailable,
+    Denied,
+    Forbidden,
+    InvalidInput,
+    TooLarge,
+    Limited,
+    NotFound,
+    BadGateway,
+    GatewayTimeout,
+}
+
+impl ApiError {
+    pub fn status(self) -> StatusCode {
+        match self {
+            Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Denied => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::InvalidInput => StatusCode::BAD_REQUEST,
+            Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Limited => StatusCode::TOO_MANY_REQUESTS,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::BadGateway => StatusCode::BAD_GATEWAY,
+            Self::GatewayTimeout => StatusCode::GATEWAY_TIMEOUT,
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let message = match self {
+            Self::Unavailable => "dashboard auth unavailable",
+            Self::Denied => "dashboard auth denied",
+            Self::Forbidden => "model access denied",
+            Self::InvalidInput => "invalid request",
+            Self::TooLarge => "request too large",
+            Self::Limited => "request limited",
+            Self::NotFound => "alias not found",
+            Self::BadGateway => "upstream request failed",
+            Self::GatewayTimeout => "upstream request timed out",
+        };
+        (self.status(), Json(json!({"error": message}))).into_response()
+    }
+}

@@ -1,0 +1,297 @@
+//! Candidate resolution, failover loop, and status classification.
+
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    http::{HeaderMap, HeaderValue, StatusCode, header::RETRY_AFTER},
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+
+use crate::{
+    db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
+    keys::ExternalKeyProvider,
+    outbound::{OutboundByteStream, OutboundError},
+    shared::http::{
+        ApiError, ProductionState, format_epoch_utc, headers_to_json, map_db_error,
+        map_outbound_error,
+    },
+};
+
+use super::{
+    executor_io::{
+        build_upstream_request, finish_successful_candidate, provider_endpoint_url,
+        record_client_error_detail,
+    },
+    translate::{FormatLabel, translate_request},
+};
+
+pub(super) struct ExecutionContext<'a> {
+    pub(super) state: &'a ProductionState,
+    pub(super) db: &'a Arc<Database>,
+    pub(super) api_key_id: Option<String>,
+    pub(super) client_format: FormatLabel,
+    pub(super) requested_model: String,
+    pub(super) endpoint: &'static str,
+    pub(super) now_secs: u64,
+    pub(super) timestamp: String,
+    pub(super) date_key: String,
+    pub(super) req_headers_json: Value,
+}
+
+enum AttemptControl {
+    RetryNext,
+    Respond(Response),
+    Ready(OutboundByteStream),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_gateway_chat(
+    state: &ProductionState,
+    db: &Arc<Database>,
+    keys: &dyn ExternalKeyProvider,
+    api_key: Option<&ApiKeyAccessRecord>,
+    client_format: FormatLabel,
+    client_headers: &HeaderMap,
+    request_body: Value,
+    endpoint: &'static str,
+) -> Response {
+    let Some((requested_model, client_wants_stream)) =
+        validate_chat_request(api_key, client_format, &request_body)
+    else {
+        return validate_chat_error(api_key, client_format, &request_body);
+    };
+
+    let candidates = match db
+        .resolve_execution_candidates(keys, &requested_model)
+        .await
+    {
+        Ok(list) => list,
+        Err(error) => return map_db_error(error).into_response(),
+    };
+    if candidates.is_empty() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no active provider credentials"})),
+        )
+            .into_response();
+    }
+
+    let now_secs = state.clock.now();
+    let (date_key, timestamp) = format_epoch_utc(now_secs);
+    let ctx = ExecutionContext {
+        state,
+        db,
+        api_key_id: api_key.map(|k| k.id.clone()),
+        client_format,
+        requested_model,
+        endpoint,
+        now_secs,
+        timestamp,
+        date_key,
+        req_headers_json: headers_to_json(client_headers),
+    };
+
+    run_candidate_loop(&ctx, candidates, &request_body, client_wants_stream).await
+}
+
+fn validate_chat_request(
+    api_key: Option<&ApiKeyAccessRecord>,
+    client_format: FormatLabel,
+    request_body: &Value,
+) -> Option<(String, bool)> {
+    let body_obj = request_body.as_object()?;
+    let requested_model = body_obj
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)?;
+    if let Some(record) = api_key
+        && !record.allows_model(&requested_model)
+    {
+        return None;
+    }
+    translate_request(client_format, client_format, request_body).ok()?;
+    let client_wants_stream = body_obj
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some((requested_model, client_wants_stream))
+}
+
+fn validate_chat_error(
+    api_key: Option<&ApiKeyAccessRecord>,
+    client_format: FormatLabel,
+    request_body: &Value,
+) -> Response {
+    let Some(body_obj) = request_body.as_object() else {
+        return ApiError::InvalidInput.into_response();
+    };
+    let Some(requested_model) = body_obj
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    else {
+        return ApiError::InvalidInput.into_response();
+    };
+    if let Some(record) = api_key
+        && !record.allows_model(requested_model)
+    {
+        return ApiError::Forbidden.into_response();
+    }
+    let _ = translate_request(client_format, client_format, request_body);
+    ApiError::InvalidInput.into_response()
+}
+
+async fn run_candidate_loop(
+    ctx: &ExecutionContext<'_>,
+    candidates: Vec<ExecutionCandidate>,
+    request_body: &Value,
+    client_wants_stream: bool,
+) -> Response {
+    let mut saw_rate_limit = false;
+    let mut last_upstream_rejection: Option<StatusCode> = None;
+
+    for candidate in candidates {
+        match dispatch_candidate(
+            ctx,
+            &candidate,
+            request_body,
+            &mut saw_rate_limit,
+            &mut last_upstream_rejection,
+        )
+        .await
+        {
+            AttemptControl::RetryNext => continue,
+            AttemptControl::Respond(resp) => return resp,
+            AttemptControl::Ready(byte_stream) => {
+                return finish_successful_candidate(
+                    ctx,
+                    candidate,
+                    byte_stream,
+                    client_wants_stream,
+                )
+                .await;
+            }
+        }
+    }
+
+    exhausted_candidates_response(saw_rate_limit, last_upstream_rejection)
+}
+
+async fn dispatch_candidate(
+    ctx: &ExecutionContext<'_>,
+    candidate: &ExecutionCandidate,
+    request_body: &Value,
+    saw_rate_limit: &mut bool,
+    last_upstream_rejection: &mut Option<StatusCode>,
+) -> AttemptControl {
+    let upstream_url = provider_endpoint_url(&candidate.base_url, candidate.format);
+    let pinned = match ctx.state.outbound.validate_target(&upstream_url).await {
+        Ok(target) => target,
+        Err(error) => return AttemptControl::Respond(map_outbound_error(error).into_response()),
+    };
+    let upstream_req =
+        match build_upstream_request(ctx, candidate, request_body, upstream_url).await {
+            Ok(req) => req,
+            Err(resp) => return AttemptControl::Respond(resp),
+        };
+    let byte_stream = match ctx
+        .state
+        .outbound
+        .execute_pinned_stream(pinned, upstream_req, None)
+        .await
+    {
+        Ok(stream) => stream,
+        Err(OutboundError::UnsafeUrl) => {
+            return AttemptControl::Respond(ApiError::InvalidInput.into_response());
+        }
+        Err(_) => return AttemptControl::RetryNext,
+    };
+
+    classify_upstream_status(
+        ctx,
+        candidate,
+        byte_stream,
+        saw_rate_limit,
+        last_upstream_rejection,
+    )
+    .await
+}
+
+async fn classify_upstream_status(
+    ctx: &ExecutionContext<'_>,
+    candidate: &ExecutionCandidate,
+    byte_stream: OutboundByteStream,
+    saw_rate_limit: &mut bool,
+    last_upstream_rejection: &mut Option<StatusCode>,
+) -> AttemptControl {
+    let status = byte_stream.status;
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        *saw_rate_limit = true;
+        drop(byte_stream);
+        return AttemptControl::RetryNext;
+    }
+    if status.is_server_error() {
+        drop(byte_stream);
+        return AttemptControl::RetryNext;
+    }
+    if status.is_client_error() {
+        *last_upstream_rejection = Some(status);
+        record_client_error_detail(ctx, candidate, status, &byte_stream.headers).await;
+        if matches!(
+            status,
+            StatusCode::UNAUTHORIZED | StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN
+        ) {
+            drop(byte_stream);
+            return AttemptControl::RetryNext;
+        }
+        return AttemptControl::Respond(
+            (status, Json(json!({"error": "upstream request rejected"}))).into_response(),
+        );
+    }
+    if !status.is_success() {
+        drop(byte_stream);
+        return AttemptControl::RetryNext;
+    }
+    AttemptControl::Ready(byte_stream)
+}
+
+fn exhausted_candidates_response(
+    saw_rate_limit: bool,
+    last_upstream_rejection: Option<StatusCode>,
+) -> Response {
+    if saw_rate_limit {
+        let mut resp = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "all provider accounts rate-limited"})),
+        )
+            .into_response();
+        resp.headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from_static("60"));
+        resp
+    } else if let Some(status) = last_upstream_rejection {
+        upstream_rejection_response(status)
+    } else {
+        ApiError::BadGateway.into_response()
+    }
+}
+
+fn upstream_rejection_response(status: StatusCode) -> Response {
+    let message = match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            format!(
+                "upstream provider rejected credentials ({})",
+                status.as_u16()
+            )
+        }
+        StatusCode::PAYMENT_REQUIRED => {
+            "upstream provider returned quota/payment error (402)".to_owned()
+        }
+        _ => "upstream request failed".to_owned(),
+    };
+    (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))).into_response()
+}

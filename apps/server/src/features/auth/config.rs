@@ -1,0 +1,219 @@
+use std::{fmt, io::Read, num::NonZeroU32, path::Path};
+
+use ring::{hmac, pbkdf2, rand::SecureRandom};
+
+use crate::shared::security::{REDACTED, create_new_private_file, validate_private_path};
+
+use super::{
+    AuthError, CookieTransport, DEFAULT_REFRESH_LIFETIME_SECS, MAX_SECRET_BYTES,
+    MAX_SESSION_LIFETIME_SECS, RandomSource, RefreshCodec, SALT_LEN, SESSION_KEY_LEN, SessionCodec,
+    VERIFIER_LEN,
+    config_codec::{
+        CONFIG_FIXED_LEN, MAX_CONFIG_BYTES, open_config_file, validate_origin, validate_ranges,
+        validate_secret,
+    },
+};
+
+const REFRESH_DOMAIN_SEP: &[u8] = b"routrix-refresh-domain-v1";
+
+#[derive(Clone)]
+pub struct AuthConfig {
+    pub(super) transport: CookieTransport,
+    pub(super) iterations: u32,
+    pub(super) session_lifetime_secs: u64,
+    pub(super) canonical_origin: String,
+    pub(super) password_salt: [u8; SALT_LEN],
+    pub(super) password_verifier: [u8; VERIFIER_LEN],
+    pub(super) cli_salt: [u8; SALT_LEN],
+    pub(super) cli_verifier: [u8; VERIFIER_LEN],
+    pub(super) session_key: [u8; SESSION_KEY_LEN],
+}
+
+impl fmt::Debug for AuthConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AuthConfig")
+            .field("transport", &self.transport)
+            .field("iterations", &self.iterations)
+            .field("session_lifetime_secs", &self.session_lifetime_secs)
+            .field("canonical_origin", &REDACTED)
+            .field("password_salt", &REDACTED)
+            .field("password_verifier", &REDACTED)
+            .field("cli_salt", &REDACTED)
+            .field("cli_verifier", &REDACTED)
+            .field("session_key", &REDACTED)
+            .finish()
+    }
+}
+
+impl AuthConfig {
+    /// Exact version-1 binary format (`ROUAUTH1`, version, cookie mode, PBKDF2
+    /// iterations, session lifetime, origin, salts/verifiers, session HMAC key).
+    pub fn load(path: &Path) -> Result<Self, AuthError> {
+        validate_private_path(path).map_err(|_| AuthError::Io)?;
+        let mut file = open_config_file(path)?;
+        let metadata = file.metadata().map_err(|_| AuthError::Io)?;
+        if !metadata.is_file()
+            || metadata.len() < CONFIG_FIXED_LEN as u64
+            || metadata.len() > MAX_CONFIG_BYTES as u64
+        {
+            return Err(AuthError::InvalidConfig);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o777 != 0o600 {
+                return Err(AuthError::InvalidConfig);
+            }
+        }
+        let mut bytes = vec![0u8; metadata.len() as usize];
+        file.read_exact(&mut bytes).map_err(|_| AuthError::Io)?;
+        let mut trailing = [0u8; 1];
+        if file.read(&mut trailing).map_err(|_| AuthError::Io)? != 0 {
+            return Err(AuthError::InvalidConfig);
+        }
+        Self::parse(&bytes)
+    }
+
+    pub fn provision(
+        path: &Path,
+        password: &[u8],
+        cli_token: &[u8],
+        transport: CookieTransport,
+        canonical_origin: &str,
+        iterations: u32,
+        session_lifetime_secs: u64,
+        random: &dyn SecureRandom,
+    ) -> Result<(), AuthError> {
+        Self::provision_with_random(
+            path,
+            password,
+            cli_token,
+            transport,
+            canonical_origin,
+            iterations,
+            session_lifetime_secs,
+            random,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn provision_with_random<R: RandomSource + ?Sized>(
+        path: &Path,
+        password: &[u8],
+        cli_token: &[u8],
+        transport: CookieTransport,
+        canonical_origin: &str,
+        iterations: u32,
+        session_lifetime_secs: u64,
+        random: &R,
+    ) -> Result<(), AuthError> {
+        validate_secret(password)?;
+        validate_secret(cli_token)?;
+        validate_ranges(iterations, session_lifetime_secs)?;
+        validate_origin(transport, canonical_origin)?;
+
+        let mut password_salt = [0u8; SALT_LEN];
+        let mut cli_salt = [0u8; SALT_LEN];
+        let mut session_key = [0u8; SESSION_KEY_LEN];
+        random.fill_bytes(&mut password_salt)?;
+        random.fill_bytes(&mut cli_salt)?;
+        random.fill_bytes(&mut session_key)?;
+
+        let nz = NonZeroU32::new(iterations).ok_or(AuthError::InvalidConfig)?;
+        let config = Self {
+            transport,
+            iterations: nz.get(),
+            session_lifetime_secs,
+            canonical_origin: canonical_origin.to_owned(),
+            password_salt,
+            password_verifier: derive_verifier(nz, &password_salt, password),
+            cli_salt,
+            cli_verifier: derive_verifier(nz, &cli_salt, cli_token),
+            session_key,
+        };
+        create_new_private_file(path, &config.encode()).map_err(|_| AuthError::Io)
+    }
+
+    pub fn cookie_transport(&self) -> CookieTransport {
+        self.transport
+    }
+
+    pub fn session_lifetime_secs(&self) -> u64 {
+        self.session_lifetime_secs
+    }
+
+    pub fn canonical_origin(&self) -> &str {
+        &self.canonical_origin
+    }
+
+    pub fn verify_password(&self, candidate: &[u8]) -> Result<(), AuthError> {
+        self.verify_secret(candidate, &self.password_salt, &self.password_verifier)
+    }
+
+    pub fn verify_cli_token(&self, candidate: &[u8]) -> Result<(), AuthError> {
+        self.verify_secret(candidate, &self.cli_salt, &self.cli_verifier)
+    }
+
+    pub fn session_codec(&self) -> SessionCodec {
+        SessionCodec {
+            key: self.session_key,
+            lifetime_secs: self.session_lifetime_secs,
+        }
+    }
+
+    pub fn refresh_lifetime_secs(&self) -> u64 {
+        self.session_lifetime_secs
+            .max(DEFAULT_REFRESH_LIFETIME_SECS)
+            .min(MAX_SESSION_LIFETIME_SECS)
+    }
+
+    pub fn refresh_codec(&self) -> RefreshCodec {
+        let derived = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, &self.session_key),
+            REFRESH_DOMAIN_SEP,
+        );
+        let mut key = [0u8; SESSION_KEY_LEN];
+        key.copy_from_slice(derived.as_ref());
+        RefreshCodec {
+            key,
+            lifetime_secs: self.refresh_lifetime_secs(),
+        }
+    }
+
+    fn verify_secret(
+        &self,
+        candidate: &[u8],
+        salt: &[u8; SALT_LEN],
+        verifier: &[u8; VERIFIER_LEN],
+    ) -> Result<(), AuthError> {
+        if candidate.is_empty() || candidate.len() > MAX_SECRET_BYTES {
+            return Err(AuthError::AuthenticationFailed);
+        }
+        let iterations = NonZeroU32::new(self.iterations).ok_or(AuthError::InvalidConfig)?;
+        pbkdf2::verify(
+            pbkdf2::PBKDF2_HMAC_SHA256,
+            iterations,
+            salt,
+            candidate,
+            verifier,
+        )
+        .map_err(|_| AuthError::AuthenticationFailed)
+    }
+}
+
+fn derive_verifier(
+    iterations: NonZeroU32,
+    salt: &[u8; SALT_LEN],
+    secret: &[u8],
+) -> [u8; VERIFIER_LEN] {
+    let mut verifier = [0u8; VERIFIER_LEN];
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        iterations,
+        salt,
+        secret,
+        &mut verifier,
+    );
+    verifier
+}

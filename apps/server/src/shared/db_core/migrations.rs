@@ -1,0 +1,93 @@
+use super::{Database, DbError, SCHEMA_VERSION};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MigrationFailpoint {
+    None,
+    BeforeCommit,
+    LegacyCountMismatch,
+}
+
+pub(crate) const DELETE_ALL_TABLES: &[&str] = &[
+    "DELETE FROM providerConnections",
+    "DELETE FROM providerNodes",
+    "DELETE FROM proxyPools",
+    "DELETE FROM apiKeys",
+    "DELETE FROM combos",
+    "DELETE FROM kv",
+    "DELETE FROM usageHistory",
+    "DELETE FROM usageDaily",
+    "DELETE FROM requestDetails",
+    "DELETE FROM settings",
+];
+
+const SCHEMA_V2_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL, authType TEXT NOT NULL, name TEXT NOT NULL, email TEXT, priority INTEGER NOT NULL DEFAULT 0, isActive INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS providerNodes (id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS proxyPools (id TEXT PRIMARY KEY, isActive INTEGER NOT NULL DEFAULT 1, testStatus TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS apiKeys (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, machineId TEXT, isActive INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL, accessRestricted INTEGER NOT NULL DEFAULT 0, accessAllow TEXT)",
+    "CREATE TABLE IF NOT EXISTS combos (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'fallback', models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key))",
+    "CREATE TABLE IF NOT EXISTS usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, apiKeyId TEXT, endpoint TEXT, promptTokens INTEGER NOT NULL DEFAULT 0, completionTokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0.0, meta TEXT)",
+    "CREATE TABLE IF NOT EXISTS usageDaily (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS requestDetails (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, status INTEGER NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_provider_connections_provider ON providerConnections(provider)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_history_timestamp ON usageHistory(timestamp)",
+    "CREATE INDEX IF NOT EXISTS idx_request_details_timestamp ON requestDetails(timestamp)",
+];
+
+impl Database {
+    pub async fn schema_version(&self) -> Result<i64, DbError> {
+        let table_exists: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_meta'",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        if table_exists.is_none() {
+            return Ok(0);
+        }
+        let version: Option<String> =
+            sqlx::query_scalar("SELECT value FROM _meta WHERE key = 'schema_version'")
+                .fetch_optional(&self.pool)
+                .await?;
+        match version {
+            Some(text) => text.parse::<i64>().map_err(|_| DbError::UnsupportedVersion),
+            None => Ok(0),
+        }
+    }
+
+    pub async fn migrate(&self) -> Result<(), DbError> {
+        self.migrate_inner(MigrationFailpoint::None).await
+    }
+
+    pub(crate) async fn migrate_inner(&self, failpoint: MigrationFailpoint) -> Result<(), DbError> {
+        let current = self.schema_version().await?;
+        if current > SCHEMA_VERSION {
+            return Err(DbError::UnsupportedVersion);
+        }
+        if current > 0 && current < SCHEMA_VERSION {
+            let backup_path = self
+                .backups_dir
+                .join(format!("pre-schema-v{current}.sqlite"));
+            self.backup_live_to(&backup_path).await?;
+        }
+
+        let mut tx = self.pool.begin().await?;
+        for &statement in SCHEMA_V2_STATEMENTS {
+            sqlx::query(statement).execute(&mut *tx).await?;
+        }
+        sqlx::query("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)")
+            .bind(SCHEMA_VERSION.to_string())
+            .execute(&mut *tx)
+            .await?;
+
+        if failpoint == MigrationFailpoint::BeforeCommit {
+            return Err(DbError::Io);
+        }
+
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(())
+    }
+}

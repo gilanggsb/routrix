@@ -1,0 +1,269 @@
+use std::fs;
+
+use serde_json::json;
+
+use crate::{
+    db::{Database, DbError, ProviderConnectionInput},
+    keys::InMemoryKeyProvider,
+    security::{create_new_private_file, create_private_dir},
+    shared::storage::BackupFailpoint,
+    storage::StorageError,
+};
+
+use super::unique_dir;
+
+#[tokio::test]
+async fn encryption_rotation_export_import_and_mitm_projection() {
+    let root = unique_dir("rotation-export");
+    let mut keys = InMemoryKeyProvider::single(1, [1u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+
+    db.set_mitm_sudo_encrypted_for_test("iv:tag:secret")
+        .await
+        .unwrap();
+    db.patch_settings(&serde_json::from_value(json!({"logLevel": "info"})).unwrap())
+        .await
+        .unwrap();
+    let projected = db.get_settings_projected().await.unwrap();
+    assert_eq!(projected["mitmSudoConfigured"], true);
+    assert!(projected.get("mitmSudoEncrypted").is_none());
+
+    db.insert_api_key(
+        &keys,
+        "k1",
+        "issued-key-1",
+        "default",
+        "2026-12-09T00:00:00Z",
+    )
+    .await
+    .unwrap();
+    db.upsert_provider_connection(
+        &keys,
+        &ProviderConnectionInput {
+            id: "c1".to_owned(),
+            provider: "claude".to_owned(),
+            auth_type: "oauth".to_owned(),
+            name: "acct".to_owned(),
+            email: None,
+            priority: 1,
+            is_active: true,
+            data: json!({"accessToken": "tok-access", "nested": {"idToken": "tok-id"}}),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+            updated_at: "2026-12-09T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Key rotation from v1 -> v2.
+    keys.add_version(2, [2u8; 32], true).unwrap();
+    assert_eq!(db.rotate_encryption_key(&keys, 2, false).await.unwrap(), 2);
+    let raw_k1: String = sqlx::query_scalar("SELECT key FROM apiKeys WHERE id = 'k1'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(raw_k1.starts_with("rtxe:v1:00000002:"));
+    assert_eq!(
+        db.get_api_key_decrypted(&keys, "k1", false)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("issued-key-1")
+    );
+
+    // Wrong key fails closed.
+    let wrong_keys = InMemoryKeyProvider::single(2, [99u8; 32]).unwrap();
+    assert!(
+        db.get_api_key_decrypted(&wrong_keys, "k1", false)
+            .await
+            .is_err()
+    );
+
+    // Export omits mitmSudoEncrypted & plaintext secrets.
+    let exported = db.export_database(&keys).await.unwrap();
+    let serialized = serde_json::to_string(&exported).unwrap();
+    assert!(!serialized.contains("issued-key-1"));
+    assert!(!serialized.contains("tok-access"));
+    assert!(!serialized.contains("tok-id"));
+    assert!(!serialized.contains("mitmSudoEncrypted"));
+    assert!(!serialized.contains("iv:tag:secret"));
+    assert_eq!(exported["settings"]["mitmSudoConfigured"], true);
+
+    // Import with wrong key fails atomically and preserves target state.
+    assert!(db.import_database(&wrong_keys, &exported).await.is_err());
+    assert_eq!(
+        db.get_api_key_decrypted(&keys, "k1", false)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("issued-key-1")
+    );
+
+    // Import into fresh target leaves mitmSudoConfigured false.
+    let fresh_root = unique_dir("rotation-fresh");
+    let fresh_db = Database::open(&fresh_root).await.unwrap();
+    fresh_db.migrate().await.unwrap();
+    fresh_db.import_database(&keys, &exported).await.unwrap();
+    assert_eq!(
+        fresh_db.get_settings_projected().await.unwrap()["mitmSudoConfigured"],
+        false
+    );
+    assert_eq!(
+        fresh_db
+            .get_api_key_decrypted(&keys, "k1", false)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("issued-key-1")
+    );
+
+    // Live backup & restore + DurabilityUncertain check.
+    let live_backup = root.join("backups/live.sqlite");
+    db.backup_live_to(&live_backup).await.unwrap();
+    assert_eq!(
+        db.backup_live_inner(&live_backup, BackupFailpoint::ParentSync)
+            .await
+            .unwrap_err(),
+        DbError::Storage(StorageError::DurabilityUncertain)
+    );
+    let restored_root = unique_dir("restored");
+    let restored_db = Database::open(&restored_root).await.unwrap();
+    restored_db.migrate().await.unwrap();
+    restored_db
+        .restore_live_from(&live_backup, &keys)
+        .await
+        .unwrap();
+    assert_eq!(
+        restored_db
+            .get_provider_connection_decrypted(&keys, "c1", false)
+            .await
+            .unwrap()
+            .unwrap()
+            .data["nested"]["idToken"],
+        "tok-id"
+    );
+
+    db.close().await;
+    fresh_db.close().await;
+    restored_db.close().await;
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&fresh_root);
+    let _ = fs::remove_dir_all(&restored_root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn loose_existing_db_file_and_loose_restore_source_fail_closed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = unique_dir("loose-db");
+    create_private_dir(&root).unwrap();
+    create_private_dir(&root.join("db")).unwrap();
+    let db_file = root.join("db/data.sqlite");
+    fs::write(&db_file, b"").unwrap();
+    fs::set_permissions(&db_file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        Database::open(&root).await.unwrap_err(),
+        DbError::Permission
+    );
+
+    let clean_root = unique_dir("loose-restore");
+    let db = Database::open(&clean_root).await.unwrap();
+    db.migrate().await.unwrap();
+    let keys = InMemoryKeyProvider::single(1, [4u8; 32]).unwrap();
+    let backup = clean_root.join("backups/snapshot.sqlite");
+    db.backup_live_to(&backup).await.unwrap();
+    let symlink_backup = clean_root.join("backups/link.sqlite");
+    symlink(&backup, &symlink_backup).unwrap();
+    assert_eq!(
+        db.restore_live_from(&symlink_backup, &keys)
+            .await
+            .unwrap_err(),
+        DbError::Permission
+    );
+    fs::set_permissions(&backup, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        db.restore_live_from(&backup, &keys).await.unwrap_err(),
+        DbError::Permission
+    );
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&clean_root);
+}
+
+#[tokio::test]
+async fn rtxe_prefixed_plaintext_secrets_and_spoofed_legacy_ciphertext_are_safe() {
+    let root = unique_dir("rtxe-prefix-safety");
+    let keys = InMemoryKeyProvider::single(1, [12u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+
+    db.upsert_provider_connection(
+        &keys,
+        &ProviderConnectionInput {
+            id: "c-prefix".to_owned(),
+            provider: "openai".to_owned(),
+            auth_type: "apikey".to_owned(),
+            name: "prefixed".to_owned(),
+            email: None,
+            priority: 1,
+            is_active: true,
+            data: json!({
+                "apiKey": "rtxe:literal-user-secret",
+                "token": {"accessToken": "nested-secret"}
+            }),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+            updated_at: "2026-12-09T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let raw_data: String =
+        sqlx::query_scalar("SELECT data FROM providerConnections WHERE id = 'c-prefix'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(!raw_data.contains("rtxe:literal-user-secret"));
+    assert!(!raw_data.contains("nested-secret"));
+
+    let conn = db
+        .get_provider_connection_decrypted(&keys, "c-prefix", false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(conn.data["apiKey"], "rtxe:literal-user-secret");
+    assert_eq!(conn.data["token"]["accessToken"], "nested-secret");
+
+    let exported = db.export_database(&keys).await.unwrap();
+    let export_str = serde_json::to_string(&exported).unwrap();
+    assert!(!export_str.contains("rtxe:literal-user-secret"));
+    assert!(!export_str.contains("nested-secret"));
+    db.import_database(&keys, &exported).await.unwrap();
+    let after_import = db
+        .get_provider_connection_decrypted(&keys, "c-prefix", false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_import.data["apiKey"], "rtxe:literal-user-secret");
+
+    // Spoofed/unauthenticated rtxe: ciphertext in legacy db.json must fail closed.
+    let spoof_root = unique_dir("rtxe-spoof-legacy");
+    create_private_dir(&spoof_root).unwrap();
+    let spoof_legacy = json!({
+        "apiKeys": [{"id": "bad", "key": "rtxe:v1:00000001:deadbeef", "name": "bad"}]
+    });
+    create_new_private_file(
+        &spoof_root.join("db.json"),
+        serde_json::to_vec(&spoof_legacy).unwrap().as_slice(),
+    )
+    .unwrap();
+    let spoof_db = Database::open(&spoof_root).await.unwrap();
+    spoof_db.migrate().await.unwrap();
+    assert!(spoof_db.import_legacy_json_if_needed(&keys).await.is_err());
+
+    db.close().await;
+    spoof_db.close().await;
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&spoof_root);
+}

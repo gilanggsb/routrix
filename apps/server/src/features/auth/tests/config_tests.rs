@@ -1,0 +1,263 @@
+use std::fs;
+
+use super::{
+    super::{
+        AuthConfig, CookieTransport, MAX_ORIGIN_BYTES, MAX_PBKDF2_ITERATIONS, MAX_SECRET_BYTES,
+        MAX_SESSION_LIFETIME_SECS, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS,
+        config_codec::{MAX_CONFIG_BYTES, validate_origin},
+    },
+    DeterministicRandom, default_origin, provisioned, test_path,
+};
+
+#[test]
+fn config_provision_load_roundtrip_and_verifiers() {
+    let config = provisioned(CookieTransport::LoopbackHttp);
+    assert_eq!(config.cookie_transport(), CookieTransport::LoopbackHttp);
+    assert_eq!(config.session_lifetime_secs(), MIN_SESSION_LIFETIME_SECS);
+    assert_eq!(
+        config.canonical_origin(),
+        default_origin(CookieTransport::LoopbackHttp)
+    );
+    assert!(config.verify_password(b"synthetic password").is_ok());
+    assert!(config.verify_password(b"wrong password").is_err());
+    assert!(config.verify_cli_token(b"synthetic cli token").is_ok());
+    assert!(config.verify_cli_token(b"wrong cli token").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn provisioned_config_has_0600_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = test_path("mode");
+    AuthConfig::provision_with_random(
+        &path,
+        b"synthetic password",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &DeterministicRandom::new(2),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn provisioned_file_contains_no_plaintext_inputs() {
+    let path = test_path("plaintext");
+    let password = b"synthetic-password-marker";
+    let cli = b"synthetic-cli-marker";
+    AuthConfig::provision_with_random(
+        &path,
+        password,
+        cli,
+        CookieTransport::LoopbackHttp,
+        default_origin(CookieTransport::LoopbackHttp),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &DeterministicRandom::new(3),
+    )
+    .unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(!bytes.windows(password.len()).any(|part| part == password));
+    assert!(!bytes.windows(cli.len()).any(|part| part == cli));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn config_rejects_malformed_truncated_trailing_unknown_and_out_of_range() {
+    let path = test_path("mutations");
+    AuthConfig::provision_with_random(
+        &path,
+        b"synthetic password",
+        b"synthetic cli token",
+        CookieTransport::LoopbackHttp,
+        default_origin(CookieTransport::LoopbackHttp),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &DeterministicRandom::new(4),
+    )
+    .unwrap();
+    let valid = fs::read(&path).unwrap();
+
+    let mut cases = vec![Vec::new(), valid[..valid.len() - 1].to_vec()];
+    let mut trailing = valid.clone();
+    trailing.push(0);
+    cases.push(trailing);
+    let mut bad_magic = valid.clone();
+    bad_magic[0] ^= 1;
+    cases.push(bad_magic);
+    let mut bad_version = valid.clone();
+    bad_version[8] = 2;
+    cases.push(bad_version);
+    let mut bad_mode = valid.clone();
+    bad_mode[9] = 9;
+    cases.push(bad_mode);
+    let mut weak_iterations = valid.clone();
+    weak_iterations[10..14].copy_from_slice(&(MIN_PBKDF2_ITERATIONS - 1).to_be_bytes());
+    cases.push(weak_iterations);
+    let mut high_iterations = valid.clone();
+    high_iterations[10..14].copy_from_slice(&(MAX_PBKDF2_ITERATIONS + 1).to_be_bytes());
+    cases.push(high_iterations);
+    let mut short_lifetime = valid.clone();
+    short_lifetime[14..22].copy_from_slice(&(MIN_SESSION_LIFETIME_SECS - 1).to_be_bytes());
+    cases.push(short_lifetime);
+    let mut long_lifetime = valid.clone();
+    long_lifetime[14..22].copy_from_slice(&(MAX_SESSION_LIFETIME_SECS + 1).to_be_bytes());
+    cases.push(long_lifetime);
+
+    for bytes in cases {
+        fs::write(&path, bytes).unwrap();
+        assert!(AuthConfig::load(&path).is_err());
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn config_parser_rejects_wrong_length_fields() {
+    let config = provisioned(CookieTransport::Https);
+    let encoded = config.encode_for_test();
+    for length in [encoded.len() - 1, encoded.len() + 1] {
+        let mut candidate = encoded.clone();
+        candidate.resize(length, 0);
+        assert!(AuthConfig::parse(&candidate).is_err());
+    }
+}
+
+#[test]
+fn config_loader_rejects_oversized_file() {
+    let path = test_path("oversized-file");
+    fs::write(&path, vec![0u8; MAX_CONFIG_BYTES + 1]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(AuthConfig::load(&path).is_err());
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn config_loader_rejects_symlink_and_insecure_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let real = test_path("real-config");
+    AuthConfig::provision_with_random(
+        &real,
+        b"synthetic password",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &DeterministicRandom::new(6),
+    )
+    .unwrap();
+    let link = test_path("config-link");
+    symlink(&real, &link).unwrap();
+    assert!(AuthConfig::load(&link).is_err());
+
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(AuthConfig::load(&real).is_err());
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(AuthConfig::load(&real).is_err());
+
+    fs::remove_file(link).unwrap();
+    fs::remove_file(real).unwrap();
+}
+
+#[test]
+fn config_rejects_malformed_mismatched_and_oversized_origins() {
+    for (mode, origin) in [
+        (CookieTransport::LoopbackHttp, "https://localhost:8080"),
+        (CookieTransport::LoopbackHttp, "http://example.com"),
+        (CookieTransport::LoopbackHttp, "http://localhost/path"),
+        (CookieTransport::LoopbackHttp, "http://user@localhost"),
+        (CookieTransport::LoopbackHttp, "http://localhost?query"),
+        (CookieTransport::LoopbackHttp, "http://localhost#fragment"),
+        (CookieTransport::Https, "http://localhost:8443"),
+        (CookieTransport::Https, "https://example.com/path"),
+        (CookieTransport::Https, "not-an-origin"),
+    ] {
+        assert!(validate_origin(mode, origin).is_err(), "accepted {origin}");
+    }
+    let oversized = format!("https://{}.example", "a".repeat(MAX_ORIGIN_BYTES));
+    assert!(validate_origin(CookieTransport::Https, &oversized).is_err());
+    assert!(validate_origin(CookieTransport::LoopbackHttp, "http://[::1]:8080").is_ok());
+    assert!(validate_origin(CookieTransport::Https, "https://example.com").is_ok());
+
+    let mut mismatched = provisioned(CookieTransport::LoopbackHttp).encode_for_test();
+    mismatched[9] = CookieTransport::Https.encode();
+    assert!(AuthConfig::parse(&mismatched).is_err());
+    let origin_len = u16::from_be_bytes(mismatched[22..24].try_into().unwrap()) as usize;
+    mismatched[22..24].copy_from_slice(&((origin_len + 1) as u16).to_be_bytes());
+    assert!(AuthConfig::parse(&mismatched).is_err());
+}
+
+#[test]
+fn provisioning_rejects_empty_and_oversized_secrets() {
+    let path = test_path("secret-size");
+    let rng = DeterministicRandom::new(5);
+    for (password, cli) in [
+        (&[][..], &b"valid"[..]),
+        (&b"valid"[..], &[][..]),
+        (&vec![b'x'; MAX_SECRET_BYTES + 1][..], &b"valid"[..]),
+        (&b"valid"[..], &vec![b'x'; MAX_SECRET_BYTES + 1][..]),
+    ] {
+        assert!(
+            AuthConfig::provision_with_random(
+                &path,
+                password,
+                cli,
+                CookieTransport::LoopbackHttp,
+                default_origin(CookieTransport::LoopbackHttp),
+                MIN_PBKDF2_ITERATIONS,
+                MIN_SESSION_LIFETIME_SECS,
+                &rng,
+            )
+            .is_err()
+        );
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn debug_and_errors_do_not_expose_secret_material() {
+    let config = provisioned(CookieTransport::Https);
+    let debug = format!("{config:?}");
+    assert!(!debug.contains("synthetic password"));
+    assert!(!debug.contains("synthetic cli token"));
+    assert!(!debug.contains(config.canonical_origin()));
+    assert!(debug.contains("REDACTED"));
+
+    let error = config.verify_password(b"error-secret-marker").unwrap_err();
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("error-secret-marker"));
+}
+
+#[test]
+fn provisioning_rejects_existing_destination_without_changing_it() {
+    let path = test_path("existing-destination");
+    fs::write(&path, b"existing-marker").unwrap();
+    assert!(
+        AuthConfig::provision_with_random(
+            &path,
+            b"synthetic password",
+            b"synthetic cli token",
+            CookieTransport::LoopbackHttp,
+            default_origin(CookieTransport::LoopbackHttp),
+            MIN_PBKDF2_ITERATIONS,
+            MIN_SESSION_LIFETIME_SECS,
+            &DeterministicRandom::new(60),
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"existing-marker");
+    fs::remove_file(path).unwrap();
+}
