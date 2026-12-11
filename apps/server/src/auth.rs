@@ -13,6 +13,8 @@ use crate::security::{REDACTED, create_new_private_file, validate_private_path};
 const CONFIG_MAGIC: &[u8; 8] = b"ROUAUTH1";
 const CONFIG_VERSION: u8 = 1;
 const SESSION_VERSION: u8 = 1;
+const REFRESH_VERSION: u8 = 2;
+const REFRESH_DOMAIN_SEP: &[u8] = b"routrix-refresh-domain-v1";
 const SALT_LEN: usize = 16;
 const VERIFIER_LEN: usize = 32;
 const SESSION_KEY_LEN: usize = 32;
@@ -23,6 +25,10 @@ const SESSION_PAYLOAD_LEN: usize =
     1 + SESSION_ID_LEN + std::mem::size_of::<u64>() * 2 + CSRF_BINDING_LEN;
 const SESSION_TOKEN_LEN: usize = SESSION_PAYLOAD_LEN + SESSION_TAG_LEN;
 const SESSION_TOKEN_ENCODED_LEN: usize = SESSION_TOKEN_LEN * 2;
+const REFRESH_PAYLOAD_LEN: usize =
+    1 + SESSION_ID_LEN + SESSION_ID_LEN + std::mem::size_of::<u64>() * 2;
+const REFRESH_TOKEN_LEN: usize = REFRESH_PAYLOAD_LEN + SESSION_TAG_LEN;
+const REFRESH_TOKEN_ENCODED_LEN: usize = REFRESH_TOKEN_LEN * 2;
 pub const MAX_COOKIE_HEADER_COUNT: usize = 64;
 pub const MAX_COOKIE_HEADER_BYTES: usize = 4096;
 const CONFIG_FIXED_LEN: usize = CONFIG_MAGIC.len()
@@ -43,6 +49,7 @@ const MAX_CONFIG_BYTES: usize = CONFIG_FIXED_LEN + MAX_ORIGIN_BYTES;
 pub const MIN_PBKDF2_ITERATIONS: u32 = 100_000;
 pub const MAX_PBKDF2_ITERATIONS: u32 = 10_000_000;
 pub const MIN_SESSION_LIFETIME_SECS: u64 = 60;
+pub const DEFAULT_REFRESH_LIFETIME_SECS: u64 = 7 * 24 * 60 * 60;
 pub const MAX_SESSION_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
 pub const MAX_SECRET_BYTES: usize = 4096;
 
@@ -77,6 +84,13 @@ impl CookieTransport {
         match self {
             Self::LoopbackHttp => "routrix_session",
             Self::Https => "__Host-routrix_session",
+        }
+    }
+
+    fn refresh_cookie_name(self) -> &'static str {
+        match self {
+            Self::LoopbackHttp => "routrix_refresh",
+            Self::Https => "__Host-routrix_refresh",
         }
     }
 }
@@ -277,6 +291,25 @@ impl AuthConfig {
         }
     }
 
+    pub fn refresh_lifetime_secs(&self) -> u64 {
+        self.session_lifetime_secs
+            .max(DEFAULT_REFRESH_LIFETIME_SECS)
+            .min(MAX_SESSION_LIFETIME_SECS)
+    }
+
+    pub fn refresh_codec(&self) -> RefreshCodec {
+        let derived = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, &self.session_key),
+            REFRESH_DOMAIN_SEP,
+        );
+        let mut key = [0u8; SESSION_KEY_LEN];
+        key.copy_from_slice(derived.as_ref());
+        RefreshCodec {
+            key,
+            lifetime_secs: self.refresh_lifetime_secs(),
+        }
+    }
+
     pub fn csrf_token(&self, claims: &SessionClaims) -> CsrfToken {
         let key = hmac::Key::new(hmac::HMAC_SHA256, &self.session_key);
         CsrfToken {
@@ -301,41 +334,49 @@ impl AuthConfig {
         .map_err(|_| AuthError::AuthenticationFailed)
     }
 
-    pub fn session_cookie(&self, token: &SessionToken) -> String {
+    fn format_cookie(&self, name: &str, value: &str, max_age: u64) -> String {
         let secure = match self.transport {
             CookieTransport::LoopbackHttp => "",
             CookieTransport::Https => "; Secure",
         };
-        format!(
-            "{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}",
+        format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
+    }
+
+    pub fn session_cookie(&self, token: &SessionToken) -> String {
+        self.format_cookie(
             self.transport.cookie_name(),
-            token.encoded,
+            &token.encoded,
             self.session_lifetime_secs,
-            secure
         )
     }
 
     pub fn clear_session_cookie(&self) -> String {
-        let secure = match self.transport {
-            CookieTransport::LoopbackHttp => "",
-            CookieTransport::Https => "; Secure",
-        };
-        format!(
-            "{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",
-            self.transport.cookie_name(),
-            secure
+        self.format_cookie(self.transport.cookie_name(), "", 0)
+    }
+
+    pub fn refresh_cookie(&self, token: &RefreshToken) -> String {
+        self.format_cookie(
+            self.transport.refresh_cookie_name(),
+            &token.encoded,
+            self.refresh_lifetime_secs(),
         )
+    }
+
+    pub fn clear_refresh_cookie(&self) -> String {
+        self.format_cookie(self.transport.refresh_cookie_name(), "", 0)
     }
 
     /// Parses every supplied Cookie header. At most `MAX_COOKIE_HEADER_COUNT`
     /// values and `MAX_COOKIE_HEADER_BYTES` aggregate bytes are accepted. A
     /// semicolon may be followed by SP/HTAB before the next cookie name; no
     /// whitespace is removed from names or values. Any malformed pair fails the
-    /// whole request, and the configured session cookie must occur at most once.
-    pub fn parse_session_cookie_headers(
+    /// whole request, and the target cookie must occur at most once.
+    fn parse_cookie_headers_for(
         &self,
         header_values: &[&[u8]],
-    ) -> Result<Option<SessionToken>, AuthError> {
+        target_name: &str,
+        expected_len: usize,
+    ) -> Result<Option<String>, AuthError> {
         if header_values.len() > MAX_COOKIE_HEADER_COUNT {
             return Err(AuthError::InvalidCookie);
         }
@@ -349,7 +390,6 @@ impl AuthConfig {
             }
         }
 
-        let target_name = self.transport.cookie_name();
         let mut target = None;
         for header in header_values {
             let header = std::str::from_utf8(header).map_err(|_| AuthError::InvalidCookie)?;
@@ -367,17 +407,48 @@ impl AuthConfig {
                     return Err(AuthError::InvalidCookie);
                 }
                 if name == target_name {
-                    if target.is_some() || value.len() != SESSION_TOKEN_ENCODED_LEN {
+                    if target.is_some() || value.len() != expected_len {
                         return Err(AuthError::InvalidCookie);
                     }
-                    target = Some(
-                        SessionToken::from_cookie_value(value)
-                            .map_err(|_| AuthError::InvalidCookie)?,
-                    );
+                    target = Some(value.to_owned());
                 }
             }
         }
         Ok(target)
+    }
+
+    pub fn parse_session_cookie_headers(
+        &self,
+        header_values: &[&[u8]],
+    ) -> Result<Option<SessionToken>, AuthError> {
+        let Some(value) = self.parse_cookie_headers_for(
+            header_values,
+            self.transport.cookie_name(),
+            SESSION_TOKEN_ENCODED_LEN,
+        )?
+        else {
+            return Ok(None);
+        };
+        SessionToken::from_cookie_value(&value)
+            .map(Some)
+            .map_err(|_| AuthError::InvalidCookie)
+    }
+
+    pub fn parse_refresh_cookie_headers(
+        &self,
+        header_values: &[&[u8]],
+    ) -> Result<Option<RefreshToken>, AuthError> {
+        let Some(value) = self.parse_cookie_headers_for(
+            header_values,
+            self.transport.refresh_cookie_name(),
+            REFRESH_TOKEN_ENCODED_LEN,
+        )?
+        else {
+            return Ok(None);
+        };
+        RefreshToken::from_cookie_value(&value)
+            .map(Some)
+            .map_err(|_| AuthError::InvalidCookie)
     }
 
     fn verify_secret(
@@ -733,6 +804,173 @@ impl SessionClaims {
 
     pub fn csrf_binding(&self) -> [u8; CSRF_BINDING_LEN] {
         self.csrf_binding
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct RefreshToken {
+    encoded: String,
+}
+
+impl fmt::Debug for RefreshToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RefreshToken([REDACTED])")
+    }
+}
+
+impl RefreshToken {
+    pub fn from_cookie_value(value: &str) -> Result<Self, AuthError> {
+        if value.len() != REFRESH_TOKEN_ENCODED_LEN {
+            return Err(AuthError::InvalidSession);
+        }
+        let bytes = hex_decode(value)?;
+        if bytes.len() != REFRESH_TOKEN_LEN {
+            return Err(AuthError::InvalidSession);
+        }
+        Ok(Self {
+            encoded: value.to_owned(),
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct RefreshCodec {
+    key: [u8; SESSION_KEY_LEN],
+    lifetime_secs: u64,
+}
+
+impl fmt::Debug for RefreshCodec {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RefreshCodec")
+            .field("key", &REDACTED)
+            .field("lifetime_secs", &self.lifetime_secs)
+            .finish()
+    }
+}
+
+impl RefreshCodec {
+    pub fn issue_new_family(&self, issued_at: u64) -> Result<RefreshToken, AuthError> {
+        self.issue_with_random(issued_at, None, &ring::rand::SystemRandom::new())
+    }
+
+    pub fn issue(
+        &self,
+        issued_at: u64,
+        family_id: [u8; SESSION_ID_LEN],
+    ) -> Result<RefreshToken, AuthError> {
+        self.issue_with_random(issued_at, Some(family_id), &ring::rand::SystemRandom::new())
+    }
+
+    fn issue_with_random<R: RandomSource>(
+        &self,
+        issued_at: u64,
+        family_id: Option<[u8; SESSION_ID_LEN]>,
+        random: &R,
+    ) -> Result<RefreshToken, AuthError> {
+        if issued_at == 0 {
+            return Err(AuthError::InvalidSession);
+        }
+        let expires_at = issued_at
+            .checked_add(self.lifetime_secs)
+            .ok_or(AuthError::InvalidSession)?;
+        let mut id = [0u8; SESSION_ID_LEN];
+        random.fill_bytes(&mut id)?;
+        let family_id = match family_id {
+            Some(existing) => existing,
+            None => {
+                let mut generated = [0u8; SESSION_ID_LEN];
+                random.fill_bytes(&mut generated)?;
+                generated
+            }
+        };
+
+        let mut bytes = Vec::with_capacity(REFRESH_TOKEN_LEN);
+        bytes.push(REFRESH_VERSION);
+        bytes.extend_from_slice(&id);
+        bytes.extend_from_slice(&family_id);
+        bytes.extend_from_slice(&issued_at.to_be_bytes());
+        bytes.extend_from_slice(&expires_at.to_be_bytes());
+        let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &self.key), &bytes);
+        bytes.extend_from_slice(tag.as_ref());
+        Ok(RefreshToken {
+            encoded: hex_encode(&bytes),
+        })
+    }
+
+    pub fn verify(&self, token: &RefreshToken, now: u64) -> Result<RefreshClaims, AuthError> {
+        let bytes = hex_decode(&token.encoded)?;
+        if bytes.len() != REFRESH_TOKEN_LEN {
+            return Err(AuthError::InvalidSession);
+        }
+        let tag_start = REFRESH_PAYLOAD_LEN;
+        hmac::verify(
+            &hmac::Key::new(hmac::HMAC_SHA256, &self.key),
+            &bytes[..tag_start],
+            &bytes[tag_start..],
+        )
+        .map_err(|_| AuthError::InvalidSession)?;
+        if bytes[0] != REFRESH_VERSION {
+            return Err(AuthError::InvalidSession);
+        }
+
+        let mut cursor = 1;
+        let id = take_array(&bytes, &mut cursor).map_err(|_| AuthError::InvalidSession)?;
+        let family_id = take_array(&bytes, &mut cursor).map_err(|_| AuthError::InvalidSession)?;
+        let issued_at = take_u64(&bytes, &mut cursor).map_err(|_| AuthError::InvalidSession)?;
+        let expires_at = take_u64(&bytes, &mut cursor).map_err(|_| AuthError::InvalidSession)?;
+        if cursor != tag_start
+            || issued_at == 0
+            || issued_at > now
+            || expires_at <= now
+            || issued_at.checked_add(self.lifetime_secs) != Some(expires_at)
+        {
+            return Err(AuthError::InvalidSession);
+        }
+        Ok(RefreshClaims {
+            id,
+            family_id,
+            issued_at,
+            expires_at,
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct RefreshClaims {
+    id: [u8; SESSION_ID_LEN],
+    family_id: [u8; SESSION_ID_LEN],
+    issued_at: u64,
+    expires_at: u64,
+}
+
+impl fmt::Debug for RefreshClaims {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RefreshClaims")
+            .field("id", &REDACTED)
+            .field("family_id", &REDACTED)
+            .field("issued_at", &self.issued_at)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+impl RefreshClaims {
+    pub fn id(&self) -> [u8; SESSION_ID_LEN] {
+        self.id
+    }
+
+    pub fn family_id(&self) -> [u8; SESSION_ID_LEN] {
+        self.family_id
+    }
+
+    pub fn issued_at(&self) -> u64 {
+        self.issued_at
+    }
+
+    pub fn expires_at(&self) -> u64 {
+        self.expires_at
     }
 }
 
@@ -1432,5 +1670,92 @@ mod tests {
             .is_err()
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refresh_tokens_round_trip_domain_separate_and_enforce_expiry_and_flags() {
+        let loopback = provisioned(CookieTransport::LoopbackHttp);
+        let refresh = loopback
+            .refresh_codec()
+            .issue_with_random(5_000, None, &DeterministicRandom::new(70))
+            .unwrap();
+        let claims = loopback.refresh_codec().verify(&refresh, 5_000).unwrap();
+        assert_eq!(claims.issued_at(), 5_000);
+        assert_eq!(
+            claims.expires_at(),
+            5_000 + loopback.refresh_lifetime_secs()
+        );
+
+        let rotated = loopback
+            .refresh_codec()
+            .issue_with_random(
+                5_010,
+                Some(claims.family_id()),
+                &DeterministicRandom::new(71),
+            )
+            .unwrap();
+        let rotated_claims = loopback.refresh_codec().verify(&rotated, 5_010).unwrap();
+        assert_eq!(rotated_claims.family_id(), claims.family_id());
+        assert_ne!(rotated_claims.id(), claims.id());
+
+        assert!(
+            loopback
+                .refresh_codec()
+                .verify(&refresh, 5_000 + loopback.refresh_lifetime_secs() - 1)
+                .is_ok()
+        );
+        assert!(
+            loopback
+                .refresh_codec()
+                .verify(&refresh, 5_000 + loopback.refresh_lifetime_secs())
+                .is_err()
+        );
+        assert!(loopback.refresh_codec().verify(&refresh, 4_999).is_err());
+
+        // Session tokens cannot parse/verify as refresh tokens and vice versa.
+        assert!(
+            RefreshToken::from_cookie_value(
+                &loopback
+                    .session_codec()
+                    .issue_with_random(5_000, &DeterministicRandom::new(72))
+                    .unwrap()
+                    .encoded
+            )
+            .is_err()
+        );
+        assert!(SessionToken::from_cookie_value(&refresh.encoded).is_err());
+
+        let cookie = loopback.refresh_cookie(&refresh);
+        assert!(cookie.starts_with("routrix_refresh="));
+        assert!(cookie.ends_with(&format!(
+            "; Path=/; HttpOnly; SameSite=Lax; Max-Age={}",
+            loopback.refresh_lifetime_secs()
+        )));
+        assert!(!cookie.contains("; Secure"));
+        assert_eq!(
+            loopback.clear_refresh_cookie(),
+            "routrix_refresh=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+        );
+
+        let parsed = loopback
+            .parse_refresh_cookie_headers(&[
+                format!("routrix_refresh={}", refresh.encoded).as_bytes()
+            ])
+            .unwrap()
+            .unwrap();
+        assert!(parsed == refresh);
+
+        let https = provisioned(CookieTransport::Https);
+        let https_refresh = https
+            .refresh_codec()
+            .issue_with_random(5_000, None, &DeterministicRandom::new(73))
+            .unwrap();
+        let https_cookie = https.refresh_cookie(&https_refresh);
+        assert!(https_cookie.starts_with("__Host-routrix_refresh="));
+        assert!(https_cookie.ends_with("; Secure"));
+        assert_eq!(
+            https.clear_refresh_cookie(),
+            "__Host-routrix_refresh=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"
+        );
     }
 }

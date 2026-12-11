@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let mut positional = Vec::new();
     let mut key_file: Option<PathBuf> = None;
+    let mut session_lifetime_secs: Option<u64> = None;
 
     while let Some(arg) = args.next() {
         if arg == "--key-file" {
@@ -25,6 +26,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(PathBuf::from)
                     .ok_or("missing --key-file path")?,
             );
+        } else if arg == "--session-lifetime" {
+            if session_lifetime_secs.is_some() {
+                return Err("duplicate --session-lifetime".into());
+            }
+            let raw = args.next().ok_or("missing --session-lifetime value")?;
+            let parsed = raw
+                .to_str()
+                .ok_or("invalid --session-lifetime value")?
+                .parse::<u64>()
+                .map_err(|_| "invalid --session-lifetime integer")?;
+            session_lifetime_secs = Some(parsed);
         } else {
             positional.push(PathBuf::from(arg));
         }
@@ -48,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         CookieTransport::LoopbackHttp,
         ORIGIN,
         MIN_PBKDF2_ITERATIONS,
-        MIN_SESSION_LIFETIME_SECS,
+        session_lifetime_secs.unwrap_or(MIN_SESSION_LIFETIME_SECS),
         &rng,
     )?;
     password.fill(0);

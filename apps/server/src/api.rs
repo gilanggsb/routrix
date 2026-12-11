@@ -422,6 +422,18 @@ impl Clock for ManualClock {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RefreshEntry {
+    family_id: [u8; 16],
+    expires_at: u64,
+}
+
+#[derive(Default)]
+struct RefreshState {
+    active_refresh: HashMap<[u8; 16], RefreshEntry>,
+    session_families: HashMap<[u8; 16], [u8; 16]>,
+}
+
 #[derive(Clone)]
 struct ProductionState {
     config: Option<Arc<AuthConfig>>,
@@ -431,6 +443,7 @@ struct ProductionState {
     aliases: AliasService,
     clock: Arc<dyn Clock>,
     active: Arc<Mutex<HashMap<[u8; 16], u64>>>,
+    refresh_state: Arc<Mutex<RefreshState>>,
     limiter: Arc<Mutex<HashMap<IpAddr, LoginBucket>>>,
     peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     blocking: Arc<Semaphore>,
@@ -547,6 +560,7 @@ fn production_state_with_outbound(
         aliases: AliasService::new(),
         clock,
         active: Arc::new(Mutex::new(HashMap::new())),
+        refresh_state: Arc::new(Mutex::new(RefreshState::default())),
         limiter: Arc::new(Mutex::new(HashMap::new())),
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
@@ -559,6 +573,7 @@ fn production_router_from_state(state: ProductionState) -> Router {
         .route(routes::SETTINGS_REQUIRE_LOGIN, get(require_login_route))
         .route(routes::AUTH_LOGIN, post(login_route))
         .route(routes::AUTH_SESSION, get(session_route))
+        .route(routes::AUTH_REFRESH, post(refresh_route))
         .route(routes::AUTH_CSRF, get(csrf_route))
         .route(routes::AUTH_LOGOUT, post(logout_route))
         .route(
@@ -768,6 +783,108 @@ fn authenticate_production(
     Ok(Authenticated { claims })
 }
 
+fn clear_both_auth_cookies(config: &AuthConfig, headers: &mut HeaderMap) {
+    if let Ok(value) = HeaderValue::from_str(&config.clear_session_cookie()) {
+        headers.append(SET_COOKIE, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&config.clear_refresh_cookie()) {
+        headers.append(SET_COOKIE, value);
+    }
+}
+
+fn clear_all_cookies_on_denied(
+    state: &ProductionState,
+    headers: &HeaderMap,
+    error: ApiError,
+) -> Response {
+    let mut response = error.into_response();
+    if !headers
+        .get_all(COOKIE)
+        .iter()
+        .collect::<Vec<_>>()
+        .is_empty()
+    {
+        if let Some(config) = state.config.as_ref() {
+            clear_both_auth_cookies(config, response.headers_mut());
+        }
+    }
+    response
+}
+
+fn revoke_family(state: &ProductionState, family_id: [u8; 16]) {
+    let Ok(mut active) = state.active.lock() else {
+        return;
+    };
+    let Ok(mut refresh_state) = state.refresh_state.lock() else {
+        return;
+    };
+    refresh_state
+        .active_refresh
+        .retain(|_, entry| entry.family_id != family_id);
+    let session_ids: Vec<[u8; 16]> = refresh_state
+        .session_families
+        .iter()
+        .filter_map(|(sid, fid)| (*fid == family_id).then_some(*sid))
+        .collect();
+    for sid in session_ids {
+        refresh_state.session_families.remove(&sid);
+        active.remove(&sid);
+    }
+}
+
+fn issue_session_pair(
+    state: &ProductionState,
+    config: &AuthConfig,
+    now: u64,
+    family_id: Option<[u8; 16]>,
+) -> Result<Response, ApiError> {
+    let token = config
+        .session_codec()
+        .issue(now)
+        .map_err(|_| ApiError::Unavailable)?;
+    let claims = config
+        .session_codec()
+        .verify(&token, now)
+        .map_err(|_| ApiError::Unavailable)?;
+    let refresh_token = match family_id {
+        Some(existing) => config.refresh_codec().issue(now, existing),
+        None => config.refresh_codec().issue_new_family(now),
+    }
+    .map_err(|_| ApiError::Unavailable)?;
+    let refresh_claims = config
+        .refresh_codec()
+        .verify(&refresh_token, now)
+        .map_err(|_| ApiError::Unavailable)?;
+
+    let session_cookie =
+        HeaderValue::from_str(&config.session_cookie(&token)).map_err(|_| ApiError::Unavailable)?;
+    let refresh_cookie = HeaderValue::from_str(&config.refresh_cookie(&refresh_token))
+        .map_err(|_| ApiError::Unavailable)?;
+
+    {
+        let mut active = state.active.lock().map_err(|_| ApiError::Unavailable)?;
+        let mut refresh_state = state
+            .refresh_state
+            .lock()
+            .map_err(|_| ApiError::Unavailable)?;
+        active.insert(claims.id(), claims.expires_at());
+        refresh_state
+            .session_families
+            .insert(claims.id(), refresh_claims.family_id());
+        refresh_state.active_refresh.insert(
+            refresh_claims.id(),
+            RefreshEntry {
+                family_id: refresh_claims.family_id(),
+                expires_at: refresh_claims.expires_at(),
+            },
+        );
+    }
+
+    let mut response = (StatusCode::OK, Json(json!({"authenticated": true}))).into_response();
+    response.headers_mut().append(SET_COOKIE, session_cookie);
+    response.headers_mut().append(SET_COOKIE, refresh_cookie);
+    Ok(response)
+}
 fn clear_cookie_on_denied(
     state: &ProductionState,
     headers: &HeaderMap,
@@ -918,25 +1035,8 @@ async fn login_route(State(state): State<ProductionState>, request: Request) -> 
             }
             let now = state.clock.now();
             state.precheck_login(peer.ip(), now)?;
-            let token = config
-                .session_codec()
-                .issue(now)
-                .map_err(|_| ApiError::Unavailable)?;
-            let claims = config
-                .session_codec()
-                .verify(&token, now)
-                .map_err(|_| ApiError::Unavailable)?;
-            state
-                .active
-                .lock()
-                .map_err(|_| ApiError::Unavailable)?
-                .insert(claims.id(), claims.expires_at());
+            let response = issue_session_pair(&state, &config, now, None)?;
             state.clear_login_failures(peer.ip())?;
-            let cookie = HeaderValue::from_str(&config.session_cookie(&token))
-                .map_err(|_| ApiError::Unavailable)?;
-            let mut response =
-                (StatusCode::OK, Json(json!({"authenticated": true}))).into_response();
-            response.headers_mut().append(SET_COOKIE, cookie);
             Ok::<Response, ApiError>(response)
         }
         .await;
@@ -945,6 +1045,47 @@ async fn login_route(State(state): State<ProductionState>, request: Request) -> 
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn refresh_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
+    let config = match state.config() {
+        Ok(config) => config,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = validate_origin(&config, &headers) {
+        return error.into_response();
+    }
+    let cookies = cookie_headers(&headers);
+    let Ok(Some(refresh_token)) = config.parse_refresh_cookie_headers(&cookies) else {
+        return clear_all_cookies_on_denied(&state, &headers, ApiError::Denied);
+    };
+    let now = state.clock.now();
+    let Ok(refresh_claims) = config.refresh_codec().verify(&refresh_token, now) else {
+        return clear_all_cookies_on_denied(&state, &headers, ApiError::Denied);
+    };
+
+    let matched = {
+        let Ok(mut refresh_state) = state.refresh_state.lock() else {
+            return ApiError::Unavailable.into_response();
+        };
+        refresh_state
+            .active_refresh
+            .remove(&refresh_claims.id())
+            .is_some_and(|entry| {
+                entry.family_id == refresh_claims.family_id()
+                    && entry.expires_at == refresh_claims.expires_at()
+            })
+    };
+
+    if !matched {
+        revoke_family(&state, refresh_claims.family_id());
+        return clear_all_cookies_on_denied(&state, &headers, ApiError::Denied);
+    }
+
+    match issue_session_pair(&state, &config, now, Some(refresh_claims.family_id())) {
+        Ok(response) => response,
+        Err(error) => error.into_response(),
+    }
 }
 
 async fn session_route(State(state): State<ProductionState>, headers: HeaderMap) -> Response {
@@ -1005,13 +1146,28 @@ async fn logout_route(State(state): State<ProductionState>, headers: HeaderMap) 
     if let Err(error) = authorize_authenticated_mutation(&config, &authenticated, &headers) {
         return error.into_response();
     }
-    if let Ok(mut active) = state.active.lock() {
-        active.remove(&authenticated.claims.id());
+    let family_id = {
+        let active_removed = state
+            .active
+            .lock()
+            .ok()
+            .and_then(|mut active| active.remove(&authenticated.claims.id()));
+        let _ = active_removed;
+        state
+            .refresh_state
+            .lock()
+            .ok()
+            .and_then(|mut refresh_state| {
+                refresh_state
+                    .session_families
+                    .remove(&authenticated.claims.id())
+            })
+    };
+    if let Some(family_id) = family_id {
+        revoke_family(&state, family_id);
     }
     let mut response = (StatusCode::OK, Json(json!({"authenticated": false}))).into_response();
-    if let Ok(value) = HeaderValue::from_str(&config.clear_session_cookie()) {
-        response.headers_mut().append(SET_COOKIE, value);
-    }
+    clear_both_auth_cookies(&config, response.headers_mut());
     response
 }
 
@@ -3123,6 +3279,7 @@ async fn execute_gateway_chat(
     let (date_key, timestamp) = format_epoch_utc(now_secs);
     let req_headers_json = headers_to_json(client_headers);
     let mut saw_rate_limit = false;
+    let mut last_upstream_rejection: Option<StatusCode> = None;
 
     for candidate in candidates {
         let upstream_url = provider_endpoint_url(&candidate.base_url, candidate.format);
@@ -3194,13 +3351,14 @@ async fn execute_gateway_chat(
             continue;
         }
         if status.is_client_error() {
+            last_upstream_rejection = Some(status);
             let detail_id = next_detail_id("req", now_secs);
             let _ = db
                 .record_usage_and_detail(&UsageRecordInput {
-                    timestamp,
-                    date_key,
-                    provider: Some(candidate.provider),
-                    model: Some(requested_model),
+                    timestamp: timestamp.clone(),
+                    date_key: date_key.clone(),
+                    provider: Some(candidate.provider.clone()),
+                    model: Some(requested_model.clone()),
                     connection_id: Some(candidate.connection_id),
                     api_key_id: api_key.map(|k| k.id.clone()),
                     endpoint: Some(endpoint.to_owned()),
@@ -3215,6 +3373,13 @@ async fn execute_gateway_chat(
                     }),
                 })
                 .await;
+            if matches!(
+                status,
+                StatusCode::UNAUTHORIZED | StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN
+            ) {
+                drop(byte_stream);
+                continue;
+            }
             return (status, Json(json!({"error": "upstream request rejected"}))).into_response();
         }
         if !status.is_success() {
@@ -3317,9 +3482,27 @@ async fn execute_gateway_chat(
         resp.headers_mut()
             .insert(RETRY_AFTER, HeaderValue::from_static("60"));
         resp
+    } else if let Some(status) = last_upstream_rejection {
+        upstream_rejection_response(status)
     } else {
         ApiError::BadGateway.into_response()
     }
+}
+
+fn upstream_rejection_response(status: StatusCode) -> Response {
+    let message = match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            format!(
+                "upstream provider rejected credentials ({})",
+                status.as_u16()
+            )
+        }
+        StatusCode::PAYMENT_REQUIRED => {
+            "upstream provider returned quota/payment error (402)".to_owned()
+        }
+        _ => "upstream request failed".to_owned(),
+    };
+    (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))).into_response()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5521,7 +5704,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn v1_execution_streaming_translation_fallback_metering_and_ssrf() {
+    async fn upstream_401_402_triggers_fallback_and_never_emits_local_401() {
         use crate::db::{ApiKeyInput, ComboInput, ProviderConnectionInput};
         use crate::outbound::{OutboundClientConfig, StaticDnsResolver};
         use std::net::Ipv4Addr;
@@ -5541,11 +5724,27 @@ mod tests {
         let config = auth_config(CookieTransport::LoopbackHttp);
         let clock = Arc::new(ManualClock::new(1_765_324_800));
 
-        // 1. Primary 429 rate-limited server.
+        // 1. Primary auth/quota/error server; combo requests fall back to Claude on 401/402/403/5xx,
+        // while direct requests expose deterministic exhausted mappings and exact 4xx/429 preservation.
         let (rl_port, rl_hits, rl_handle) = spawn_http_script_server(vec![
-            "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 401 Unauthorized\r\nSet-Cookie: upstream-401=rl-secret-cookie\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            "HTTP/1.1 402 Payment Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            "HTTP/1.1 401 Unauthorized\r\nSet-Cookie: upstream-401=rl-secret-cookie\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+            "HTTP/1.1 402 Payment Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 .to_owned(),
             "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+            "HTTP/1.1 422 Unprocessable Entity\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 .to_owned(),
         ])
         .await;
@@ -5571,12 +5770,16 @@ mod tests {
             "event: message_stop\n",
             "data: {\"type\":\"message_stop\"}\n\n"
         );
+        let claude_json_response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: upstream=secret-cookie\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            claude_json_body.len(),
+            claude_json_body
+        );
         let (cl_port, cl_captured, cl_handle) = spawn_http_script_server(vec![
-            format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: upstream=secret-cookie\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                claude_json_body.len(),
-                claude_json_body
-            ),
+            claude_json_response.clone(),
+            claude_json_response.clone(),
+            claude_json_response.clone(),
+            claude_json_response,
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 claude_sse_body.len(),
@@ -5704,40 +5907,57 @@ mod tests {
         .await
         .unwrap();
 
-        // A. OpenAI JSON request falls back from 429 primary to Claude and translates back to OpenAI JSON.
-        let chat_res = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/v1/chat/completions")
-                    .header(AUTHORIZATION, "Bearer sk-live-wire")
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "model": "smart",
-                            "messages": [{ "role": "user", "content": "Hi Claude" }]
-                        }))
+        let send_chat = |model: &str, message: &str| {
+            let r = router.clone();
+            let model = model.to_owned();
+            let message = message.to_owned();
+            async move {
+                r.oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/v1/chat/completions")
+                        .header(AUTHORIZATION, "Bearer sk-live-wire")
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            serde_json::to_vec(&json!({
+                                "model": model,
+                                "messages": [{ "role": "user", "content": message }]
+                            }))
+                            .unwrap(),
+                        ))
                         .unwrap(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(chat_res.status(), StatusCode::OK);
-        let chat_json = response_json(chat_res).await;
-        assert_eq!(
-            chat_json["choices"][0]["message"]["content"],
-            "Hello from Claude fallback!"
-        );
-        assert_eq!(chat_json["usage"]["prompt_tokens"], 14);
-        assert_eq!(chat_json["usage"]["completion_tokens"], 6);
-        assert_eq!(rl_hits.lock().unwrap().len(), 1);
-        assert!(
-            cl_captured.lock().unwrap()[0]
-                .to_ascii_lowercase()
-                .contains("x-api-key: cl-secret")
-        );
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        // A. OpenAI JSON combo requests fall back from upstream 401, 402, 403, and 500 to Claude.
+        for (idx, prompt) in [
+            "Hi Claude after 401",
+            "Hi Claude after 402",
+            "Hi Claude after 403",
+            "Hi Claude after 500",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let chat_res = send_chat("smart", prompt).await;
+            assert_eq!(chat_res.status(), StatusCode::OK);
+            let chat_json = response_json(chat_res).await;
+            assert_eq!(
+                chat_json["choices"][0]["message"]["content"],
+                "Hello from Claude fallback!"
+            );
+            assert_eq!(chat_json["usage"]["prompt_tokens"], 14);
+            assert_eq!(chat_json["usage"]["completion_tokens"], 6);
+            assert_eq!(rl_hits.lock().unwrap().len(), idx + 1);
+            assert!(
+                cl_captured.lock().unwrap()[idx]
+                    .to_ascii_lowercase()
+                    .contains("x-api-key: cl-secret")
+            );
+        }
 
         // B. Streaming SSE OpenAI -> Claude -> OpenAI SSE chunks + [DONE].
         let sse_res = router
@@ -5791,31 +6011,66 @@ mod tests {
         let forced_json = response_json(forced_res).await;
         assert_eq!(forced_json["choices"][0]["message"]["content"], "streamed");
 
-        // D. All-rate-limited target returns 503 + Retry-After: 60.
-        let all_rl = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/v1/chat/completions")
-                    .header(AUTHORIZATION, "Bearer sk-live-wire")
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "model": "openai/gpt-primary",
-                            "messages": [{ "role": "user", "content": "RL" }]
-                        }))
-                        .unwrap(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(all_rl.status(), StatusCode::SERVICE_UNAVAILABLE);
+        // D. Exhausted upstream 401/403/402 map to 502 with explicit messages, while 429/5xx/400/404/422 preserve semantics.
+        let exhausted_401 = send_chat("openai/gpt-primary", "exhaust 401").await;
+        assert_eq!(exhausted_401.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(
-            all_rl.headers().get(RETRY_AFTER).unwrap().to_str().unwrap(),
+            response_json(exhausted_401).await["error"],
+            "upstream provider rejected credentials (401)"
+        );
+
+        let exhausted_403 = send_chat("openai/gpt-primary", "exhaust 403").await;
+        assert_eq!(exhausted_403.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            response_json(exhausted_403).await["error"],
+            "upstream provider rejected credentials (403)"
+        );
+
+        let exhausted_402 = send_chat("openai/gpt-primary", "exhaust 402").await;
+        assert_eq!(exhausted_402.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            response_json(exhausted_402).await["error"],
+            "upstream provider returned quota/payment error (402)"
+        );
+
+        let exhausted_429 = send_chat("openai/gpt-primary", "exhaust 429").await;
+        assert_eq!(exhausted_429.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            exhausted_429
+                .headers()
+                .get(RETRY_AFTER)
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "60"
         );
+        assert_eq!(
+            response_json(exhausted_429).await["error"],
+            "all provider accounts rate-limited"
+        );
+
+        let exhausted_502 = send_chat("openai/gpt-primary", "exhaust 502").await;
+        assert_eq!(exhausted_502.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            response_json(exhausted_502).await["error"],
+            "upstream request failed"
+        );
+
+        let cl_hits_before_4xx = cl_captured.lock().unwrap().len();
+        for expected_status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_FOUND,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ] {
+            let preserved = send_chat("smart", "non-fallback 4xx").await;
+            assert_eq!(preserved.status(), expected_status);
+            assert_eq!(
+                response_json(preserved).await["error"],
+                "upstream request rejected"
+            );
+        }
+        assert_eq!(cl_captured.lock().unwrap().len(), cl_hits_before_4xx);
+        assert_eq!(rl_hits.lock().unwrap().len(), 12);
 
         // E. Usage API & scrubbed requestDetails verification.
         let login_res = login(&router, PASSWORD).await;
@@ -5833,18 +6088,58 @@ mod tests {
             .unwrap();
         assert_eq!(usage_res.status(), StatusCode::OK);
         let usage_json = response_json(usage_res).await;
-        assert_eq!(usage_json["totalRequests"].as_i64(), Some(3));
-        // Ensures streamed Claude input_tokens (8) + JSON (14) + forced SSE (8) are all accounted without overwriting same-second details.
-        assert_eq!(usage_json["totalPromptTokens"].as_i64(), Some(30));
-        assert_eq!(usage_json["totalCompletionTokens"].as_i64(), Some(14));
+        assert_eq!(usage_json["totalRequests"].as_i64(), Some(15));
+        // Ensures 4 fallback JSON replies (4 * 14) + streamed Claude (8) + forced SSE (8) are all accounted.
+        assert_eq!(usage_json["totalPromptTokens"].as_i64(), Some(72));
+        assert_eq!(usage_json["totalCompletionTokens"].as_i64(), Some(32));
 
-        // Exported DB details preserve all 3 rows and contain zero API key or upstream cookie secrets.
+        // Exported DB details preserve all 15 rows (6 success + 9 client errors) with per-status scrubbed payloads.
         let exported = db.export_database(keys.as_ref()).await.unwrap();
-        assert_eq!(exported["requestDetails"].as_array().unwrap().len(), 3);
-        let details_str = serde_json::to_string(&exported["requestDetails"]).unwrap();
+        let details = exported["requestDetails"].as_array().unwrap();
+        assert_eq!(details.len(), 15);
+        for (expected_status, expected_count) in [
+            (200_i64, 6_usize),
+            (401, 2),
+            (402, 2),
+            (403, 2),
+            (400, 1),
+            (404, 1),
+            (422, 1),
+        ] {
+            let matching: Vec<_> = details
+                .iter()
+                .filter(|d| d["status"].as_i64() == Some(expected_status))
+                .collect();
+            assert_eq!(
+                matching.len(),
+                expected_count,
+                "unexpected requestDetails count for status {expected_status}"
+            );
+            if matches!(expected_status, 401 | 402 | 403) {
+                for row in matching {
+                    assert_eq!(
+                        row["data"]["provider"]["response"]["status"].as_i64(),
+                        Some(expected_status)
+                    );
+                    assert_eq!(
+                        row["data"]["request"]["headers"]["authorization"].as_str(),
+                        Some("[REDACTED]")
+                    );
+                    if expected_status == 401 {
+                        assert_eq!(
+                            row["data"]["provider"]["response"]["headers"]["set-cookie"].as_str(),
+                            Some("[REDACTED]")
+                        );
+                    }
+                }
+            }
+        }
+        let details_str = serde_json::to_string(details).unwrap();
         assert!(!details_str.contains("sk-live-wire"));
         assert!(!details_str.contains("secret-cookie"));
+        assert!(!details_str.contains("rl-secret-cookie"));
         assert!(!details_str.contains("cl-secret"));
+        assert!(!details_str.contains("rl-secret"));
 
         // F. Legacy unsafe connection URL inserted raw fails closed 400 (SSRF).
         db.insert_raw_provider_connection_for_test(
@@ -7246,5 +7541,205 @@ mod tests {
         h_up.abort();
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn production_refresh_rotates_renews_expired_session_and_revokes_on_replay_or_logout() {
+        let clock = Arc::new(ManualClock::new(10_000));
+        let config = auth_config(CookieTransport::LoopbackHttp);
+        let refresh_lifetime = config.refresh_lifetime_secs();
+        let router = production_test_router(config, clock.clone(), "127.0.0.1:3099");
+
+        let login_res = login(&router, PASSWORD).await;
+        assert_eq!(login_res.status(), StatusCode::OK);
+        let set_cookies: Vec<String> = login_res
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(set_cookies.len(), 2);
+        assert!(set_cookies[0].starts_with("routrix_session="));
+        assert!(set_cookies[1].starts_with("routrix_refresh="));
+        let session_1 = set_cookies[0].split(';').next().unwrap().to_owned();
+        let refresh_1 = set_cookies[1].split(';').next().unwrap().to_owned();
+
+        // Advance past session lifetime, before refresh lifetime.
+        clock.set(10_000 + MIN_SESSION_LIFETIME_SECS);
+        let expired_session_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/auth/session")
+                    .header(COOKIE, &session_1)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(expired_session_res.status(), StatusCode::UNAUTHORIZED);
+        let cleared_only_session: Vec<String> = expired_session_res
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(cleared_only_session.len(), 1);
+        assert!(cleared_only_session[0].starts_with("routrix_session=;"));
+
+        // Cross-origin refresh must fail without rotating.
+        let mut cross_origin_refresh = production_request(Method::POST, "/api/auth/refresh", "");
+        cross_origin_refresh
+            .headers_mut()
+            .insert(ORIGIN, "https://evil.invalid".parse().unwrap());
+        cross_origin_refresh
+            .headers_mut()
+            .insert(COOKIE, refresh_1.parse().unwrap());
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(cross_origin_refresh)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Valid same-origin refresh succeeds and rotates both cookies.
+        let mut refresh_req = production_request(Method::POST, "/api/auth/refresh", "");
+        refresh_req
+            .headers_mut()
+            .insert(COOKIE, refresh_1.parse().unwrap());
+        let refresh_res = router.clone().oneshot(refresh_req).await.unwrap();
+        assert_eq!(refresh_res.status(), StatusCode::OK);
+        let refreshed_cookies: Vec<String> = refresh_res
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(refreshed_cookies.len(), 2);
+        let session_2 = refreshed_cookies[0].split(';').next().unwrap().to_owned();
+        let refresh_2 = refreshed_cookies[1].split(';').next().unwrap().to_owned();
+        assert_ne!(session_2, session_1);
+        assert_ne!(refresh_2, refresh_1);
+
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/auth/session")
+                        .header(COOKIE, &session_2)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+
+        // Replaying the already-rotated refresh_1 must fail, clear both cookies, and revoke family (including session_2 & refresh_2).
+        let mut replay_req = production_request(Method::POST, "/api/auth/refresh", "");
+        replay_req
+            .headers_mut()
+            .insert(COOKIE, refresh_1.parse().unwrap());
+        let replay_res = router.clone().oneshot(replay_req).await.unwrap();
+        assert_eq!(replay_res.status(), StatusCode::UNAUTHORIZED);
+        let replay_clears: Vec<String> = replay_res
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(replay_clears.len(), 2);
+
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/auth/session")
+                        .header(COOKIE, &session_2)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let mut stolen_follow = production_request(Method::POST, "/api/auth/refresh", "");
+        stolen_follow
+            .headers_mut()
+            .insert(COOKIE, refresh_2.parse().unwrap());
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(stolen_follow)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Fresh login -> logout revokes refresh token too, and expired refresh token fails.
+        let login2 = login(&router, PASSWORD).await;
+        let login2_cookies: Vec<String> = login2
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        let s3 = login2_cookies[0].split(';').next().unwrap().to_owned();
+        let r3 = login2_cookies[1].split(';').next().unwrap().to_owned();
+        let csrf3 = csrf_for(&router, &s3).await;
+        let mut logout_req = production_request(Method::POST, "/api/auth/logout", "");
+        logout_req.headers_mut().insert(COOKIE, s3.parse().unwrap());
+        logout_req
+            .headers_mut()
+            .insert(CSRF_HEADER, csrf3.parse().unwrap());
+        let logout_res = router.clone().oneshot(logout_req).await.unwrap();
+        assert_eq!(logout_res.status(), StatusCode::OK);
+        assert_eq!(logout_res.headers().get_all(SET_COOKIE).iter().count(), 2);
+
+        let mut after_logout_refresh = production_request(Method::POST, "/api/auth/refresh", "");
+        after_logout_refresh
+            .headers_mut()
+            .insert(COOKIE, r3.parse().unwrap());
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(after_logout_refresh)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Expired refresh token is rejected.
+        let login3 = login(&router, PASSWORD).await;
+        let r4 = login3
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .nth(1)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        clock.set(10_000 + MIN_SESSION_LIFETIME_SECS + refresh_lifetime);
+        let mut expired_refresh = production_request(Method::POST, "/api/auth/refresh", "");
+        expired_refresh
+            .headers_mut()
+            .insert(COOKIE, r4.parse().unwrap());
+        assert_eq!(
+            router.oneshot(expired_refresh).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 }

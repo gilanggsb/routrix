@@ -1,5 +1,9 @@
-import { authenticatedGet, authenticatedMutation } from '../features/auth/services/auth-api';
-import { APP_ROUTES } from './routes';
+import {
+  authenticatedGet,
+  authenticatedMutation,
+  confirmSessionDenied,
+  type getSession
+} from '../features/auth/services/auth-api.ts';
 
 export interface ProviderConnection {
   id: string;
@@ -99,6 +103,8 @@ export async function apiRequest<T>(
     body?: unknown;
     extraHeaders?: Record<string, string>;
     allowReauthDenied?: boolean;
+    checkSession?: typeof getSession;
+    redirect?: (url: string) => void;
   } = {}
 ): Promise<ApiCallResult<T>> {
   const method = options.method ?? 'GET';
@@ -111,18 +117,17 @@ export async function apiRequest<T>(
     if (raw.kind === 'unavailable') {
       return { ok: false, status: 503, error: 'Server is unavailable.' };
     }
-    if (!options.allowReauthDenied && typeof window !== 'undefined') {
-      window.location.replace(APP_ROUTES.login);
+    if (!options.allowReauthDenied) {
+      await confirmSessionDenied(options.checkSession, options.redirect);
     }
     return { ok: false, status: 401, error: 'Authentication required.' };
   }
 
   const { response } = raw;
   if (response.status === 401 && !options.allowReauthDenied) {
-    if (typeof window !== 'undefined') {
-      window.location.replace(APP_ROUTES.login);
+    if (await confirmSessionDenied(options.checkSession, options.redirect)) {
+      return { ok: false, status: 401, error: 'Session expired. Please sign in again.' };
     }
-    return { ok: false, status: 401, error: 'Session expired. Please sign in again.' };
   }
 
   let parsed: unknown = null;

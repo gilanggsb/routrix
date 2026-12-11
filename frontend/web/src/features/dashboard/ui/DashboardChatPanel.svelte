@@ -90,32 +90,41 @@
 
     sending = true;
     streamingDraft = '';
-    const outcome = await sendGatewayChatAction(request, (delta) => {
-      streamingDraft = delta.content;
-      if (delta.model) replyModel = delta.model;
-      if (delta.usage) replyUsage = delta.usage;
-    });
-    sending = false;
+    try {
+      const outcome = await sendGatewayChatAction(request, (delta) => {
+        streamingDraft = delta.content;
+        if (delta.model) replyModel = delta.model;
+        if (delta.usage) replyUsage = delta.usage;
+      });
 
-    if (outcome.kind === 'signed-out') {
-      sessionState = 'signed-out';
-      return;
-    }
-    if (outcome.kind === 'error') {
+      if (outcome.kind === 'signed-out') {
+        sessionState = 'signed-out';
+        return;
+      }
+      if (outcome.kind === 'error') {
+        streamingDraft = '';
+        playgroundError = `Gateway error (${outcome.status}): ${outcome.error}`;
+        return;
+      }
+
+      turns = [
+        ...turns,
+        { role: 'user', content: promptText },
+        { role: 'assistant', content: outcome.content }
+      ];
       streamingDraft = '';
-      playgroundError = `Gateway error (${outcome.status}): ${outcome.error}`;
-      return;
+      userPrompt = '';
+      replyModel = outcome.model ?? request.model;
+      replyUsage = outcome.usage;
+    } catch (error) {
+      streamingDraft = '';
+      playgroundError =
+        error instanceof Error && error.message
+          ? `Gateway error: ${error.message}`
+          : 'Gateway request failed unexpectedly.';
+    } finally {
+      sending = false;
     }
-
-    turns = [
-      ...turns,
-      { role: 'user', content: promptText },
-      { role: 'assistant', content: outcome.content }
-    ];
-    streamingDraft = '';
-    userPrompt = '';
-    replyModel = outcome.model ?? request.model;
-    replyUsage = outcome.usage;
   }
 </script>
 

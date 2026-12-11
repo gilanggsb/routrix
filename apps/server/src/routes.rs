@@ -6,6 +6,7 @@ pub const SETTINGS_REQUIRE_LOGIN: &str = "/api/settings/require-login";
 
 pub const AUTH_LOGIN: &str = "/api/auth/login";
 pub const AUTH_SESSION: &str = "/api/auth/session";
+pub const AUTH_REFRESH: &str = "/api/auth/refresh";
 pub const AUTH_CSRF: &str = "/api/auth/csrf";
 pub const AUTH_LOGOUT: &str = "/api/auth/logout";
 

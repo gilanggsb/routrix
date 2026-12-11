@@ -1,6 +1,10 @@
-import { API_ROUTES, APP_ROUTES } from '../../../lib/routes';
-import { authenticatedMutation } from '../../auth/services/auth-api';
-import { fetchModelsAndCombos } from '../../models/services/models-api';
+import { API_ROUTES } from '../../../lib/routes.ts';
+import {
+  authenticatedMutation,
+  confirmSessionDenied,
+  type getSession
+} from '../../auth/services/auth-api.ts';
+import { fetchModelsAndCombos } from '../../models/services/models-api.ts';
 import {
   collectSelectableModels,
   extractChatResponse,
@@ -9,9 +13,9 @@ import {
   type ChatCompletionRequest,
   type ChatUsageSummary,
   type SelectableModelOption
-} from './chat-pure';
+} from './chat-pure.ts';
 
-export * from './chat-pure';
+export * from './chat-pure.ts';
 
 export type GatewayChatOutcome =
   | {
@@ -67,17 +71,29 @@ function parseNonStreamError(status: number, rawText: string): GatewayChatOutcom
   };
 }
 
+export interface GatewayChatDeps {
+  mutate?: typeof authenticatedMutation;
+  checkSession?: typeof getSession;
+  redirect?: (url: string) => void;
+}
+
 /** Send an OpenAI-compatible chat completion request (non-streaming or SSE streaming). */
 export async function sendGatewayChatAction(
   payload: ChatCompletionRequest,
-  onDelta?: (delta: { content: string; model: string | null; usage: ChatUsageSummary | null }) => void
+  onDelta?: (delta: { content: string; model: string | null; usage: ChatUsageSummary | null }) => void,
+  deps: GatewayChatDeps = {}
 ): Promise<GatewayChatOutcome> {
-  const result = await authenticatedMutation(API_ROUTES.dashboardChatCompletions, 'POST', payload);
+  const mutate = deps.mutate ?? authenticatedMutation;
+  const result = await mutate(API_ROUTES.dashboardChatCompletions, 'POST', payload);
   if (result.kind === 'denied' || (result.kind === 'response' && result.response.status === 401)) {
-    if (typeof window !== 'undefined') {
-      window.location.replace(APP_ROUTES.login);
+    if (await confirmSessionDenied(deps.checkSession, deps.redirect)) {
+      return { kind: 'signed-out' };
     }
-    return { kind: 'signed-out' };
+    if (result.kind === 'response') {
+      const rawText = await result.response.text().catch(() => '');
+      return parseNonStreamError(401, rawText);
+    }
+    return { kind: 'error', status: 401, error: 'Authentication required.' };
   }
   if (result.kind !== 'response') {
     return { kind: 'error', status: 503, error: 'Gateway server is unavailable.' };

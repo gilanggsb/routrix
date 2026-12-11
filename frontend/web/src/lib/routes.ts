@@ -17,6 +17,7 @@ export const API_ROUTES = {
   auth: {
     session: '/api/auth/session',
     login: '/api/auth/login',
+    refresh: '/api/auth/refresh',
     csrf: '/api/auth/csrf',
     logout: '/api/auth/logout'
   },

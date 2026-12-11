@@ -37,7 +37,7 @@ provision: ## Provision local auth config, master key, and password file under $
 		echo "Partial local state in $(STATE_DIR): remove or run 'make clean-local' before re-provisioning." >&2; \
 		exit 1; \
 	else \
-		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)"; \
+		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)" --session-lifetime 900; \
 		echo "Provisioned $(AUTH_CONFIG) and $(KEY_FILE) (password in $(PASSWORD_FILE))."; \
 	fi
 

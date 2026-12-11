@@ -51,6 +51,10 @@ import {
   parseSseEvents
 } from '../src/features/dashboard/logic/chat-pure.ts';
 import { API_ROUTES, APP_ROUTES, AUTH_HEADERS } from '../src/lib/routes.ts';
+import { apiRequest } from '../src/lib/api-client.ts';
+import { authenticatedMutation, getSession, refreshSession } from '../src/features/auth/services/auth-api.ts';
+import { submitChat } from '../src/features/auth/logic/session.ts';
+import { sendGatewayChatAction } from '../src/features/dashboard/logic/chat.ts';
 
 describe('dashboard action runner and shell logic', () => {
   it('formats 400 errors with prefix and keeps other status errors as-is', () => {
@@ -484,6 +488,7 @@ describe('centralized route and endpoint constants', () => {
     assert.equal(APP_ROUTES.chat, '/dashboard/chat');
 
     assert.equal(API_ROUTES.auth.login, '/api/auth/login');
+    assert.equal(API_ROUTES.auth.refresh, '/api/auth/refresh');
     assert.equal(API_ROUTES.dashboardChatCompletions, '/api/dashboard/chat/completions');
     assert.equal(API_ROUTES.providerById('a/b c'), '/api/providers/a%2Fb%20c');
     assert.equal(API_ROUTES.providerNodeById('n/1'), '/api/provider-nodes/n%2F1');
@@ -537,5 +542,157 @@ describe('9router legacy db.json detection and preview summary', () => {
     const invalid = summarizeImportCandidate('{"foo":"bar"}');
     assert.equal(invalid.valid, false);
     assert.equal(invalid.format, 'unknown');
+  });
+});
+
+describe('session-verified 401 redirect guards', () => {
+  it('sendGatewayChatAction avoids redirect loop when local session is still active', async () => {
+    const redirects: string[] = [];
+    const payload = {
+      model: 'smart',
+      messages: [{ role: 'user' as const, content: 'hello' }],
+      stream: false
+    };
+
+    const activeOutcome = await sendGatewayChatAction(payload, undefined, {
+      mutate: async () => ({
+        kind: 'response',
+        response: new Response(JSON.stringify({ error: 'upstream provider rejected credentials' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' }
+        })
+      }),
+      checkSession: async () => 'authenticated',
+      redirect: (url) => redirects.push(url)
+    });
+    assert.deepEqual(redirects, []);
+    assert.deepEqual(activeOutcome, {
+      kind: 'error',
+      status: 401,
+      error: 'upstream provider rejected credentials'
+    });
+
+    const expiredOutcome = await sendGatewayChatAction(payload, undefined, {
+      mutate: async () => ({
+        kind: 'response',
+        response: new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 })
+      }),
+      checkSession: async () => 'denied',
+      redirect: (url) => redirects.push(url)
+    });
+    assert.deepEqual(redirects, [APP_ROUTES.login]);
+    assert.deepEqual(expiredOutcome, { kind: 'signed-out' });
+  });
+
+  it('submitChat and apiRequest redirect only when local session is denied', async () => {
+    const redirects: string[] = [];
+    const activeSubmit = await submitChat({
+      mutate: async () => ({
+        kind: 'response',
+        response: new Response(null, { status: 401 })
+      }),
+      checkSession: async () => 'authenticated',
+      redirect: (url) => redirects.push(url)
+    });
+    assert.equal(activeSubmit, 'chat-unavailable');
+    assert.deepEqual(redirects, []);
+
+    const expiredSubmit = await submitChat({
+      mutate: async () => ({ kind: 'denied' }),
+      checkSession: async () => 'denied',
+      redirect: (url) => redirects.push(url)
+    });
+    assert.equal(expiredSubmit, 'signed-out');
+    assert.deepEqual(redirects, [APP_ROUTES.login]);
+
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ error: 'upstream auth rejected' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' }
+        })) as typeof fetch;
+
+      const apiActive = await apiRequest('/api/providers', {
+        checkSession: async () => 'authenticated',
+        redirect: (url) => redirects.push(url)
+      });
+      assert.deepEqual(apiActive, {
+        ok: false,
+        status: 401,
+        error: 'upstream auth rejected'
+      });
+      assert.equal(redirects.length, 1);
+
+      const apiExpired = await apiRequest('/api/providers', {
+        checkSession: async () => 'denied',
+        redirect: (url) => redirects.push(url)
+      });
+      assert.deepEqual(apiExpired, {
+        ok: false,
+        status: 401,
+        error: 'Session expired. Please sign in again.'
+      });
+      assert.deepEqual(redirects, [APP_ROUTES.login, APP_ROUTES.login]);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('getSession and authenticatedMutation deduplicate refresh and retry once on 401', async () => {
+    const origFetch = globalThis.fetch;
+    try {
+      let sessionCalls = 0;
+      let refreshCalls = 0;
+      let csrfCalls = 0;
+      let mutationCalls = 0;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === API_ROUTES.auth.session) {
+          sessionCalls += 1;
+          return new Response(null, { status: 401 });
+        }
+        if (url === API_ROUTES.auth.refresh) {
+          refreshCalls += 1;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return new Response(JSON.stringify({ authenticated: true }), { status: 200 });
+        }
+        if (url === API_ROUTES.auth.csrf) {
+          csrfCalls += 1;
+          if (csrfCalls === 1) {
+            return new Response(null, { status: 401 });
+          }
+          return new Response(JSON.stringify({ csrfToken: 'fresh-csrf' }), { status: 200 });
+        }
+        if (url === '/api/providers') {
+          mutationCalls += 1;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      }) as typeof fetch;
+
+      const concurrentRefreshes = await Promise.all([
+        refreshSession(),
+        refreshSession(),
+        refreshSession()
+      ]);
+      assert.deepEqual(concurrentRefreshes, ['authenticated', 'authenticated', 'authenticated']);
+      assert.equal(refreshCalls, 1);
+
+      const sessionOutcome = await getSession();
+      assert.equal(sessionOutcome, 'authenticated');
+      assert.equal(sessionCalls, 1);
+      assert.equal(refreshCalls, 2);
+
+      const mutationOutcome = await authenticatedMutation('/api/providers', 'POST', { name: 'test' });
+      assert.equal(mutationOutcome.kind, 'response');
+      assert.equal(mutationOutcome.response.status, 200);
+      assert.equal(csrfCalls, 2);
+      assert.equal(refreshCalls, 3);
+      assert.equal(mutationCalls, 1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
