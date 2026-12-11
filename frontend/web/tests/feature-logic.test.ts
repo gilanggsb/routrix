@@ -22,6 +22,7 @@ import {
   extractProviderModelRows,
   filterProviderCards,
   findNewImportedModelIds,
+  formatProviderEntityName,
   generateUniqueEntityId,
   nodeDraftFromModel,
   normalizeProviderModelIds,
@@ -228,6 +229,9 @@ describe('providers and keys pure logic', () => {
       'https://weizerouter.web.id/v1/models'
     );
     assert.equal(appendModelsPathIfEligible('https://weizerouter.web.id/v1/models'), null);
+    assert.equal(formatProviderEntityName('conn-123', 'premkey'), 'premkey');
+    assert.equal(formatProviderEntityName('conn-123', '   '), 'conn-123');
+    assert.equal(formatProviderEntityName('conn-123', null), 'conn-123');
 
     const conn1 = { ...existingConn, id: 'c1', priority: 1 };
     const conn2 = { ...existingConn, id: 'c2', priority: 2 };

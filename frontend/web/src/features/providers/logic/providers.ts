@@ -17,12 +17,12 @@ import {
   type ProviderNodePayload
 } from '../services/providers-api';
 import {
-  appendModelsPathIfEligible,
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
   computeReorderedConnectionPriorities,
   connectionDraftFromModel,
   findNewImportedModelIds,
+  formatProviderEntityName,
   normalizeProviderModelIds,
   parseFetchedModelIds,
   type ConnectionDraft,
@@ -65,15 +65,16 @@ async function runProbeAction(
 }
 
 /** Probe a saved provider connection using its stored URL and decrypted credentials. */
-export function testConnectionAction(ui: ActionState, connectionId: string) {
-  return runProbeAction(ui, () => validateProviderConnection(connectionId), `Connection "${connectionId}"`);
+export function testConnectionAction(ui: ActionState, connectionId: string, connectionName?: string) {
+  const label = formatProviderEntityName(connectionId, connectionName);
+  return runProbeAction(ui, () => validateProviderConnection(connectionId), `Connection "${label}"`);
 }
 
 /** Probe a connection draft directly from the Add/Edit modal before or after saving. */
 export async function testConnectionDraftAction(
   ui: ActionState,
   editing: ProviderConnection | null,
-  draft: Pick<ConnectionDraft, 'baseUrl'>,
+  draft: Pick<ConnectionDraft, 'baseUrl'> & { name?: string },
   secretApiKey: string
 ) {
   const payload = buildDraftConnectionValidationPayload(editing, draft, secretApiKey);
@@ -83,46 +84,15 @@ export async function testConnectionDraftAction(
     return { ok: false as const, status: 400, error: ui.errorMsg };
   }
 
-  ui.busy = true;
-  ui.errorMsg = '';
-  ui.notice = '';
-  try {
-    const res = await validateConnectionDraft(payload);
-    if (!res.ok) {
-      ui.errorMsg = formatActionError(res);
-      return res;
-    }
-    if (res.data.valid) {
-      ui.notice = `Connection verified (HTTP ${res.data.status}).`;
-      return res;
-    }
-    if (res.data.status === 404 && payload.baseUrl) {
-      const modelsUrl = appendModelsPathIfEligible(payload.baseUrl);
-      if (modelsUrl) {
-        const modelsRes = await validateConnectionDraft({
-          baseUrl: modelsUrl,
-          ...(payload.apiKey ? { apiKey: payload.apiKey } : {})
-        });
-        if (modelsRes.ok && modelsRes.data.valid) {
-          ui.notice = `Connection verified via /models (HTTP ${modelsRes.data.status}).`;
-          return modelsRes;
-        }
-        if (modelsRes.ok) {
-          ui.errorMsg = `Connection check failed (HTTP ${modelsRes.data.status}).`;
-          return modelsRes;
-        }
-      }
-    }
-    ui.errorMsg = `Connection check failed (HTTP ${res.data.status}).`;
-    return res;
-  } finally {
-    ui.busy = false;
-  }
+  const trimmedName = draft.name?.trim() || editing?.name?.trim();
+  const label = trimmedName ? `Connection "${trimmedName}"` : 'Connection';
+  return runProbeAction(ui, () => validateConnectionDraft(payload), label);
 }
 
 /** Probe a saved provider node URL using SSRF-guarded validation. */
-export function testNodeAction(ui: ActionState, nodeId: string) {
-  return runProbeAction(ui, () => validateProviderNode(nodeId), `Node "${nodeId}"`);
+export function testNodeAction(ui: ActionState, nodeId: string, nodeName?: string) {
+  const label = formatProviderEntityName(nodeId, nodeName);
+  return runProbeAction(ui, () => validateProviderNode(nodeId), `Node "${label}"`);
 }
 
 /** Save a new or edited provider connection and refresh state on success. */
@@ -133,10 +103,12 @@ export function saveConnectionAction(
   onSuccess: () => Promise<void>
 ) {
   return runApiAction(ui, () => saveProviderConnection(editingId, payload), {
-    successNotice: (data) =>
-      editingId
-        ? `Updated provider connection "${data.connection.id}".`
-        : `Created provider connection "${data.connection.id}".`,
+    successNotice: (data) => {
+      const label = formatProviderEntityName(data.connection.id, data.connection.name);
+      return editingId
+        ? `Updated provider connection "${label}".`
+        : `Created provider connection "${label}".`;
+    },
     onSuccess
   });
 }
@@ -149,8 +121,9 @@ export function toggleConnectionActiveAction(
   onSuccess: () => Promise<void>
 ) {
   const payload = buildConnectionPayload({ ...connectionDraftFromModel(connection), isActive }, '');
+  const label = formatProviderEntityName(connection.id, connection.name);
   return runApiAction(ui, () => saveProviderConnection(connection.id, payload), {
-    successNotice: `${isActive ? 'Enabled' : 'Disabled'} connection "${connection.id}".`,
+    successNotice: `${isActive ? 'Enabled' : 'Disabled'} connection "${label}".`,
     onSuccess
   });
 }
@@ -191,10 +164,12 @@ export async function toggleProviderActiveAction(
 export function deleteConnectionAction(
   ui: ActionState,
   id: string,
-  onSuccess: () => Promise<void>
+  onSuccess: () => Promise<void>,
+  connectionName?: string
 ) {
+  const label = formatProviderEntityName(id, connectionName);
   return runApiAction(ui, () => deleteProviderConnection(id), {
-    successNotice: `Deleted provider connection "${id}".`,
+    successNotice: `Deleted provider connection "${label}".`,
     onSuccess
   });
 }
@@ -267,10 +242,12 @@ export function saveNodeAction(
   onSuccess: () => Promise<void>
 ) {
   return runApiAction(ui, () => saveProviderNode(editingId, payload), {
-    successNotice: (data) =>
-      editingId
-        ? `Updated provider node "${data.node.id}".`
-        : `Created provider node "${data.node.id}".`,
+    successNotice: (data) => {
+      const label = formatProviderEntityName(data.node.id, data.node.name);
+      return editingId
+        ? `Updated provider node "${label}".`
+        : `Created provider node "${label}".`;
+    },
     onSuccess
   });
 }
@@ -279,10 +256,12 @@ export function saveNodeAction(
 export function deleteNodeAction(
   ui: ActionState,
   id: string,
-  onSuccess: () => Promise<void>
+  onSuccess: () => Promise<void>,
+  nodeName?: string
 ) {
+  const label = formatProviderEntityName(id, nodeName);
   return runApiAction(ui, () => deleteProviderNode(id), {
-    successNotice: `Deleted provider node "${id}".`,
+    successNotice: `Deleted provider node "${label}".`,
     onSuccess
   });
 }
@@ -302,16 +281,21 @@ export async function testAllConnectionsAction(
   ui.errorMsg = '';
   ui.notice = '';
   let passed = 0;
+  const failedLabels: string[] = [];
   try {
     for (const conn of activeConns) {
       const res = await validateProviderConnection(conn.id);
-      if (res.ok && res.data.valid) passed += 1;
+      if (res.ok && res.data.valid) {
+        passed += 1;
+      } else {
+        failedLabels.push(formatProviderEntityName(conn.id, conn.name));
+      }
     }
     const failed = activeConns.length - passed;
     if (failed === 0) {
       ui.notice = `All ${activeConns.length} active connection${activeConns.length === 1 ? '' : 's'} passed.`;
     } else {
-      ui.errorMsg = `${passed}/${activeConns.length} connections passed (${failed} failed).`;
+      ui.errorMsg = `${passed}/${activeConns.length} connections passed (${failed} failed: ${failedLabels.join(', ')}).`;
     }
   } finally {
     ui.busy = false;

@@ -50,14 +50,31 @@ async fn validate_outbound_endpoint_route(
         let (target, extra_headers) =
             resolve_validation_target(&state, &db, keys.as_ref(), object).await?;
         let target_url = target.url.to_string();
-        let response = state
+        let mut response = state
             .outbound
             .execute_pinned(
                 target,
-                OutboundRequest::get(target_url).with_headers(extra_headers),
+                OutboundRequest::get(target_url.clone()).with_headers(extra_headers.clone()),
             )
             .await
             .map_err(map_outbound_error)?;
+        if response.status == StatusCode::NOT_FOUND
+            && let Some(models_url) = models_fallback_url(&target_url)
+        {
+            let models_target = state
+                .outbound
+                .validate_target(&models_url)
+                .await
+                .map_err(map_outbound_error)?;
+            response = state
+                .outbound
+                .execute_pinned(
+                    models_target,
+                    OutboundRequest::get(models_url).with_headers(extra_headers),
+                )
+                .await
+                .map_err(map_outbound_error)?;
+        }
         Ok::<Response, ApiError>(
             (
                 StatusCode::OK,
@@ -164,4 +181,15 @@ async fn resolve_connection_validation_url(
         .or(opt_json_non_empty_str(conn_obj, "url")?)
         .ok_or(ApiError::InvalidInput)?
         .to_owned())
+}
+
+fn models_fallback_url(target_url: &str) -> Option<String> {
+    if target_url.contains('?') || target_url.contains('#') {
+        return None;
+    }
+    let trimmed = target_url.trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.to_ascii_lowercase().ends_with("/models") {
+        return None;
+    }
+    Some(format!("{trimmed}/models"))
 }

@@ -157,14 +157,19 @@
     });
   }
 
-  async function handleDeleteConnection(id: string) {
-    await deleteConnectionAction(ui, id, async () => {
-      if (editingConn?.id === id) {
-        editingConn = null;
-        showConnectionModal = false;
-      }
-      await loadAll();
-    });
+  async function handleDeleteConnection(id: string, name?: string) {
+    await deleteConnectionAction(
+      ui,
+      id,
+      async () => {
+        if (editingConn?.id === id) {
+          editingConn = null;
+          showConnectionModal = false;
+        }
+        await loadAll();
+      },
+      name
+    );
   }
 
   async function handleToggleConnection(conn: ProviderConnection, nextActive: boolean) {
@@ -183,15 +188,20 @@
     });
   }
 
-  async function handleDeleteNode(id: string) {
-    await deleteNodeAction(ui, id, async () => {
-      if (editingNode?.id === id) {
-        editingNode = null;
-        showNodeModal = false;
-      }
-      await loadAll();
-      if (selectedProviderId === id) backToGrid();
-    });
+  async function handleDeleteNode(id: string, name?: string) {
+    await deleteNodeAction(
+      ui,
+      id,
+      async () => {
+        if (editingNode?.id === id) {
+          editingNode = null;
+          showNodeModal = false;
+        }
+        await loadAll();
+        if (selectedProviderId === id) backToGrid();
+      },
+      name
+    );
   }
 </script>
 
@@ -212,17 +222,26 @@
         onback={backToGrid}
         onaddConnection={() => openAddConnectionModal(selectedCard)}
         oneditConnection={openEditConnectionModal}
-        ondeleteConnection={(id) => void handleDeleteConnection(id)}
+        ondeleteConnection={(id) =>
+          void handleDeleteConnection(
+            id,
+            selectedCard.connections.find((conn) => conn.id === id)?.name
+          )}
         ondeleteSelectedConnections={(ids) =>
           void deleteSelectedConnectionsAction(ui, ids, loadAll)}
         onreorderConnection={(id, dir) =>
           void reorderConnectionsAction(ui, selectedCard.connections, id, dir, loadAll)}
-        ontestConnection={(id) => void testConnectionAction(ui, id)}
+        ontestConnection={(id) =>
+          void testConnectionAction(
+            ui,
+            id,
+            selectedCard.connections.find((conn) => conn.id === id)?.name
+          )}
         ontestAllConnections={() => void testAllConnectionsAction(ui, selectedCard.connections)}
         ontoggleConnection={(conn, next) => void handleToggleConnection(conn, next)}
         oneditNode={openEditNodeModal}
-        ontestNode={(id) => void testNodeAction(ui, id)}
-        ondeleteNode={(id) => void handleDeleteNode(id)}
+        ontestNode={(id) => void testNodeAction(ui, id, selectedCard.node?.name)}
+        ondeleteNode={(id) => void handleDeleteNode(id, selectedCard.node?.name)}
         onaddModel={(modelInput) =>
           addProviderModelAction(ui, selectedPrefix, modelInput, selectedModelRows, refreshModels)}
         ondeleteModel={(aliasKey) =>
