@@ -3,6 +3,44 @@
   gap: 1.5rem;
 }
 
+/* Tabs */
+.models-page .combos-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.3rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.65rem;
+  background: var(--rx-surface-muted);
+  justify-self: start;
+}
+
+.models-page .combos-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--rx-text-muted);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.models-page .combos-tab-btn:hover {
+  color: #fff;
+}
+
+.models-page .combos-tab-btn.active {
+  color: var(--rx-accent);
+  background: rgba(120, 212, 255, 0.12);
+  border-color: rgba(120, 212, 255, 0.35);
+}
+
 .models-page .row-actions {
   display: flex;
   gap: 0.45rem;
@@ -334,4 +372,15 @@
 .models-page .combo-add-model-btn:hover {
   border-color: var(--rx-accent);
   background: rgba(120, 212, 255, 0.08);
+}
+
+.models-page .alias-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.models-page .alias-target-row input {
+  flex: 1 1 14rem;
 }

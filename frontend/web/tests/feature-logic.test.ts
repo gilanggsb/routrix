@@ -42,12 +42,15 @@ import {
   toggleAllowEntry
 } from '../src/features/keys/logic/keys-pure.ts';
 import {
+  aliasEntriesFromRecord,
   buildComboPayload,
   comboDraftFromModel,
+  filterAliases,
   filterCombos,
   formatComboModels,
   moveComboModel,
   parseComboModels,
+  validateAliasDraft,
   validateComboName
 } from '../src/features/models/logic/models-pure.ts';
 import {
@@ -486,6 +489,22 @@ describe('models and proxy-pools pure logic', () => {
     ];
     assert.deepEqual(filterCombos(comboItems, 'gpt-6').map((c) => c.name), ['Fast']);
     assert.deepEqual(filterCombos(comboItems, 'code').map((c) => c.name), ['Code']);
+
+    const aliasEntries = aliasEntriesFromRecord({
+      'gpt-5-luna': 'weize/wz/gpt-6-luna',
+      'alpha': 'openai/gpt-4o',
+      'Self': 'self'
+    });
+    assert.deepEqual(aliasEntries, [
+      { alias: 'alpha', target: 'openai/gpt-4o' },
+      { alias: 'gpt-5-luna', target: 'weize/wz/gpt-6-luna' }
+    ]);
+    assert.deepEqual(filterAliases(aliasEntries, 'luna').map((a) => a.alias), ['gpt-5-luna']);
+    assert.deepEqual(filterAliases(aliasEntries, 'gpt-4o').map((a) => a.alias), ['alpha']);
+    assert.equal(validateAliasDraft('', 'openai/gpt-4o') !== '', true);
+    assert.equal(validateAliasDraft('fast', '') !== '', true);
+    assert.equal(validateAliasDraft('fast', 'fast') !== '', true);
+    assert.equal(validateAliasDraft('fast', 'openai/gpt-4o'), '');
   });
 
   it('builds proxy pool draft without echoing password and omits empty secret/status', () => {

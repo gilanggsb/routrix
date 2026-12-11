@@ -240,14 +240,19 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await tempKeyRow.getByRole('button', { name: 'Delete Temp Key' }).click();
   await expect(tempKeyRow).toHaveCount(0);
 
-  // Combos: T0.10 alias ordering + modal combo creation with ModelPickerModal, reorder, and strategy switch.
+  // Combos & Model Alias: tabbed Combos + Model Alias modals, ModelPickerModal, reorder, and strategy switch.
   await page.goto('/dashboard/models');
-  await expect(page.getByRole('heading', { name: 'Combos', level: 1 })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Combos' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Combos & Model Alias', level: 1 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Combos & Model Alias' })).toBeVisible();
+  await page.getByRole('tab', { name: /Model Alias/ }).click();
+  await page.getByRole('button', { name: /Create Alias/ }).first().click();
   await page.locator('#alias-name').fill('fast');
   await page.locator('#alias-target').fill('openai/gpt-4o');
-  await page.getByRole('button', { name: 'Save Alias' }).click();
-  await expect(page.getByText('Mapped alias "fast" -> "openai/gpt-4o".')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Create Alias', exact: true }).click();
+  const fastAliasRow = page.locator('[data-alias-row="fast"]');
+  await expect(fastAliasRow).toBeVisible();
+  await expect(fastAliasRow).toContainText('openai/gpt-4o');
+  await page.getByRole('tab', { name: /Combos/ }).click();
 
   await page.getByRole('button', { name: 'Create Combo' }).first().click();
   await page.locator('#combo-name').fill('smart-ui');
@@ -419,8 +424,9 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('body')).not.toContainText(nineRouterSecret);
 
   await page.goto('/dashboard/models');
-  await expect(page.locator('tr', { hasText: 'quick' })).toContainText('Fast');
   await expect(page.locator('[data-combo-row="Fast"]')).toBeVisible();
+  await page.getByRole('tab', { name: /Model Alias/ }).click();
+  await expect(page.locator('[data-alias-row="quick"]')).toContainText('Fast');
 
   // Sign out cleanly returns to login.
   await page.getByRole('button', { name: 'Sign out' }).click();

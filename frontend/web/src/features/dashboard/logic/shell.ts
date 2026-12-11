@@ -20,7 +20,7 @@ export const DASHBOARD_NAV_ITEMS: ReadonlyArray<DashboardNavItem> = [
   { href: APP_ROUTES.dashboard, label: 'Overview', iconKey: 'overview' },
   { href: APP_ROUTES.providers, label: 'Providers', iconKey: 'providers' },
   { href: APP_ROUTES.keys, label: 'API Keys', iconKey: 'keys' },
-  { href: APP_ROUTES.models, label: 'Combos', iconKey: 'models' },
+  { href: APP_ROUTES.models, label: 'Combos & Model Alias', iconKey: 'models' },
   { href: APP_ROUTES.proxyPools, label: 'Proxy Pools', iconKey: 'proxy-pools' },
   { href: APP_ROUTES.usage, label: 'Usage', iconKey: 'usage' },
   { href: APP_ROUTES.settings, label: 'Settings', iconKey: 'settings' },

@@ -99,3 +99,43 @@ export function buildComboPayload(draft: ComboDraft): ComboPayload {
     models: parseComboModels(draft.modelsText)
   };
 }
+
+export interface AliasEntry {
+  alias: string;
+  target: string;
+}
+
+/** Convert backend `aliases` map into sorted alias entries, omitting self-mapped provider model rows. */
+export function aliasEntriesFromRecord(aliases: Record<string, string>): AliasEntry[] {
+  return Object.entries(aliases)
+    .map(([alias, target]) => ({ alias: alias.trim(), target: target.trim() }))
+    .filter(
+      (entry) =>
+        entry.alias.length > 0 &&
+        entry.target.length > 0 &&
+        entry.alias.toLowerCase() !== entry.target.toLowerCase()
+    )
+    .sort((a, b) => a.alias.localeCompare(b.alias));
+}
+
+/** Filter alias entries by alias name or target model (case-insensitive). */
+export function filterAliases(entries: ReadonlyArray<AliasEntry>, query: string): AliasEntry[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...entries];
+  return entries.filter(
+    (entry) =>
+      entry.alias.toLowerCase().includes(needle) || entry.target.toLowerCase().includes(needle)
+  );
+}
+
+/** Validate alias form inputs before saving. */
+export function validateAliasDraft(alias: string, target: string): string {
+  const cleanAlias = alias.trim();
+  const cleanTarget = target.trim();
+  if (!cleanAlias) return 'Alias name is required.';
+  if (!cleanTarget) return 'Target model is required.';
+  if (cleanAlias.toLowerCase() === cleanTarget.toLowerCase()) {
+    return 'Alias and target model cannot be identical.';
+  }
+  return '';
+}

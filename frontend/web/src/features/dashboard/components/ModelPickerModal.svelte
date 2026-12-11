@@ -13,6 +13,7 @@
     selectedEntries: ReadonlyArray<string>;
     loadingCatalog: boolean;
     busy?: boolean;
+    singleSelect?: boolean;
     customPatternPlaceholder?: string;
     ontoggleEntry: (entry: string) => void;
     onselectBatch: (entries: string[]) => void;
@@ -27,6 +28,7 @@
     selectedEntries,
     loadingCatalog,
     busy = false,
+    singleSelect = false,
     customPatternPlaceholder = 'Add custom model or pattern (e.g. openai/gpt-4o)',
     ontoggleEntry,
     onselectBatch,
@@ -60,14 +62,20 @@
     }
   }
 
+  function handlePickEntry(entry: string) {
+    ontoggleEntry(entry);
+    if (singleSelect) onclose();
+  }
+
   function handleAddCustomPattern(event: SubmitEvent) {
     event.preventDefault();
     const pattern = customPattern.trim();
     if (!pattern || busy) return;
-    if (!selectedLowerSet.has(pattern.toLowerCase())) {
+    if (singleSelect || !selectedLowerSet.has(pattern.toLowerCase())) {
       ontoggleEntry(pattern);
     }
     customPattern = '';
+    if (singleSelect) onclose();
   }
 </script>
 
@@ -95,7 +103,7 @@
 
     <div class="rx-picker-toolbar">
       <span class="rx-muted">{filtered.visibleItems.length} models</span>
-      {#if filtered.visibleItems.length > 0}
+      {#if !singleSelect && filtered.visibleItems.length > 0}
         <button
           type="button"
           class="rx-btn secondary small"
@@ -136,7 +144,7 @@
                   class:selected={isSelected}
                   disabled={busy}
                   aria-pressed={isSelected}
-                  onclick={() => ontoggleEntry(item)}
+                  onclick={() => handlePickEntry(item)}
                 >
                   {item}
                 </button>
