@@ -1,12 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { APP_ROUTES } from '../../../lib/routes';
-  import {
-    endSession,
-    requireSession,
-    submitChat,
-    type DashboardState
-  } from '../../auth/logic/session';
+  import { ChevronDown, ChevronRight, Plus, Send } from '@lucide/svelte';
+  import { submitChat, type DashboardState } from '../../auth/logic/session';
+  import PillToggle from '../components/PillToggle.svelte';
   import {
     buildChatCompletionRequest,
     loadChatModels,
@@ -15,53 +11,73 @@
     type ChatUsageSummary,
     type SelectableModelOption
   } from '../logic/chat';
-  import { DASHBOARD_NAV_ITEMS } from '../logic/shell';
   import './DashboardChatPanel.css';
 
-  let sessionState: DashboardState = $state('checking');
+  interface Props {
+    initialSessionState?: DashboardState;
+  }
+
+  let { initialSessionState = 'authenticated' }: Props = $props();
+
+  let sessionOverride = $state<DashboardState | null>(null);
+  let sessionState = $derived(sessionOverride ?? initialSessionState);
+
   let modelOptions: SelectableModelOption[] = $state([]);
   let selectedPreset = $state('');
   let modelInput = $state('');
+  let compareMode = $state(false);
+  let selectedPresetB = $state('');
+  let modelInputB = $state('');
+
+  let showSystemPrompt = $state(false);
   let systemPrompt = $state('');
   let userPrompt = $state('');
   let streamEnabled = $state(true);
   let sending = $state(false);
+
   let playgroundError = $state('');
   let turns: ChatCompletionMessage[] = $state([]);
   let streamingDraft = $state('');
   let replyModel = $state<string | null>(null);
   let replyUsage = $state<ChatUsageSummary | null>(null);
 
-  const chatNavItems = DASHBOARD_NAV_ITEMS.filter((item) => item.href !== APP_ROUTES.chat);
+  let playgroundErrorB = $state('');
+  let turnsB: ChatCompletionMessage[] = $state([]);
+  let streamingDraftB = $state('');
+  let replyModelB = $state<string | null>(null);
+  let replyUsageB = $state<ChatUsageSummary | null>(null);
 
   onMount(async () => {
-    sessionState = await requireSession();
-    if (sessionState === 'authenticated') {
-      const loaded = await loadChatModels();
-      modelOptions = loaded.options;
-      if (loaded.options.length > 0 && !modelInput.trim()) {
-        selectedPreset = loaded.options[0].value;
-        modelInput = loaded.options[0].value;
-      }
+    const loaded = await loadChatModels();
+    modelOptions = loaded.options;
+    if (loaded.options.length > 0 && !modelInput.trim()) {
+      selectedPreset = loaded.options[0].value;
+      modelInput = loaded.options[0].value;
+    }
+    if (loaded.options.length > 1 && !modelInputB.trim()) {
+      selectedPresetB = loaded.options[1].value;
+      modelInputB = loaded.options[1].value;
+    } else if (loaded.options.length > 0 && !modelInputB.trim()) {
+      selectedPresetB = loaded.options[0].value;
+      modelInputB = loaded.options[0].value;
     }
   });
 
   function handlePresetChange(event: Event) {
     const target = event.currentTarget as HTMLSelectElement;
     selectedPreset = target.value;
-    if (target.value) {
-      modelInput = target.value;
-    }
+    if (target.value) modelInput = target.value;
+  }
+
+  function handlePresetBChange(event: Event) {
+    const target = event.currentTarget as HTMLSelectElement;
+    selectedPresetB = target.value;
+    if (target.value) modelInputB = target.value;
   }
 
   async function runChat() {
-    sessionState = 'submitting';
-    sessionState = await submitChat();
-  }
-
-  async function signOut() {
-    sessionState = 'submitting';
-    sessionState = await endSession();
+    sessionOverride = 'submitting';
+    sessionOverride = await submitChat();
   }
 
   function clearConversation() {
@@ -70,221 +86,437 @@
     replyModel = null;
     replyUsage = null;
     playgroundError = '';
+
+    turnsB = [];
+    streamingDraftB = '';
+    replyModelB = null;
+    replyUsageB = null;
+    playgroundErrorB = '';
   }
 
-  async function handlePlaygroundSubmit(event: SubmitEvent) {
-    event.preventDefault();
-    playgroundError = '';
-    const promptText = userPrompt.trim();
+  async function runSingleTarget(
+    targetModel: string,
+    promptText: string,
+    history: ChatCompletionMessage[],
+    onDelta: (d: { content: string; model: string | null; usage: ChatUsageSummary | null }) => void
+  ): Promise<{
+    ok: boolean;
+    signedOut?: boolean;
+    content?: string;
+    model?: string | null;
+    usage?: ChatUsageSummary | null;
+    error?: string;
+  }> {
     const request = buildChatCompletionRequest(
+      targetModel,
+      promptText,
+      systemPrompt,
+      history,
+      streamEnabled
+    );
+    if (!request) {
+      return { ok: false, error: 'Enter both a target model/alias/combo and a prompt message.' };
+    }
+    try {
+      const outcome = await sendGatewayChatAction(request, onDelta);
+      if (outcome.kind === 'signed-out') {
+        return { ok: false, signedOut: true };
+      }
+      if (outcome.kind === 'error') {
+        return { ok: false, error: `Gateway error (${outcome.status}): ${outcome.error}` };
+      }
+      return {
+        ok: true,
+        content: outcome.content,
+        model: outcome.model ?? request.model,
+        usage: outcome.usage
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error && error.message
+            ? `Gateway error: ${error.message}`
+            : 'Gateway request failed unexpectedly.'
+      };
+    }
+  }
+
+  async function sendPlaygroundMessage() {
+    playgroundError = '';
+    playgroundErrorB = '';
+    const promptText = userPrompt.trim();
+    const primaryReq = buildChatCompletionRequest(
       modelInput,
       promptText,
       systemPrompt,
       turns,
       streamEnabled
     );
-    if (!request) {
+    if (!primaryReq) {
       playgroundError = 'Enter both a target model/alias/combo and a prompt message.';
+      return;
+    }
+    if (compareMode && !modelInputB.trim()) {
+      playgroundErrorB = 'Select or enter a comparison Model B.';
       return;
     }
 
     sending = true;
     streamingDraft = '';
+    streamingDraftB = '';
+    const historyA = [...turns];
+    const historyB = [...turnsB];
+
     try {
-      const outcome = await sendGatewayChatAction(request, (delta) => {
+      const primaryPromise = runSingleTarget(modelInput, promptText, historyA, (delta) => {
         streamingDraft = delta.content;
         if (delta.model) replyModel = delta.model;
         if (delta.usage) replyUsage = delta.usage;
       });
 
-      if (outcome.kind === 'signed-out') {
-        sessionState = 'signed-out';
-        return;
-      }
-      if (outcome.kind === 'error') {
-        streamingDraft = '';
-        playgroundError = `Gateway error (${outcome.status}): ${outcome.error}`;
+      const secondaryPromise = compareMode
+        ? runSingleTarget(modelInputB, promptText, historyB, (delta) => {
+            streamingDraftB = delta.content;
+            if (delta.model) replyModelB = delta.model;
+            if (delta.usage) replyUsageB = delta.usage;
+          })
+        : Promise.resolve(null);
+
+      const [resA, resB] = await Promise.all([primaryPromise, secondaryPromise]);
+
+      if (resA.signedOut || resB?.signedOut) {
+        sessionOverride = 'signed-out';
         return;
       }
 
-      turns = [
-        ...turns,
-        { role: 'user', content: promptText },
-        { role: 'assistant', content: outcome.content }
-      ];
-      streamingDraft = '';
-      userPrompt = '';
-      replyModel = outcome.model ?? request.model;
-      replyUsage = outcome.usage;
-    } catch (error) {
-      streamingDraft = '';
-      playgroundError =
-        error instanceof Error && error.message
-          ? `Gateway error: ${error.message}`
-          : 'Gateway request failed unexpectedly.';
+      let anyOk = false;
+      if (resA.ok) {
+        turns = [
+          ...turns,
+          { role: 'user', content: promptText },
+          { role: 'assistant', content: resA.content ?? '' }
+        ];
+        streamingDraft = '';
+        replyModel = resA.model ?? primaryReq.model;
+        replyUsage = resA.usage ?? null;
+        anyOk = true;
+      } else {
+        streamingDraft = '';
+        playgroundError = resA.error ?? 'Gateway request failed unexpectedly.';
+      }
+
+      if (compareMode && resB) {
+        if (resB.ok) {
+          turnsB = [
+            ...turnsB,
+            { role: 'user', content: promptText },
+            { role: 'assistant', content: resB.content ?? '' }
+          ];
+          streamingDraftB = '';
+          replyModelB = resB.model ?? modelInputB.trim();
+          replyUsageB = resB.usage ?? null;
+          anyOk = true;
+        } else {
+          streamingDraftB = '';
+          playgroundErrorB = resB.error ?? 'Gateway request failed unexpectedly.';
+        }
+      }
+
+      if (anyOk) {
+        userPrompt = '';
+      }
     } finally {
       sending = false;
     }
   }
+
+  async function handlePlaygroundSubmit(event: SubmitEvent) {
+    event.preventDefault();
+    await sendPlaygroundMessage();
+  }
+
+  function handlePromptKeydown(event: KeyboardEvent) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!sending && sessionState !== 'submitting') {
+        void sendPlaygroundMessage();
+      }
+    }
+  }
 </script>
 
-<main class="chat-shell rx-dark-page">
-  <section class="chat-card" aria-labelledby="chat-title">
-    <p class="eyebrow">Production dashboard</p>
-    <h1 id="chat-title">Dashboard chat</h1>
-    <p>
-      Requests use same-origin cookie authentication and CSRF protection. Test configured providers,
-      aliases, or combos below, or run the local auth smoke check.
-    </p>
+<div class="chat-playground">
+  <div class="playground-topbar">
+    <div class="playground-topbar-left">
+      <h2 id="playground-heading" class="playground-section-title">Gateway Chat Playground</h2>
+      <div class="playground-session-pill rx-badge" role="status" aria-live="polite">
+        {#if sessionState === 'checking'}
+          Checking session…
+        {:else if sessionState === 'authenticated'}
+          Authenticated.
+        {:else if sessionState === 'submitting'}
+          Working…
+        {:else if sessionState === 'chat-unavailable'}
+          Chat unavailable.
+        {:else if sessionState === 'auth-unavailable'}
+          Authentication unavailable.
+        {:else}
+          Sign in required.
+        {/if}
+      </div>
+    </div>
 
-    {#if sessionState === 'authenticated' || sessionState === 'submitting' || sessionState === 'chat-unavailable'}
-      <nav class="chat-nav" aria-label="Core workspace">
-        {#each chatNavItems as item (item.href)}
-          <a href={item.href}>{item.label}</a>
-        {/each}
-      </nav>
-      <div class="actions">
-        <button type="button" onclick={runChat} disabled={sessionState === 'submitting' || sending}>
-          Try local chat
-        </button>
-        <button
-          class="secondary"
-          type="button"
-          onclick={signOut}
-          disabled={sessionState === 'submitting' || sending}
+    <div class="playground-topbar-actions">
+      <button
+        class="rx-btn secondary small"
+        type="button"
+        onclick={runChat}
+        disabled={sessionState === 'submitting' || sending}
+      >
+        Try local chat
+      </button>
+      <button
+        class="rx-btn secondary small"
+        type="button"
+        onclick={clearConversation}
+        disabled={sending}
+      >
+        <Plus size={14} />
+        <span>New Chat</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Config Card -->
+  <section class="rx-card playground-config-card" aria-labelledby="playground-heading">
+    <div class="playground-config-row">
+      <div class="rx-field">
+        <label for="chat-model-select">Preset (Alias / Combo / Model)</label>
+        <select
+          id="chat-model-select"
+          value={selectedPreset}
+          onchange={handlePresetChange}
+          disabled={sending}
         >
-          Sign out
-        </button>
+          <option value="">
+            {modelOptions.length > 0 ? 'Select configured target…' : 'No configured targets yet'}
+          </option>
+          {#each modelOptions as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
       </div>
 
-      <section class="playground" aria-labelledby="playground-heading">
-        <h2 id="playground-heading">Gateway Chat Playground</h2>
-        <form class="playground-form" onsubmit={handlePlaygroundSubmit} novalidate>
-          <div class="playground-row">
-            <div class="field">
-              <label for="chat-model-select">Configured alias, combo, or model</label>
-              <select
-                id="chat-model-select"
-                value={selectedPreset}
-                onchange={handlePresetChange}
-                disabled={sending}
-              >
-                <option value="">
-                  {modelOptions.length > 0 ? 'Select configured target…' : 'No configured targets yet'}
-                </option>
-                {#each modelOptions as option (option.value)}
-                  <option value={option.value}>{option.label}</option>
-                {/each}
-              </select>
-            </div>
-            <div class="field">
-              <label for="chat-model-input">Target model / alias / combo</label>
-              <input
-                id="chat-model-input"
-                type="text"
-                bind:value={modelInput}
-                placeholder="e.g. fast or openai/gpt-4o-mini"
-                disabled={sending}
-              />
-            </div>
-          </div>
+      <div class="rx-field">
+        <label for="chat-model-input">Model</label>
+        <input
+          id="chat-model-input"
+          type="text"
+          bind:value={modelInput}
+          placeholder="e.g. fast or openai/gpt-4o-mini"
+          disabled={sending}
+        />
+      </div>
 
-          <div class="field">
-            <label for="chat-system">System prompt (optional)</label>
-            <input
-              id="chat-system"
-              type="text"
-              bind:value={systemPrompt}
-              placeholder="You are a helpful assistant."
-              disabled={sending}
-            />
-          </div>
+      <div class="compare-toggle-wrap">
+        <PillToggle
+          checked={compareMode}
+          disabled={sending}
+          label="Toggle compare mode"
+          ontoggle={(next) => (compareMode = next)}
+        />
+        <span class="compare-toggle-text">Compare mode</span>
+      </div>
+    </div>
 
-          <div class="field">
-            <label for="chat-prompt">Message</label>
-            <textarea
-              id="chat-prompt"
-              rows="3"
-              bind:value={userPrompt}
-              placeholder="Ask the configured gateway a question…"
-              disabled={sending}
-            ></textarea>
-          </div>
+    {#if compareMode}
+      <div class="playground-config-row compare-row">
+        <div class="rx-field">
+          <label for="chat-model-b-select">Compare Preset (Model B)</label>
+          <select
+            id="chat-model-b-select"
+            value={selectedPresetB}
+            onchange={handlePresetBChange}
+            disabled={sending}
+          >
+            <option value="">
+              {modelOptions.length > 0 ? 'Select Model B…' : 'No configured targets yet'}
+            </option>
+            {#each modelOptions as option (option.value)}
+              <option value={option.value}>{option.label}</option>
+            {/each}
+          </select>
+        </div>
 
-          <div class="playground-controls">
-            <label class="stream-toggle">
-              <input id="chat-stream" type="checkbox" bind:checked={streamEnabled} disabled={sending} />
-              <span>Stream response (SSE)</span>
-            </label>
-            <div class="playground-actions">
-              <button type="submit" disabled={sending || sessionState === 'submitting'}>
-                {sending ? 'Sending…' : 'Send Chat'}
-              </button>
-              {#if turns.length > 0 || streamingDraft !== ''}
-                <button
-                  class="secondary"
-                  type="button"
-                  onclick={clearConversation}
-                  disabled={sending}
-                >
-                  Clear chat
-                </button>
-              {/if}
-            </div>
+        <div class="rx-field">
+          <label for="chat-model-b-input">Model B</label>
+          <input
+            id="chat-model-b-input"
+            type="text"
+            bind:value={modelInputB}
+            placeholder="e.g. claude/sonnet"
+            disabled={sending}
+          />
+        </div>
+      </div>
+    {/if}
+
+    <div class="playground-subcontrols">
+      <button
+        type="button"
+        class="system-prompt-toggle"
+        aria-expanded={showSystemPrompt}
+        aria-controls="chat-system-panel"
+        onclick={() => (showSystemPrompt = !showSystemPrompt)}
+      >
+        {#if showSystemPrompt}
+          <ChevronDown size={15} />
+        {:else}
+          <ChevronRight size={15} />
+        {/if}
+        <span>System prompt</span>
+        {#if systemPrompt.trim()}
+          <span class="rx-badge ok">active</span>
+        {/if}
+      </button>
+
+      <label class="stream-toggle">
+        <input id="chat-stream" type="checkbox" bind:checked={streamEnabled} disabled={sending} />
+        <span>Stream response (SSE)</span>
+      </label>
+    </div>
+
+    {#if showSystemPrompt}
+      <div id="chat-system-panel" class="rx-field system-prompt-box">
+        <label for="chat-system" class="sr-only">System prompt</label>
+        <textarea
+          id="chat-system"
+          rows="3"
+          bind:value={systemPrompt}
+          placeholder="Optional system prompt applied to every message in this session..."
+          disabled={sending}
+        ></textarea>
+      </div>
+    {/if}
+  </section>
+
+  <!-- Chat Stage -->
+  <div class="chat-stage" class:compare={compareMode}>
+    <section class="rx-card chat-pane" aria-live="polite">
+      <div class="chat-pane-head">
+        <span class="pane-model-tag">
+          <span class="rx-dot ok"></span>
+          <span>{(replyModel || modelInput || 'No model selected').toUpperCase()}</span>
+        </span>
+        {#if replyUsage}
+          <span class="rx-muted pane-tokens">
+            {replyUsage.promptTokens} prompt · {replyUsage.completionTokens} completion ({replyUsage.totalTokens} total)
+          </span>
+        {/if}
+      </div>
+
+      <div class="chat-thread">
+        {#if turns.length === 0 && streamingDraft === '' && !playgroundError}
+          <p class="rx-muted chat-empty">
+            Send a message below to test your configured model, combo, or alias.
+          </p>
+        {/if}
+
+        {#each turns as turn, idx (idx)}
+          <div class="reply-turn" class:user={turn.role === 'user'}>
+            <span class="turn-role">{turn.role}</span>
+            <pre class="reply-body">{turn.content || '(empty response)'}</pre>
           </div>
-        </form>
+        {/each}
+
+        {#if streamingDraft !== ''}
+          <div class="reply-turn">
+            <span class="turn-role">assistant (streaming…)</span>
+            <pre class="reply-body">{streamingDraft}</pre>
+          </div>
+        {/if}
 
         {#if playgroundError}
           <div class="playground-alert" role="alert">{playgroundError}</div>
         {/if}
+      </div>
+    </section>
 
-        {#if turns.length > 0 || streamingDraft !== '' || replyModel !== null}
-          <div class="playground-reply" aria-live="polite">
-            <div class="reply-meta">
-              <strong>Conversation</strong>
-              {#if replyModel}
-                <span>Model: {replyModel}</span>
-              {/if}
-              {#if replyUsage}
-                <span>
-                  Tokens: {replyUsage.promptTokens} prompt / {replyUsage.completionTokens} completion
-                  ({replyUsage.totalTokens} total)
-                </span>
-              {/if}
+    {#if compareMode}
+      <section class="rx-card chat-pane" aria-live="polite">
+        <div class="chat-pane-head">
+          <span class="pane-model-tag">
+            <span class="rx-dot ok"></span>
+            <span>{(replyModelB || modelInputB || 'No model selected').toUpperCase()}</span>
+          </span>
+          {#if replyUsageB}
+            <span class="rx-muted pane-tokens">
+              {replyUsageB.promptTokens} prompt · {replyUsageB.completionTokens} completion ({replyUsageB.totalTokens} total)
+            </span>
+          {/if}
+        </div>
+
+        <div class="chat-thread">
+          {#if turnsB.length === 0 && streamingDraftB === '' && !playgroundErrorB}
+            <p class="rx-muted chat-empty">
+              Comparison responses for Model B will appear here.
+            </p>
+          {/if}
+
+          {#each turnsB as turn, idx (idx)}
+            <div class="reply-turn" class:user={turn.role === 'user'}>
+              <span class="turn-role">{turn.role}</span>
+              <pre class="reply-body">{turn.content || '(empty response)'}</pre>
             </div>
-            <div class="reply-thread">
-              {#each turns as turn, idx (idx)}
-                <div class="reply-turn" class:user={turn.role === 'user'}>
-                  <span class="turn-role">{turn.role}</span>
-                  <pre class="reply-body">{turn.content || '(empty response)'}</pre>
-                </div>
-              {/each}
-              {#if streamingDraft !== ''}
-                <div class="reply-turn">
-                  <span class="turn-role">assistant (streaming…)</span>
-                  <pre class="reply-body">{streamingDraft}</pre>
-                </div>
-              {/if}
+          {/each}
+
+          {#if streamingDraftB !== ''}
+            <div class="reply-turn">
+              <span class="turn-role">assistant (streaming…)</span>
+              <pre class="reply-body">{streamingDraftB}</pre>
             </div>
-          </div>
-        {/if}
+          {/if}
+
+          {#if playgroundErrorB}
+            <div class="playground-alert" role="alert">{playgroundErrorB}</div>
+          {/if}
+        </div>
       </section>
     {/if}
+  </div>
 
-    <div class="status" role="status" aria-live="polite">
-      {#if sessionState === 'checking'}
-        <strong>Checking session…</strong>
-      {:else if sessionState === 'authenticated'}
-        <strong>Authenticated.</strong> Your local session is active.
-      {:else if sessionState === 'submitting'}
-        <strong>Working…</strong>
-      {:else if sessionState === 'chat-unavailable'}
-        <strong>Chat unavailable.</strong> No provider was contacted.
-      {:else if sessionState === 'auth-unavailable'}
-        <strong>Authentication unavailable.</strong> The local server is not configured.
-      {:else}
-        <strong>Sign in required.</strong>
-      {/if}
+  <!-- Bottom Composer -->
+  <form class="rx-card chat-composer-card" onsubmit={handlePlaygroundSubmit} novalidate>
+    <div class="composer-row">
+      <div class="rx-field composer-field">
+        <label for="chat-prompt" class="sr-only">Message</label>
+        <textarea
+          id="chat-prompt"
+          rows="2"
+          bind:value={userPrompt}
+          onkeydown={handlePromptKeydown}
+          placeholder="Type a message... (Enter to send, Shift+Enter for new line)"
+          disabled={sending}
+        ></textarea>
+      </div>
+      <button
+        class="rx-btn composer-send-btn"
+        type="submit"
+        disabled={sending || sessionState === 'submitting'}
+      >
+        <Send size={15} />
+        <span>{sending ? 'Sending…' : 'Send Chat'}</span>
+      </button>
     </div>
-  </section>
-</main>
+  </form>
+
+  <div class="playground-tip-bar">
+    <span class="rx-badge">tip</span>
+    <span class="rx-muted">
+      {streamEnabled
+        ? 'Streaming active. Requests route through configured Routrix providers, combos, and aliases.'
+        : 'Streaming disabled. Waiting for full completion response.'}
+    </span>
+  </div>
+</div>

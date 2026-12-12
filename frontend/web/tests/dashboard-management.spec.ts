@@ -343,11 +343,15 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(exportedBundle).not.toContain(poolSecret);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 
-  // Interactive /dashboard/chat playground validates empty input, supports stream toggle, handles gateway errors cleanly, and keeps Try local chat intact.
+  // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports collapsible system prompt & compare mode, and handles gateway errors cleanly.
   await page.goto('/dashboard/chat');
+  await expect(page.getByRole('navigation', { name: 'Dashboard navigation' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
   await expect(page.locator('#chat-model-select')).toContainText('fast -> openai/gpt-4o');
   await expect(page.locator('#chat-stream')).toBeChecked();
+  await expect(page.locator('#chat-system')).toHaveCount(0);
+  await page.getByRole('button', { name: 'System prompt' }).click();
+  await expect(page.locator('#chat-system')).toBeVisible();
   await page.getByRole('button', { name: 'Send Chat' }).click();
   await expect(page.getByRole('alert')).toContainText('Enter both a target model/alias/combo and a prompt message.');
 
