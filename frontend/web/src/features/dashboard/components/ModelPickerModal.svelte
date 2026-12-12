@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { Cpu, Info, Layers, Plus, Search } from '@lucide/svelte';
+  import { Cpu, Info, Layers, Plus } from '@lucide/svelte';
   import ModalDialog from './ModalDialog.svelte';
+  import SearchInput from './SearchInput.svelte';
   import {
     filterModelPickerGroups,
     type ModelPickerGroup
@@ -89,17 +90,12 @@
       </span>
     </div>
 
-    <div class="rx-picker-search-wrap">
-      <Search size={15} class="rx-picker-search-icon" />
-      <input
-        id="key-access-search"
-        type="search"
-        class="rx-picker-search-input"
-        bind:value={searchQuery}
-        placeholder="Search models (e.g. claude -haiku, !embed, /regex/)..."
-        aria-label="Search combos and models"
-      />
-    </div>
+    <SearchInput
+      id="key-access-search"
+      bind:value={searchQuery}
+      placeholder="Search models (e.g. claude -haiku, !embed, /regex/)..."
+      ariaLabel="Search combos and models"
+    />
 
     <div class="rx-picker-toolbar">
       <span class="rx-muted">{filtered.visibleItems.length} models</span>

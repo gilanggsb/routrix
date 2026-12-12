@@ -273,11 +273,16 @@ function extractConnectionPrefix(conns: ReadonlyArray<ProviderConnection>): stri
   return '';
 }
 
+export interface ProviderCatalog {
+  customCards: ProviderCardItem[];
+  builtinCards: ProviderCardItem[];
+}
+
 /** Group provider connections and custom nodes into 9router-style Custom + Built-in provider cards. */
 export function buildProviderCatalog(
   connections: ReadonlyArray<ProviderConnection>,
   nodes: ReadonlyArray<ProviderNode>
-): { customCards: ProviderCardItem[]; builtinCards: ProviderCardItem[] } {
+): ProviderCatalog {
   const nodeIds = new Set(nodes.map((node) => node.id));
   const byProvider = new Map<string, ProviderConnection[]>();
 

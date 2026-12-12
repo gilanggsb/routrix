@@ -87,48 +87,10 @@
   min-width: 15.5rem;
 }
 
-.models-page .combos-search-wrap {
-  position: relative;
-}
-
-.models-page .combos-search-icon {
-  position: absolute;
-  left: 0.75rem;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--rx-text-muted);
-  pointer-events: none;
-}
-
-.models-page .combos-search-input {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 2.3rem;
-  border: 1px solid var(--rx-border);
-  border-radius: 0.5rem;
-  padding: 0.35rem 0.75rem 0.35rem 2.15rem;
-  background: var(--rx-input-bg);
-  color: var(--rx-text);
-  font: inherit;
-  font-size: 0.88rem;
-}
-
 /* Select all & Combo rows */
 .models-page .combos-list-wrap {
   display: grid;
   gap: 0.75rem;
-}
-
-.models-page .combos-select-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.55rem 0.85rem;
-  border: 1px solid var(--rx-border);
-  border-radius: 0.65rem;
-  background: var(--rx-surface-muted);
 }
 
 .models-page .combos-select-all {

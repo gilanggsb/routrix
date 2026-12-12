@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { Bot, Check, CheckCircle2, Copy, Download, FlaskConical, Plus, Trash2, XCircle } from '@lucide/svelte';
+  import { Bot, CheckCircle2, Download, FlaskConical, Plus, Trash2, XCircle } from '@lucide/svelte';
   import type { ProviderConnection } from '../../../lib/api-client';
+  import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import type { ProviderCardItem, ProviderModelRow } from '../logic/providers-pure';
 
   interface Props {
@@ -28,7 +29,6 @@
   }: Props = $props();
 
   let newModelInput = $state('');
-  let copiedKey: string | null = $state(null);
   let testingModel: string | null = $state(null);
   let testStatuses: Record<string, 'ok' | 'error'> = $state({});
 
@@ -39,18 +39,6 @@
     if (!newModelInput.trim() || busy) return;
     const ok = await onaddModel(newModelInput);
     if (ok) newModelInput = '';
-  }
-
-  async function copyFullModel(fullModel: string) {
-    try {
-      await navigator.clipboard?.writeText(fullModel);
-    } catch {
-      // Ignore clipboard failures in restricted contexts
-    }
-    copiedKey = fullModel;
-    setTimeout(() => {
-      if (copiedKey === fullModel) copiedKey = null;
-    }, 1500);
   }
 
   async function handleTest(fullModel: string) {
@@ -145,19 +133,12 @@
               </div>
               <div class="model-row-sub">
                 <code class="rx-mono model-full-code">{row.fullModel}</code>
-                <button
-                  type="button"
-                  class="rx-icon-btn small"
+                <CopyButton
+                  value={row.fullModel}
+                  size="sm"
                   title="Copy routed model ID"
-                  aria-label={`Copy ${row.fullModel}`}
-                  onclick={() => void copyFullModel(row.fullModel)}
-                >
-                  {#if copiedKey === row.fullModel}
-                    <Check size={14} />
-                  {:else}
-                    <Copy size={14} />
-                  {/if}
-                </button>
+                  ariaLabel={`Copy ${row.fullModel}`}
+                />
                 <button
                   type="button"
                   class="rx-icon-btn small"

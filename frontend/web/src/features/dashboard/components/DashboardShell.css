@@ -479,11 +479,12 @@
   font-size: 0.82rem;
 }
 
-.rx-picker-search-wrap {
+.rx-search-wrap {
   position: relative;
+  min-width: 0;
 }
 
-.rx-picker-search-icon {
+.rx-search-icon {
   position: absolute;
   left: 0.75rem;
   top: 50%;
@@ -492,7 +493,7 @@
   pointer-events: none;
 }
 
-.rx-picker-search-input {
+.rx-search-input {
   width: 100%;
   box-sizing: border-box;
   min-height: 2.35rem;
@@ -503,6 +504,28 @@
   color: #f5f9ff;
   font: inherit;
   font-size: 0.88rem;
+}
+
+.rx-select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2rem;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.55rem;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.rx-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+  color: var(--rx-text-soft);
+  cursor: pointer;
 }
 
 .rx-picker-toolbar {

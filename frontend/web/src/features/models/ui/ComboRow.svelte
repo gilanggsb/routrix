@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { Check, Copy, Layers, Pencil, Trash2 } from '@lucide/svelte';
+  import { Layers, Pencil, Trash2 } from '@lucide/svelte';
   import type { ComboItem } from '../../../lib/api-client';
+  import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import { comboModelStrings } from '../logic/models-pure';
 
   interface Props {
@@ -23,22 +24,9 @@
     ondelete
   }: Props = $props();
 
-  let copied = $state(false);
   let models = $derived(comboModelStrings(combo));
   let visibleModels = $derived(models.slice(0, 3));
   let extraCount = $derived(Math.max(0, models.length - 3));
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard?.writeText(combo.name);
-    } catch {
-      // Ignore clipboard failures in restricted contexts
-    }
-    copied = true;
-    setTimeout(() => {
-      copied = false;
-    }, 1500);
-  }
 </script>
 
 <div class="combo-row-card rx-card" data-combo-row={combo.name}>
@@ -83,19 +71,11 @@
     </select>
 
     <div class="combo-row-actions">
-      <button
-        type="button"
-        class="rx-icon-btn"
-        title={copied ? 'Copied!' : 'Copy combo name'}
-        aria-label={`Copy ${combo.name}`}
-        onclick={() => void handleCopy()}
-      >
-        {#if copied}
-          <Check size={16} />
-        {:else}
-          <Copy size={16} />
-        {/if}
-      </button>
+      <CopyButton
+        value={combo.name}
+        title="Copy combo name"
+        ariaLabel={`Copy ${combo.name}`}
+      />
       <button
         type="button"
         class="rx-icon-btn"

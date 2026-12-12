@@ -1,5 +1,5 @@
 import type { ProviderConnection } from '../../../lib/api-client';
-import { formatActionError, runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
+import { formatActionError, runApiAction, runBatchMutation, type ActionState } from '../../dashboard/logic/action-runner';
 import {
   deleteProviderConnection,
   deleteProviderModel,
@@ -175,28 +175,15 @@ export function deleteConnectionAction(
 }
 
 /** Delete multiple selected provider connections and refresh state on success. */
-export async function deleteSelectedConnectionsAction(
+export function deleteSelectedConnectionsAction(
   ui: ActionState,
   ids: ReadonlyArray<string>,
   onSuccess: () => Promise<void>
 ) {
-  if (ids.length === 0) return;
-  ui.busy = true;
-  ui.errorMsg = '';
-  ui.notice = '';
-  try {
-    const results = await Promise.all(ids.map((id) => deleteProviderConnection(id)));
-    const failed = results.find((res) => !res.ok);
-    if (failed && !failed.ok) {
-      ui.errorMsg = failed.error;
-      await onSuccess();
-      return;
-    }
-    ui.notice = `Deleted ${ids.length} connection${ids.length === 1 ? '' : 's'}.`;
-    await onSuccess();
-  } finally {
-    ui.busy = false;
-  }
+  return runBatchMutation(ui, ids, deleteProviderConnection, {
+    successNotice: (count) => `Deleted ${count} connection${count === 1 ? '' : 's'}.`,
+    onDone: onSuccess
+  });
 }
 
 /** Move a provider connection up or down by updating sequential priorities. */

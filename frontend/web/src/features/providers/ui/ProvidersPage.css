@@ -81,31 +81,9 @@
   gap: 0.75rem;
 }
 
-.providers-page .search-input-wrap {
-  position: relative;
+.providers-page .providers-search-box {
   flex: 1 1 15rem;
   max-width: 24rem;
-}
-
-.providers-page .search-icon {
-  position: absolute;
-  left: 0.75rem;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--rx-text-muted);
-  pointer-events: none;
-}
-
-.providers-page .toolbar-search {
-  width: 100%;
-  min-height: 2.25rem;
-  border: 1px solid var(--rx-border);
-  border-radius: 0.5rem;
-  padding: 0.35rem 0.75rem 0.35rem 2.15rem;
-  background: var(--rx-input-bg);
-  color: var(--rx-text);
-  font: inherit;
-  font-size: 0.88rem;
 }
 
 .providers-page .toolbar-actions {

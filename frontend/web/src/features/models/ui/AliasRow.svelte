@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Check, Copy, Pencil, Tag, Trash2 } from '@lucide/svelte';
+  import { Pencil, Tag, Trash2 } from '@lucide/svelte';
+  import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import type { AliasEntry } from '../logic/models-pure';
 
   interface Props {
@@ -19,20 +20,6 @@
     onedit,
     ondelete
   }: Props = $props();
-
-  let copied = $state(false);
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard?.writeText(entry.alias);
-    } catch {
-      // Ignore clipboard failures in restricted contexts
-    }
-    copied = true;
-    setTimeout(() => {
-      copied = false;
-    }, 1500);
-  }
 </script>
 
 <div class="combo-row-card rx-card" data-alias-row={entry.alias}>
@@ -58,19 +45,11 @@
 
   <div class="combo-row-right">
     <div class="combo-row-actions">
-      <button
-        type="button"
-        class="rx-icon-btn"
-        title={copied ? 'Copied!' : 'Copy alias name'}
-        aria-label={`Copy ${entry.alias}`}
-        onclick={() => void handleCopy()}
-      >
-        {#if copied}
-          <Check size={16} />
-        {:else}
-          <Copy size={16} />
-        {/if}
-      </button>
+      <CopyButton
+        value={entry.alias}
+        title="Copy alias name"
+        ariaLabel={`Copy ${entry.alias}`}
+      />
       <button
         type="button"
         class="rx-icon-btn"
