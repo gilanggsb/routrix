@@ -99,6 +99,10 @@ pub(crate) async fn models_get_route(
         Ok(items) => items,
         Err(error) => return map_db_error(error).into_response(),
     };
+    let custom_models = match db.list_custom_model_entries().await {
+        Ok(items) => items,
+        Err(error) => return map_db_error(error).into_response(),
+    };
     let alias_map: Map<String, Value> = aliases
         .into_iter()
         .map(|(alias, model)| (alias, Value::String(model)))
@@ -108,6 +112,7 @@ pub(crate) async fn models_get_route(
         Json(json!({
             "aliases": Value::Object(alias_map),
             "models": models,
+            "customModels": custom_models,
         })),
     )
         .into_response()

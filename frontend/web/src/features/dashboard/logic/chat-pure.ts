@@ -1,9 +1,15 @@
-import type { ComboItem } from '../../../lib/api-client';
+import type { ComboItem, ProviderConnection, ProviderNode } from '../../../lib/api-client.ts';
+import type { CustomModelMeta } from '../../models/services/models-api.ts';
+import {
+  buildProviderCatalog,
+  resolveProviderModelPrefix
+} from '../../providers/logic/providers-pure.ts';
 
 export interface SelectableModelOption {
   value: string;
   label: string;
   kind: 'alias' | 'combo' | 'model';
+  meta?: string;
 }
 
 export interface ChatCompletionMessage {
@@ -15,6 +21,7 @@ export interface ChatCompletionRequest {
   model: string;
   messages: ChatCompletionMessage[];
   stream: boolean;
+  apiKeyId?: string;
 }
 
 export interface ChatUsageSummary {
@@ -60,9 +67,11 @@ export function collectSelectableModels(
     const value = alias.trim();
     if (!value || seen.has(value)) continue;
     seen.add(value);
+    const trimmedTarget = target.trim();
+    const isSelfMapping = trimmedTarget.toLowerCase() === value.toLowerCase();
     options.push({
       value,
-      label: target.trim() ? `${value} -> ${target.trim()}` : value,
+      label: trimmedTarget && !isSelfMapping ? `${value} -> ${trimmedTarget}` : value,
       kind: 'alias'
     });
   }
@@ -92,13 +101,152 @@ export function collectSelectableModels(
   return options;
 }
 
+/** Derive a concise category or provider label for the searchable model picker. */
+export function selectableModelCategory(option: SelectableModelOption): string {
+  if (option.meta?.trim()) return option.meta.trim();
+  if (option.kind === 'alias') return 'Alias';
+  if (option.kind === 'combo') return 'Combo';
+  const slashIdx = option.value.indexOf('/');
+  if (slashIdx > 0) return option.value.slice(0, slashIdx);
+  return 'Model';
+}
+
+/** Build provider-scoped selectable options for the Playground Model dropdown. */
+export function collectPlaygroundModelOptions(input: {
+  aliases: Record<string, string>;
+  combos: readonly ComboItem[];
+  models?: readonly string[];
+  customModels?: readonly CustomModelMeta[];
+  connections?: readonly ProviderConnection[];
+  nodes?: readonly ProviderNode[];
+}): SelectableModelOption[] {
+  const options: SelectableModelOption[] = [];
+  const seen = new Set<string>();
+
+  const catalog = buildProviderCatalog(input.connections ?? [], input.nodes ?? []);
+  const prefixToProvider = new Map<string, string>();
+  for (const card of [...catalog.customCards, ...catalog.builtinCards]) {
+    const prefix = resolveProviderModelPrefix(card).toLowerCase();
+    if (prefix && !prefixToProvider.has(prefix)) {
+      prefixToProvider.set(prefix, card.name);
+    }
+    if (!prefixToProvider.has(card.id.toLowerCase())) {
+      prefixToProvider.set(card.id.toLowerCase(), card.name);
+    }
+  }
+
+  function providerLabelForModel(modelId: string, explicitName?: string | null): string {
+    if (explicitName?.trim()) return explicitName.trim();
+    const slashIdx = modelId.indexOf('/');
+    if (slashIdx > 0) {
+      const prefix = modelId.slice(0, slashIdx).trim().toLowerCase();
+      const matched = prefixToProvider.get(prefix);
+      if (matched) return matched;
+      return modelId.slice(0, slashIdx).trim();
+    }
+    return 'Model';
+  }
+
+  // 1. Combos
+  for (const combo of input.combos) {
+    const value = combo.name.trim();
+    if (!value || seen.has(value.toLowerCase())) continue;
+    seen.add(value.toLowerCase());
+    options.push({
+      value,
+      label: `${value} (${combo.kind})`,
+      kind: 'combo',
+      meta: 'Combo'
+    });
+  }
+
+  // 2. Real Aliases (skip self-mappings like "foo": "foo")
+  for (const [alias, target] of Object.entries(input.aliases).sort(([a], [b]) => a.localeCompare(b))) {
+    const value = alias.trim();
+    const trimmedTarget = target.trim();
+    if (!value || !trimmedTarget || value.toLowerCase() === trimmedTarget.toLowerCase()) continue;
+    if (seen.has(value.toLowerCase())) continue;
+    seen.add(value.toLowerCase());
+    options.push({
+      value,
+      label: `${value} -> ${trimmedTarget}`,
+      kind: 'alias',
+      meta: 'Alias'
+    });
+  }
+
+  // 3. Custom models with resolved provider prefix
+  const supersededRawIds = new Set<string>();
+  for (const entry of input.customModels ?? []) {
+    const rawId = entry.rawId.trim();
+    const scopedId = entry.scopedId.trim();
+    if (!scopedId) continue;
+    if (rawId && rawId.toLowerCase() !== scopedId.toLowerCase()) {
+      supersededRawIds.add(rawId.toLowerCase());
+    }
+    if (seen.has(scopedId.toLowerCase())) continue;
+    seen.add(scopedId.toLowerCase());
+    options.push({
+      value: scopedId,
+      label: scopedId,
+      kind: 'model',
+      meta: providerLabelForModel(scopedId, entry.providerName)
+    });
+  }
+
+  // 4. Self-mapped provider models & any remaining models
+  const remaining: string[] = [];
+  for (const [alias, target] of Object.entries(input.aliases)) {
+    const value = alias.trim();
+    if (value && value.toLowerCase() === target.trim().toLowerCase()) {
+      remaining.push(value);
+    }
+  }
+  for (const model of input.models ?? []) {
+    const value = model.trim();
+    if (value && !supersededRawIds.has(value.toLowerCase())) {
+      remaining.push(value);
+    }
+  }
+  for (const value of remaining.sort((a, b) => a.localeCompare(b))) {
+    if (seen.has(value.toLowerCase())) continue;
+    seen.add(value.toLowerCase());
+    options.push({
+      value,
+      label: value,
+      kind: 'model',
+      meta: providerLabelForModel(value)
+    });
+  }
+
+  return options;
+}
+
+/** Filter selectable models, combos, and aliases by query against value, label, or category. */
+export function filterSelectableModels(
+  options: readonly SelectableModelOption[],
+  query: string
+): SelectableModelOption[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...options];
+  return options.filter((opt) => {
+    const category = selectableModelCategory(opt).toLowerCase();
+    return (
+      opt.value.toLowerCase().includes(needle) ||
+      opt.label.toLowerCase().includes(needle) ||
+      category.includes(needle)
+    );
+  });
+}
+
 /** Build an OpenAI-compatible chat completion request (single or multi-turn), or null if invalid. */
 export function buildChatCompletionRequest(
   model: string,
   prompt: string,
   systemPrompt = '',
   history: readonly ChatCompletionMessage[] = [],
-  stream = false
+  stream = false,
+  apiKeyId = ''
 ): ChatCompletionRequest | null {
   const trimmedModel = model.trim();
   const trimmedPrompt = prompt.trim();
@@ -118,10 +266,12 @@ export function buildChatCompletionRequest(
   }
   messages.push({ role: 'user', content: trimmedPrompt });
 
+  const trimmedKeyId = apiKeyId.trim();
   return {
     model: trimmedModel,
     messages,
-    stream
+    stream,
+    ...(trimmedKeyId ? { apiKeyId: trimmedKeyId } : {})
   };
 }
 

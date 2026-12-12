@@ -13,14 +13,27 @@ export interface ComboPayload {
   models: string[];
 }
 
+export interface CustomModelMeta {
+  rawId: string;
+  scopedId: string;
+  providerAlias: string | null;
+  providerName: string | null;
+  prefix: string | null;
+}
+
 export async function fetchModelsAndCombos(): Promise<{
   aliases: Record<string, string>;
   combos: ComboItem[];
   models: string[];
+  customModels: CustomModelMeta[];
   error: string;
 }> {
   const [modelRes, comboRes] = await Promise.all([
-    apiRequest<{ aliases: Record<string, string>; models: string[] }>(API_ROUTES.models),
+    apiRequest<{
+      aliases: Record<string, string>;
+      models: string[];
+      customModels?: CustomModelMeta[];
+    }>(API_ROUTES.models),
     apiRequest<{ combos: ComboItem[] }>(API_ROUTES.combos)
   ]);
 
@@ -32,6 +45,8 @@ export async function fetchModelsAndCombos(): Promise<{
     aliases: modelRes.ok ? modelRes.data.aliases : {},
     combos: comboRes.ok ? comboRes.data.combos : [],
     models: modelRes.ok && Array.isArray(modelRes.data.models) ? modelRes.data.models : [],
+    customModels:
+      modelRes.ok && Array.isArray(modelRes.data.customModels) ? modelRes.data.customModels : [],
     error
   };
 }

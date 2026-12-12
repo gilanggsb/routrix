@@ -343,27 +343,34 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(exportedBundle).not.toContain(poolSecret);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 
-  // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports collapsible system prompt & compare mode, and handles gateway errors cleanly.
+  // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.
   await page.goto('/dashboard/chat');
   await expect(page.getByRole('navigation', { name: 'Dashboard navigation' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
-  await expect(page.locator('#chat-model-select')).toContainText('fast -> openai/gpt-4o');
+  await page.locator('#chat-api-key').click();
+  await expect(page.locator('#chat-api-key-listbox')).toContainText('UI Key');
+  await page.locator('#chat-api-key-search').fill('UI Key');
+  await page.locator('#chat-api-key-listbox').getByRole('option', { name: /UI Key/ }).click();
+
+  await page.locator('#chat-model-input').click();
+  await expect(page.locator('#chat-model-input-listbox')).toContainText('fast -> openai/gpt-4o');
+  await page.locator('#chat-model-input-search').fill('nonexistent-preset-xyz');
+  await expect(page.locator('#chat-model-input-listbox')).toContainText('No matching models, combos, or aliases.');
+  await expect(page.locator('#chat-model-input-listbox')).not.toContainText('Use custom');
+  await page.locator('#chat-model-input-search').fill('smart-ui');
+  await page.locator('#chat-model-input-listbox').getByRole('option', { name: /smart-ui/ }).click();
+
   await expect(page.locator('#chat-stream')).toBeChecked();
   await expect(page.locator('#chat-system')).toHaveCount(0);
   await page.getByRole('button', { name: 'System prompt' }).click();
   await expect(page.locator('#chat-system')).toBeVisible();
   await page.getByRole('button', { name: 'Send Chat' }).click();
-  await expect(page.getByRole('alert')).toContainText('Enter both a target model/alias/combo and a prompt message.');
+  await expect(page.getByRole('alert')).toContainText('Select a target model/combo/alias and enter a prompt message.');
 
-  allowPlaygroundNotFound = true;
-  await page.locator('#chat-model-input').fill('claude/unconfigured-model');
   await page.locator('#chat-prompt').fill('Hello Routrix');
   await page.getByRole('button', { name: 'Send Chat' }).click();
-  await expect(page.getByRole('alert')).toContainText('Gateway error (404): no active provider credentials');
-  allowPlaygroundNotFound = false;
-
-  await page.getByRole('button', { name: 'Try local chat' }).click();
-  await expect(page.getByRole('status')).toContainText('Chat unavailable');
+  await expect(page.getByRole('alert')).toContainText('Gateway error (403):');
+  void allowPlaygroundNotFound;
 
   // Legacy 9router db.json import via /dashboard/settings strips password, seals secrets, and persists providers/combos/aliases.
   await page.goto('/dashboard/settings');

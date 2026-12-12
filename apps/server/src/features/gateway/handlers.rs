@@ -14,7 +14,7 @@ use crate::{
     routes,
     shared::http::{
         ApiError, MAX_BODY_BYTES, ProductionState, authenticate_v1_api_key, authorize_mutation,
-        map_outbound_error, req_json_str, request_json, require_json,
+        map_db_error, map_outbound_error, req_json_str, request_json, require_json,
     },
 };
 
@@ -32,22 +32,40 @@ pub(crate) async fn production_chat_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    let value = match request_json(request).await {
+    let mut value = match request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
-    let Some(obj) = value.as_object() else {
+    let Some(obj) = value.as_object_mut() else {
         return ApiError::InvalidInput.into_response();
     };
     if !obj.contains_key("messages") {
         // Synthetic dashboard smoke payload (`{requireLogin, modelAlias}`) stays fail-closed 503 when unconfigured.
         return ApiError::Unavailable.into_response();
     }
+    let requested_api_key_id = obj
+        .remove("apiKeyId")
+        .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+        .filter(|s| !s.is_empty());
+    let api_key_record = match requested_api_key_id {
+        Some(key_id) => match db.get_active_api_key_access_record(&key_id).await {
+            Ok(Some(record)) => Some(record),
+            Ok(None) => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "error": "Selected API key is inactive or not found." })),
+                )
+                    .into_response();
+            }
+            Err(error) => return map_db_error(error).into_response(),
+        },
+        None => None,
+    };
     execute_gateway_chat(
         &state,
         &db,
         keys.as_ref(),
-        None,
+        api_key_record.as_ref(),
         FormatLabel::OpenAi,
         &headers,
         value,

@@ -1,11 +1,17 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { ChevronDown, ChevronRight, Plus, Send } from '@lucide/svelte';
-  import { submitChat, type DashboardState } from '../../auth/logic/session';
+  import type { ApiKeyMeta } from '../../../lib/api-client';
+  import type { DashboardState } from '../../auth/logic/session';
   import PillToggle from '../components/PillToggle.svelte';
+  import SearchableSelect, {
+    type SearchableSelectOption
+  } from '../components/SearchableSelect.svelte';
   import {
     buildChatCompletionRequest,
+    loadChatApiKeys,
     loadChatModels,
+    selectableModelCategory,
     sendGatewayChatAction,
     type ChatCompletionMessage,
     type ChatUsageSummary,
@@ -22,11 +28,11 @@
   let sessionOverride = $state<DashboardState | null>(null);
   let sessionState = $derived(sessionOverride ?? initialSessionState);
 
+  let apiKeys: ApiKeyMeta[] = $state([]);
+  let selectedApiKeyId = $state('');
   let modelOptions: SelectableModelOption[] = $state([]);
-  let selectedPreset = $state('');
   let modelInput = $state('');
   let compareMode = $state(false);
-  let selectedPresetB = $state('');
   let modelInputB = $state('');
 
   let showSystemPrompt = $state(false);
@@ -34,51 +40,66 @@
   let userPrompt = $state('');
   let streamEnabled = $state(true);
   let sending = $state(false);
+  let pendingPrompt = $state('');
 
   let playgroundError = $state('');
+  let failedPrompt = $state('');
   let turns: ChatCompletionMessage[] = $state([]);
   let streamingDraft = $state('');
   let replyModel = $state<string | null>(null);
   let replyUsage = $state<ChatUsageSummary | null>(null);
 
   let playgroundErrorB = $state('');
+  let failedPromptB = $state('');
   let turnsB: ChatCompletionMessage[] = $state([]);
   let streamingDraftB = $state('');
   let replyModelB = $state<string | null>(null);
   let replyUsageB = $state<ChatUsageSummary | null>(null);
 
+  let threadElA: HTMLDivElement | undefined = $state();
+  let threadElB: HTMLDivElement | undefined = $state();
+
+  let apiKeySelectOptions: SearchableSelectOption[] = $derived([
+    {
+      value: '',
+      label: 'Dashboard Session',
+      meta: 'Unrestricted'
+    },
+    ...apiKeys.map((key) => ({
+      value: key.id,
+      label: key.name,
+      meta: key.accessRestricted ? 'Restricted' : 'Full Access'
+    }))
+  ]);
+
+  let modelSelectOptions: SearchableSelectOption[] = $derived(
+    modelOptions.map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+      meta: selectableModelCategory(opt)
+    }))
+  );
+
+  async function scrollThreadsToBottom() {
+    await tick();
+    if (threadElA) threadElA.scrollTop = threadElA.scrollHeight;
+    if (threadElB) threadElB.scrollTop = threadElB.scrollHeight;
+  }
+
   onMount(async () => {
-    const loaded = await loadChatModels();
-    modelOptions = loaded.options;
-    if (loaded.options.length > 0 && !modelInput.trim()) {
-      selectedPreset = loaded.options[0].value;
-      modelInput = loaded.options[0].value;
+    const [loadedModels, loadedKeys] = await Promise.all([loadChatModels(), loadChatApiKeys()]);
+    modelOptions = loadedModels.options;
+    apiKeys = loadedKeys;
+
+    if (loadedModels.options.length > 0 && !modelInput.trim()) {
+      modelInput = loadedModels.options[0].value;
     }
-    if (loaded.options.length > 1 && !modelInputB.trim()) {
-      selectedPresetB = loaded.options[1].value;
-      modelInputB = loaded.options[1].value;
-    } else if (loaded.options.length > 0 && !modelInputB.trim()) {
-      selectedPresetB = loaded.options[0].value;
-      modelInputB = loaded.options[0].value;
+    if (loadedModels.options.length > 1 && !modelInputB.trim()) {
+      modelInputB = loadedModels.options[1].value;
+    } else if (loadedModels.options.length > 0 && !modelInputB.trim()) {
+      modelInputB = loadedModels.options[0].value;
     }
   });
-
-  function handlePresetChange(event: Event) {
-    const target = event.currentTarget as HTMLSelectElement;
-    selectedPreset = target.value;
-    if (target.value) modelInput = target.value;
-  }
-
-  function handlePresetBChange(event: Event) {
-    const target = event.currentTarget as HTMLSelectElement;
-    selectedPresetB = target.value;
-    if (target.value) modelInputB = target.value;
-  }
-
-  async function runChat() {
-    sessionOverride = 'submitting';
-    sessionOverride = await submitChat();
-  }
 
   function clearConversation() {
     turns = [];
@@ -86,12 +107,15 @@
     replyModel = null;
     replyUsage = null;
     playgroundError = '';
+    failedPrompt = '';
 
     turnsB = [];
     streamingDraftB = '';
     replyModelB = null;
     replyUsageB = null;
     playgroundErrorB = '';
+    failedPromptB = '';
+    pendingPrompt = '';
   }
 
   async function runSingleTarget(
@@ -112,10 +136,11 @@
       promptText,
       systemPrompt,
       history,
-      streamEnabled
+      streamEnabled,
+      selectedApiKeyId
     );
     if (!request) {
-      return { ok: false, error: 'Enter both a target model/alias/combo and a prompt message.' };
+      return { ok: false, error: 'Select a target model/combo/alias and enter a prompt message.' };
     }
     try {
       const outcome = await sendGatewayChatAction(request, onDelta);
@@ -145,34 +170,43 @@
   async function sendPlaygroundMessage() {
     playgroundError = '';
     playgroundErrorB = '';
+    failedPrompt = '';
+    failedPromptB = '';
     const promptText = userPrompt.trim();
     const primaryReq = buildChatCompletionRequest(
       modelInput,
       promptText,
       systemPrompt,
       turns,
-      streamEnabled
+      streamEnabled,
+      selectedApiKeyId
     );
     if (!primaryReq) {
-      playgroundError = 'Enter both a target model/alias/combo and a prompt message.';
+      playgroundError = 'Select a target model/combo/alias and enter a prompt message.';
+      void scrollThreadsToBottom();
       return;
     }
     if (compareMode && !modelInputB.trim()) {
-      playgroundErrorB = 'Select or enter a comparison Model B.';
+      playgroundErrorB = 'Select a comparison Model B.';
+      void scrollThreadsToBottom();
       return;
     }
 
     sending = true;
+    pendingPrompt = promptText;
+    userPrompt = '';
     streamingDraft = '';
     streamingDraftB = '';
     const historyA = [...turns];
     const historyB = [...turnsB];
+    void scrollThreadsToBottom();
 
     try {
       const primaryPromise = runSingleTarget(modelInput, promptText, historyA, (delta) => {
         streamingDraft = delta.content;
         if (delta.model) replyModel = delta.model;
         if (delta.usage) replyUsage = delta.usage;
+        void scrollThreadsToBottom();
       });
 
       const secondaryPromise = compareMode
@@ -180,6 +214,7 @@
             streamingDraftB = delta.content;
             if (delta.model) replyModelB = delta.model;
             if (delta.usage) replyUsageB = delta.usage;
+            void scrollThreadsToBottom();
           })
         : Promise.resolve(null);
 
@@ -190,7 +225,6 @@
         return;
       }
 
-      let anyOk = false;
       if (resA.ok) {
         turns = [
           ...turns,
@@ -200,9 +234,9 @@
         streamingDraft = '';
         replyModel = resA.model ?? primaryReq.model;
         replyUsage = resA.usage ?? null;
-        anyOk = true;
       } else {
         streamingDraft = '';
+        failedPrompt = promptText;
         playgroundError = resA.error ?? 'Gateway request failed unexpectedly.';
       }
 
@@ -216,18 +250,16 @@
           streamingDraftB = '';
           replyModelB = resB.model ?? modelInputB.trim();
           replyUsageB = resB.usage ?? null;
-          anyOk = true;
         } else {
           streamingDraftB = '';
+          failedPromptB = promptText;
           playgroundErrorB = resB.error ?? 'Gateway request failed unexpectedly.';
         }
       }
-
-      if (anyOk) {
-        userPrompt = '';
-      }
     } finally {
+      pendingPrompt = '';
       sending = false;
+      void scrollThreadsToBottom();
     }
   }
 
@@ -257,8 +289,6 @@
           Authenticated.
         {:else if sessionState === 'submitting'}
           Working…
-        {:else if sessionState === 'chat-unavailable'}
-          Chat unavailable.
         {:else if sessionState === 'auth-unavailable'}
           Authentication unavailable.
         {:else}
@@ -268,14 +298,6 @@
     </div>
 
     <div class="playground-topbar-actions">
-      <button
-        class="rx-btn secondary small"
-        type="button"
-        onclick={runChat}
-        disabled={sessionState === 'submitting' || sending}
-      >
-        Try local chat
-      </button>
       <button
         class="rx-btn secondary small"
         type="button"
@@ -290,34 +312,34 @@
 
   <!-- Config Card -->
   <section class="rx-card playground-config-card" aria-labelledby="playground-heading">
-    <div class="playground-config-row">
+    <div class="playground-config-row" class:is-compare={compareMode}>
       <div class="rx-field">
-        <label for="chat-model-select">Preset (Alias / Combo / Model)</label>
-        <select
-          id="chat-model-select"
-          value={selectedPreset}
-          onchange={handlePresetChange}
-          disabled={sending}
-        >
-          <option value="">
-            {modelOptions.length > 0 ? 'Select configured target…' : 'No configured targets yet'}
-          </option>
-          {#each modelOptions as option (option.value)}
-            <option value={option.value}>{option.label}</option>
-          {/each}
-        </select>
-      </div>
-
-      <div class="rx-field">
-        <label for="chat-model-input">Model</label>
-        <input
-          id="chat-model-input"
-          type="text"
-          bind:value={modelInput}
-          placeholder="e.g. fast or openai/gpt-4o-mini"
+        <label for="chat-api-key">API key</label>
+        <SearchableSelect
+          id="chat-api-key"
+          bind:value={selectedApiKeyId}
+          options={apiKeySelectOptions}
+          placeholder="Select API key…"
+          searchPlaceholder="Search API key…"
+          emptyMessage="No matching API keys."
           disabled={sending}
         />
       </div>
+
+      {#if !compareMode}
+        <div class="rx-field">
+          <label for="chat-model-input">Model</label>
+          <SearchableSelect
+            id="chat-model-input"
+            bind:value={modelInput}
+            options={modelSelectOptions}
+            placeholder={modelSelectOptions.length > 0 ? 'Select model…' : 'No models configured'}
+            searchPlaceholder="Search model, combo, or alias…"
+            emptyMessage="No matching models, combos, or aliases."
+            disabled={sending}
+          />
+        </div>
+      {/if}
 
       <div class="compare-toggle-wrap">
         <PillToggle
@@ -333,29 +355,27 @@
     {#if compareMode}
       <div class="playground-config-row compare-row">
         <div class="rx-field">
-          <label for="chat-model-b-select">Compare Preset (Model B)</label>
-          <select
-            id="chat-model-b-select"
-            value={selectedPresetB}
-            onchange={handlePresetBChange}
+          <label for="chat-model-input">Model A</label>
+          <SearchableSelect
+            id="chat-model-input"
+            bind:value={modelInput}
+            options={modelSelectOptions}
+            placeholder={modelSelectOptions.length > 0 ? 'Select Model A…' : 'No models configured'}
+            searchPlaceholder="Search model, combo, or alias…"
+            emptyMessage="No matching models, combos, or aliases."
             disabled={sending}
-          >
-            <option value="">
-              {modelOptions.length > 0 ? 'Select Model B…' : 'No configured targets yet'}
-            </option>
-            {#each modelOptions as option (option.value)}
-              <option value={option.value}>{option.label}</option>
-            {/each}
-          </select>
+          />
         </div>
 
         <div class="rx-field">
           <label for="chat-model-b-input">Model B</label>
-          <input
+          <SearchableSelect
             id="chat-model-b-input"
-            type="text"
             bind:value={modelInputB}
-            placeholder="e.g. claude/sonnet"
+            options={modelSelectOptions}
+            placeholder={modelSelectOptions.length > 0 ? 'Select Model B…' : 'No models configured'}
+            searchPlaceholder="Search model, combo, or alias…"
+            emptyMessage="No matching models, combos, or aliases."
             disabled={sending}
           />
         </div>
@@ -416,8 +436,8 @@
         {/if}
       </div>
 
-      <div class="chat-thread">
-        {#if turns.length === 0 && streamingDraft === '' && !playgroundError}
+      <div class="chat-thread" bind:this={threadElA}>
+        {#if turns.length === 0 && !pendingPrompt && !failedPrompt && streamingDraft === '' && !playgroundError}
           <p class="rx-muted chat-empty">
             Send a message below to test your configured model, combo, or alias.
           </p>
@@ -430,10 +450,28 @@
           </div>
         {/each}
 
-        {#if streamingDraft !== ''}
-          <div class="reply-turn">
-            <span class="turn-role">assistant (streaming…)</span>
-            <pre class="reply-body">{streamingDraft}</pre>
+        {#if pendingPrompt}
+          <div class="reply-turn user">
+            <span class="turn-role">user</span>
+            <pre class="reply-body">{pendingPrompt}</pre>
+          </div>
+          {#if streamingDraft !== ''}
+            <div class="reply-turn">
+              <span class="turn-role">assistant (streaming…)</span>
+              <pre class="reply-body">{streamingDraft}</pre>
+            </div>
+          {:else}
+            <div class="reply-turn thinking">
+              <span class="turn-role">assistant</span>
+              <span class="thinking-indicator">Thinking…</span>
+            </div>
+          {/if}
+        {/if}
+
+        {#if failedPrompt}
+          <div class="reply-turn user">
+            <span class="turn-role">user</span>
+            <pre class="reply-body">{failedPrompt}</pre>
           </div>
         {/if}
 
@@ -457,8 +495,8 @@
           {/if}
         </div>
 
-        <div class="chat-thread">
-          {#if turnsB.length === 0 && streamingDraftB === '' && !playgroundErrorB}
+        <div class="chat-thread" bind:this={threadElB}>
+          {#if turnsB.length === 0 && !pendingPrompt && !failedPromptB && streamingDraftB === '' && !playgroundErrorB}
             <p class="rx-muted chat-empty">
               Comparison responses for Model B will appear here.
             </p>
@@ -471,10 +509,28 @@
             </div>
           {/each}
 
-          {#if streamingDraftB !== ''}
-            <div class="reply-turn">
-              <span class="turn-role">assistant (streaming…)</span>
-              <pre class="reply-body">{streamingDraftB}</pre>
+          {#if pendingPrompt}
+            <div class="reply-turn user">
+              <span class="turn-role">user</span>
+              <pre class="reply-body">{pendingPrompt}</pre>
+            </div>
+            {#if streamingDraftB !== ''}
+              <div class="reply-turn">
+                <span class="turn-role">assistant (streaming…)</span>
+                <pre class="reply-body">{streamingDraftB}</pre>
+              </div>
+            {:else}
+              <div class="reply-turn thinking">
+                <span class="turn-role">assistant</span>
+                <span class="thinking-indicator">Thinking…</span>
+              </div>
+            {/if}
+          {/if}
+
+          {#if failedPromptB}
+            <div class="reply-turn user">
+              <span class="turn-role">user</span>
+              <pre class="reply-body">{failedPromptB}</pre>
             </div>
           {/if}
 
@@ -493,7 +549,7 @@
         <label for="chat-prompt" class="sr-only">Message</label>
         <textarea
           id="chat-prompt"
-          rows="2"
+          rows="1"
           bind:value={userPrompt}
           onkeydown={handlePromptKeydown}
           placeholder="Type a message... (Enter to send, Shift+Enter for new line)"
@@ -506,7 +562,7 @@
         disabled={sending || sessionState === 'submitting'}
       >
         <Send size={15} />
-        <span>{sending ? 'Sending…' : 'Send Chat'}</span>
+        <span>Send Chat</span>
       </button>
     </div>
   </form>

@@ -185,6 +185,13 @@ async fn import_database_supports_9router_db_json_and_prefix_routing() {
     assert!(models.contains(&"quick".to_owned()));
     assert!(models.contains(&"wz/deepseek-v4.1-flash".to_owned()));
 
+    let custom_entries = db.list_custom_model_entries().await.unwrap();
+    assert_eq!(custom_entries.len(), 1);
+    assert_eq!(custom_entries[0]["rawId"], "wz/deepseek-v4.1-flash");
+    assert_eq!(custom_entries[0]["scopedId"], "weize/wz/deepseek-v4.1-flash");
+    assert_eq!(custom_entries[0]["prefix"], "weize");
+    assert_eq!(custom_entries[0]["providerName"], "Weize Router");
+
     // Strict export/re-import roundtrip still works on the migrated DB.
     let exported = db.export_database(&keys).await.unwrap();
     db.import_database(&keys, &exported).await.unwrap();
