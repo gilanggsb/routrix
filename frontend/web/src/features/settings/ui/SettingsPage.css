@@ -3,28 +3,169 @@
   gap: 1.5rem;
 }
 
+.settings-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1.15rem;
+}
+
+.settings-card-header.compact {
+  margin-bottom: 0.9rem;
+}
+
+.settings-card-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.settings-card-title h2 {
+  margin: 0;
+}
+
+.settings-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+}
+
+.settings-card-title .settings-card-icon {
+  color: var(--rx-accent, #38bdf8);
+  margin-top: 0.15rem;
+  flex-shrink: 0;
+}
+
 .settings-page .security-flags {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.55rem;
+}
+
+.settings-page .security-flags .rx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.settings-form {
+  display: grid;
+  gap: 1rem;
+  max-width: 34rem;
+}
+
+.backup-location-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--rx-border);
+  background: rgba(10, 17, 32, 0.38);
   margin-bottom: 1rem;
 }
 
-.settings-page .export-preview {
-  margin-top: 1rem;
-  padding: 0.85rem;
-  border-radius: 0.5rem;
-  background: var(--rx-input-bg);
-  border: 1px solid var(--rx-border);
-  overflow-x: auto;
-  font-size: 0.8rem;
+.backup-location-label {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--rx-text, #f8fafc);
+}
+
+.backup-location-path {
+  font-size: 0.82rem;
+  color: var(--rx-text-muted, #94a3b8);
+  word-break: break-word;
+}
+
+.backup-root-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
+.settings-modal-form {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.settings-modal-hint {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
+.settings-modal-form .rx-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.rx-modal.lg:has(.settings-modal-form) {
+  max-width: 56rem;
+}
+
+.rx-field textarea.settings-modal-textarea {
+  min-height: 22rem;
+  height: 46vh;
+  max-height: 62vh;
+  resize: vertical;
+  line-height: 1.5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+}
+
+.rx-field textarea.settings-modal-textarea.compact {
+  min-height: 12rem;
+  height: 26vh;
+  max-height: 40vh;
+}
+
+.settings-modal-error {
+  margin: 0;
+  color: var(--rx-danger, #f87171);
+  font-size: 0.85rem;
+}
+
+.summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.file-drop-picker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 0.9rem 1rem;
+  border-radius: 0.7rem;
+  border: 1px dashed var(--rx-border);
+  background: rgba(15, 23, 42, 0.5);
   color: var(--rx-text-soft);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.file-drop-picker:hover {
+  border-color: var(--rx-accent, #38bdf8);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.sr-only-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
 }
 
 .settings-page .import-preview-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.65rem;
-  font-size: 0.85rem;
+  gap: 0.55rem;
+  font-size: 0.84rem;
 }

@@ -1,22 +1,10 @@
 <script lang="ts">
-  import { Check, Copy, Waypoints } from '@lucide/svelte';
+  import { Waypoints } from '@lucide/svelte';
+  import CopyButton from '../../dashboard/components/CopyButton.svelte';
 
   let endpointUrl = $derived(
     typeof window !== 'undefined' ? `${window.location.origin}/v1` : '/v1'
   );
-  let copied = $state(false);
-
-  async function copyEndpoint() {
-    try {
-      await navigator.clipboard?.writeText(endpointUrl);
-    } catch {
-      // Ignore clipboard failures in restricted contexts
-    }
-    copied = true;
-    setTimeout(() => {
-      copied = false;
-    }, 1500);
-  }
 </script>
 
 <section class="rx-card" aria-labelledby="api-endpoint-heading">
@@ -37,18 +25,10 @@
       readonly
       aria-label="Local API Endpoint URL"
     />
-    <button
-      type="button"
-      class="rx-icon-btn"
-      title={copied ? 'Copied!' : 'Copy endpoint URL'}
-      aria-label="Copy endpoint URL"
-      onclick={() => void copyEndpoint()}
-    >
-      {#if copied}
-        <Check size={17} />
-      {:else}
-        <Copy size={17} />
-      {/if}
-    </button>
+    <CopyButton
+      value={endpointUrl}
+      title="Copy endpoint URL"
+      ariaLabel="Copy endpoint URL"
+    />
   </div>
 </section>

@@ -178,6 +178,28 @@ impl Database {
         Ok(())
     }
 
+    pub async fn get_active_api_key_access_record(
+        &self,
+        id: &str,
+    ) -> Result<Option<ApiKeyAccessRecord>, DbError> {
+        if id.trim().is_empty() {
+            return Ok(None);
+        }
+        let row = sqlx::query(
+            "SELECT id, name, isActive, accessRestricted, accessAllow FROM apiKeys WHERE id = ? AND isActive = 1",
+        )
+        .bind(id.trim())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| ApiKeyAccessRecord {
+            id: r.get("id"),
+            name: r.get("name"),
+            is_active: r.get::<i64, _>("isActive") != 0,
+            access_restricted: r.get::<i64, _>("accessRestricted") != 0,
+            access_allow: r.get("accessAllow"),
+        }))
+    }
+
     pub async fn resolve_api_key_for_request(
         &self,
         key_provider: &dyn ExternalKeyProvider,

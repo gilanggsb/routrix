@@ -51,13 +51,15 @@ pub(super) async fn spawn_ssrf_probe_servers() -> (
             };
             let mut buf = [0u8; 2048];
             let n = sock.read(&mut buf).await.unwrap_or(0);
-            captured_auth_clone
-                .lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&buf[..n]).to_string());
-            let _ = sock
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-                .await;
+            let raw_req = String::from_utf8_lossy(&buf[..n]).to_string();
+            captured_auth_clone.lock().unwrap().push(raw_req.clone());
+            let first_line = raw_req.lines().next().unwrap_or("");
+            let response = if first_line.starts_with("GET /v1 ") {
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found".as_slice()
+            } else {
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".as_slice()
+            };
+            let _ = sock.write_all(response).await;
             let _ = sock.shutdown().await;
         }
     });
@@ -127,6 +129,48 @@ pub(super) async fn verify_wire_validation_and_redirect_traps(
     assert!(captured_auth.lock().unwrap().iter().any(|raw| {
         raw.to_ascii_lowercase()
             .contains("authorization: bearer provider-secret-key")
+    }));
+
+    db.upsert_provider_connection(
+        keys,
+        &ProviderConnectionInput {
+            id: "conn-v1-fallback".to_owned(),
+            provider: "openai-compatible".to_owned(),
+            auth_type: "apikey".to_owned(),
+            name: "Conn Fallback".to_owned(),
+            email: None,
+            priority: 2,
+            is_active: true,
+            data: json!({
+                "baseUrl": format!("http://wire-ok.example:{ok_port}/v1"),
+                "apiKey": "fallback-secret-key"
+            }),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+            updated_at: "2026-12-09T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let val_fallback = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/providers/validate",
+            cookie,
+            csrf,
+            r#"{"connectionId":"conn-v1-fallback"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(val_fallback.status(), StatusCode::OK);
+    let val_fallback_json = response_json(val_fallback).await;
+    assert_eq!(val_fallback_json["valid"], true);
+    assert_eq!(val_fallback_json["status"], 200);
+    assert!(captured_auth.lock().unwrap().iter().any(|raw| {
+        let lower = raw.to_ascii_lowercase();
+        lower.starts_with("get /v1/models ")
+            && lower.contains("authorization: bearer fallback-secret-key")
     }));
 
     let trap_payload = json!({

@@ -273,11 +273,16 @@ function extractConnectionPrefix(conns: ReadonlyArray<ProviderConnection>): stri
   return '';
 }
 
+export interface ProviderCatalog {
+  customCards: ProviderCardItem[];
+  builtinCards: ProviderCardItem[];
+}
+
 /** Group provider connections and custom nodes into 9router-style Custom + Built-in provider cards. */
 export function buildProviderCatalog(
   connections: ReadonlyArray<ProviderConnection>,
   nodes: ReadonlyArray<ProviderNode>
-): { customCards: ProviderCardItem[]; builtinCards: ProviderCardItem[] } {
+): ProviderCatalog {
   const nodeIds = new Set(nodes.map((node) => node.id));
   const byProvider = new Map<string, ProviderConnection[]>();
 
@@ -543,6 +548,12 @@ export function appendModelsPathIfEligible(baseUrl: string): string | null {
   const trimmed = baseUrl.trim().replace(/\/+$/, '');
   if (!trimmed || trimmed.toLowerCase().endsWith('/models')) return null;
   return `${trimmed}/models`;
+}
+
+/** Format a user-facing entity name, falling back to ID only when name is blank. */
+export function formatProviderEntityName(id: string, name?: string | null): string {
+  const trimmed = name?.trim();
+  return trimmed || id;
 }
 
 /** Swap a connection up or down in order and return only items whose priority changed. */

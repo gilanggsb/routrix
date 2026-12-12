@@ -2,6 +2,7 @@
   import { Activity, ArrowLeft, KeyRound, Pencil, Plus, RefreshCw, Server, Trash2 } from '@lucide/svelte';
   import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
   import type { ProviderCardItem, ProviderModelRow } from '../logic/providers-pure';
+  import BulkSelectBar from '../../dashboard/components/BulkSelectBar.svelte';
   import AvailableModelsCard from './AvailableModelsCard.svelte';
   import ConnectionRow from './ConnectionRow.svelte';
 
@@ -186,35 +187,18 @@
         </button>
       </div>
     {:else}
-      <div class="conn-list-toolbar">
-        <label class="select-all-check">
-          <input
-            type="checkbox"
-            checked={allSelected}
-            disabled={busy}
-            onchange={(event) => toggleSelectAll(event.currentTarget.checked)}
-          />
-          <span>Select All</span>
-        </label>
-
-        {#if activeSelectedIds.length > 0}
-          <button
-            type="button"
-            class="rx-btn danger small"
-            disabled={busy}
-            onclick={() => {
-              const toDelete = [...activeSelectedIds];
-              selectedIds = [];
-              ondeleteSelectedConnections(toDelete);
-            }}
-          >
-            <Trash2 size={14} />
-            <span>
-              {allSelected ? `Delete All (${activeSelectedIds.length})` : `Delete Selected (${activeSelectedIds.length})`}
-            </span>
-          </button>
-        {/if}
-      </div>
+      <BulkSelectBar
+        selectedCount={activeSelectedIds.length}
+        {allSelected}
+        label="Select All"
+        {busy}
+        ontoggleAll={toggleSelectAll}
+        ondeleteSelected={() => {
+          const toDelete = [...activeSelectedIds];
+          selectedIds = [];
+          ondeleteSelectedConnections(toDelete);
+        }}
+      />
 
       <div class="conn-list">
         {#each card.connections as conn, idx (conn.id)}

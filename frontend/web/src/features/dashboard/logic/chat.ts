@@ -1,3 +1,9 @@
+import {
+  apiRequest,
+  type ApiKeyMeta,
+  type ProviderConnection,
+  type ProviderNode
+} from '../../../lib/api-client.ts';
 import { API_ROUTES } from '../../../lib/routes.ts';
 import {
   authenticatedMutation,
@@ -6,6 +12,7 @@ import {
 } from '../../auth/services/auth-api.ts';
 import { fetchModelsAndCombos } from '../../models/services/models-api.ts';
 import {
+  collectPlaygroundModelOptions,
   collectSelectableModels,
   extractChatResponse,
   extractSseDelta,
@@ -34,16 +41,36 @@ export type GatewayChatOutcome =
       kind: 'signed-out';
     };
 
-/** Load aliases, combos, and configured models for the `/dashboard/chat` selector. */
+/** Load aliases, combos, and provider-scoped models for the `/dashboard/chat` selector. */
 export async function loadChatModels(): Promise<{
   options: SelectableModelOption[];
   error: string;
 }> {
-  const { aliases, combos, models, error } = await fetchModelsAndCombos();
+  const [{ aliases, combos, models, customModels, error }, connRes, nodeRes] = await Promise.all([
+    fetchModelsAndCombos(),
+    apiRequest<{ connections: ProviderConnection[] }>(API_ROUTES.providers),
+    apiRequest<{ nodes: ProviderNode[] }>(API_ROUTES.providerNodes)
+  ]);
+  const connections = connRes.ok && Array.isArray(connRes.data.connections) ? connRes.data.connections : [];
+  const nodes = nodeRes.ok && Array.isArray(nodeRes.data.nodes) ? nodeRes.data.nodes : [];
   return {
-    options: collectSelectableModels(aliases, combos, models),
+    options: collectPlaygroundModelOptions({
+      aliases,
+      combos,
+      models,
+      customModels,
+      connections,
+      nodes
+    }),
     error
   };
+}
+
+/** Load active API keys for optional key-scoped routing tests in `/dashboard/chat`. */
+export async function loadChatApiKeys(): Promise<ApiKeyMeta[]> {
+  const res = await apiRequest<{ apiKeys: ApiKeyMeta[] }>(API_ROUTES.keys);
+  if (!res.ok || !Array.isArray(res.data.apiKeys)) return [];
+  return res.data.apiKeys.filter((k) => k.isActive);
 }
 
 function parseNonStreamError(status: number, rawText: string): GatewayChatOutcome {

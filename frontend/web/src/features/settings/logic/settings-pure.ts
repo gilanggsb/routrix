@@ -1,6 +1,12 @@
 export const DATABASE_EXPORT_FILENAME = 'routrix-database-export.json';
 export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
 
+export type DefaultFallbackStrategy = 'fallback' | 'round-robin';
+
+export interface SettingsFormValues {
+  fallbackStrategy: DefaultFallbackStrategy;
+}
+
 export type ImportFormatKind = 'routrix-v1' | 'legacy-9router' | 'unknown';
 
 export interface ImportPreviewSummary {
@@ -43,6 +49,40 @@ export function parseSettingsObject(
       error: err instanceof Error ? err.message : 'Invalid settings JSON.'
     };
   }
+}
+
+/** Extract user-editable form fields from projected server settings. */
+export function extractSettingsFormValues(
+  settingsBody: Record<string, unknown>
+): SettingsFormValues {
+  const strategy = settingsBody.fallbackStrategy;
+  return {
+    fallbackStrategy: strategy === 'round-robin' ? 'round-robin' : 'fallback'
+  };
+}
+
+/** Build a non-secret settings PATCH payload from structured form values and optional advanced JSON. */
+export function buildSettingsPatch(
+  values: SettingsFormValues,
+  advancedJsonText?: string
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  if (advancedJsonText !== undefined && advancedJsonText.trim() !== '') {
+    const parsed = parseSettingsObject(advancedJsonText);
+    if (!parsed.ok) return parsed;
+    return {
+      ok: true,
+      value: {
+        ...parsed.value,
+        fallbackStrategy: values.fallbackStrategy
+      }
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      fallbackStrategy: values.fallbackStrategy
+    }
+  };
 }
 
 /** Parse database import payload text and return normalized error copy on failure. */

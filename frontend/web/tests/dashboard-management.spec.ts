@@ -317,38 +317,60 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   // Settings & re-auth DB export (must reject wrong password, allow valid password, never expose plaintext secrets).
   await page.goto('/dashboard/settings');
-  await expect(page.getByText('requireLogin: true')).toBeVisible();
+  await expect(page.getByText('Dashboard Login: Required')).toBeVisible();
+  await page.locator('#settings-fallback-strategy').selectOption('round-robin');
+  await page.getByRole('button', { name: 'Save Settings' }).click();
+  await expect(page.getByRole('status')).toContainText('Saved server settings.');
+
+  await page.getByRole('button', { name: 'Advanced JSON' }).click();
+  await expect(page.locator('#settings-json')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByRole('button', { name: 'Download Backup' }).click();
   await page.locator('#reauth-password').fill('wrong-password');
   await page.getByRole('button', { name: 'Export Database' }).click();
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
 
   await page.locator('#reauth-password').fill(password);
   await page.getByRole('button', { name: 'Export Database' }).click();
-  await expect(page.getByLabel('Export summary')).toContainText('"apiKeys": 1');
-  await expect(page.getByLabel('Export summary')).toContainText('"providerConnections": 1');
-  await expect(page.getByLabel('Export summary')).toContainText('"proxyPools": 1');
-  const exportedBundle = await page.locator('#db-import-json').inputValue();
+  await expect(page.getByLabel('Export summary')).toContainText('1 API keys');
+  await expect(page.getByLabel('Export summary')).toContainText('1 connections');
+  await expect(page.getByLabel('Export summary')).toContainText('1 proxy pools');
+  await page.getByRole('button', { name: 'View JSON' }).click();
+  const exportedBundle = await page.locator('#db-export-json').inputValue();
   expect(exportedBundle).not.toContain(providerSecret);
   expect(exportedBundle).not.toContain(clientSecret);
   expect(exportedBundle).not.toContain(poolSecret);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
 
-  // Interactive /dashboard/chat playground validates empty input, supports stream toggle, handles gateway errors cleanly, and keeps Try local chat intact.
+  // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.
   await page.goto('/dashboard/chat');
+  await expect(page.getByRole('navigation', { name: 'Dashboard navigation' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
-  await expect(page.locator('#chat-model-select')).toContainText('fast -> openai/gpt-4o');
-  await expect(page.locator('#chat-stream')).toBeChecked();
-  await page.getByRole('button', { name: 'Send Chat' }).click();
-  await expect(page.getByRole('alert')).toContainText('Enter both a target model/alias/combo and a prompt message.');
+  await page.locator('#chat-api-key').click();
+  await expect(page.locator('#chat-api-key-listbox')).toContainText('UI Key');
+  await page.locator('#chat-api-key-search').fill('UI Key');
+  await page.locator('#chat-api-key-listbox').getByRole('option', { name: /UI Key/ }).click();
 
-  allowPlaygroundNotFound = true;
-  await page.locator('#chat-model-input').fill('claude/unconfigured-model');
+  await page.locator('#chat-model-input').click();
+  await expect(page.locator('#chat-model-input-listbox')).toContainText('fast -> openai/gpt-4o');
+  await page.locator('#chat-model-input-search').fill('nonexistent-preset-xyz');
+  await expect(page.locator('#chat-model-input-listbox')).toContainText('No matching models, combos, or aliases.');
+  await expect(page.locator('#chat-model-input-listbox')).not.toContainText('Use custom');
+  await page.locator('#chat-model-input-search').fill('smart-ui');
+  await page.locator('#chat-model-input-listbox').getByRole('option', { name: /smart-ui/ }).click();
+
+  await expect(page.locator('#chat-stream')).toBeChecked();
+  await expect(page.locator('#chat-system')).toHaveCount(0);
+  await page.getByRole('button', { name: 'System prompt' }).click();
+  await expect(page.locator('#chat-system')).toBeVisible();
+  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await expect(page.getByRole('alert')).toContainText('Select a target model/combo/alias and enter a prompt message.');
+
   await page.locator('#chat-prompt').fill('Hello Routrix');
   await page.getByRole('button', { name: 'Send Chat' }).click();
-  await expect(page.getByRole('alert')).toContainText('Gateway error (404): no active provider credentials');
-  allowPlaygroundNotFound = false;
-
-  await page.getByRole('button', { name: 'Try local chat' }).click();
-  await expect(page.getByRole('status')).toContainText('Chat unavailable');
+  await expect(page.getByRole('alert')).toContainText('Gateway error (403):');
+  void allowPlaygroundNotFound;
 
   // Legacy 9router db.json import via /dashboard/settings strips password, seals secrets, and persists providers/combos/aliases.
   await page.goto('/dashboard/settings');
@@ -407,6 +429,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
     customModels: [{ id: 'wz/deepseek-v4.1-flash', name: 'wz/deepseek-v4.1-flash' }],
     pricing: {}
   });
+  await page.getByRole('button', { name: 'Import Backup' }).click();
   await page.locator('#db-import-json').fill(nineRouterBundle);
   await expect(page.getByLabel('Import candidate summary')).toContainText('Legacy 9router db.json');
   await expect(page.getByLabel('Import candidate summary')).toContainText('1 connections');

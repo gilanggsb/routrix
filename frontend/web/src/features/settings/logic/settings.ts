@@ -6,13 +6,35 @@ import {
 } from '../services/settings-api';
 import {
   buildExportSummary,
+  buildSettingsPatch,
   MAX_IMPORT_FILE_BYTES,
   parseImportPayload,
   parseSettingsObject,
-  summarizeImportCandidate
+  summarizeImportCandidate,
+  type SettingsFormValues
 } from './settings-pure';
 
 export * from './settings-pure';
+
+/** Save structured settings form fields (plus optional advanced JSON), refreshing on success. */
+export async function saveSettingsFormAction(
+  ui: ActionState,
+  values: SettingsFormValues,
+  onSuccess: () => Promise<void>,
+  advancedJsonText?: string
+): Promise<boolean> {
+  const patch = buildSettingsPatch(values, advancedJsonText);
+  if (!patch.ok) {
+    ui.errorMsg = patch.error;
+    ui.notice = '';
+    return false;
+  }
+  const result = await runApiAction(ui, () => patchSettings(patch.value), {
+    successNotice: 'Saved server settings.',
+    onSuccess
+  });
+  return result.ok;
+}
 
 /** Parse and submit a non-secret settings patch, refreshing state on success. */
 export async function saveSettingsAction(

@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 use sqlx::Row;
 
-use crate::shared::db_core::{ComboInput, ComboRecord, Database, DbError, helpers::req_str};
+use crate::shared::db_core::{
+    ComboInput, ComboRecord, Database, DbError, ProviderConnectionRecord, ProviderNodeRecord,
+    helpers::req_str,
+};
 
 fn combo_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ComboRecord, DbError> {
     let raw_models: String = row.get("models");
@@ -82,6 +85,50 @@ impl Database {
             }
         }
         Ok(models)
+    }
+
+    pub async fn list_custom_model_entries(&self) -> Result<Vec<Value>, DbError> {
+        let rows = sqlx::query(
+            "SELECT key, value FROM kv WHERE scope = 'custom_models' ORDER BY key",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let nodes = self.list_provider_nodes().await?;
+        let connections = self.list_provider_connections_redacted().await?;
+
+        let mut entries = Vec::with_capacity(rows.len());
+        for row in rows {
+            let raw_id: String = row.get("key");
+            let raw_value: String = row.get("value");
+            let parsed_value = serde_json::from_str::<Value>(&raw_value).unwrap_or(Value::Null);
+            let provider_alias = parsed_value
+                .as_object()
+                .and_then(|obj| {
+                    non_empty_str(
+                        obj.get("providerAlias")
+                            .or_else(|| obj.get("provider"))
+                            .or_else(|| obj.get("providerId")),
+                    )
+                })
+                .map(str::to_owned);
+
+            let (prefix, provider_name) = match provider_alias.as_deref() {
+                Some(alias) => resolve_custom_model_provider(alias, &nodes, &connections),
+                None => (None, None),
+            };
+            let scoped_id = match prefix.as_deref() {
+                Some(p) => prefix_model_id(p, &raw_id),
+                None => raw_id.clone(),
+            };
+            entries.push(json!({
+                "rawId": raw_id,
+                "scopedId": scoped_id,
+                "providerAlias": provider_alias,
+                "providerName": provider_name,
+                "prefix": prefix,
+            }));
+        }
+        Ok(entries)
     }
 
     pub async fn upsert_combo(&self, input: &ComboInput) -> Result<(), DbError> {
@@ -174,6 +221,85 @@ impl Database {
             }
         }
         Ok(out)
+    }
+}
+
+fn non_empty_str<'a>(value: Option<&'a Value>) -> Option<&'a str> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_node_prefix(node: &ProviderNodeRecord) -> Option<String> {
+    non_empty_str(node.data.get("prefix")).map(str::to_owned)
+}
+
+fn extract_connection_prefix(conn: &ProviderConnectionRecord) -> Option<String> {
+    non_empty_str(conn.data.get("prefix"))
+        .or_else(|| {
+            conn.data
+                .get("providerSpecificData")
+                .and_then(|s| non_empty_str(s.get("prefix")))
+        })
+        .map(str::to_owned)
+}
+
+fn resolve_custom_model_provider(
+    alias: &str,
+    nodes: &[ProviderNodeRecord],
+    connections: &[ProviderConnectionRecord],
+) -> (Option<String>, Option<String>) {
+    if let Some(node) = nodes.iter().find(|n| {
+        n.id.eq_ignore_ascii_case(alias)
+            || n.name.eq_ignore_ascii_case(alias)
+            || extract_node_prefix(n).is_some_and(|p| p.eq_ignore_ascii_case(alias))
+    }) {
+        let prefix = extract_node_prefix(node)
+            .or_else(|| {
+                connections
+                    .iter()
+                    .find(|c| c.provider.eq_ignore_ascii_case(&node.id))
+                    .and_then(extract_connection_prefix)
+            })
+            .unwrap_or_else(|| node.id.clone());
+        return (Some(prefix), Some(node.name.clone()));
+    }
+
+    if let Some(conn) = connections.iter().find(|c| {
+        c.id.eq_ignore_ascii_case(alias)
+            || c.provider.eq_ignore_ascii_case(alias)
+            || c.name.eq_ignore_ascii_case(alias)
+            || extract_connection_prefix(c).is_some_and(|p| p.eq_ignore_ascii_case(alias))
+    }) {
+        let linked_node = nodes.iter().find(|n| {
+            n.id.eq_ignore_ascii_case(&conn.provider)
+                || non_empty_str(conn.data.get("nodeId"))
+                    .is_some_and(|nid| n.id.eq_ignore_ascii_case(nid))
+        });
+        let prefix = extract_connection_prefix(conn)
+            .or_else(|| linked_node.and_then(extract_node_prefix))
+            .unwrap_or_else(|| conn.provider.clone());
+        let name = linked_node
+            .map(|n| n.name.clone())
+            .unwrap_or_else(|| conn.name.clone());
+        return (Some(prefix), Some(name));
+    }
+
+    (Some(alias.to_owned()), None)
+}
+
+fn prefix_model_id(prefix: &str, raw_id: &str) -> String {
+    let clean_prefix = prefix.trim().trim_end_matches('/');
+    let clean_id = raw_id.trim();
+    if clean_prefix.is_empty() {
+        return clean_id.to_owned();
+    }
+    let marker = format!("{clean_prefix}/");
+    if clean_id.len() >= marker.len() && clean_id[..marker.len()].eq_ignore_ascii_case(&marker) {
+        clean_id.to_owned()
+    } else {
+        format!("{clean_prefix}/{clean_id}")
     }
 }
 

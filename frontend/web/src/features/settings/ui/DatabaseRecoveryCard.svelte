@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { Database, Download, Eye, FileJson, KeyRound, Upload } from '@lucide/svelte';
+  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
     DATABASE_EXPORT_FILENAME,
     downloadJsonFile,
@@ -7,107 +10,275 @@
 
   interface Props {
     busy: boolean;
+    modalError: string;
+    modalNotice: string;
     exportSummary: Record<string, unknown> | null;
+    exportedJsonText: string;
     importJsonText: string;
-    onexport: (password: string) => Promise<void>;
-    onimport: (password: string, jsonText: string) => Promise<void>;
-    onloadfile: (file: File) => Promise<void>;
+    onclearfeedback: () => void;
+    onexport: (password: string) => Promise<boolean>;
+    onimport: (password: string, jsonText: string) => Promise<boolean>;
+    onloadfile: (file: File) => Promise<boolean>;
   }
 
   let {
     busy,
+    modalError,
+    modalNotice,
     exportSummary,
+    exportedJsonText,
     importJsonText = $bindable(''),
+    onclearfeedback,
     onexport,
     onimport,
     onloadfile
   }: Props = $props();
+
+  let activeModal: 'export' | 'import' | null = $state(null);
   let reauthPassword = $state('');
+  let loadedFileName = $state('');
+  let showRawExport = $state(false);
   let preview = $derived(summarizeImportCandidate(importJsonText));
 
-  function triggerExport() {
+  function openExportModal() {
+    onclearfeedback();
+    reauthPassword = '';
+    showRawExport = false;
+    activeModal = 'export';
+  }
+
+  function openImportModal() {
+    onclearfeedback();
+    reauthPassword = '';
+    activeModal = 'import';
+  }
+
+  function closeModal() {
+    if (busy) return;
+    activeModal = null;
+    reauthPassword = '';
+  }
+
+  async function handleExportSubmit(event: SubmitEvent) {
+    event.preventDefault();
     const pwd = reauthPassword;
     reauthPassword = '';
-    void onexport(pwd);
+    await onexport(pwd);
   }
 
   async function handleFileChange(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (file) await onloadfile(file);
+    if (!file) return;
+    const ok = await onloadfile(file);
+    loadedFileName = ok ? file.name : '';
   }
 
-  async function handleImport(event: SubmitEvent) {
+  async function handleImportSubmit(event: SubmitEvent) {
     event.preventDefault();
     const pwd = reauthPassword;
     reauthPassword = '';
-    await onimport(pwd, importJsonText);
+    const ok = await onimport(pwd, importJsonText);
+    if (ok) {
+      activeModal = null;
+      loadedFileName = '';
+    }
   }
 </script>
 
 <section class="rx-card" aria-labelledby="db-heading">
-  <h2 id="db-heading">Database Export / Import (Requires Re-authentication)</h2>
-  <form class="rx-form-grid" onsubmit={handleImport}>
-    <div class="rx-field span-all">
-      <label for="reauth-password">Confirm Dashboard Password (sent via x-routrix-reauth-password)</label>
+  <div class="settings-card-header compact">
+    <div class="settings-card-title">
+      <Database size={18} class="settings-card-icon" />
+      <div>
+        <h2 id="db-heading">Database Backup &amp; Restore</h2>
+        <p class="rx-muted settings-subtitle">
+          Encrypted snapshot backup and atomic restore for Routrix &amp; legacy 9router data.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <div class="backup-location-box">
+    <div class="backup-location-label">Database Storage</div>
+    <code class="rx-mono backup-location-path">
+      &lt;data-dir&gt;/db/data.sqlite · Encrypted SQLite (password confirmation required)
+    </code>
+  </div>
+
+  <div class="rx-actions backup-root-actions">
+    <button class="rx-btn secondary" type="button" onclick={openExportModal} disabled={busy}>
+      <Download size={15} />
+      <span>Download Backup</span>
+    </button>
+    <button class="rx-btn secondary" type="button" onclick={openImportModal} disabled={busy}>
+      <Upload size={15} />
+      <span>Import Backup</span>
+    </button>
+  </div>
+</section>
+
+<ModalDialog
+  open={activeModal === 'export'}
+  title="Download Backup"
+  size={showRawExport ? 'lg' : 'md'}
+  onclose={closeModal}
+>
+  <form class="settings-modal-form" onsubmit={handleExportSubmit}>
+    <StatusBanner errorMsg={modalError} notice={modalNotice} />
+
+    <p class="rx-muted settings-modal-hint">
+      Confirm your dashboard password to generate a sealed backup bundle. API keys and secrets remain encrypted/redacted.
+    </p>
+
+    <div class="rx-field">
+      <label for="reauth-password">
+        <KeyRound size={13} class="inline-label-icon" />
+        <span>Dashboard Password</span>
+      </label>
       <input
         id="reauth-password"
         type="password"
         autocomplete="current-password"
+        placeholder="Enter dashboard password"
         bind:value={reauthPassword}
+        disabled={busy}
       />
     </div>
-    <div class="rx-actions span-all">
-      <button class="rx-btn secondary" type="button" onclick={triggerExport} disabled={busy}>
-        Export Database
+
+    {#if exportSummary}
+      <div class="summary-chips" aria-label="Export summary">
+        <span class="rx-badge ok">Schema v{String(exportSummary.schemaVersion ?? 2)}</span>
+        <span class="rx-badge">{String(exportSummary.providerConnections ?? 0)} connections</span>
+        <span class="rx-badge">{String(exportSummary.providerNodes ?? 0)} nodes</span>
+        <span class="rx-badge">{String(exportSummary.proxyPools ?? 0)} proxy pools</span>
+        <span class="rx-badge">{String(exportSummary.apiKeys ?? 0)} API keys</span>
+        <span class="rx-badge">{String(exportSummary.requestDetails ?? 0)} request logs</span>
+      </div>
+
+      {#if showRawExport}
+        <div class="rx-field">
+          <label for="db-export-json">Exported JSON snapshot</label>
+          <textarea
+            id="db-export-json"
+            class="settings-modal-textarea"
+            value={exportedJsonText}
+            readonly
+          ></textarea>
+        </div>
+      {/if}
+    {/if}
+
+    <div class="rx-actions rx-modal-actions">
+      <button class="rx-btn secondary" type="button" disabled={busy} onclick={closeModal}>
+        Close
       </button>
-      {#if importJsonText}
+      {#if exportedJsonText}
         <button
           class="rx-btn secondary"
           type="button"
-          onclick={() => downloadJsonFile(DATABASE_EXPORT_FILENAME, importJsonText)}
+          disabled={busy}
+          onclick={() => (showRawExport = !showRawExport)}
         >
-          Download JSON
+          <Eye size={15} />
+          <span>{showRawExport ? 'Hide JSON' : 'View JSON'}</span>
+        </button>
+        <button
+          class="rx-btn secondary"
+          type="button"
+          disabled={busy}
+          onclick={() => downloadJsonFile(DATABASE_EXPORT_FILENAME, exportedJsonText)}
+        >
+          <FileJson size={15} />
+          <span>Save File</span>
         </button>
       {/if}
+      <button class="rx-btn" type="submit" disabled={busy}>
+        <Download size={15} />
+        <span>Export Database</span>
+      </button>
     </div>
-    <div class="rx-field span-all">
-      <label for="db-import-file">Load JSON File (Routrix export v1 or legacy 9router db.json)</label>
+  </form>
+</ModalDialog>
+
+<ModalDialog
+  open={activeModal === 'import'}
+  title="Import Backup"
+  size="lg"
+  onclose={closeModal}
+>
+  <form class="settings-modal-form" onsubmit={handleImportSubmit}>
+    <StatusBanner errorMsg={modalError} notice={modalNotice} />
+
+    <p class="rx-muted settings-modal-hint">
+      Upload or paste a Routrix encrypted backup or legacy 9router <code>db.json</code> to restore atomically.
+    </p>
+
+    <label class="file-drop-picker" for="db-import-file">
+      <Upload size={16} />
+      <span>
+        {loadedFileName ? `Selected: ${loadedFileName}` : 'Choose JSON backup file (.json)'}
+      </span>
       <input
         id="db-import-file"
+        class="sr-only-file"
         type="file"
         accept=".json,application/json"
         onchange={handleFileChange}
         disabled={busy}
       />
+    </label>
+
+    <div class="rx-field">
+      <label for="db-import-json">Or paste JSON payload</label>
+      <textarea
+        id="db-import-json"
+        class="settings-modal-textarea compact"
+        placeholder="Paste Routrix export v1 or legacy 9router db.json here..."
+        bind:value={importJsonText}
+        disabled={busy}
+      ></textarea>
     </div>
-    <div class="rx-field span-all">
-      <label for="db-import-json">Database Bundle JSON (supports Routrix v1 &amp; 9router db.json)</label>
-      <textarea id="db-import-json" bind:value={importJsonText}></textarea>
-    </div>
+
     {#if importJsonText.trim()}
-      <div class="span-all import-preview-meta" aria-label="Import candidate summary">
+      <div class="import-preview-meta" aria-label="Import candidate summary">
         {#if preview.valid && preview.counts}
           <span class="rx-badge ok">
             {preview.format === 'legacy-9router' ? 'Legacy 9router db.json' : 'Routrix Export v1'}
           </span>
           <span class="rx-muted">
-            {preview.counts.connections} connections · {preview.counts.nodes} nodes · {preview.counts.keys} keys · {preview.counts.combos} combos · {preview.counts.customModels} custom models
+            {preview.counts.connections} connections · {preview.counts.nodes} nodes · {preview.counts.keys} keys · {preview.counts.combos} combos · {preview.counts.customModels} models
           </span>
         {:else if preview.error}
           <span class="rx-badge redacted">{preview.error}</span>
         {/if}
       </div>
     {/if}
-    <div class="rx-actions span-all">
+
+    <div class="rx-field">
+      <label for="reauth-password">
+        <KeyRound size={13} class="inline-label-icon" />
+        <span>Dashboard Password</span>
+      </label>
+      <input
+        id="reauth-password"
+        type="password"
+        autocomplete="current-password"
+        placeholder="Enter dashboard password to authorize restore"
+        bind:value={reauthPassword}
+        disabled={busy}
+      />
+    </div>
+
+    <div class="rx-actions rx-modal-actions">
+      <button class="rx-btn secondary" type="button" disabled={busy} onclick={closeModal}>
+        Cancel
+      </button>
       <button class="rx-btn" type="submit" disabled={busy || !importJsonText.trim()}>
-        Import Database Atomically
+        <Upload size={15} />
+        <span>Import Database Atomically</span>
       </button>
     </div>
   </form>
-
-  {#if exportSummary}
-    <pre class="export-preview" aria-label="Export summary">{JSON.stringify(exportSummary, null, 2)}</pre>
-  {/if}
-</section>
+</ModalDialog>

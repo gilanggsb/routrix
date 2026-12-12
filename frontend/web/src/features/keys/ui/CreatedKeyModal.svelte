@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Copy } from '@lucide/svelte';
+  import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
 
   interface Props {
@@ -8,24 +8,6 @@
   }
 
   let { plaintextKey, onclose }: Props = $props();
-  let copied = $state(false);
-
-  $effect(() => {
-    if (plaintextKey) copied = false;
-  });
-
-  async function handleCopy() {
-    if (!plaintextKey) return;
-    try {
-      await navigator.clipboard?.writeText(plaintextKey);
-    } catch {
-      // Ignore clipboard failures in restricted contexts
-    }
-    copied = true;
-    setTimeout(() => {
-      copied = false;
-    }, 1500);
-  }
 </script>
 
 <ModalDialog open={plaintextKey !== null} title="API Key Created" {onclose}>
@@ -46,15 +28,12 @@
         readonly
         aria-label="Generated API Key"
       />
-      <button type="button" class="rx-btn secondary" onclick={() => void handleCopy()}>
-        {#if copied}
-          <Check size={16} />
-          <span>Copied!</span>
-        {:else}
-          <Copy size={16} />
-          <span>Copy</span>
-        {/if}
-      </button>
+      <CopyButton
+        value={plaintextKey ?? ''}
+        text="Copy"
+        title="Copy API Key"
+        ariaLabel="Copy generated API Key"
+      />
     </div>
 
     <button type="button" class="rx-btn full" onclick={onclose}>Done</button>

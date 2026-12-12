@@ -59,3 +59,33 @@ export async function runApiAction<T>(
     state.busy = false;
   }
 }
+
+/** Execute a batch of identical API mutations concurrently with shared busy, errorMsg, and notice handling. */
+export async function runBatchMutation(
+  state: ActionState,
+  ids: ReadonlyArray<string>,
+  runItem: (id: string) => Promise<ApiCallResult<unknown>>,
+  options: {
+    successNotice: (count: number) => string;
+    onDone: () => Promise<void>;
+  }
+): Promise<boolean> {
+  if (ids.length === 0) return false;
+  state.busy = true;
+  state.errorMsg = '';
+  state.notice = '';
+  try {
+    const results = await Promise.all(ids.map((id) => runItem(id)));
+    const failed = results.find((res) => !res.ok);
+    if (failed && !failed.ok) {
+      state.errorMsg = failed.error;
+      await options.onDone();
+      return false;
+    }
+    state.notice = options.successNotice(ids.length);
+    await options.onDone();
+    return true;
+  } finally {
+    state.busy = false;
+  }
+}

@@ -253,8 +253,7 @@ test('production same-origin session flow stays cookie-backed and redacts auth m
 
   await page.reload();
   await expect(page.getByRole('status')).toContainText('Authenticated');
-  await page.getByRole('button', { name: 'Try local chat' }).click();
-  await expect(page.getByRole('status')).toContainText('Chat unavailable');
+  await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'routrix_session')).toBe(false);

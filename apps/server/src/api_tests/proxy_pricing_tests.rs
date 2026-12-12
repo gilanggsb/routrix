@@ -208,6 +208,34 @@ async fn proxy_pool_probe_gateway_proxy_tunnel_and_pricing_metering_work_end_to_
         "via proxy ok"
     );
 
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(authed_request(
+                Method::POST,
+                "/api/keys",
+                &cookie,
+                &csrf,
+                r#"{"id":"key-claude-only","name":"Claude Only","plaintextKey":"sk-claude-only","isActive":true,"accessRestricted":true,"accessAllow":"[\"claude/*\"]"}"#,
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CREATED
+    );
+    let restricted_chat = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/dashboard/chat/completions",
+            &cookie,
+            &csrf,
+            r#"{"apiKeyId":"key-claude-only","model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"stream":false}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(restricted_chat.status(), StatusCode::FORBIDDEN);
+
     let usage_res = router
         .clone()
         .oneshot(

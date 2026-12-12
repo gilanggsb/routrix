@@ -22,6 +22,7 @@ import {
   extractProviderModelRows,
   filterProviderCards,
   findNewImportedModelIds,
+  formatProviderEntityName,
   generateUniqueEntityId,
   nodeDraftFromModel,
   normalizeProviderModelIds,
@@ -67,17 +68,22 @@ import {
 } from '../src/features/usage/logic/usage-pure.ts';
 import {
   buildExportSummary,
+  buildSettingsPatch,
   detectImportBundleFormat,
+  extractSettingsFormValues,
   parseImportPayload,
   parseSettingsObject,
   summarizeImportCandidate
 } from '../src/features/settings/logic/settings-pure.ts';
 import {
   buildChatCompletionRequest,
+  collectPlaygroundModelOptions,
   collectSelectableModels,
   extractChatResponse,
   extractSseDelta,
-  parseSseEvents
+  filterSelectableModels,
+  parseSseEvents,
+  selectableModelCategory
 } from '../src/features/dashboard/logic/chat-pure.ts';
 import { API_ROUTES, APP_ROUTES, AUTH_HEADERS } from '../src/lib/routes.ts';
 import { apiRequest } from '../src/lib/api-client.ts';
@@ -228,6 +234,9 @@ describe('providers and keys pure logic', () => {
       'https://weizerouter.web.id/v1/models'
     );
     assert.equal(appendModelsPathIfEligible('https://weizerouter.web.id/v1/models'), null);
+    assert.equal(formatProviderEntityName('conn-123', 'premkey'), 'premkey');
+    assert.equal(formatProviderEntityName('conn-123', '   '), 'conn-123');
+    assert.equal(formatProviderEntityName('conn-123', null), 'conn-123');
 
     const conn1 = { ...existingConn, id: 'c1', priority: 1 };
     const conn2 = { ...existingConn, id: 'c2', priority: 2 };
@@ -610,6 +619,16 @@ describe('usage and settings pure logic', () => {
         requestDetails: 0
       }
     );
+
+    assert.deepEqual(extractSettingsFormValues({ fallbackStrategy: 'round-robin' }), {
+      fallbackStrategy: 'round-robin'
+    });
+    assert.deepEqual(extractSettingsFormValues({}), { fallbackStrategy: 'fallback' });
+    assert.deepEqual(buildSettingsPatch({ fallbackStrategy: 'round-robin' }, '{"custom":true}'), {
+      ok: true,
+      value: { custom: true, fallbackStrategy: 'round-robin' }
+    });
+    assert.equal(buildSettingsPatch({ fallbackStrategy: 'fallback' }, '{invalid').ok, false);
   });
 });
 
@@ -643,6 +662,71 @@ describe('gateway chat playground pure logic', () => {
       { value: 'smart-ui', label: 'smart-ui (combo: fallback)', kind: 'combo' },
       { value: 'openai/gpt-4o-mini', label: 'openai/gpt-4o-mini', kind: 'model' }
     ]);
+    assert.equal(selectableModelCategory(options[0]), 'Alias');
+    assert.equal(selectableModelCategory(options[2]), 'Combo');
+    assert.equal(selectableModelCategory(options[3]), 'openai');
+    assert.deepEqual(
+      filterSelectableModels(options, 'openai').map((o) => o.value),
+      ['fast', 'zed', 'openai/gpt-4o-mini']
+    );
+    assert.deepEqual(
+      filterSelectableModels(options, 'combo').map((o) => o.value),
+      ['smart-ui']
+    );
+
+    const playgroundOpts = collectPlaygroundModelOptions({
+      aliases: {
+        quick: 'Fast',
+        'weize/wz/deepseek-v4-pro': 'weize/wz/deepseek-v4-pro'
+      },
+      combos: [
+        {
+          id: 'c1',
+          name: 'Fast',
+          kind: 'fallback',
+          models: ['weize/wz/deepseek-v4-pro'],
+          createdAt: '',
+          updatedAt: ''
+        }
+      ],
+      models: ['Fast', 'quick', 'anthropic/claude-fable-5', 'weize/wz/deepseek-v4-pro'],
+      customModels: [
+        {
+          rawId: 'anthropic/claude-fable-5',
+          scopedId: 'weize/anthropic/claude-fable-5',
+          providerAlias: 'openai-compatible-chat-5963',
+          providerName: 'Weize Router',
+          prefix: 'weize'
+        }
+      ],
+      connections: [],
+      nodes: [
+        {
+          id: 'openai-compatible-chat-5963',
+          type: 'openai-compatible',
+          name: 'Weize Router',
+          data: { baseUrl: 'https://weizerouter.web.id/v1', prefix: 'weize' },
+          createdAt: '',
+          updatedAt: ''
+        }
+      ]
+    });
+    assert.deepEqual(playgroundOpts, [
+      { value: 'Fast', label: 'Fast (fallback)', kind: 'combo', meta: 'Combo' },
+      { value: 'quick', label: 'quick -> Fast', kind: 'alias', meta: 'Alias' },
+      {
+        value: 'weize/anthropic/claude-fable-5',
+        label: 'weize/anthropic/claude-fable-5',
+        kind: 'model',
+        meta: 'Weize Router'
+      },
+      {
+        value: 'weize/wz/deepseek-v4-pro',
+        label: 'weize/wz/deepseek-v4-pro',
+        kind: 'model',
+        meta: 'Weize Router'
+      }
+    ]);
   });
 
   it('builds chat completion payloads and rejects blank model or prompt', () => {
@@ -653,13 +737,14 @@ describe('gateway chat playground pure logic', () => {
       messages: [{ role: 'user', content: 'Hello!' }],
       stream: false
     });
-    assert.deepEqual(buildChatCompletionRequest('fast', 'Hello!', ' Be concise '), {
+    assert.deepEqual(buildChatCompletionRequest('fast', 'Hello!', ' Be concise ', [], true, 'key-1'), {
       model: 'fast',
       messages: [
         { role: 'system', content: 'Be concise' },
         { role: 'user', content: 'Hello!' }
       ],
-      stream: false
+      stream: true,
+      apiKeyId: 'key-1'
     });
   });
 
