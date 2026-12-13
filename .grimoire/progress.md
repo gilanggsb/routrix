@@ -3,6 +3,43 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+Latest plan: .grimoire/plans/20261212-01-usage-phase2.md (done)
+
+## Done: Usage Phase 2
+
+**Completed:** 2026-12-13 06:56 WIB | **Started:** 2026-12-12 22:59 WIB
+**Goal:** Consistent UTC period filtering and paginated usage history.
+**Plan:** .grimoire/plans/20261212-01-usage-phase2.md
+
+### Steps
+
+- [x] T1: Backend periods and pagination (review APPROVED)
+- [x] T2: Dashboard controls and state (review APPROVED)
+
+### Decisions
+
+- User approved option A and continuation on existing branch with Phase 1 changes preserved; no commit.
+- User approved excluding future timestamps from limited periods, inclusive through captured state.clock now; all includes all records (2026-12-13).
+
+### Blockers
+
+- User approved rustfmt-only edits to exactly the three pre-existing formatter-drift files; no other formatting scope is allowed (2026-12-13).
+
+### Log
+
+- 2026-12-12 22:59 WIB: Recorded approved scope and baseline branch/HEAD; T1 delegated.
+- 2026-12-13 05:33 WIB: User approved limited-period upper bound and resumed implementation.
+- 2026-12-13 05:44 WIB: T1 implemented; formatter baseline drift identified.
+- 2026-12-13: T1 independent review APPROVED after test fixes; Rust default 146 and fixture 148 tests passed.
+- 2026-12-13: T2 tests/check/build passed; review requested race synchronization/overlap tests and mobile layout fix.
+- 2026-12-13: T2 fixes verified; frontend review APPROVED with 30 unit and 13 fixture browser tests.
+- 2026-12-13 06:56 WIB: Plan tasks completed; all changes remain unstaged per user instruction.
+
+## Done: Usage Phase 1 frontend parity
+
+**Completed:** 2026-12-12 22:16 WIB | **Started:** 2026-12-12
+**Summary:** Added daily usage display and estimated history costs; unit tests passed (27), and Svelte check passed without diagnostics. Full verification and browser integration remain for coordinator.
+
 Latest plan: .grimoire/plans/20261211-06-rust-feature-first-phase4.md (done; T1–T5 verified)
 
 ## Done: Rust Backend Feature-First Refactor — Phase 4

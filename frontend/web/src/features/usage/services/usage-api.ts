@@ -5,8 +5,11 @@ import {
   type RequestDetailItem,
   type UsageHistoryItem,
   type UsageStatsResponse
-} from '../../../lib/api-client';
-import { API_ROUTES } from '../../../lib/routes';
+} from '../../../lib/api-client.ts';
+import { API_ROUTES } from '../../../lib/routes.ts';
+
+export const USAGE_PERIODS = ['today', '24h', '7d', '30d', '60d', 'all'] as const;
+export type UsagePeriod = (typeof USAGE_PERIODS)[number];
 
 export interface PricingRate {
   input: number;
@@ -18,32 +21,89 @@ export interface PricingSnapshot {
   overrides: Record<string, PricingRate>;
 }
 
-export async function fetchUsageAll(): Promise<{
+export interface UsageHistoryPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface UsageHistoryPage {
+  history: UsageHistoryItem[];
+  pagination: UsageHistoryPagination;
+}
+
+export function buildUsageQuery(
+  params: { period?: UsagePeriod; page?: number; pageSize?: number } = {}
+): string {
+  const query = new URLSearchParams();
+  if (params.period && params.period !== 'all') query.set('period', params.period);
+  if (params.page !== undefined) query.set('page', String(params.page));
+  if (params.pageSize !== undefined) query.set('pageSize', String(params.pageSize));
+  const encoded = query.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
+export function usageStatsRoute(period: UsagePeriod): string {
+  return `${API_ROUTES.usageStats}${buildUsageQuery({ period })}`;
+}
+
+export function usageHistoryRoute(period: UsagePeriod, page: number, pageSize = 20): string {
+  return `${API_ROUTES.usageHistory}${buildUsageQuery({ period, page, pageSize })}`;
+}
+
+export async function fetchUsageSummary(
+  period: UsagePeriod
+): Promise<ApiCallResult<UsageStatsResponse>> {
+  return apiRequest<UsageStatsResponse>(usageStatsRoute(period));
+}
+
+export async function fetchUsageHistory(
+  period: UsagePeriod,
+  page: number,
+  pageSize = 20
+): Promise<ApiCallResult<UsageHistoryPage>> {
+  return apiRequest<UsageHistoryPage>(usageHistoryRoute(period, page, pageSize));
+}
+
+export async function fetchUsageDetails(): Promise<ApiCallResult<{ details: RequestDetailItem[] }>> {
+  return apiRequest<{ details: RequestDetailItem[] }>(API_ROUTES.usageRequestDetails);
+}
+
+export async function fetchPricing(): Promise<ApiCallResult<PricingSnapshot>> {
+  return apiRequest<PricingSnapshot>(API_ROUTES.pricing);
+}
+
+/** Load the initial dashboard payload while retaining each partial result. */
+export async function fetchUsageAll(period: UsagePeriod = 'all', page = 1): Promise<{
   stats: UsageStatsResponse | null;
   history: UsageHistoryItem[];
+  pagination: UsageHistoryPagination;
   details: RequestDetailItem[];
   pricing: PricingSnapshot;
+  errors: string[];
   error: string;
 }> {
   const [statsRes, historyRes, detailsRes, pricingRes] = await Promise.all([
-    apiRequest<UsageStatsResponse>(API_ROUTES.usageStats),
-    apiRequest<{ history: UsageHistoryItem[] }>(API_ROUTES.usageHistory),
-    apiRequest<{ details: RequestDetailItem[] }>(API_ROUTES.usageRequestDetails),
-    apiRequest<PricingSnapshot>(API_ROUTES.pricing)
+    fetchUsageSummary(period),
+    fetchUsageHistory(period, page),
+    fetchUsageDetails(),
+    fetchPricing()
   ]);
-
-  let error = '';
-  if (!statsRes.ok) error = formatApiError(statsRes);
-  else if (!historyRes.ok) error = formatApiError(historyRes);
-  else if (!detailsRes.ok) error = formatApiError(detailsRes);
-  else if (!pricingRes.ok) error = formatApiError(pricingRes);
+  const errors = [statsRes, historyRes, detailsRes, pricingRes]
+    .filter((result) => !result.ok)
+    .map((result) => formatApiError(result));
 
   return {
     stats: statsRes.ok ? statsRes.data : null,
     history: historyRes.ok ? historyRes.data.history : [],
+    pagination: historyRes.ok
+      ? historyRes.data.pagination
+      : { page, pageSize: 20, total: 0, totalPages: 0 },
     details: detailsRes.ok ? detailsRes.data.details : [],
     pricing: pricingRes.ok ? pricingRes.data : { rates: {}, overrides: {} },
-    error
+    errors,
+    error: errors[0] ?? ''
   };
 }
 

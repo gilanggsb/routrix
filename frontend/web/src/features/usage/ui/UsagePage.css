@@ -1,6 +1,30 @@
 .usage-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 1.5rem;
+}
+
+.usage-page > *,
+.usage-page .rx-grid > *,
+.usage-page .rx-card,
+.usage-page .rx-table-wrap {
+  min-width: 0;
+}
+
+.usage-page .rx-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+}
+
+.usage-period, .usage-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.usage-pagination {
+  margin-top: 1rem;
 }
 
 .usage-page .stat-card strong {
@@ -8,6 +32,23 @@
   margin-top: 0.35rem;
   font-size: 1.75rem;
   color: #fff;
+}
+
+.daily-bar-track {
+  display: block;
+  width: 8rem;
+  max-width: 100%;
+  height: 0.45rem;
+  margin-top: 0.25rem;
+  background: var(--rx-border);
+  border-radius: 1rem;
+}
+
+.daily-bar {
+  display: block;
+  height: 100%;
+  background: #60a5fa;
+  border-radius: inherit;
 }
 
 .usage-page .detail-json {

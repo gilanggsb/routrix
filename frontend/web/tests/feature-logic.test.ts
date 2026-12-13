@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
+import { clampUsagePage } from '../src/features/usage/logic/usage.ts';
+import { buildUsageQuery, usageHistoryRoute, usageStatsRoute } from '../src/features/usage/services/usage-api.ts';
+
 import {
   createActionState,
   formatActionError,
@@ -1070,5 +1074,67 @@ describe('session-verified 401 redirect guards', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+});
+
+describe('daily usage presentation', () => {
+  it('formats zero, small nonzero and invalid costs', () => {
+    assert.equal(formatEstimatedUsd(0), '$0.0000');
+    assert.equal(formatEstimatedUsd(0.00000001), '$1.00e-8');
+    assert.equal(formatEstimatedUsd(1.25), '$1.2500');
+    assert.equal(formatEstimatedUsd(NaN), '—');
+    assert.equal(formatEstimatedUsd(null), '—');
+  });
+
+  it('sorts dates without mutation and preserves zeros', () => {
+    const rows = [
+      { dateKey: '2026-12-02', data: { requests: 0, totalTokens: 0, cost: 0 } },
+      { dateKey: '2026-12-01', data: { requests: 2, totalTokens: 5, cost: 0.01 } }
+    ];
+    const before = structuredClone(rows);
+    const result = dailyUsage(rows);
+    assert.deepEqual(result.map((day) => day.dateKey), ['2026-12-01', '2026-12-02']);
+    assert.deepEqual(result[1], { dateKey: '2026-12-02', requests: 0, tokens: 0, cost: 0 });
+    assert.deepEqual(rows, before);
+  });
+
+  it('scales each selected metric independently and leaves zero values at zero', () => {
+    const days = dailyUsage([
+      { dateKey: '2026-01-01', data: { requests: 10, totalTokens: 50, cost: 0 } },
+      { dateKey: '2026-01-02', data: { requests: 5, totalTokens: 100, cost: 0.001 } }
+    ]);
+    assert.deepEqual(dailyBarWidths(days, 'requests'), [100, 50]);
+    assert.deepEqual(dailyBarWidths(days, 'tokens'), [50, 100]);
+    assert.deepEqual(dailyBarWidths(days, 'cost'), [0, 100]);
+    assert.deepEqual(dailyBarWidths(dailyUsage([{ dateKey: '2026-01-01', data: { requests: 0, totalTokens: 0, cost: 0 } }]), 'cost'), [0]);
+    assert.deepEqual(dailyBarWidths([], 'requests'), []);
+  });
+
+  it('handles missing, empty, single and invalid daily values', () => {
+    assert.deepEqual(dailyUsage(null), []);
+    assert.deepEqual(dailyUsage([]), []);
+    assert.deepEqual(dailyUsage([{ dateKey: '2026-01-01', data: { requests: NaN } }]), [
+      { dateKey: '2026-01-01', requests: null, tokens: null, cost: null }
+    ]);
+  });
+});
+
+describe('usage period and pagination queries', () => {
+  it('builds default and filtered query routes', () => {
+    assert.equal(buildUsageQuery(), '');
+    assert.equal(usageStatsRoute('all'), '/api/usage/stats');
+    for (const period of ['today', '24h', '7d', '30d', '60d'] as const) {
+      assert.equal(usageStatsRoute(period), `/api/usage/stats?period=${period}`);
+      assert.equal(usageHistoryRoute(period, 2), `/api/usage/history?period=${period}&page=2&pageSize=20`);
+    }
+    assert.equal(usageHistoryRoute('all', 1), '/api/usage/history?page=1&pageSize=20');
+    assert.equal(usageHistoryRoute('all', 3, 50), '/api/usage/history?page=3&pageSize=50');
+  });
+
+  it('bounds history pages using metadata including empty results', () => {
+    assert.equal(clampUsagePage(4, 0), 1);
+    assert.equal(clampUsagePage(0, 3), 1);
+    assert.equal(clampUsagePage(2, 3), 2);
+    assert.equal(clampUsagePage(5, 3), 3);
   });
 });

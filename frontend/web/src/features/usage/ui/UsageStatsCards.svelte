@@ -13,16 +13,16 @@
 <section class="rx-grid cols-3" aria-label="Usage Totals">
   <div class="rx-card stat-card">
     <span class="rx-muted">Total Requests</span>
-    <strong>{loading ? '…' : stats?.totalRequests ?? 0}</strong>
+    <strong>{loading ? '…' : stats ? stats.totalRequests : '—'}</strong>
   </div>
   <div class="rx-card stat-card">
     <span class="rx-muted">Prompt / Completion Tokens</span>
     <strong>
-      {loading ? '…' : formatTokensSummary(stats)}
+      {loading ? '…' : stats ? formatTokensSummary(stats) : '—'}
     </strong>
   </div>
   <div class="rx-card stat-card">
     <span class="rx-muted">Estimated Cost</span>
-    <strong>{loading ? '…' : formatCostUsd(stats)}</strong>
+    <strong>{loading ? '…' : stats ? formatCostUsd(stats) : '—'}</strong>
   </div>
 </section>

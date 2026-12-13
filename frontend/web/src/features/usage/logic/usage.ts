@@ -1,16 +1,33 @@
-import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
+import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner.ts';
 import {
   deletePricingOverride,
   fetchUsageAll,
+  fetchUsageHistory,
+  fetchUsageSummary,
   patchPricingRates,
-  type PricingRate
-} from '../services/usage-api';
+  type PricingRate,
+  type UsagePeriod
+} from '../services/usage-api.ts';
 
-export * from './usage-pure';
+export * from './usage-pure.ts';
 
-/** Load usage summary statistics, history rows, sanitized request details, and pricing rates. */
-export function loadUsageData() {
-  return fetchUsageAll();
+/** Clamp a page to server-provided pagination bounds, including an empty result. */
+export function clampUsagePage(page: number, totalPages: number): number {
+  if (totalPages < 1) return 1;
+  return Math.min(Math.max(page, 1), totalPages);
+}
+
+/** Load the initial dashboard payload while preserving partial API results. */
+export function loadUsageData(period: UsagePeriod = 'all', page = 1) {
+  return fetchUsageAll(period, page);
+}
+
+export function loadUsageSummary(period: UsagePeriod) {
+  return fetchUsageSummary(period);
+}
+
+export function loadUsageHistory(period: UsagePeriod, page: number, pageSize = 20) {
+  return fetchUsageHistory(period, page, pageSize);
 }
 
 /** Save or update a per-1M-token pricing override and refresh usage/pricing state on success. */

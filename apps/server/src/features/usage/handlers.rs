@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::{
     Json,
     extract::{Request, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
 use serde_json::{Map, Value, json};
@@ -12,7 +12,8 @@ use crate::shared::{
     db_core::{PricingRate, UsageHistoryRecord},
     http::{
         ApiError, ProductionState, authenticate_production, authorize_mutation,
-        clear_cookie_on_denied, map_db_error, optional_request_json, request_json,
+        clear_cookie_on_denied, format_epoch_utc, map_db_error, optional_request_json,
+        request_json,
     },
 };
 
@@ -31,9 +32,45 @@ fn usage_history_json(h: UsageHistoryRecord) -> Value {
     })
 }
 
+fn query_param(uri: &Uri, name: &str) -> Option<String> {
+    uri.query().and_then(|q| {
+        url::form_urlencoded::parse(q.as_bytes())
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+    })
+}
+
+fn period_bounds(uri: &Uri, now: u64) -> Result<Option<(String, String)>, ApiError> {
+    let period = query_param(uri, "period").unwrap_or_else(|| "all".to_owned());
+    let midnight = now - now % 86_400;
+    let start = match period.as_str() {
+        "all" => return Ok(None),
+        "today" => midnight,
+        "24h" => now.saturating_sub(86_400),
+        "7d" => midnight.saturating_sub(6 * 86_400),
+        "30d" => midnight.saturating_sub(29 * 86_400),
+        "60d" => midnight.saturating_sub(59 * 86_400),
+        _ => return Err(ApiError::InvalidInput),
+    };
+    Ok(Some((format_epoch_utc(start).1, format_epoch_utc(now).1)))
+}
+
+fn page_param(uri: &Uri, name: &str, default: i64) -> Result<i64, ApiError> {
+    match query_param(uri, name) {
+        None => Ok(default),
+        Some(value) if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => value
+            .parse::<i64>()
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or(ApiError::InvalidInput),
+        _ => Err(ApiError::InvalidInput),
+    }
+}
+
 pub(crate) async fn usage_get_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> Response {
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
@@ -42,7 +79,14 @@ pub(crate) async fn usage_get_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.query_usage_summary().await {
+    let bounds = match period_bounds(&uri, state.clock.now()) {
+        Ok(bounds) => bounds,
+        Err(error) => return error.into_response(),
+    };
+    match db
+        .query_usage_period(bounds.as_ref().map(|(s, e)| (s.as_str(), e.as_str())))
+        .await
+    {
         Ok(summary) => {
             let daily: Vec<Value> = summary
                 .daily
@@ -74,13 +118,15 @@ pub(crate) async fn usage_get_route(
 pub(crate) async fn usage_stats_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> Response {
-    usage_get_route(State(state), headers).await
+    usage_get_route(State(state), headers, uri).await
 }
 
 pub(crate) async fn usage_history_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> Response {
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
@@ -89,14 +135,34 @@ pub(crate) async fn usage_history_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.query_usage_summary().await {
-        Ok(summary) => {
-            let history: Vec<Value> = summary
-                .history
-                .into_iter()
-                .map(usage_history_json)
-                .collect();
-            (StatusCode::OK, Json(json!({ "history": history }))).into_response()
+    let params = (|| {
+        let bounds = period_bounds(&uri, state.clock.now())?;
+        let page = page_param(&uri, "page", 1)?;
+        let page_size = page_param(&uri, "pageSize", 100)?;
+        if page_size > 100 {
+            return Err(ApiError::InvalidInput);
+        }
+        let offset = (page - 1)
+            .checked_mul(page_size)
+            .ok_or(ApiError::InvalidInput)?;
+        Ok::<_, ApiError>((bounds, page, page_size, offset))
+    })();
+    let (bounds, page, page_size, offset) = match params {
+        Ok(params) => params,
+        Err(error) => return error.into_response(),
+    };
+    match db
+        .query_usage_history_page(
+            bounds.as_ref().map(|(s, e)| (s.as_str(), e.as_str())),
+            page_size,
+            offset,
+        )
+        .await
+    {
+        Ok((total, records)) => {
+            let history: Vec<Value> = records.into_iter().map(usage_history_json).collect();
+            let total_pages = total / page_size + i64::from(total % page_size != 0);
+            (StatusCode::OK, Json(json!({ "history": history, "pagination": {"page": page, "pageSize": page_size, "total": total, "totalPages": total_pages} }))).into_response()
         }
         Err(error) => map_db_error(error).into_response(),
     }

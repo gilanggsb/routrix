@@ -95,6 +95,56 @@ impl Database {
         })
     }
 
+    pub(crate) async fn query_usage_period(
+        &self,
+        bounds: Option<(&str, &str)>,
+    ) -> Result<UsageSummary, DbError> {
+        let Some((start, end)) = bounds else {
+            return self.query_usage_summary().await;
+        };
+        let mut tx = self.pool.begin().await?;
+        let agg = sqlx::query("SELECT COUNT(*) AS cnt, COALESCE(SUM(promptTokens), 0) AS p_tok, COALESCE(SUM(completionTokens), 0) AS c_tok, COALESCE(SUM(cost), 0.0) AS t_cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?")
+            .bind(start).bind(end).fetch_one(&mut *tx).await?;
+        let rows = sqlx::query("SELECT substr(timestamp, 1, 10) AS dateKey, COUNT(*) AS requests, COALESCE(SUM(promptTokens), 0) AS prompt, COALESCE(SUM(completionTokens), 0) AS completion, COALESCE(SUM(cost), 0.0) AS cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ? GROUP BY substr(timestamp, 1, 10) ORDER BY dateKey DESC")
+            .bind(start).bind(end).fetch_all(&mut *tx).await?;
+        let daily = rows.into_iter().map(|row| {
+            let prompt: i64 = row.get("prompt");
+            let completion: i64 = row.get("completion");
+            UsageDailyRecord { date_key: row.get("dateKey"), data: json!({"requests": row.get::<i64, _>("requests"), "promptTokens": prompt, "completionTokens": completion, "totalTokens": prompt.saturating_add(completion), "cost": row.get::<f64, _>("cost")}) }
+        }).collect();
+        let rows = sqlx::query("SELECT id, timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta FROM usageHistory WHERE timestamp >= ? AND timestamp <= ? ORDER BY id DESC LIMIT 100")
+            .bind(start).bind(end).fetch_all(&mut *tx).await?;
+        let history = rows.into_iter().map(usage_history_from_row).collect();
+        tx.commit().await?;
+        Ok(UsageSummary {
+            total_requests: agg.get("cnt"),
+            total_prompt_tokens: agg.get("p_tok"),
+            total_completion_tokens: agg.get("c_tok"),
+            total_cost: agg.get("t_cost"),
+            daily,
+            history,
+        })
+    }
+
+    pub(crate) async fn query_usage_history_page(
+        &self,
+        bounds: Option<(&str, &str)>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(i64, Vec<UsageHistoryRecord>), DbError> {
+        let mut tx = self.pool.begin().await?;
+        let (start, end) = bounds.map_or((None, None), |(s, e)| (Some(s), Some(e)));
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usageHistory WHERE (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp <= ?)")
+            .bind(start).bind(start).bind(end).bind(end).fetch_one(&mut *tx).await?;
+        let rows = sqlx::query("SELECT id, timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta FROM usageHistory WHERE (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp <= ?) ORDER BY id DESC LIMIT ? OFFSET ?")
+            .bind(start).bind(start).bind(end).bind(end).bind(limit).bind(offset).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok((
+            total,
+            rows.into_iter().map(usage_history_from_row).collect(),
+        ))
+    }
+
     pub async fn list_request_details_sanitized(
         &self,
         limit: i64,
