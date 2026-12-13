@@ -7,7 +7,10 @@ use std::{
 use tokio::sync::Semaphore;
 
 use crate::{
-    features::auth::{AuthConfig, SessionClaims},
+    features::{
+        auth::{AuthConfig, SessionClaims},
+        keys::limiter::{Limiter, MemoryLimiter},
+    },
     shared::{
         db_core::Database,
         keys::ExternalKeyProvider,
@@ -54,6 +57,7 @@ pub(crate) struct ProductionState {
     pub(crate) active: Arc<Mutex<HashMap<[u8; 16], u64>>>,
     pub(crate) refresh_state: Arc<Mutex<RefreshState>>,
     pub(crate) limiter: Arc<Mutex<HashMap<IpAddr, LoginBucket>>>,
+    pub(crate) key_limiter: Arc<dyn Limiter>,
     pub(crate) peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     pub(crate) blocking: Arc<Semaphore>,
 }
@@ -168,6 +172,7 @@ pub(crate) fn production_state_with_outbound(
         active: Arc::new(Mutex::new(HashMap::new())),
         refresh_state: Arc::new(Mutex::new(RefreshState::default())),
         limiter: Arc::new(Mutex::new(HashMap::new())),
+        key_limiter: Arc::new(MemoryLimiter::default()),
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
     }

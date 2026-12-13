@@ -160,8 +160,33 @@ pub(crate) async fn api_keys_put_id_route(
             None
         };
         let access_allow_ref = access_allow_owned.as_ref().map(|inner| inner.as_deref());
+        let limits = [
+            "dailyTokenLimit",
+            "monthlyTokenLimit",
+            "lifetimeTokenLimit",
+            "rpmLimit",
+            "concurrentLimit",
+        ]
+        .map(|field| match obj.get(field) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(value) => value
+                .as_i64()
+                .filter(|v| (1..=9_007_199_254_740_991).contains(v))
+                .map(|v| Some(Some(v)))
+                .ok_or(ApiError::InvalidInput),
+        });
+        let [daily, monthly, lifetime, rpm, concurrent] = limits;
+        let limits = [daily?, monthly?, lifetime?, rpm?, concurrent?];
         let updated = db
-            .update_api_key_metadata(&id, name, is_active, access_restricted, access_allow_ref)
+            .update_api_key_metadata(
+                &id,
+                name,
+                is_active,
+                access_restricted,
+                access_allow_ref,
+                limits,
+            )
             .await
             .map_err(map_db_error)?
             .ok_or(ApiError::NotFound)?;

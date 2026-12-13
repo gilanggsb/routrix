@@ -1,6 +1,6 @@
 use std::fs;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     db::{Database, DbError, ProviderConnectionInput},
@@ -38,6 +38,22 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
     )
     .await
     .unwrap();
+    db.update_api_key_metadata(
+        "k1",
+        None,
+        None,
+        None,
+        None,
+        [
+            Some(Some(123)),
+            None,
+            Some(Some(999)),
+            Some(Some(7)),
+            Some(Some(2)),
+        ],
+    )
+    .await
+    .unwrap();
     db.upsert_provider_connection(
         &keys,
         &ProviderConnectionInput {
@@ -55,6 +71,29 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
     )
     .await
     .unwrap();
+
+    let runtime = db
+        .resolve_api_key_for_request(&keys, "issued-key-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            runtime.daily_token_limit,
+            runtime.monthly_token_limit,
+            runtime.lifetime_token_limit,
+            runtime.rpm_limit,
+            runtime.concurrent_limit
+        ),
+        (Some(123), None, Some(999), Some(7), Some(2))
+    );
+    assert_eq!(
+        db.get_active_api_key_access_record("k1")
+            .await
+            .unwrap()
+            .unwrap(),
+        runtime
+    );
 
     // Key rotation from v1 -> v2.
     keys.add_version(2, [2u8; 32], true).unwrap();
@@ -89,6 +128,12 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
     assert!(!serialized.contains("mitmSudoEncrypted"));
     assert!(!serialized.contains("iv:tag:secret"));
     assert_eq!(exported["settings"]["mitmSudoConfigured"], true);
+    let exported_key = &exported["apiKeys"][0];
+    assert_eq!(exported_key["dailyTokenLimit"], 123);
+    assert_eq!(exported_key["monthlyTokenLimit"], Value::Null);
+    assert_eq!(exported_key["lifetimeTokenLimit"], 999);
+    assert_eq!(exported_key["rpmLimit"], 7);
+    assert_eq!(exported_key["concurrentLimit"], 2);
 
     // Import with wrong key fails atomically and preserves target state.
     assert!(db.import_database(&wrong_keys, &exported).await.is_err());
@@ -117,6 +162,51 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
             .as_deref(),
         Some("issued-key-1")
     );
+
+    let imported = fresh_db.get_api_key_metadata("k1").await.unwrap().unwrap();
+    for field in [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ] {
+        assert_eq!(imported[field], exported_key[field]);
+    }
+    let mut invalid_export = exported.clone();
+    invalid_export["apiKeys"][0]["rpmLimit"] = json!(0);
+    assert!(
+        fresh_db
+            .import_database(&keys, &invalid_export)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        fresh_db.get_api_key_metadata("k1").await.unwrap().unwrap(),
+        imported
+    );
+    let mut legacy = exported.clone();
+    let legacy_key = legacy["apiKeys"][0].as_object_mut().unwrap();
+    for field in [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ] {
+        legacy_key.remove(field);
+    }
+    fresh_db.import_database(&keys, &legacy).await.unwrap();
+    let legacy_metadata = fresh_db.get_api_key_metadata("k1").await.unwrap().unwrap();
+    for field in [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ] {
+        assert!(legacy_metadata.get(field).unwrap().is_null());
+    }
 
     // Live backup & restore + DurabilityUncertain check.
     let live_backup = root.join("backups/live.sqlite");

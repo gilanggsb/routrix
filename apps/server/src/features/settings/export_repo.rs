@@ -95,7 +95,7 @@ async fn export_api_keys(
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
-        "SELECT id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow FROM apiKeys ORDER BY id",
+        "SELECT id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY id",
         |row| {
             let stored: String = row.get("key");
             let (plaintext, _) = open_string(key_provider, &stored, true)?;
@@ -109,6 +109,12 @@ async fn export_api_keys(
                 "createdAt": row.get::<String, _>("createdAt"),
                 "accessRestricted": row.get::<i64, _>("accessRestricted") != 0,
                 "accessAllow": row.get::<Option<String>, _>("accessAllow"),
+                "dailyTokenLimit": row.get::<Option<i64>, _>("dailyTokenLimit"),
+                "monthlyTokenLimit": row.get::<Option<i64>, _>("monthlyTokenLimit"),
+                "lifetimeTokenLimit": row.get::<Option<i64>, _>("lifetimeTokenLimit"),
+                "rpmLimit": row.get::<Option<i64>, _>("rpmLimit"),
+                "concurrentLimit": row.get::<Option<i64>, _>("concurrentLimit"),
+
             }))
         },
     )

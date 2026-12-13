@@ -22,9 +22,12 @@ use crate::{
     stream::{SseFrame, SseLineParser},
 };
 
-use super::translate::{
-    FormatLabel, StreamTranslatorState, extract_usage_tokens, render_json_as_sse_frames,
-    translate_response, translate_sse_event,
+use super::{
+    admission::{self, Ownership},
+    translate::{
+        FormatLabel, StreamTranslatorState, extract_usage_tokens, render_json_as_sse_frames,
+        translate_response, translate_sse_event,
+    },
 };
 
 pub(crate) struct StreamResponseContext {
@@ -69,22 +72,26 @@ impl Default for StreamRelayState {
     }
 }
 
-pub(crate) fn stream_gateway_response(
+pub(super) fn stream_gateway_response(
     mut upstream_stream: OutboundByteStream,
+    owner: Option<Ownership>,
     ctx: StreamResponseContext,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::convert::Infallible>>(32);
+    let relay_owner = owner.clone();
     tokio::spawn(async move {
         let mut relay = StreamRelayState::default();
         relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
         if !relay.disconnected && relay.stream_error_status.is_none() {
             finalize_stream_tail(&tx, &ctx, &mut relay).await;
         }
-        drop(upstream_stream);
+        upstream_stream.finish_cleanup().await;
+        drop(relay_owner);
         record_stream_usage(&ctx, &relay).await;
     });
 
-    let mut resp = Response::new(Body::from_stream(ReceiverStream::new(rx)));
+    let body = Body::from_stream(ReceiverStream::new(rx));
+    let mut resp = Response::new(body);
     *resp.status_mut() = StatusCode::OK;
     resp.headers_mut().insert(
         CONTENT_TYPE,
@@ -94,7 +101,10 @@ pub(crate) fn stream_gateway_response(
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     resp.headers_mut()
         .insert(CONNECTION, HeaderValue::from_static("keep-alive"));
-    resp
+    match owner {
+        Some(owner) => admission::attach(resp, owner),
+        None => resp,
+    }
 }
 
 async fn relay_upstream_chunks(

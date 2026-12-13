@@ -137,6 +137,145 @@ async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_a
         StatusCode::CREATED
     );
 
+    let path = "/api/keys/k-p5";
+    let initial = router.clone().oneshot(authed_request(Method::PUT, path, &cookie, &csrf, r#"{"name":"Policy Key","isActive":false,"accessRestricted":true,"accessAllow":["model-*"],"dailyTokenLimit":100,"monthlyTokenLimit":200,"lifetimeTokenLimit":300,"rpmLimit":4,"concurrentLimit":5}"#)).await.unwrap();
+    assert_eq!(initial.status(), StatusCode::OK);
+    let initial_body: Value =
+        serde_json::from_slice(&to_bytes(initial.into_body(), 16384).await.unwrap()).unwrap();
+    assert!(initial_body["apiKey"].get("key").is_none());
+    assert!(initial_body["apiKey"].get("plaintextKey").is_none());
+    let baseline = db.get_api_key_metadata("k-p5").await.unwrap().unwrap();
+    for field in [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ] {
+        for invalid in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(9007199254740992_i64),
+            json!("5"),
+        ] {
+            let mut body = json!({"name": "should-not-change", "isActive": true, "accessRestricted": false, "concurrentLimit": 99});
+            body[field] = invalid;
+            let body = body.to_string();
+            let response = router
+                .clone()
+                .oneshot(authed_request(Method::PUT, path, &cookie, &csrf, &body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                db.get_api_key_metadata("k-p5").await.unwrap().unwrap(),
+                baseline
+            );
+        }
+    }
+    let response = router
+        .clone()
+        .oneshot(authed_request(
+            Method::PUT,
+            path,
+            &cookie,
+            &csrf,
+            r#"{"dailyTokenLimit":12,"rpmLimit":2}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = router
+        .clone()
+        .oneshot(authed_request(
+            Method::PUT,
+            path,
+            &cookie,
+            &csrf,
+            r#"{"dailyTokenLimit":null}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let metadata = db.get_api_key_metadata("k-p5").await.unwrap().unwrap();
+    assert!(metadata["dailyTokenLimit"].is_null());
+    assert_eq!(metadata["rpmLimit"], 2);
+    for field in [
+        "name",
+        "isActive",
+        "accessRestricted",
+        "accessAllow",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "concurrentLimit",
+    ] {
+        assert_eq!(metadata[field], baseline[field], "{field}");
+    }
+    let missing_csrf = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(path)
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"rpmLimit":1}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_csrf.status(), StatusCode::UNAUTHORIZED);
+    let activate = router
+        .clone()
+        .oneshot(authed_request(
+            Method::PUT,
+            path,
+            &cookie,
+            &csrf,
+            r#"{"isActive":true}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(activate.status(), StatusCode::OK);
+    let active_metadata = db.get_api_key_metadata("k-p5").await.unwrap().unwrap();
+    let bearer = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(path)
+                .header("authorization", "Bearer sk-compat-key")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"rpmLimit":1}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bearer.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        db.get_api_key_metadata("k-p5").await.unwrap().unwrap(),
+        active_metadata
+    );
+    let response = router
+        .clone()
+        .oneshot(production_request(Method::PUT, path, r#"{"rpmLimit":1}"#))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let restore = router
+        .clone()
+        .oneshot(authed_request(
+            Method::PUT,
+            path,
+            &cookie,
+            &csrf,
+            r#"{"accessRestricted":false}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(restore.status(), StatusCode::OK);
+
     let keys_res = router
         .clone()
         .oneshot(

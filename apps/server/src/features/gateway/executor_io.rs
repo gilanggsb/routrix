@@ -17,6 +17,7 @@ use crate::{
 };
 
 use super::{
+    admission,
     executor::ExecutionContext,
     streaming::{StreamResponseContext, stream_gateway_response},
     translate::{
@@ -107,6 +108,7 @@ pub(super) async fn finish_successful_candidate(
     candidate: ExecutionCandidate,
     byte_stream: OutboundByteStream,
     client_wants_stream: bool,
+    permit: Option<admission::Ownership>,
 ) -> Response {
     let upstream_is_sse = byte_stream
         .headers
@@ -116,8 +118,9 @@ pub(super) async fn finish_successful_candidate(
     let resp_headers_json = headers_to_json(&byte_stream.headers);
 
     if client_wants_stream {
-        return stream_gateway_response(
+        let response = stream_gateway_response(
             byte_stream,
+            permit,
             StreamResponseContext {
                 db: Arc::clone(ctx.db),
                 client_format: ctx.client_format,
@@ -136,21 +139,32 @@ pub(super) async fn finish_successful_candidate(
                 upstream_is_sse,
             },
         );
+        return response;
     }
 
-    let Ok(client_json) = decode_non_streaming_response(
+    let client_json = match decode_non_streaming_response(
         byte_stream,
         candidate.format,
         ctx.client_format,
         upstream_is_sse,
     )
     .await
-    else {
-        return ApiError::BadGateway.into_response();
+    {
+        Ok(json) => json,
+        Err(_) => {
+            return match permit {
+                Some(owner) => admission::attach(ApiError::BadGateway.into_response(), owner),
+                None => ApiError::BadGateway.into_response(),
+            };
+        }
     };
 
     record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await;
-    (StatusCode::OK, Json(client_json)).into_response()
+    let response = (StatusCode::OK, Json(client_json)).into_response();
+    match permit {
+        Some(owner) => admission::attach(response, owner),
+        None => response,
+    }
 }
 
 async fn record_success_usage(
@@ -218,12 +232,20 @@ async fn collect_stream_bytes(
 ) -> Result<Vec<u8>, OutboundError> {
     let mut out = Vec::new();
     while let Some(item) = stream.rx.recv().await {
-        let chunk = item?;
+        let chunk = match item {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                stream.finish_cleanup().await;
+                return Err(error);
+            }
+        };
         if out.len().saturating_add(chunk.len()) > max_bytes {
+            stream.finish_cleanup().await;
             return Err(OutboundError::ResponseTooLarge);
         }
         out.extend_from_slice(&chunk);
     }
+    stream.finish_cleanup().await;
     Ok(out)
 }
 

@@ -148,6 +148,7 @@ async fn compatibility_crud_redaction_and_delete_roundtrip() {
             Some(false),
             Some(true),
             Some(Some("gpt-*")),
+            [None; 5],
         )
         .await
         .unwrap()

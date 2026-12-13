@@ -135,7 +135,7 @@ async fn upstream_401_402_triggers_fallback_and_never_emits_local_401() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-async fn seed_fallback_fixture(
+pub(super) async fn seed_fallback_fixture(
     db: &crate::db::Database,
     keys: &dyn crate::keys::ExternalKeyProvider,
     rl_port: u16,

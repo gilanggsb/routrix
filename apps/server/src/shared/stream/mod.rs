@@ -174,11 +174,30 @@ pub async fn collect_sse_frames(
     let mut parser = SseLineParser::new();
     let mut frames = Vec::new();
     while let Some(item) = stream.rx.recv().await {
-        let chunk = item?;
-        let parsed = parser.feed(&chunk).map_err(|_| OutboundError::HttpFailed)?;
+        let chunk = match item {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                stream.finish_cleanup().await;
+                return Err(error);
+            }
+        };
+        let parsed = match parser.feed(&chunk) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                stream.finish_cleanup().await;
+                return Err(OutboundError::HttpFailed);
+            }
+        };
         frames.extend(parsed);
     }
-    let tail = parser.finish().map_err(|_| OutboundError::HttpFailed)?;
+    let tail = match parser.finish() {
+        Ok(tail) => tail,
+        Err(_) => {
+            stream.finish_cleanup().await;
+            return Err(OutboundError::HttpFailed);
+        }
+    };
     frames.extend(tail);
+    stream.finish_cleanup().await;
     Ok(frames)
 }

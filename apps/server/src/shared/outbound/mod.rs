@@ -1,6 +1,7 @@
 //! SSRF-hardened outbound HTTP(S) client with DNS pinning, redirect validation,
 //! streaming body limits, and `HTTP CONNECT` proxy tunneling.
 
+mod cleanup;
 mod dns;
 mod http_client;
 mod proxy;
@@ -16,6 +17,7 @@ use rustls::ClientConfig;
 use tokio::time::timeout;
 
 use crate::shared::security::MAX_REDIRECTS;
+use cleanup::ConnectionTracker;
 
 pub use dns::{
     BoxFuture, DnsResolver, PinnedTarget, SequenceDnsResolver, StaticDnsResolver,
@@ -138,7 +140,15 @@ impl OutboundClient {
         })
         .await
         .map_err(|_| OutboundError::Timeout)??;
-        self.spawn_stream_pump(response, conn_handle, final_url, max_bytes, chunk_idle)
+        self.spawn_stream_pump(
+            response,
+            conn_handle,
+            final_url,
+            max_bytes,
+            chunk_idle,
+            ConnectionTracker::new(),
+        )
+        .await
     }
 
     pub async fn execute_pinned_stream(
@@ -158,6 +168,14 @@ impl OutboundClient {
         )
         .await
         .map_err(|_| OutboundError::Timeout)??;
-        self.spawn_stream_pump(response, conn_handle, final_url, max_bytes, chunk_idle)
+        self.spawn_stream_pump(
+            response,
+            conn_handle,
+            final_url,
+            max_bytes,
+            chunk_idle,
+            ConnectionTracker::new(),
+        )
+        .await
     }
 }

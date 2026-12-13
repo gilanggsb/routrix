@@ -14,6 +14,41 @@ use crate::{
 use super::unique_dir;
 
 #[tokio::test]
+async fn api_key_limit_metadata_defaults_to_unlimited_after_reopen() {
+    let root = unique_dir("api-key-limit-defaults");
+    let keys = InMemoryKeyProvider::single(1, [42u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+    db.insert_api_key(
+        &keys,
+        "key-id",
+        "fixture-value",
+        "name",
+        "2026-01-01T00:00:00Z",
+    )
+    .await
+    .unwrap();
+    db.close().await;
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+    let metadata = db.get_api_key_metadata("key-id").await.unwrap().unwrap();
+    for field in [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ] {
+        assert!(
+            metadata.get(field).is_some_and(|value| value.is_null()),
+            "missing {field}"
+        );
+    }
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn save_boundaries_reject_unsafe_urls_in_nodes_pools_and_connections() {
     let root = unique_dir("ssrf-save-boundaries");
     let keys = InMemoryKeyProvider::single(1, [21u8; 32]).unwrap();

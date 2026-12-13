@@ -32,12 +32,14 @@ impl OutboundClient {
 
         if declared_content_length(&headers).is_some_and(|len| len > max_response_bytes) {
             conn_handle.abort();
+            let _ = conn_handle.await;
             return Err(OutboundError::ResponseTooLarge);
         }
 
         let limited = http_body_util::Limited::new(response.into_body(), max_response_bytes);
         let collected = limited.collect().await;
         conn_handle.abort();
+        let _ = conn_handle.await;
         let collected = collected.map_err(|err| {
             if err.is::<LengthLimitError>() {
                 OutboundError::ResponseTooLarge
@@ -82,6 +84,7 @@ impl OutboundClient {
             }
             if redirects_followed >= self.config.max_redirects {
                 conn_handle.abort();
+                let _ = conn_handle.await;
                 return Err(OutboundError::UnsafeUrl);
             }
             redirects_followed += 1;
@@ -117,6 +120,7 @@ impl OutboundClient {
         let status = response.status();
         drop(response);
         conn_handle.abort();
+        let _ = conn_handle.await;
 
         let location = location.ok_or(OutboundError::HttpFailed)?;
         let next_url = target

@@ -77,6 +77,17 @@ impl Database {
         for &statement in SCHEMA_V2_STATEMENTS {
             sqlx::query(statement).execute(&mut *tx).await?;
         }
+        if current < 3 {
+            for statement in [
+                "ALTER TABLE apiKeys ADD COLUMN dailyTokenLimit INTEGER CHECK (dailyTokenLimit IS NULL OR (typeof(dailyTokenLimit) = 'integer' AND dailyTokenLimit BETWEEN 1 AND 9007199254740991))",
+                "ALTER TABLE apiKeys ADD COLUMN monthlyTokenLimit INTEGER CHECK (monthlyTokenLimit IS NULL OR (typeof(monthlyTokenLimit) = 'integer' AND monthlyTokenLimit BETWEEN 1 AND 9007199254740991))",
+                "ALTER TABLE apiKeys ADD COLUMN lifetimeTokenLimit INTEGER CHECK (lifetimeTokenLimit IS NULL OR (typeof(lifetimeTokenLimit) = 'integer' AND lifetimeTokenLimit BETWEEN 1 AND 9007199254740991))",
+                "ALTER TABLE apiKeys ADD COLUMN rpmLimit INTEGER CHECK (rpmLimit IS NULL OR (typeof(rpmLimit) = 'integer' AND rpmLimit BETWEEN 1 AND 9007199254740991))",
+                "ALTER TABLE apiKeys ADD COLUMN concurrentLimit INTEGER CHECK (concurrentLimit IS NULL OR (typeof(concurrentLimit) = 'integer' AND concurrentLimit BETWEEN 1 AND 9007199254740991))",
+            ] {
+                sqlx::query(statement).execute(&mut *tx).await?;
+            }
+        }
         sqlx::query("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)")
             .bind(SCHEMA_VERSION.to_string())
             .execute(&mut *tx)

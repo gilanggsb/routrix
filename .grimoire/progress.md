@@ -3,6 +3,41 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+Latest plan: .grimoire/plans/20261213-01-api-key-limits.md (active)
+
+## Active: Admin per-API-key limits
+
+**Started:** 2026-12-13 WIB
+**Goal:** Independent token quotas, RPM and concurrency with swappable limiter and admin modal.
+**Plan:** `.grimoire/plans/20261213-01-api-key-limits.md`
+
+### Steps
+
+- [x] T1: Durable policy and admin API (acceptance tests and independent review approved)
+- [x] T2: Backend-independent admission and in-memory implementation (independent review approved)
+- [ ] T3: Gateway admission and streaming permit lifecycle (current; NEEDS_CHANGES)
+- [ ] T4: Durable soft token quota checks (not implemented)
+- [ ] T5: Admin limits modal and clear usage summary (not implemented)
+- [ ] T6: Integration verification, documentation and review (not implemented)
+
+### Decisions
+
+- User approved full implementation with an abstract limiter, initial in-memory backend, UTC and soft token cap; no new dependency, merge or push. A WIP checkpoint commit is explicitly approved; future commits are not authorized.
+- T1 and T2 are approved. T3 is NEEDS_CHANGES; pre-header cancellation/permit cleanup and cleanup-race behavior remain unresolved, with required production-path regression tests missing. T4–T6 are not implemented.
+- Parent authored plan to respect implementer role separation. Missing T1 test coverage is unfinished work, not an external blocker.
+
+### Blockers
+
+- T3 supervisor redesign/fix round 4 ended NEEDS_CHANGES: pre-header permit/connection cleanup remain independently owned and cleanup await is cancellation-unsafe; required production-path regressions are absent. User explicitly approved continuation beyond the prior retry limit. T4–T6 are not implemented.
+
+### Log
+
+- 2026-12-13: Approved plan created on feature/api-key-limits; implementation resumed after initial role-separation escalation.
+- 2026-12-13: T1 partial code reported with default metadata/reopen, CRUD and workspace tests passing; full acceptance coverage and independent review still pending. These are delegated reports, not final verification.
+- 2026-12-13: User approved a WIP checkpoint commit and continuation; checkpoint only, with no merge/push and no authorization for future commits. T1/T2 approved; T3 NEEDS_CHANGES for pre-header cancellation/permit cleanup race and missing production-path tests; T4–T6 not implemented.
+
+---
+
 Latest plan: .grimoire/plans/20261211-06-rust-feature-first-phase4.md (done; T1–T5 verified)
 
 ## Done: Rust Backend Feature-First Refactor — Phase 4

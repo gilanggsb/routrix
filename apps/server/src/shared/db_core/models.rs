@@ -162,6 +162,11 @@ pub struct ApiKeyAccessRecord {
     pub is_active: bool,
     pub access_restricted: bool,
     pub access_allow: Option<String>,
+    pub daily_token_limit: Option<i64>,
+    pub monthly_token_limit: Option<i64>,
+    pub lifetime_token_limit: Option<i64>,
+    pub rpm_limit: Option<i64>,
+    pub concurrent_limit: Option<i64>,
 }
 
 impl ApiKeyAccessRecord {

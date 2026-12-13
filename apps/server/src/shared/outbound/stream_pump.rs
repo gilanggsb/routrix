@@ -3,29 +3,34 @@ use std::time::Duration;
 use axum::http::HeaderMap;
 use tokio::time::timeout;
 
-use super::{OutboundByteStream, OutboundClient, OutboundError};
+use super::{
+    OutboundByteStream, OutboundClient, OutboundError,
+    cleanup::{ConnectionTask, ConnectionTracker},
+};
 
 impl OutboundClient {
-    pub(super) fn spawn_stream_pump(
+    pub(super) async fn spawn_stream_pump(
         &self,
         response: hyper::Response<hyper::body::Incoming>,
         conn_handle: tokio::task::JoinHandle<()>,
         final_url: String,
         max_bytes: usize,
         chunk_idle: Duration,
+        tracker: ConnectionTracker,
     ) -> Result<OutboundByteStream, OutboundError> {
         let status = response.status();
         let headers = response.headers().clone();
         if declared_content_length(&headers).is_some_and(|len| len > max_bytes) {
             conn_handle.abort();
+            let _ = conn_handle.await;
             return Err(OutboundError::ResponseTooLarge);
         }
 
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let incoming = response.into_body();
-        tokio::spawn(pump_incoming_frames(
+        let cleanup = tokio::spawn(pump_incoming_frames(
             incoming,
-            conn_handle,
+            tracker.register(conn_handle),
             tx,
             max_bytes,
             chunk_idle,
@@ -36,13 +41,15 @@ impl OutboundClient {
             headers,
             final_url,
             rx,
+            cleanup: Some(cleanup),
+            cleanup_owner: None,
         })
     }
 }
 
 async fn pump_incoming_frames(
     mut incoming: hyper::body::Incoming,
-    conn_handle: tokio::task::JoinHandle<()>,
+    mut conn_handle: ConnectionTask,
     tx: tokio::sync::mpsc::Sender<Result<hyper::body::Bytes, OutboundError>>,
     max_bytes: usize,
     chunk_idle: Duration,
@@ -60,7 +67,7 @@ async fn pump_incoming_frames(
         }
     }
     drop(incoming);
-    conn_handle.abort();
+    conn_handle.abort_and_wait().await;
 }
 
 async fn forward_stream_frame(

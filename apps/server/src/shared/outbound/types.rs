@@ -1,4 +1,4 @@
-use std::{fmt, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use axum::http::{HeaderMap, Method, StatusCode};
 use hyper::body::Bytes;
@@ -200,6 +200,42 @@ pub struct OutboundByteStream {
     pub headers: HeaderMap,
     pub final_url: String,
     pub rx: tokio::sync::mpsc::Receiver<Result<Bytes, OutboundError>>,
+    pub(crate) cleanup: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) cleanup_owner: Option<Arc<dyn Send + Sync>>,
+}
+
+impl Drop for OutboundByteStream {
+    fn drop(&mut self) {
+        self.rx.close();
+        if let (Some(cleanup), Some(owner), Ok(handle)) = (
+            self.cleanup.take(),
+            self.cleanup_owner.take(),
+            tokio::runtime::Handle::try_current(),
+        ) {
+            handle.spawn(async move {
+                let _ = cleanup.await;
+                drop(owner);
+            });
+        }
+    }
+}
+
+impl OutboundByteStream {
+    pub(crate) fn hold_until_cleanup(&mut self, owner: Arc<dyn Send + Sync>) {
+        self.cleanup_owner = Some(owner);
+    }
+
+    pub(crate) async fn finish_cleanup(mut self) {
+        self.rx.close();
+        while self.rx.recv().await.is_some() {}
+        if let Some(cleanup) = self.cleanup.as_mut()
+            && let Err(error) = cleanup.await
+        {
+            eprintln!("outbound stream cleanup task failed: {error}");
+        }
+        self.cleanup.take();
+        self.cleanup_owner.take();
+    }
 }
 
 impl fmt::Debug for OutboundByteStream {

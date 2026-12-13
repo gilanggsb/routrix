@@ -20,6 +20,7 @@ use crate::{
 };
 
 use super::{
+    admission,
     executor_io::{
         build_upstream_request, finish_successful_candidate, provider_endpoint_url,
         record_client_error_detail,
@@ -93,7 +94,26 @@ pub(crate) async fn execute_gateway_chat(
         req_headers_json: headers_to_json(client_headers),
     };
 
-    run_candidate_loop(&ctx, candidates, &request_body, client_wants_stream).await
+    let permit = match api_key {
+        Some(key) => match admission::admit(state, key).await {
+            Ok(permit) => Some(admission::ownership(permit)),
+            Err(response) => return response,
+        },
+        None => None,
+    };
+
+    let response = run_candidate_loop(
+        &ctx,
+        candidates,
+        &request_body,
+        client_wants_stream,
+        permit.clone(),
+    )
+    .await;
+    match permit {
+        Some(owner) => admission::attach(response, owner),
+        None => response,
+    }
 }
 
 fn validate_chat_request(
@@ -151,6 +171,7 @@ async fn run_candidate_loop(
     candidates: Vec<ExecutionCandidate>,
     request_body: &Value,
     client_wants_stream: bool,
+    permit: Option<admission::Ownership>,
 ) -> Response {
     let mut saw_rate_limit = false;
     let mut last_upstream_rejection: Option<StatusCode> = None;
@@ -160,6 +181,7 @@ async fn run_candidate_loop(
             ctx,
             &candidate,
             request_body,
+            permit.clone(),
             &mut saw_rate_limit,
             &mut last_upstream_rejection,
         )
@@ -173,6 +195,7 @@ async fn run_candidate_loop(
                     candidate,
                     byte_stream,
                     client_wants_stream,
+                    permit,
                 )
                 .await;
             }
@@ -186,6 +209,7 @@ async fn dispatch_candidate(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
     request_body: &Value,
+    permit: Option<admission::Ownership>,
     saw_rate_limit: &mut bool,
     last_upstream_rejection: &mut Option<StatusCode>,
 ) -> AttemptControl {
@@ -212,6 +236,10 @@ async fn dispatch_candidate(
         Err(_) => return AttemptControl::RetryNext,
     };
 
+    let mut byte_stream = byte_stream;
+    if let Some(owner) = permit {
+        byte_stream.hold_until_cleanup(owner);
+    }
     classify_upstream_status(
         ctx,
         candidate,
@@ -232,11 +260,11 @@ async fn classify_upstream_status(
     let status = byte_stream.status;
     if status == StatusCode::TOO_MANY_REQUESTS {
         *saw_rate_limit = true;
-        drop(byte_stream);
+        byte_stream.finish_cleanup().await;
         return AttemptControl::RetryNext;
     }
     if status.is_server_error() {
-        drop(byte_stream);
+        byte_stream.finish_cleanup().await;
         return AttemptControl::RetryNext;
     }
     if status.is_client_error() {
@@ -246,15 +274,16 @@ async fn classify_upstream_status(
             status,
             StatusCode::UNAUTHORIZED | StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN
         ) {
-            drop(byte_stream);
+            byte_stream.finish_cleanup().await;
             return AttemptControl::RetryNext;
         }
+        byte_stream.finish_cleanup().await;
         return AttemptControl::Respond(
             (status, Json(json!({"error": "upstream request rejected"}))).into_response(),
         );
     }
     if !status.is_success() {
-        drop(byte_stream);
+        byte_stream.finish_cleanup().await;
         return AttemptControl::RetryNext;
     }
     AttemptControl::Ready(byte_stream)

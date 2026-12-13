@@ -165,6 +165,22 @@ fn validate_api_key_rows<'a>(
     let mut validated = Vec::with_capacity(items.len());
     for item in items {
         let row = item.as_object().ok_or(DbError::InvalidInput)?;
+        for field in [
+            "dailyTokenLimit",
+            "monthlyTokenLimit",
+            "lifetimeTokenLimit",
+            "rpmLimit",
+            "concurrentLimit",
+        ] {
+            match row.get(field) {
+                None | Some(Value::Null) => {}
+                Some(value)
+                    if value
+                        .as_i64()
+                        .is_some_and(|n| (1..=9_007_199_254_740_991).contains(&n)) => {}
+                _ => return Err(DbError::InvalidInput),
+            }
+        }
         let stored_key = row
             .get("key")
             .and_then(Value::as_str)
@@ -273,7 +289,7 @@ async fn insert_validated_connections_and_keys(
     }
     for (row, sealed_key) in &validated.api_keys {
         sqlx::query(
-            "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(req_str(row, "id")?)
         .bind(sealed_key)
@@ -283,6 +299,11 @@ async fn insert_validated_connections_and_keys(
         .bind(req_str(row, "createdAt")?)
         .bind(bool_int(row, "accessRestricted", false))
         .bind(opt_str(row, "accessAllow")?)
+        .bind(row.get("dailyTokenLimit").and_then(Value::as_i64))
+        .bind(row.get("monthlyTokenLimit").and_then(Value::as_i64))
+        .bind(row.get("lifetimeTokenLimit").and_then(Value::as_i64))
+        .bind(row.get("rpmLimit").and_then(Value::as_i64))
+        .bind(row.get("concurrentLimit").and_then(Value::as_i64))
         .execute(&mut **tx)
         .await?;
     }

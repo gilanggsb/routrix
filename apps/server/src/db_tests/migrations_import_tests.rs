@@ -83,7 +83,56 @@ async fn migration_rolls_back_and_creates_pre_schema_backup_from_v1() {
     assert!(root.join("backups/pre-schema-v1.sqlite").exists());
 
     db.migrate().await.unwrap();
-    assert_eq!(db.schema_version().await.unwrap(), 2);
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn populated_v2_api_key_and_usage_survive_upgrade_and_reopen() {
+    let root = unique_dir("v2-key-limits");
+    let keys = InMemoryKeyProvider::single(1, [34u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    for statement in [
+        "CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "INSERT INTO _meta VALUES ('schema_version', '2')",
+        "CREATE TABLE apiKeys (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, machineId TEXT, isActive INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL, accessRestricted INTEGER NOT NULL DEFAULT 0, accessAllow TEXT)",
+        "CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, apiKeyId TEXT, endpoint TEXT, promptTokens INTEGER NOT NULL DEFAULT 0, completionTokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0.0, meta TEXT)",
+        "INSERT INTO usageHistory (timestamp, apiKeyId, promptTokens, completionTokens) VALUES ('2026-01-01', 'old-key', 7, 4)",
+    ] {
+        sqlx::query(statement).execute(&db.pool).await.unwrap();
+    }
+    db.insert_api_key(&keys, "old-key", "fixture-value", "Old", "2026-01-01")
+        .await
+        .unwrap();
+    db.migrate().await.unwrap();
+    db.close().await;
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+    let metadata = db.get_api_key_metadata("old-key").await.unwrap().unwrap();
+    assert_eq!(metadata["name"], "Old");
+    for field in [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ] {
+        assert!(metadata.get(field).unwrap().is_null());
+    }
+    assert!(
+        db.resolve_api_key_for_request(&keys, "fixture-value")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let usage: (i64, i64) = sqlx::query_as(
+        "SELECT promptTokens, completionTokens FROM usageHistory WHERE apiKeyId = 'old-key'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(usage, (7, 4));
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }
@@ -173,6 +222,16 @@ async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
     assert_eq!(projected_settings["mitmSudoConfigured"], true);
     assert!(projected_settings.get("password").is_none());
     assert!(projected_settings.get("oidcClientSecret").is_none());
+    let metadata = db.get_api_key_metadata("key-1").await.unwrap().unwrap();
+    for field in [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ] {
+        assert!(metadata.get(field).unwrap().is_null());
+    }
     // Second call is a no-op.
     assert!(!db.import_legacy_json_if_needed(&keys).await.unwrap());
 
