@@ -20,3 +20,4 @@ mod put_secrets_preserve_tests;
 mod usage_boundary_tests;
 mod usage_breakdown_tests;
 mod usage_period_tests;
+mod usage_request_details_options_tests;

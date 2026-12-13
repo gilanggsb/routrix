@@ -8,6 +8,14 @@ use crate::shared::db_core::{
     sanitize_request_details_json,
 };
 
+pub(crate) struct RequestDetailFilters {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub status: Option<i64>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
 impl Database {
     pub async fn record_usage_and_detail(&self, input: &UsageRecordInput) -> Result<(), DbError> {
         if input.timestamp.trim().is_empty()
@@ -156,23 +164,81 @@ impl Database {
         .bind(bounded)
         .fetch_all(&self.pool)
         .await?;
-        let mut out = Vec::with_capacity(rows.len());
+        rows.into_iter().map(request_detail_from_row).collect()
+    }
+
+    pub(crate) async fn list_request_detail_options(
+        &self,
+    ) -> Result<(Vec<String>, Vec<String>), DbError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT provider, model FROM requestDetails WHERE (provider IS NOT NULL AND provider <> '') OR (model IS NOT NULL AND model <> '') ORDER BY provider ASC, model ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut providers = std::collections::BTreeSet::new();
+        let mut models = std::collections::BTreeSet::new();
         for row in rows {
-            let raw_data: String = row.get("data");
-            let mut data: Value =
-                serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
-            sanitize_request_details_json(&mut data);
-            out.push(RequestDetailRecord {
-                id: row.get("id"),
-                timestamp: row.get("timestamp"),
-                provider: row.get("provider"),
-                model: row.get("model"),
-                connection_id: row.get("connectionId"),
-                status: row.get("status"),
-                data,
-            });
+            let provider: Option<String> = row.try_get("provider")?;
+            let model: Option<String> = row.try_get("model")?;
+            if let Some(provider) = provider.filter(|value| !value.is_empty()) {
+                providers.insert(provider);
+            }
+            if let Some(model) = model.filter(|value| !value.is_empty()) {
+                models.insert(model);
+            }
         }
-        Ok(out)
+        Ok((
+            providers.into_iter().collect(),
+            models.into_iter().collect(),
+        ))
+    }
+
+    pub(crate) async fn list_request_details_sanitized_page(
+        &self,
+        filters: &RequestDetailFilters,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(i64, Vec<RequestDetailRecord>), DbError> {
+        let mut tx = self.pool.begin().await?;
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM requestDetails WHERE (? IS NULL OR provider = ?) AND (? IS NULL OR model = ?) AND (? IS NULL OR status = ?) AND (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp <= ?)",
+        )
+        .bind(filters.provider.as_deref())
+        .bind(filters.provider.as_deref())
+        .bind(filters.model.as_deref())
+        .bind(filters.model.as_deref())
+        .bind(filters.status)
+        .bind(filters.status)
+        .bind(filters.start.as_deref())
+        .bind(filters.start.as_deref())
+        .bind(filters.end.as_deref())
+        .bind(filters.end.as_deref())
+        .fetch_one(&mut *tx)
+        .await?;
+        let rows = sqlx::query(
+            "SELECT id, timestamp, provider, model, connectionId, status, data FROM requestDetails WHERE (? IS NULL OR provider = ?) AND (? IS NULL OR model = ?) AND (? IS NULL OR status = ?) AND (? IS NULL OR timestamp >= ?) AND (? IS NULL OR timestamp <= ?) ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
+        )
+        .bind(filters.provider.as_deref())
+        .bind(filters.provider.as_deref())
+        .bind(filters.model.as_deref())
+        .bind(filters.model.as_deref())
+        .bind(filters.status)
+        .bind(filters.status)
+        .bind(filters.start.as_deref())
+        .bind(filters.start.as_deref())
+        .bind(filters.end.as_deref())
+        .bind(filters.end.as_deref())
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok((
+            total,
+            rows.into_iter()
+                .map(request_detail_from_row)
+                .collect::<Result<_, _>>()?,
+        ))
     }
 }
 
@@ -225,6 +291,22 @@ async fn upsert_daily_usage_rollup(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+fn request_detail_from_row(row: sqlx::sqlite::SqliteRow) -> Result<RequestDetailRecord, DbError> {
+    let raw_data: String = row.get("data");
+    let mut data: Value =
+        serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+    sanitize_request_details_json(&mut data);
+    Ok(RequestDetailRecord {
+        id: row.get("id"),
+        timestamp: row.get("timestamp"),
+        provider: row.get("provider"),
+        model: row.get("model"),
+        connection_id: row.get("connectionId"),
+        status: row.get("status"),
+        data,
+    })
 }
 
 fn usage_history_from_row(row: sqlx::sqlite::SqliteRow) -> UsageHistoryRecord {

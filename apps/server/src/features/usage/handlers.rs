@@ -8,6 +8,7 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 
+use super::repo::RequestDetailFilters;
 use crate::shared::{
     db_core::{PricingRate, UsageHistoryRecord},
     http::{
@@ -217,7 +218,75 @@ pub(crate) async fn usage_history_route(
     }
 }
 
-pub(crate) async fn usage_request_details_route(
+fn detail_date(uri: &Uri, name: &str) -> Result<Option<String>, ApiError> {
+    let Some(date) = query_param(uri, name) else {
+        return Ok(None);
+    };
+    let bytes = date.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return Err(ApiError::InvalidInput);
+    }
+    let year: u32 = date[0..4].parse().map_err(|_| ApiError::InvalidInput)?;
+    let month: u32 = date[5..7].parse().map_err(|_| ApiError::InvalidInput)?;
+    let day: u32 = date[8..10].parse().map_err(|_| ApiError::InvalidInput)?;
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return Err(ApiError::InvalidInput),
+    };
+    if year == 0 || day == 0 || day > max_day {
+        return Err(ApiError::InvalidInput);
+    }
+    Ok(Some(date))
+}
+
+fn detail_params(uri: &Uri) -> Result<(RequestDetailFilters, i64, i64, i64), ApiError> {
+    let page = page_param(uri, "page", 1)?;
+    let page_size = page_param(uri, "pageSize", 100)?;
+    if page_size > 100 {
+        return Err(ApiError::InvalidInput);
+    }
+    let offset = (page - 1)
+        .checked_mul(page_size)
+        .ok_or(ApiError::InvalidInput)?;
+    let status = query_param(uri, "status")
+        .map(|value| {
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(ApiError::InvalidInput);
+            }
+            value
+                .parse::<i64>()
+                .ok()
+                .filter(|v| (100..=599).contains(v))
+                .ok_or(ApiError::InvalidInput)
+        })
+        .transpose()?;
+    let start = detail_date(uri, "startDate")?;
+    let end = detail_date(uri, "endDate")?;
+    if matches!((&start, &end), (Some(start), Some(end)) if start > end) {
+        return Err(ApiError::InvalidInput);
+    }
+    let filters = RequestDetailFilters {
+        provider: query_param(uri, "provider"),
+        model: query_param(uri, "model"),
+        status,
+        start: start.map(|date| format!("{date}T00:00:00Z")),
+        end: end.map(|date| format!("{date}T23:59:59Z")),
+    };
+    Ok((filters, page, page_size, offset))
+}
+
+pub(crate) async fn usage_request_details_options_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
 ) -> Response {
@@ -228,8 +297,37 @@ pub(crate) async fn usage_request_details_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.list_request_details_sanitized(100).await {
-        Ok(records) => {
+    match db.list_request_detail_options().await {
+        Ok((providers, models)) => (
+            StatusCode::OK,
+            Json(json!({"providers": providers, "models": models})),
+        )
+            .into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+pub(crate) async fn usage_request_details_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (filters, page, page_size, offset) = match detail_params(&uri) {
+        Ok(params) => params,
+        Err(error) => return error.into_response(),
+    };
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db
+        .list_request_details_sanitized_page(&filters, page_size, offset)
+        .await
+    {
+        Ok((total, records)) => {
             let details: Vec<Value> = records
                 .into_iter()
                 .map(|d| {
@@ -244,7 +342,11 @@ pub(crate) async fn usage_request_details_route(
                     })
                 })
                 .collect();
-            (StatusCode::OK, Json(json!({ "details": details }))).into_response()
+            let total_pages = total / page_size + i64::from(total % page_size != 0);
+            (StatusCode::OK, Json(json!({
+                "details": details,
+                "pagination": {"page": page, "pageSize": page_size, "total": total, "totalPages": total_pages}
+            }))).into_response()
         }
         Err(error) => map_db_error(error).into_response(),
     }

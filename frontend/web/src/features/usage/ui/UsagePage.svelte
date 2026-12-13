@@ -4,7 +4,7 @@
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { clampUsagePage, resetPricingAction, savePricingAction } from '../logic/usage';
-  import { fetchPricing, fetchUsageBreakdown, fetchUsageDetails, fetchUsageHistory, fetchUsageSummary, type PricingSnapshot, type UsageHistoryPagination, type UsagePeriod } from '../services/usage-api';
+  import { fetchPricing, fetchUsageBreakdown, fetchUsageDetails, fetchUsageDetailsOptions, fetchUsageHistory, fetchUsageSummary, type PricingSnapshot, type UsageDetailsFilters, type UsageHistoryPagination, type UsagePeriod } from '../services/usage-api';
   import UsageStatsCards from './UsageStatsCards.svelte';
   import DailyUsageChart from './DailyUsageChart.svelte';
   import PricingRatesCard from './PricingRatesCard.svelte';
@@ -17,6 +17,12 @@
   let history: UsageHistoryItem[] = $state([]);
   let pagination: UsageHistoryPagination | null = $state(null);
   let details: RequestDetailItem[] = $state([]);
+  let detailsPagination: UsageHistoryPagination | null = $state(null);
+  let detailFilters: UsageDetailsFilters = $state({});
+  let detailOptions = $state<{ providers: string[]; models: string[] }>({ providers: [], models: [] });
+  let optionsLoading = $state(true);
+  let optionsError = $state('');
+  let optionsRequest = 0;
   let pricing: PricingSnapshot = $state({ rates: {}, overrides: {} });
   let breakdown: UsageBreakdownResponse | null = $state(null);
   let period: UsagePeriod = $state('all');
@@ -84,15 +90,37 @@
     historyLoading = false;
   }
 
-  async function refreshDetails() {
+  async function refreshDetailOptions() {
+    const request = ++optionsRequest;
+    optionsLoading = true;
+    optionsError = '';
+    const res = await fetchUsageDetailsOptions();
+    if (request !== optionsRequest) return;
+    detailOptions = res.ok ? res.data : { providers: [], models: [] };
+    optionsError = res.ok ? '' : `Request detail filters: ${formatApiError(res)}`;
+    optionsLoading = false;
+  }
+
+  async function refreshDetails(selectedFilters = detailFilters, selectedPage = detailsPagination?.page ?? 1) {
     const request = ++detailsRequest;
     detailsLoading = true;
     detailsError = '';
-    const res = await fetchUsageDetails();
+    const res = await fetchUsageDetails(selectedFilters, selectedPage);
     if (request !== detailsRequest) return;
     details = res.ok ? res.data.details : [];
+    detailsPagination = res.ok ? res.data.pagination : null;
     detailsError = res.ok ? '' : `Request details: ${formatApiError(res)}`;
     detailsLoading = false;
+  }
+
+  function changeDetailFilters(filters: UsageDetailsFilters) {
+    detailFilters = filters;
+    void refreshDetails(filters, 1);
+  }
+
+  function changeDetailPage(next: number) {
+    if (!detailsPagination || next < 1 || next > detailsPagination.totalPages || detailsLoading) return;
+    void refreshDetails(detailFilters, next);
   }
 
   async function refreshPricing() {
@@ -107,7 +135,7 @@
   }
 
   async function refresh() {
-    await Promise.all([refreshStats(period), refreshHistory(period, page), refreshBreakdown(period), refreshDetails(), refreshPricing()]);
+    await Promise.all([refreshStats(period), refreshHistory(period, page), refreshBreakdown(period), refreshDetails(), refreshDetailOptions(), refreshPricing()]);
   }
 
   function changePeriod(event: Event) {
@@ -138,7 +166,7 @@
 
 <div class="usage-page">
   <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
-  {#each [statsError, historyError, detailsError, pricingError, breakdownError] as error}
+  {#each [statsError, historyError, pricingError, breakdownError] as error}
     {#if error}<div class="rx-banner error" role="alert">{error}</div>{/if}
   {/each}
   <div class="usage-period">
@@ -157,5 +185,19 @@
   <UsageBreakdown {breakdown} loading={breakdownLoading} error={breakdownError} />
   <PricingRatesCard {pricing} loading={pricingLoading} busy={ui.busy} onsaveRate={handleSaveRate} onresetRate={handleResetRate} />
   <UsageHistoryTable {history} {pagination} loading={historyLoading} error={historyError} onpage={changePage} onrefresh={() => void refresh()} />
-  <div><p class="rx-muted">Request details are unfiltered by period; up to the 100 most recent details are shown.</p><RequestDetailsPanel {details} loading={detailsLoading} /></div>
+  <RequestDetailsPanel
+    {details}
+    filters={detailFilters}
+    providerOptions={detailOptions.providers}
+    modelOptions={detailOptions.models}
+    optionsLoading={optionsLoading}
+    optionsError={optionsError}
+    pagination={detailsPagination}
+    loading={detailsLoading}
+    error={detailsError}
+    onfilter={changeDetailFilters}
+    onpage={changeDetailPage}
+    onrefresh={() => void refreshDetails(detailFilters, detailsPagination?.page ?? 1)}
+    onoptionsrefresh={() => void refreshDetailOptions()}
+  />
 </div>

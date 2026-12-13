@@ -45,6 +45,7 @@ export const API_ROUTES = {
   usageHistory: '/api/usage/history',
   usageBreakdown: '/api/usage/breakdown',
   usageRequestDetails: '/api/usage/request-details',
+  usageRequestDetailsOptions: '/api/usage/request-details/options',
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',
   settingsDatabase: '/api/settings/database'

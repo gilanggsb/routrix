@@ -3,7 +3,27 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261213-01-usage-phase3.md (done)
+Latest plan: .grimoire/plans/20261213-02-usage-request-details.md (done)
+
+## Done: Usage Phase 4 — Request Details Filters and Pagination
+
+**Started:** 2026-12-13 | **Baseline:** Phase3 commit `c20fa38`
+**Goal:** Add authenticated metadata-only request-details filters and pagination while preserving defaults and recursive sanitization; add independent responsive UI controls.
+**Completed:** 2026-12-13 | T1/T2/T3 independently reviewed APPROVED. Phase4 remains unstaged/uncommitted per user instruction.
+**Summary:** Added authenticated request-details filtering/pagination with strict UTC date bounds, complete safe provider/model options enumeration, independent accessible responsive controls, stale-response protection, and deterministic backend/frontend coverage. No migration/dependency/body storage or secret exposure added. Manual visual, keyboard, touch, and screen-reader review remain unrun; live authenticated integration and large-history performance remain untested.
+
+### Steps
+
+- [x] T1: Backend request-details filters and pagination (review APPROVED)
+- [x] T2: Authenticated provider/model enumeration endpoint (user-approved expansion; review APPROVED)
+- [ ] T3: Frontend request-details controls, complete options, and state
+
+### Decisions
+
+- Details filters use only stored `provider`, `model`, `status`, `timestamp` metadata; no prompt/response body filtering or storage.
+- Details remain independent of the summary period selector; explicit date filters control details.
+- Phase4 changes remain unstaged and uncommitted.
+
 
 ## Done: Usage Phase 3 — Top-N Breakdown
 

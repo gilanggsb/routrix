@@ -34,6 +34,24 @@ export interface UsageHistoryPage {
   pagination: UsageHistoryPagination;
 }
 
+export interface UsageDetailsFilters {
+  provider?: string;
+  model?: string;
+  status?: number;
+  startDate?: string;
+  endDate?: string;
+}
+
+export interface UsageDetailsPage {
+  details: RequestDetailItem[];
+  pagination: UsageHistoryPagination;
+}
+
+export interface UsageDetailsOptions {
+  providers: string[];
+  models: string[];
+}
+
 export function buildUsageQuery(
   params: { period?: UsagePeriod; page?: number; pageSize?: number } = {}
 ): string {
@@ -43,6 +61,22 @@ export function buildUsageQuery(
   if (params.pageSize !== undefined) query.set('pageSize', String(params.pageSize));
   const encoded = query.toString();
   return encoded ? `?${encoded}` : '';
+}
+
+export function buildUsageDetailsQuery(
+  filters: UsageDetailsFilters = {},
+  page = 1,
+  pageSize = 100
+): string {
+  const query = new URLSearchParams();
+  if (filters.provider) query.set('provider', filters.provider);
+  if (filters.model) query.set('model', filters.model);
+  if (filters.status !== undefined) query.set('status', String(filters.status));
+  if (filters.startDate) query.set('startDate', filters.startDate);
+  if (filters.endDate) query.set('endDate', filters.endDate);
+  query.set('page', String(page));
+  query.set('pageSize', String(pageSize));
+  return `?${query.toString()}`;
 }
 
 export function usageStatsRoute(period: UsagePeriod): string {
@@ -57,6 +91,10 @@ export function usageBreakdownRoute(period: UsagePeriod, limit = 10): string {
 
 export function usageHistoryRoute(period: UsagePeriod, page: number, pageSize = 20): string {
   return `${API_ROUTES.usageHistory}${buildUsageQuery({ period, page, pageSize })}`;
+}
+
+export function usageDetailsRoute(filters: UsageDetailsFilters = {}, page = 1, pageSize = 100): string {
+  return `${API_ROUTES.usageRequestDetails}${buildUsageDetailsQuery(filters, page, pageSize)}`;
 }
 
 export async function fetchUsageSummary(
@@ -80,8 +118,16 @@ export async function fetchUsageHistory(
   return apiRequest<UsageHistoryPage>(usageHistoryRoute(period, page, pageSize));
 }
 
-export async function fetchUsageDetails(): Promise<ApiCallResult<{ details: RequestDetailItem[] }>> {
-  return apiRequest<{ details: RequestDetailItem[] }>(API_ROUTES.usageRequestDetails);
+export async function fetchUsageDetails(
+  filters: UsageDetailsFilters = {},
+  page = 1,
+  pageSize = 100
+): Promise<ApiCallResult<UsageDetailsPage>> {
+  return apiRequest<UsageDetailsPage>(usageDetailsRoute(filters, page, pageSize));
+}
+
+export async function fetchUsageDetailsOptions(): Promise<ApiCallResult<UsageDetailsOptions>> {
+  return apiRequest<UsageDetailsOptions>(API_ROUTES.usageRequestDetailsOptions);
 }
 
 export async function fetchPricing(): Promise<ApiCallResult<PricingSnapshot>> {

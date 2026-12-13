@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'usage-ui.spec.ts',
+  testMatch: ['usage-ui.spec.ts', 'usage-details-behavior.ts'],
   workers: 1,
   retries: 0,
   reporter: 'line',

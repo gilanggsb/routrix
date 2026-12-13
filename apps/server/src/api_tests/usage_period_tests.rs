@@ -214,6 +214,109 @@ async fn empty_pages_and_all_history_cap() {
 }
 
 #[tokio::test]
+async fn request_details_filters_paginate_and_sanitize_nested_headers() {
+    let fixture = Fixture::new().await;
+    for (id, timestamp, provider, model, status, data) in [
+        (
+            "a",
+            "2025-01-01T00:00:00Z",
+            Some("alpha"),
+            Some("m1"),
+            200,
+            json!({"headers":{"Authorization":"secret"}}),
+        ),
+        (
+            "b",
+            "2025-01-02T23:59:59Z",
+            Some("alpha"),
+            Some("m2"),
+            404,
+            json!({"nested":{"headers":{"X-Api-Key":"secret"}}}),
+        ),
+        (
+            "c",
+            "2025-01-03T00:00:00Z",
+            Some("beta"),
+            Some("m1"),
+            500,
+            json!({"headers":{"Cookie":"secret"}}),
+        ),
+    ] {
+        sqlx::query("INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, NULL, ?, ?)")
+            .bind(id).bind(timestamp).bind(provider).bind(model).bind(status).bind(data.to_string())
+            .execute(&fixture.db.pool).await.unwrap();
+    }
+    let result = fixture.json("/api/usage/request-details?provider=alpha&startDate=2025-01-01&endDate=2025-01-02&pageSize=1").await;
+    assert_eq!(
+        result["pagination"],
+        json!({"page":1,"pageSize":1,"total":2,"totalPages":2})
+    );
+    assert_eq!(result["details"].as_array().unwrap().len(), 1);
+    assert_eq!(result["details"][0]["id"], "b");
+    assert_eq!(
+        result["details"][0]["data"]["nested"]["headers"]["X-Api-Key"],
+        "[REDACTED]"
+    );
+    let second = fixture.json("/api/usage/request-details?provider=alpha&startDate=2025-01-01&endDate=2025-01-02&page=2&pageSize=1").await;
+    assert_eq!(second["details"][0]["id"], "a");
+}
+
+#[tokio::test]
+async fn request_details_reject_invalid_params_after_auth_and_support_empty_pages() {
+    let fixture = Fixture::new().await;
+    for query in [
+        "?status=99",
+        "?status=600",
+        "?page=0",
+        "?pageSize=101",
+        "?startDate=2025-02-30",
+        "?startDate=2025-01-02&endDate=2025-01-01",
+        "?startDate=2025-01-01T00:00:00Z",
+    ] {
+        assert_eq!(
+            fixture
+                .get(&format!("/api/usage/request-details{query}"))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            fixture
+                .router
+                .clone()
+                .oneshot(production_request(
+                    Method::GET,
+                    &format!("/api/usage/request-details{query}"),
+                    ""
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let empty = fixture
+        .json("/api/usage/request-details?page=2&pageSize=1")
+        .await;
+    assert_eq!(empty["details"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        empty["pagination"],
+        json!({"page":2,"pageSize":1,"total":0,"totalPages":0})
+    );
+}
+
+#[tokio::test]
+async fn request_details_default_response_is_paginated() {
+    let fixture = Fixture::new().await;
+    let response = fixture.json("/api/usage/request-details").await;
+    assert_eq!(response["details"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        response["pagination"],
+        json!({"page":1,"pageSize":100,"total":0,"totalPages":0})
+    );
+}
+
+#[tokio::test]
 async fn bounded_summary_totals_include_records_beyond_embedded_cap() {
     let fixture = Fixture::new().await;
     for i in 0..105 {

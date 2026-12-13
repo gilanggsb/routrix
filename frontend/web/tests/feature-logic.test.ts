@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
 import { clampUsagePage } from '../src/features/usage/logic/usage.ts';
-import { buildUsageQuery, usageBreakdownRoute, usageHistoryRoute, usageStatsRoute } from '../src/features/usage/services/usage-api.ts';
+import { buildUsageDetailsQuery, buildUsageQuery, usageBreakdownRoute, usageDetailsRoute, usageHistoryRoute, usageStatsRoute } from '../src/features/usage/services/usage-api.ts';
 
 import {
   createActionState,
@@ -1134,6 +1134,14 @@ describe('usage period and pagination queries', () => {
     }
     assert.equal(usageHistoryRoute('all', 1), '/api/usage/history?page=1&pageSize=20');
     assert.equal(usageHistoryRoute('all', 3, 50), '/api/usage/history?page=3&pageSize=50');
+  });
+
+  it('builds metadata-only request detail filters and pagination', () => {
+    assert.equal(
+      buildUsageDetailsQuery({ provider: 'Open AI', model: 'gpt/4', status: 200, startDate: '2026-01-01', endDate: '2026-01-31' }, 2, 25),
+      '?provider=Open+AI&model=gpt%2F4&status=200&startDate=2026-01-01&endDate=2026-01-31&page=2&pageSize=25'
+    );
+    assert.equal(usageDetailsRoute({}, 1, 100), '/api/usage/request-details?page=1&pageSize=100');
   });
 
   it('bounds history pages using metadata including empty results', () => {
