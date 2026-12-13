@@ -82,6 +82,33 @@ export interface UsageStatsResponse {
   history: UsageHistoryItem[];
 }
 
+export interface UsageBreakdownItem {
+  id: string | null;
+  label: string;
+  missing: boolean;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cost: number;
+}
+
+export interface UsageBreakdownDimension {
+  items: UsageBreakdownItem[];
+  truncated: boolean;
+}
+
+export interface UsageBreakdownResponse {
+  period: string;
+  start: string | null;
+  end: string | null;
+  limit: number;
+  providers: UsageBreakdownDimension;
+  models: UsageBreakdownDimension;
+  accounts: UsageBreakdownDimension;
+  apiKeys: UsageBreakdownDimension;
+}
+
 export interface RequestDetailItem {
   id: string;
   timestamp: string;

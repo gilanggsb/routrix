@@ -43,6 +43,7 @@ export const API_ROUTES = {
   pricingByModel: (model: string) => `/api/pricing?model=${encodeURIComponent(model)}`,
   usageStats: '/api/usage/stats',
   usageHistory: '/api/usage/history',
+  usageBreakdown: '/api/usage/breakdown',
   usageRequestDetails: '/api/usage/request-details',
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',

@@ -3,7 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261212-01-usage-phase2.md (done)
+Latest plan: .grimoire/plans/20261213-01-usage-phase3.md (done)
+
+## Done: Usage Phase 3 — Top-N Breakdown
+
+**Completed:** 2026-12-13 | **Started:** 2026-12-13 08:02 WIB
+**Summary:** Implemented authenticated top-N usage breakdown and responsive Usage UI; T1/T2 independently APPROVED, Rust default/fixture tests and frontend unit/fixture tests passed. Workspace clippy with denied warnings remains unsuccessful on pre-existing unrelated lint diagnostics; live backend and large-history performance not tested.
 
 ## Done: Usage Phase 2
 

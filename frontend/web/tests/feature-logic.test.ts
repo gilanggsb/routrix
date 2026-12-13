@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
 import { clampUsagePage } from '../src/features/usage/logic/usage.ts';
-import { buildUsageQuery, usageHistoryRoute, usageStatsRoute } from '../src/features/usage/services/usage-api.ts';
+import { buildUsageQuery, usageBreakdownRoute, usageHistoryRoute, usageStatsRoute } from '../src/features/usage/services/usage-api.ts';
 
 import {
   createActionState,
@@ -1120,6 +1120,11 @@ describe('daily usage presentation', () => {
 });
 
 describe('usage period and pagination queries', () => {
+  it('builds bounded usage breakdown routes for all and selected periods', () => {
+    assert.equal(API_ROUTES.usageBreakdown, '/api/usage/breakdown');
+    assert.equal(usageBreakdownRoute('all'), '/api/usage/breakdown?limit=10');
+    assert.equal(usageBreakdownRoute('7d'), '/api/usage/breakdown?period=7d&limit=10');
+  });
   it('builds default and filtered query routes', () => {
     assert.equal(buildUsageQuery(), '');
     assert.equal(usageStatsRoute('all'), '/api/usage/stats');

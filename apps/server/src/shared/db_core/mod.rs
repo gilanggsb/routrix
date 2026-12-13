@@ -49,7 +49,10 @@ pub use routing_models::{
     ComboInput, ComboRecord, ExecutionCandidate, PricingRate, ProxyEndpointConfig,
 };
 pub use sanitize::sanitize_request_details_json;
-pub use usage_models::{UsageDailyRecord, UsageHistoryRecord, UsageRecordInput, UsageSummary};
+pub use usage_models::{
+    UsageBreakdown, UsageBreakdownDimension, UsageBreakdownItem, UsageDailyRecord,
+    UsageHistoryRecord, UsageRecordInput, UsageSummary,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DbError {
@@ -59,6 +62,7 @@ pub enum DbError {
     Key(KeyError),
     Storage(StorageError),
     Sqlx,
+    Internal,
     Io,
 }
 
@@ -71,6 +75,7 @@ impl fmt::Display for DbError {
             Self::Key(error) => return error.fmt(formatter),
             Self::Storage(error) => return error.fmt(formatter),
             Self::Sqlx => "database query or transaction failed",
+            Self::Internal => "internal database aggregation failed",
             Self::Io => "database filesystem operation failed",
         })
     }

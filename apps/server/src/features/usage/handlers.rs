@@ -55,6 +55,14 @@ fn period_bounds(uri: &Uri, now: u64) -> Result<Option<(String, String)>, ApiErr
     Ok(Some((format_epoch_utc(start).1, format_epoch_utc(now).1)))
 }
 
+fn limit_param(uri: &Uri) -> Result<i64, ApiError> {
+    let limit = page_param(uri, "limit", 10)?;
+    if limit > 50 {
+        return Err(ApiError::InvalidInput);
+    }
+    Ok(limit)
+}
+
 fn page_param(uri: &Uri, name: &str, default: i64) -> Result<i64, ApiError> {
     match query_param(uri, name) {
         None => Ok(default),
@@ -65,6 +73,47 @@ fn page_param(uri: &Uri, name: &str, default: i64) -> Result<i64, ApiError> {
             .ok_or(ApiError::InvalidInput),
         _ => Err(ApiError::InvalidInput),
     }
+}
+
+pub(crate) async fn usage_breakdown_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let now = state.clock.now();
+    let period = query_param(&uri, "period").unwrap_or_else(|| "all".to_owned());
+    let limit = match limit_param(&uri) {
+        Ok(value) => value,
+        Err(error) => return error.into_response(),
+    };
+    let bounds = match period_bounds(&uri, now) {
+        Ok(value) => value,
+        Err(error) => return error.into_response(),
+    };
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match db.query_usage_breakdown(bounds.as_ref().map(|(s, e)| (s.as_str(), e.as_str())), limit).await {
+        Ok(breakdown) => (StatusCode::OK, Json(json!({
+            "period": period,
+            "start": bounds.as_ref().map(|(s, _)| s),
+            "end": bounds.as_ref().map(|(_, e)| e),
+            "limit": limit,
+            "providers": {"items": breakdown.providers.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.providers.truncated},
+            "models": {"items": breakdown.models.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.models.truncated},
+            "accounts": {"items": breakdown.accounts.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.accounts.truncated},
+            "apiKeys": {"items": breakdown.api_keys.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.api_keys.truncated}
+        }))).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+fn breakdown_item_json(item: crate::shared::db_core::UsageBreakdownItem) -> Value {
+    json!({"id": item.id, "label": item.label, "missing": item.missing, "requests": item.requests, "promptTokens": item.prompt_tokens, "completionTokens": item.completion_tokens, "totalTokens": item.total_tokens, "cost": item.cost})
 }
 
 pub(crate) async fn usage_get_route(

@@ -76,6 +76,7 @@ pub enum ApiError {
     NotFound,
     BadGateway,
     GatewayTimeout,
+    Internal,
 }
 
 impl ApiError {
@@ -90,6 +91,7 @@ impl ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadGateway => StatusCode::BAD_GATEWAY,
             Self::GatewayTimeout => StatusCode::GATEWAY_TIMEOUT,
+            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 }
@@ -106,6 +108,7 @@ impl IntoResponse for ApiError {
             Self::NotFound => "alias not found",
             Self::BadGateway => "upstream request failed",
             Self::GatewayTimeout => "upstream request timed out",
+            Self::Internal => "internal server error",
         };
         (self.status(), Json(json!({"error": message}))).into_response()
     }

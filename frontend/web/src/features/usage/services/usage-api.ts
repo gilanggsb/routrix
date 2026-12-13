@@ -3,6 +3,7 @@ import {
   formatApiError,
   type ApiCallResult,
   type RequestDetailItem,
+  type UsageBreakdownResponse,
   type UsageHistoryItem,
   type UsageStatsResponse
 } from '../../../lib/api-client.ts';
@@ -48,6 +49,12 @@ export function usageStatsRoute(period: UsagePeriod): string {
   return `${API_ROUTES.usageStats}${buildUsageQuery({ period })}`;
 }
 
+export function usageBreakdownRoute(period: UsagePeriod, limit = 10): string {
+  const query = buildUsageQuery({ period });
+  const separator = query ? '&' : '?';
+  return `${API_ROUTES.usageBreakdown}${query}${separator}limit=${limit}`;
+}
+
 export function usageHistoryRoute(period: UsagePeriod, page: number, pageSize = 20): string {
   return `${API_ROUTES.usageHistory}${buildUsageQuery({ period, page, pageSize })}`;
 }
@@ -56,6 +63,13 @@ export async function fetchUsageSummary(
   period: UsagePeriod
 ): Promise<ApiCallResult<UsageStatsResponse>> {
   return apiRequest<UsageStatsResponse>(usageStatsRoute(period));
+}
+
+export async function fetchUsageBreakdown(
+  period: UsagePeriod,
+  limit = 10
+): Promise<ApiCallResult<UsageBreakdownResponse>> {
+  return apiRequest<UsageBreakdownResponse>(usageBreakdownRoute(period, limit));
 }
 
 export async function fetchUsageHistory(

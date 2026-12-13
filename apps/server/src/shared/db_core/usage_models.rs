@@ -64,3 +64,29 @@ pub struct UsageSummary {
     pub daily: Vec<UsageDailyRecord>,
     pub history: Vec<UsageHistoryRecord>,
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageBreakdownItem {
+    pub id: Option<String>,
+    pub label: String,
+    pub missing: bool,
+    pub requests: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub total_tokens: i64,
+    pub cost: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageBreakdownDimension {
+    pub items: Vec<UsageBreakdownItem>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageBreakdown {
+    pub providers: UsageBreakdownDimension,
+    pub models: UsageBreakdownDimension,
+    pub accounts: UsageBreakdownDimension,
+    pub api_keys: UsageBreakdownDimension,
+}

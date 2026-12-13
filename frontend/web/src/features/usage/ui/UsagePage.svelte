@@ -1,15 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { formatApiError, type RequestDetailItem, type UsageHistoryItem, type UsageStatsResponse } from '../../../lib/api-client';
+  import { formatApiError, type RequestDetailItem, type UsageBreakdownResponse, type UsageHistoryItem, type UsageStatsResponse } from '../../../lib/api-client';
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { clampUsagePage, resetPricingAction, savePricingAction } from '../logic/usage';
-  import { fetchPricing, fetchUsageDetails, fetchUsageHistory, fetchUsageSummary, type PricingSnapshot, type UsageHistoryPagination, type UsagePeriod } from '../services/usage-api';
+  import { fetchPricing, fetchUsageBreakdown, fetchUsageDetails, fetchUsageHistory, fetchUsageSummary, type PricingSnapshot, type UsageHistoryPagination, type UsagePeriod } from '../services/usage-api';
   import UsageStatsCards from './UsageStatsCards.svelte';
   import DailyUsageChart from './DailyUsageChart.svelte';
   import PricingRatesCard from './PricingRatesCard.svelte';
   import UsageHistoryTable from './UsageHistoryTable.svelte';
   import RequestDetailsPanel from './RequestDetailsPanel.svelte';
+  import UsageBreakdown from './UsageBreakdown.svelte';
   import './UsagePage.css';
 
   let stats: UsageStatsResponse | null = $state(null);
@@ -17,21 +18,36 @@
   let pagination: UsageHistoryPagination | null = $state(null);
   let details: RequestDetailItem[] = $state([]);
   let pricing: PricingSnapshot = $state({ rates: {}, overrides: {} });
+  let breakdown: UsageBreakdownResponse | null = $state(null);
   let period: UsagePeriod = $state('all');
   let page = $state(1);
   let statsLoading = $state(true);
   let historyLoading = $state(true);
   let detailsLoading = $state(true);
   let pricingLoading = $state(true);
+  let breakdownLoading = $state(true);
   let statsError = $state('');
   let historyError = $state('');
   let detailsError = $state('');
   let pricingError = $state('');
+  let breakdownError = $state('');
   let ui = $state(createActionState());
   let statsRequest = 0;
   let historyRequest = 0;
   let detailsRequest = 0;
   let pricingRequest = 0;
+  let breakdownRequest = 0;
+
+  async function refreshBreakdown(selected: UsagePeriod) {
+    const request = ++breakdownRequest;
+    breakdownLoading = true;
+    breakdownError = '';
+    const res = await fetchUsageBreakdown(selected);
+    if (request !== breakdownRequest) return;
+    breakdown = res.ok ? res.data : null;
+    breakdownError = res.ok ? '' : `Usage breakdown: ${formatApiError(res)}`;
+    breakdownLoading = false;
+  }
 
   async function refreshStats(selected: UsagePeriod) {
     const request = ++statsRequest;
@@ -91,7 +107,7 @@
   }
 
   async function refresh() {
-    await Promise.all([refreshStats(period), refreshHistory(period, page), refreshDetails(), refreshPricing()]);
+    await Promise.all([refreshStats(period), refreshHistory(period, page), refreshBreakdown(period), refreshDetails(), refreshPricing()]);
   }
 
   function changePeriod(event: Event) {
@@ -99,6 +115,7 @@
     page = 1;
     void refreshStats(period);
     void refreshHistory(period, page);
+    void refreshBreakdown(period);
   }
 
   function changePage(next: number) {
@@ -121,7 +138,7 @@
 
 <div class="usage-page">
   <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
-  {#each [statsError, historyError, detailsError, pricingError] as error}
+  {#each [statsError, historyError, detailsError, pricingError, breakdownError] as error}
     {#if error}<div class="rx-banner error" role="alert">{error}</div>{/if}
   {/each}
   <div class="usage-period">
@@ -137,6 +154,7 @@
   </div>
   <UsageStatsCards {stats} loading={statsLoading} />
   <DailyUsageChart {stats} loading={statsLoading} {period} />
+  <UsageBreakdown {breakdown} loading={breakdownLoading} error={breakdownError} />
   <PricingRatesCard {pricing} loading={pricingLoading} busy={ui.busy} onsaveRate={handleSaveRate} onresetRate={handleResetRate} />
   <UsageHistoryTable {history} {pagination} loading={historyLoading} error={historyError} onpage={changePage} onrefresh={() => void refresh()} />
   <div><p class="rx-muted">Request details are unfiltered by period; up to the 100 most recent details are shown.</p><RequestDetailsPanel {details} loading={detailsLoading} /></div>

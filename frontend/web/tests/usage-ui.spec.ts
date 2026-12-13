@@ -3,30 +3,40 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 const history = [{ id: 1, timestamp: '2026-01-01', endpoint: '/example', provider: 'provider', model: 'history-model', promptTokens: 3, completionTokens: 4, cost: 0.000001 }];
 const details = [{ id: 'detail-one', timestamp: '2026-01-01', model: 'detail-model', status: 200, data: { example: true } }];
 const pricing = { rates: { 'priced-model': { input: 1, output: 2 } }, overrides: {} };
+const breakdown = {
+  period: 'all', start: null, end: null, limit: 10,
+  providers: { items: [{ id: 'provider-1', label: 'provider', missing: false, requests: 3, promptTokens: 30, completionTokens: 70, totalTokens: 100, cost: 0.01 }], truncated: false },
+  models: { items: [{ id: null, label: 'history-model', missing: false, requests: 3, promptTokens: 30, completionTokens: 70, totalTokens: 100, cost: 0.01 }], truncated: false },
+  accounts: { items: [], truncated: false },
+  apiKeys: { items: [], truncated: false }
+};
 const stats = (daily: unknown[]) => ({ totalRequests: 3, totalPromptTokens: 30, totalCompletionTokens: 70, totalCost: 0.01, daily, history: [] });
 const day = (dateKey: string, requests: number, totalTokens: number, cost: number) => ({ dateKey, data: { requests, totalTokens, cost } });
 
-async function mockApi(page: Page, options: { daily?: unknown[]; failStats?: boolean; emptyHistory?: boolean; wait?: Promise<void> } = {}) {
+async function mockApi(page: Page, options: { daily?: unknown[]; failStats?: boolean; failBreakdown?: boolean; breakdownPayload?: unknown; breakdownWait?: Promise<void>; emptyHistory?: boolean; wait?: Promise<void> } = {}) {
   let calls = 0;
   await page.route('**/api/**', async (route: Route) => {
     calls++;
     if (options.wait) await options.wait;
     const path = new URL(route.request().url()).pathname;
+    if (options.breakdownWait && path === '/api/usage/breakdown') await options.breakdownWait;
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': options.breakdownPayload ?? breakdown,
       '/api/usage/stats': stats(options.daily ?? []),
       '/api/usage/history': { history: options.emptyHistory ? [] : history, pagination: { page: 1, pageSize: 20, total: options.emptyHistory ? 0 : 1, totalPages: options.emptyHistory ? 0 : 1 } },
       '/api/usage/request-details': { details },
       '/api/pricing': pricing
     };
     if (!(path in payloads)) throw new Error(`Unexpected API request: ${path}`);
-    const failed = path === '/api/usage/stats' && options.failStats;
-    await route.fulfill({ status: failed ? 503 : 200, json: failed ? { error: 'Stats unavailable' } : payloads[path] });
+    const failed = (path === '/api/usage/stats' && options.failStats) || (path === '/api/usage/breakdown' && options.failBreakdown);
+    await route.fulfill({ status: failed ? 503 : 200, json: failed ? { error: 'Unavailable' } : payloads[path] });
   });
   return () => calls;
 }
 
 const chart = (page: Page) => page.getByRole('region', { name: 'Daily Usage' });
 const historyPanel = (page: Page) => page.getByRole('region', { name: 'Recent Usage History' });
+const breakdownPanel = (page: Page) => page.getByRole('region', { name: 'Top Usage Breakdown' });
 
 async function monitorProcessedResponses(page: Page) {
   await page.addInitScript(() => {
@@ -67,8 +77,72 @@ test('loading, empty history and refresh use the seven-column table', async ({ p
   await expect(chart(page).getByText('No daily usage recorded yet.')).toBeVisible();
   await expect(historyPanel(page).getByText('No gateway requests recorded yet.')).toHaveAttribute('colspan', '7');
   await historyPanel(page).getByRole('button', { name: 'Refresh' }).click();
-  await expect.poll(calls).toBe(8);
+  await expect.poll(calls).toBe(10);
   await expect(historyPanel(page).getByText('No gateway requests recorded yet.')).toBeVisible();
+});
+
+test('breakdown renders each dimension, truncation and empty states without unexpected fields', async ({ page }) => {
+  const item = (label: string, requests: number, totalTokens: number, cost: number) => ({
+    id: label, label, missing: false, requests, promptTokens: 1, completionTokens: totalTokens - 1, totalTokens, cost,
+    apiKey: 'synthetic-hidden-key', data: { token: 'synthetic-hidden-token' }
+  });
+  await mockApi(page, { breakdownPayload: {
+    ...breakdown,
+    providers: { items: [item('Provider A', 11, 1200, 0.12)], truncated: true },
+    models: { items: [item('Model B', 22, 2300, 0.23)], truncated: false },
+    accounts: { items: [item('Account C', 33, 3400, 0.34)], truncated: false },
+    apiKeys: { items: [item('Key D', 44, 4500, 0.45)], truncated: false },
+    secret: 'synthetic-hidden-secret'
+  } });
+  await page.goto('/tests/usage-harness.html');
+  const panel = breakdownPanel(page);
+  for (const [heading, label, requests, tokens, cost] of [
+    ['Providers', 'Provider A', '11', '1,200', '$0.1200'],
+    ['Models', 'Model B', '22', '2,300', '$0.2300'],
+    ['Accounts', 'Account C', '33', '3,400', '$0.3400'],
+    ['API Keys', 'Key D', '44', '4,500', '$0.4500']
+  ]) {
+    const section = panel.getByRole('region', { name: heading });
+    const row = section.getByRole('row').filter({ hasText: label });
+    await expect(row.getByRole('rowheader')).toHaveText(label);
+    await expect(row.locator('td')).toHaveText([requests, tokens, cost]);
+  }
+  await expect(panel.getByRole('region', { name: 'Providers' }).getByText('Top 10')).toBeVisible();
+  await expect(panel.getByText(/synthetic-hidden/)).toHaveCount(0);
+});
+
+test('empty breakdown dimensions have explicit empty states', async ({ page }) => {
+  const empty = { items: [], truncated: false };
+  await mockApi(page, { breakdownPayload: { ...breakdown, providers: empty, models: empty, accounts: empty, apiKeys: empty } });
+  await page.goto('/tests/usage-harness.html');
+  const panel = breakdownPanel(page);
+  for (const text of ['No provider usage recorded.', 'No model usage recorded.', 'No account usage recorded.', 'No API key usage recorded.']) {
+    await expect(panel.getByText(text)).toBeVisible();
+  }
+});
+
+test('breakdown loading does not block other panels', async ({ page }) => {
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  await mockApi(page, { breakdownWait: delayed });
+  await page.goto('/tests/usage-harness.html');
+  await expect(breakdownPanel(page).getByText('Loading usage breakdown…')).toBeVisible();
+  await expect(page.getByLabel('Usage Totals')).toContainText('3');
+  await expect(historyPanel(page).getByText('history-model')).toBeVisible();
+  await expect(page.getByText('priced-model')).toBeVisible();
+  await expect(page.getByText('detail-one')).toBeVisible();
+  await page.getByRole('button', { name: 'Inspect JSON' }).click();
+  await expect(page.getByText('"example": true')).toBeVisible();
+  release();
+  await expect(breakdownPanel(page).getByRole('region', { name: 'Providers' })).toBeVisible();
+});
+
+test('breakdown failure leaves other panels available', async ({ page }) => {
+  await mockApi(page, { failBreakdown: true });
+  await page.goto('/tests/usage-harness.html');
+  await expect(page.getByRole('region', { name: 'Top Usage Breakdown' }).getByText('Usage breakdown is unavailable.')).toBeVisible();
+  await expect(historyPanel(page).getByText('history-model')).toBeVisible();
+  await expect(page.getByText('priced-model')).toBeVisible();
 });
 
 test('stats failure leaves history, pricing and details available', async ({ page }) => {
@@ -117,6 +191,7 @@ test('period resets page, pagination fetches only history and details remain unf
     const selectedPage = Number(url.searchParams.get('page') ?? 1);
     const selected = url.searchParams.get('period') ?? 'all';
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': breakdown,
       '/api/usage/stats': { ...stats([day('2026-01-01', 1, 2, 0)]), totalRequests: selected === 'all' ? 42 : 11 },
       '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 20, total: 42, totalPages: 3 } },
       '/api/usage/request-details': { details },
@@ -130,14 +205,15 @@ test('period resets page, pagination fetches only history and details remain unf
   await expect(page.getByText(/unfiltered by period/)).toBeVisible();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
   await expect(historyPanel(page).getByText('all-2')).toBeVisible();
-  expect(calls).toHaveLength(5);
-  expect(calls[4]).toBe('/api/usage/history?page=2&pageSize=20');
+  expect(calls).toHaveLength(6);
+  expect(calls[5]).toBe('/api/usage/history?page=2&pageSize=20');
   await page.getByLabel('Usage period').selectOption('24h');
   await expect(historyPanel(page).getByText('24h-1')).toBeVisible();
   await expect(chart(page).getByText(/partial UTC days/)).toBeVisible();
   expect(calls).toContain('/api/usage/stats?period=24h');
   expect(calls).toContain('/api/usage/history?period=24h&page=1&pageSize=20');
-  expect(calls).toHaveLength(7);
+  expect(calls).toContain('/api/usage/breakdown?period=24h&limit=10');
+  expect(calls).toHaveLength(9);
   await expect(historyPanel(page).getByRole('button', { name: 'Previous' })).toBeDisabled();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
@@ -153,7 +229,13 @@ test('older period responses cannot replace the latest selection', async ({ page
     const url = new URL(route.request().url());
     const selected = url.searchParams.get('period') ?? 'all';
     if (selected === '7d') await delayed;
+    const count = selected === '7d' ? 7 : selected === '30d' ? 30 : 1;
+    const periodBreakdown = {
+      ...breakdown,
+      providers: { items: [{ ...breakdown.providers.items[0], label: `provider-${selected}`, requests: count, totalTokens: count * 100, cost: count / 100 }], truncated: false }
+    };
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': periodBreakdown,
       '/api/usage/stats': { ...stats([]), totalRequests: selected === '7d' ? 7 : selected === '30d' ? 30 : 1 },
       '/api/usage/history': { history: [{ ...history[0], model: selected }], pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 } },
       '/api/usage/request-details': { details },
@@ -166,9 +248,14 @@ test('older period responses cannot replace the latest selection', async ({ page
   await page.getByLabel('Usage period').selectOption('7d');
   await page.getByLabel('Usage period').selectOption('30d');
   await expect(historyPanel(page).getByText('30d', { exact: true })).toBeVisible();
+  const providerRow = breakdownPanel(page).getByRole('row').filter({ hasText: 'provider-30d' });
+  await expect(providerRow.locator('td')).toHaveText(['30', '3,000', '$0.3000']);
   release();
   await expectProcessed(page, '/api/usage/stats?period=7d');
   await expectProcessed(page, '/api/usage/history?period=7d&page=1&pageSize=20');
+  await expectProcessed(page, '/api/usage/breakdown?period=7d&limit=10');
+  await expect(providerRow.locator('td')).toHaveText(['30', '3,000', '$0.3000']);
+  await expect(breakdownPanel(page).getByText('provider-7d')).toHaveCount(0);
   await expect(page.getByLabel('Usage period')).toHaveValue('30d');
   await expect(page.getByLabel('Usage Totals')).toContainText('30');
   await expect(historyPanel(page).getByText(/Page 1 of 1/)).toBeVisible();
@@ -190,6 +277,7 @@ test('pricing save and reset refresh the selected period and current page', asyn
     const currentPricing = { rates: pricing.rates, overrides: overridden ? pricing.rates : {} };
     const selectedPage = Number(url.searchParams.get('page') ?? 1);
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
       '/api/usage/history': { history, pagination: { page: selectedPage, pageSize: 20, total: 21, totalPages: 2 } },
       '/api/usage/request-details': { details },
@@ -220,6 +308,7 @@ test('each period is sent to summary and history and history failures remain exp
     const url = new URL(route.request().url());
     calls.push(url.pathname + url.search);
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
       '/api/usage/history': { history, pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 } },
       '/api/usage/request-details': { details },
@@ -249,6 +338,7 @@ test('refresh clamps an out-of-range page after the history total shrinks', asyn
     const selectedPage = Number(url.searchParams.get('page') ?? 1);
     if (url.pathname === '/api/usage/history') pages.push(selectedPage);
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
       '/api/usage/history': { history: selectedPage <= totalPages ? history : [], pagination: { page: selectedPage, pageSize: 20, total: totalPages * 20, totalPages } },
       '/api/usage/request-details': { details },
@@ -283,6 +373,7 @@ test('an older page response cannot overwrite a newer period', async ({ page }) 
       await delayed;
     }
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
       '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 20, total: 21, totalPages: 2 } },
       '/api/usage/request-details': { details },
@@ -340,6 +431,7 @@ test('delayed refresh cannot replace the subsequently selected period and page',
       await delayed;
     }
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': breakdown,
       '/api/usage/stats': { ...stats([]), totalRequests: selected === 'all' ? 1 : 70 },
       '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 20, total: 21, totalPages: 2 } },
       '/api/usage/request-details': { details },
@@ -387,6 +479,7 @@ test('pricing mutations refresh the period and page selected while they were pen
       overridden = method === 'PATCH';
     }
     const payloads: Record<string, unknown> = {
+      '/api/usage/breakdown': breakdown,
       '/api/usage/stats': { ...stats([]), totalRequests: selected === '7d' ? 7 : selected === '30d' ? 30 : 1 },
       '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 20, total: 21, totalPages: 2 } },
       '/api/usage/request-details': { details },
