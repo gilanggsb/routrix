@@ -7,7 +7,8 @@ export default defineConfig({
     'failure-safety.spec.ts',
     'dashboard-management.spec.ts',
     'feature-logic.test.ts',
-    'usage-ui.spec.ts'
+    'usage-ui.spec.ts',
+    'live-usage-smoke.spec.ts'
   ],
   fullyParallel: false,
   workers: 1,
