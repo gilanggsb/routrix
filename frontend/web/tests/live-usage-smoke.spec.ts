@@ -48,8 +48,8 @@ test('authenticated real dashboard reads isolated imported usage', async () => {
     const bundle = await exportResponse.json();
     const timestamp = '2025-01-02T12:00:00Z';
     bundle.usageHistory = [
-      { timestamp, provider: 'alpha', model: 'model-a', promptTokens: 10, completionTokens: 5, cost: 0.25 },
-      { timestamp, provider: 'beta', model: 'model-b', promptTokens: 20, completionTokens: 10, cost: 0.5 }
+      { timestamp, provider: 'alpha', model: 'model-a', promptTokens: 10, completionTokens: 5, cachedTokens: 4, cost: 0.25 },
+      { timestamp, provider: 'beta', model: 'model-b', promptTokens: 20, completionTokens: 10, cachedTokens: 6, cost: 0.5 }
     ];
     bundle.usageDaily = [{ dateKey: '2025-01-02', data: { requests: 2, promptTokens: 30, completionTokens: 15, totalTokens: 45, cost: 0.75 } }];
     bundle.requestDetails = Array.from({ length: 101 }, (_, index) => ({
@@ -72,7 +72,7 @@ test('authenticated real dashboard reads isolated imported usage', async () => {
     };
     mark('api');
     const stats = await get('/api/usage/stats');
-    expect([stats.totalRequests, stats.totalPromptTokens, stats.totalCompletionTokens, stats.totalCost]).toEqual([2, 30, 15, 0.75]);
+    expect([stats.totalRequests, stats.totalPromptTokens, stats.totalCompletionTokens, stats.totalCachedTokens, stats.totalCost]).toEqual([2, 30, 15, 10, 0.75]);
     expect(stats.daily).toHaveLength(1);
     const history = await get('/api/usage/history?page=1&pageSize=1');
     expect(history.pagination).toEqual({ page: 1, pageSize: 1, total: 2, totalPages: 2 });
@@ -94,8 +94,12 @@ test('authenticated real dashboard reads isolated imported usage', async () => {
     await page.goto('/dashboard/usage');
     await expect(page.getByRole('heading', { name: 'Usage & Redacted Request Details' })).toBeVisible();
     await expect(page.getByLabel('Usage Totals')).toContainText('2');
-    await expect(page.getByRole('region', { name: 'Recent Usage History' })).toContainText('model-a');
+    await expect(page.getByLabel('Usage Totals')).toContainText('10');
+    await expect(page.getByLabel('Live Provider Topology')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Recent Requests' })).toContainText('model-a');
     await expect(page.getByRole('region', { name: 'Top Usage Breakdown' })).toContainText('alpha');
+    await page.getByRole('tab', { name: 'Details' }).click();
+    await expect(page.getByRole('region', { name: 'Recent Usage History' })).toContainText('model-a');
     const panel = page.getByRole('region', { name: 'Sanitized Request Details' });
     await expect(panel.getByLabel('Provider')).toContainText('beta');
     await expect(panel.getByText('Page 1 of 2 · 101 total')).toBeVisible();
@@ -105,8 +109,10 @@ test('authenticated real dashboard reads isolated imported usage', async () => {
     await expect(panel.getByText('Page 1 of 1 · 1 total')).toBeVisible();
     const row = panel.getByRole('row').filter({ hasText: 'detail-000' });
     await row.getByRole('button', { name: 'Inspect JSON' }).click();
-    await expect(panel.locator('.detail-json')).toContainText('[REDACTED]');
-    await expect(panel.locator('.detail-json')).not.toContainText('sensitive-synthetic-marker');
+    const detailModal = page.getByRole('dialog', { name: /Request Detail/ });
+    await detailModal.getByRole('button', { name: /^Raw JSON/ }).click();
+    await expect(detailModal.locator('.detail-json')).toContainText('[REDACTED]');
+    await expect(detailModal.locator('.detail-json')).not.toContainText('sensitive-synthetic-marker');
     expect(externalRequests).toBe(0);
     mark('complete');
   } catch (error) {

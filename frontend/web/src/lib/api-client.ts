@@ -60,11 +60,13 @@ export interface UsageHistoryItem {
   timestamp: string;
   provider: string | null;
   model: string | null;
+  requestedModel?: string | null;
   connectionId: string | null;
   apiKeyId: string | null;
   endpoint: string | null;
   promptTokens: number;
   completionTokens: number;
+  cachedTokens?: number;
   cost: number;
 }
 
@@ -77,6 +79,7 @@ export interface UsageStatsResponse {
   totalRequests: number;
   totalPromptTokens: number;
   totalCompletionTokens: number;
+  totalCachedTokens?: number;
   totalCost: number;
   daily: UsageDailyItem[];
   history: UsageHistoryItem[];
@@ -89,8 +92,25 @@ export interface UsageBreakdownItem {
   requests: number;
   promptTokens: number;
   completionTokens: number;
+  cachedTokens?: number;
   totalTokens: number;
   cost: number;
+  lastUsed?: string | null;
+}
+
+export interface UsageModelProviderDetail {
+  model: string;
+  providerId: string | null;
+  providerLabel: string;
+  providerMissing: boolean;
+  requestedModel?: string | null;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+  cost: number;
+  lastUsed?: string | null;
 }
 
 export interface UsageBreakdownDimension {
@@ -107,6 +127,7 @@ export interface UsageBreakdownResponse {
   models: UsageBreakdownDimension;
   accounts: UsageBreakdownDimension;
   apiKeys: UsageBreakdownDimension;
+  modelDetails?: UsageModelProviderDetail[];
 }
 
 export interface RequestDetailItem {
@@ -114,6 +135,7 @@ export interface RequestDetailItem {
   timestamp: string;
   provider: string | null;
   model: string | null;
+  requestedModel?: string | null;
   connectionId: string | null;
   status: number;
   data: Record<string, unknown>;

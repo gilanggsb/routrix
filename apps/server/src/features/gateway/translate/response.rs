@@ -1,7 +1,8 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    FormatLabel, TranslationError, extract_usage_tokens, request_parse::extract_text_field,
+    FormatLabel, TranslationError, extract_usage_tokens_with_cached,
+    request_parse::extract_text_field,
 };
 
 pub(super) fn response_to_openai(
@@ -36,7 +37,8 @@ fn claude_response_to_openai(
         Some("end_turn") | Some("stop_sequence") | None => "stop",
         Some(other) => other,
     };
-    let (prompt_tokens, completion_tokens) = extract_usage_tokens(FormatLabel::Claude, body);
+    let (prompt_tokens, completion_tokens, cached_tokens) =
+        extract_usage_tokens_with_cached(FormatLabel::Claude, body);
     Ok(build_openai_completion(
         id,
         model,
@@ -46,6 +48,7 @@ fn claude_response_to_openai(
         finish_reason,
         prompt_tokens,
         completion_tokens,
+        cached_tokens,
     ))
 }
 
@@ -104,8 +107,8 @@ fn responses_response_to_openai(
     } else {
         "tool_calls"
     };
-    let (prompt_tokens, completion_tokens) =
-        extract_usage_tokens(FormatLabel::OpenAiResponses, body);
+    let (prompt_tokens, completion_tokens, cached_tokens) =
+        extract_usage_tokens_with_cached(FormatLabel::OpenAiResponses, body);
     Ok(build_openai_completion(
         id,
         model,
@@ -115,6 +118,7 @@ fn responses_response_to_openai(
         finish_reason,
         prompt_tokens,
         completion_tokens,
+        cached_tokens,
     ))
 }
 
@@ -162,6 +166,7 @@ fn build_openai_completion(
     finish_reason: &str,
     prompt_tokens: i64,
     completion_tokens: i64,
+    cached_tokens: i64,
 ) -> Value {
     let mut message = Map::new();
     message.insert("role".to_owned(), Value::String("assistant".to_owned()));
@@ -175,6 +180,19 @@ fn build_openai_completion(
     if !tool_calls.is_empty() {
         message.insert("tool_calls".to_owned(), Value::Array(tool_calls));
     }
+    let mut usage = Map::new();
+    usage.insert("prompt_tokens".to_owned(), json!(prompt_tokens));
+    usage.insert("completion_tokens".to_owned(), json!(completion_tokens));
+    usage.insert(
+        "total_tokens".to_owned(),
+        json!(prompt_tokens + completion_tokens),
+    );
+    if cached_tokens > 0 {
+        usage.insert(
+            "prompt_tokens_details".to_owned(),
+            json!({ "cached_tokens": cached_tokens }),
+        );
+    }
     json!({
         "id": id,
         "object": "chat.completion",
@@ -184,10 +202,6 @@ fn build_openai_completion(
             "message": Value::Object(message),
             "finish_reason": finish_reason,
         }],
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens,
-        }
+        "usage": Value::Object(usage)
     })
 }

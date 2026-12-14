@@ -66,8 +66,9 @@ fn resolve_import_payload<'a>(
     raw_object: &'a Map<String, Value>,
 ) -> Result<(Cow<'a, Value>, bool), DbError> {
     if raw_object.contains_key("format") || raw_object.contains_key("schemaVersion") {
+        let version = raw_object.get("schemaVersion").and_then(Value::as_i64);
         if raw_object.get("format").and_then(Value::as_str) != Some(EXPORT_FORMAT_V1)
-            || raw_object.get("schemaVersion").and_then(Value::as_i64) != Some(SCHEMA_VERSION)
+            || !matches!(version, Some(v) if v == SCHEMA_VERSION || v == 2)
         {
             return Err(DbError::UnsupportedVersion);
         }

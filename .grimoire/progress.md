@@ -3,7 +3,35 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261213-03-live-usage-smoke.md (done)
+Latest plan: .grimoire/plans/20261214-01-usage-live-graph-parity.md (done)
+
+## Done: Usage Live Graph, `cachedTokens` Migration, & 9router-Style Layout
+
+**Started:** 2026-12-14 | **Baseline:** `development` commit `b0f3fa3` (branch `feat/usage-live-graph`)
+**Goal:** Add SQLite schema v3 `cachedTokens` tracking, authenticated `/api/usage/stream` SSE in-flight telemetry, and 9router-style Usage overview layout with a lightweight 60fps SVG `ProviderTopology` and `RecentRequestsFeed`.
+**Completed:** 2026-12-14 | Changes remain unstaged/uncommitted on `feat/usage-live-graph` (post-review enhancements verified via Rust/frontend test suites).
+**Plan:** `.grimoire/plans/20261214-01-usage-live-graph-parity.md`
+**Summary:**
+- Bumped `SCHEMA_VERSION` 2 → 3 with idempotent `ALTER TABLE usageHistory ADD COLUMN cachedTokens INTEGER NOT NULL DEFAULT 0` (pre-migration backup `pre-schema-v2.sqlite` preserved), v2 export import compatibility, and OpenAI/Responses/Claude cached-token extraction across streaming and non-streaming gateway paths.
+- Fixed combo/alias model attribution so gateway streaming/non-streaming records persist `candidate.upstream_model` (e.g. `wz/deepseek-v4.1-flash`, `cx/gpt-...`) in `usageHistory.model`, `requestDetails.model`, and `UsageLiveTracker`, while preserving the triggering combo/alias in `usageHistory.meta` (`requestedModel`) and `requestDetails.data.request`.
+- Extended `/api/usage/breakdown` (`UsageBreakdown`, `UsageBreakdownItem`) with `lastUsed` and grouped `modelDetails` (`(model, providerId, providerLabel, requestedModel)`), plus `requestedModel` on `/api/usage/history` and `/api/usage/stream`.
+- Added RAII `ActiveRequestGuard` + `UsageLiveTracker` broadcast state on `ProductionState` and authenticated `GET /api/usage/stream` SSE (`401` fail-closed, keepalive ping, sanitized metadata only).
+- Rebuilt `UsagePage.svelte` with Routrix `--rx-accent` (`#78d4ff`) `Overview | Details` tabs (with icon & details count badge), period pills (`Today`–`All`), 5 KPI cards, custom lightweight SVG `ProviderTopology.svelte` (zero `<feTurbulence>` filters, zero idle timers, pan/zoom/fit), isolated 1s `RecentRequestsFeed.svelte`, smooth SVG AreaChart `DailyUsageChart.svelte` (`Tokens | Requests | Cost` with hover tooltip), 9router-layout `UsageBreakdown.svelte` (distinct `--rx-accent`-aligned `By Provider` & `Top Models` palettes + compact top-aligned `Top Models` spacing, full-width `Usage by Model / Provider / Account / API Key` table with `Costs | Tokens` toggle, `Last Used`, allocated cost breakdown, expandable `▸`/`▾` grouped model rows without desktop horizontal overflow at `1280px`), `via <requestedModel>` attribution badges across feeds/history/details, and removed `PricingRatesCard` from Usage UI (keeping backend `/api/pricing` intact).
+- Added sanitized upstream error body preview (max 4 KB, JSON/inline `Bearer`/`sk-...` secret redaction, zero body storage on `200 OK`) in `gateway/executor_io.rs` + `executor.rs`, plus `RequestDetailModal.svelte` (wrapped `.modal-detail-json` without horizontal scroll, subtle vertical scrollbar, Copy JSON) and `UtcCalendarModal.svelte` split cleanly out of `RequestDetailsPanel.svelte` (5-column filter bar, header `Reset filters` + icon-only Refresh, aligned 1-line table cells, and zero desktop overflow at `1280px` on both `RequestDetailsPanel` and `UsageHistoryTable`).
+- Added shared `$lib/datetime.ts` (`formatUserDateTime` with device locale + timezone such as `Senin, 14 Des 2026, 16:46:12 WIB`, `formatUserDate`, `formatUserTimeZoneLabel`) wired across `UsageHistoryTable`, `RequestDetailsPanel`, `RequestDetailModal`, `RecentRequestsFeed`, `UsageBreakdown`, and `keys-pure.ts` (`formatKeyCreatedDate`).
+- Revamped `RequestDetailModal.svelte` (+ `detail-blocks.ts`) with a 2x2 summary grid, upstream sanitized error body callout, and 4 default-collapsed accordion blocks (`Provider`, `Request`, `Response`, `Raw JSON`); left-aligned full-width `DailyUsageChart` SVG (`1040x175`, `xMinYMid meet`, `height: auto`); and aligned `RecentRequestsFeed` columns (`table-layout: fixed`, 2-column `In / Out` grid).
+- **Limitation:** Live smoke / full dashboard E2E (`run-live-usage-smoke.mjs` / `run-dashboard-e2e.mjs`) stopped at `port preflight: port unavailable` because canonical port `20127` was occupied by an external process (left untouched); all Rust tests (`cargo test --workspace --offline --locked` and `--features server/e2e-fixture`, including sanitized 401 error body tests), `svelte-check`, Vite build, 41 frontend unit tests, and 29 Usage Playwright fixture tests passed.
+
+### Steps
+
+- [x] T1: Schema v3 `cachedTokens` migration, gateway extraction, & v2 import compat
+- [x] T2: RAII in-flight tracker & authenticated `/api/usage/stream` SSE
+- [x] T3: Frontend 9router-style Usage UI, SVG `ProviderTopology`, & `RecentRequestsFeed`
+- [x] T4: Backend/frontend checks, 29 Usage Playwright fixture tests, & independent review (APPROVED)
+- [x] T5: Smooth AreaChart, 9router Breakdown layout parity, expandable combo/model attribution (`upstream_model` + `via <requestedModel>`), & full verification
+- [x] T6: Breakdown palette/spacing polish, sanitized provider 4xx error body capture, `Inspect JSON` & UTC Calendar modals, Usage Pricing UI removal
+- [x] T7: Split detail/calendar modals, tighten chart/table spacing & wrapping without desktop overflow, icon-only Refresh, shared user-timezone datetime helper (`$lib/datetime.ts`)
+- [x] T8: Full-width left-aligned `DailyUsageChart` SVG, locale+timezone `formatUserDateTime`, accordion `RequestDetailModal` (default collapsed `Provider`/`Request`/`Response`/`Raw JSON`), aligned `RecentRequestsFeed`, & full verification (41 unit + 29 Playwright + Rust suites)
 
 ## Done: Live authenticated usage smoke
 

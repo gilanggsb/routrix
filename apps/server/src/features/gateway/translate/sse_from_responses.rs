@@ -142,13 +142,33 @@ fn responses_completed(
         .and_then(|r| r.get("usage"))
         .and_then(Value::as_object)
         .map(|u| {
-            let in_tok = u.get("input_tokens").and_then(Value::as_i64).unwrap_or(0);
-            let out_tok = u.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
-            json!({
-                "prompt_tokens": in_tok,
-                "completion_tokens": out_tok,
-                "total_tokens": in_tok + out_tok
-            })
+            let in_tok = u
+                .get("input_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            let out_tok = u
+                .get("output_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            let cached_tok = u
+                .get("input_tokens_details")
+                .and_then(|d| d.get("cached_tokens"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            let mut usage_obj = serde_json::Map::new();
+            usage_obj.insert("prompt_tokens".to_owned(), json!(in_tok));
+            usage_obj.insert("completion_tokens".to_owned(), json!(out_tok));
+            usage_obj.insert("total_tokens".to_owned(), json!(in_tok + out_tok));
+            if cached_tok > 0 {
+                usage_obj.insert(
+                    "prompt_tokens_details".to_owned(),
+                    json!({ "cached_tokens": cached_tok }),
+                );
+            }
+            Value::Object(usage_obj)
         });
     let mut frames = vec![openai_chunk_frame(
         id,

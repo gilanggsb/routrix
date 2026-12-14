@@ -167,7 +167,9 @@ async fn compatibility_crud_redaction_and_delete_roundtrip() {
         endpoint: Some("/v1/chat/completions".to_owned()),
         prompt_tokens: 5,
         completion_tokens: 5,
+        cached_tokens: 0,
         cost: 0.01,
+        meta: None,
         detail_id: "det-red".to_owned(),
         status: 200,
         detail_data: json!({

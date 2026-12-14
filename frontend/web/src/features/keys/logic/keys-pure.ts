@@ -1,4 +1,5 @@
 import type { ApiKeyMeta } from '../../../lib/api-client';
+import { formatUserDate } from '../../../lib/datetime.ts';
 import {
   buildModelPickerCatalog,
   filterModelPickerGroups,
@@ -102,9 +103,7 @@ export function toggleAllowEntry(entries: ReadonlyArray<string>, target: string)
 
 /** Format key `createdAt` timestamp for display. */
 export function formatKeyCreatedDate(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso || '-';
-  return parsed.toLocaleDateString();
+  return formatUserDate(iso, '-');
 }
 
 /** Build form draft state from existing API key metadata or defaults. */

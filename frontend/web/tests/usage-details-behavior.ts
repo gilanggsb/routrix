@@ -4,17 +4,27 @@ import { detailPanel, detailPath, detailResponse, installDetailFixture } from '.
 test('detail pagination resets to page one for each filter without unrelated requests', async ({ page }) => {
   const calls = await installDetailFixture(page);
   await page.goto('/tests/usage-harness.html');
+  await page.getByRole('tab', { name: 'Details' }).click();
   const panel = detailPanel(page);
   const pages = panel.getByRole('navigation', { name: 'Request details pages' });
   await expect(panel.getByText('alpha-page-1')).toBeVisible();
   const otherCalls = () => calls.filter((call) => !call.startsWith(detailPath));
   const initialOtherCalls = [...otherCalls()];
+  async function pickUtcDate(label: 'Start date (UTC)' | 'End date (UTC)', dateKey: string) {
+    const [year, month] = dateKey.split('-');
+    await panel.getByLabel(label).click();
+    const dialog = page.getByRole('dialog', { name: 'Select UTC Date Range' });
+    await dialog.getByLabel('UTC year').selectOption(String(Number(year)));
+    await dialog.getByLabel('UTC month').selectOption(String(Number(month) - 1));
+    await dialog.locator(`button[data-date="${dateKey}"]`).click();
+    await dialog.getByRole('button', { name: 'Apply' }).click();
+  }
   const applyFilters = [
     async () => panel.getByLabel('Provider').selectOption('beta'),
     async () => panel.getByLabel('Model').selectOption('model-b'),
     async () => panel.getByLabel('Status (100–599)').fill('418'),
-    async () => panel.getByLabel('Start date (UTC)').fill('2026-01-01'),
-    async () => panel.getByLabel('End date (UTC)').fill('2026-01-31')
+    async () => pickUtcDate('Start date (UTC)', '2026-01-01'),
+    async () => pickUtcDate('End date (UTC)', '2026-01-31')
   ];
   for (const apply of applyFilters) {
     await pages.getByRole('button', { name: 'Next' }).click();
@@ -33,13 +43,14 @@ test('detail pagination resets to page one for each filter without unrelated req
 test('detail filters and page survive summary period changes', async ({ page }) => {
   const calls = await installDetailFixture(page);
   await page.goto('/tests/usage-harness.html');
+  await page.getByRole('tab', { name: 'Details' }).click();
   const panel = detailPanel(page);
   await panel.getByLabel('Provider').selectOption('beta');
   await expect(panel.getByText('beta-page-1')).toBeVisible();
   await panel.getByRole('navigation', { name: 'Request details pages' }).getByRole('button', { name: 'Next' }).click();
   await expect(panel.getByText('beta-page-2')).toBeVisible();
   const detailCalls = calls.filter((call) => call.startsWith(detailPath));
-  await page.getByLabel('Usage period').selectOption('7d');
+  await page.getByRole('group', { name: 'Usage period' }).getByRole('button', { name: '7D' }).click();
   await expect.poll(() => calls.includes('/api/usage/stats?period=7d')).toBe(true);
   expect(calls.filter((call) => call.startsWith(detailPath))).toEqual(detailCalls);
   await expect(panel.getByLabel('Provider')).toHaveValue('beta');
@@ -62,6 +73,7 @@ test('delayed options do not block details and failure can retry independently',
     return true;
   });
   await page.goto('/tests/usage-harness.html');
+  await page.getByRole('tab', { name: 'Details' }).click();
   const panel = detailPanel(page);
   await expect(panel.getByText('alpha-page-1')).toBeVisible();
   await expect(panel.getByText('Loading provider and model options…')).toBeVisible();
@@ -90,6 +102,7 @@ test('delayed details do not block options and detail failure can retry independ
     return true;
   });
   await page.goto('/tests/usage-harness.html');
+  await page.getByRole('tab', { name: 'Details' }).click();
   const panel = detailPanel(page);
   await expect(panel.getByLabel('Provider')).toBeEnabled();
   await expect(panel.getByText('Loading sanitized request details…')).toBeVisible();
@@ -132,6 +145,7 @@ test('older detail page response cannot overwrite a newer filter', async ({ page
     return true;
   });
   await page.goto('/tests/usage-harness.html');
+  await page.getByRole('tab', { name: 'Details' }).click();
   const panel = detailPanel(page);
   await expect(panel.getByText('alpha-page-1')).toBeVisible();
   await panel.getByRole('navigation', { name: 'Request details pages' }).getByRole('button', { name: 'Next' }).click();

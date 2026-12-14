@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::stream::SseFrame;
 
 use super::{
-    FormatLabel, StreamTranslatorState, extract_usage_tokens,
+    FormatLabel, StreamTranslatorState, extract_usage_tokens_with_cached,
     response::response_to_openai,
     sse_from_upstream::{done_frame, openai_chunk_frame},
 };
@@ -185,18 +185,25 @@ fn render_claude_sse_frames(
     finish: &str,
     client_json: &Value,
 ) -> Vec<SseFrame> {
-    let (in_tok, out_tok) = extract_usage_tokens(FormatLabel::Claude, client_json);
+    let (in_tok, out_tok, cached_tok) =
+        extract_usage_tokens_with_cached(FormatLabel::Claude, client_json);
     let stop_reason = if finish == "tool_calls" {
         "tool_use"
     } else {
         "end_turn"
     };
+    let mut start_usage = serde_json::Map::new();
+    start_usage.insert("input_tokens".to_owned(), json!(in_tok));
+    start_usage.insert("output_tokens".to_owned(), json!(0));
+    if cached_tok > 0 {
+        start_usage.insert("cache_read_input_tokens".to_owned(), json!(cached_tok));
+    }
     vec![
         sse_event(
             "message_start",
             json!({
                 "type": "message_start",
-                "message": { "id": id, "type": "message", "role": "assistant", "model": model, "usage": { "input_tokens": in_tok, "output_tokens": 0 } }
+                "message": { "id": id, "type": "message", "role": "assistant", "model": model, "usage": Value::Object(start_usage) }
             }),
         ),
         sse_event(

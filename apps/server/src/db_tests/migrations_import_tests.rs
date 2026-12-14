@@ -83,7 +83,78 @@ async fn migration_rolls_back_and_creates_pre_schema_backup_from_v1() {
     assert!(root.join("backups/pre-schema-v1.sqlite").exists());
 
     db.migrate().await.unwrap();
-    assert_eq!(db.schema_version().await.unwrap(), 2);
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn migration_upgrades_v2_to_v3_with_cached_tokens_and_v2_import_compat() {
+    let root = unique_dir("v2-upgrade");
+    let db = Database::open(&root).await.unwrap();
+    for stmt in [
+        "CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)",
+        "CREATE TABLE providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL, authType TEXT NOT NULL, name TEXT NOT NULL, email TEXT, priority INTEGER NOT NULL DEFAULT 0, isActive INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+        "CREATE TABLE providerNodes (id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+        "CREATE TABLE proxyPools (id TEXT PRIMARY KEY, isActive INTEGER NOT NULL DEFAULT 1, testStatus TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+        "CREATE TABLE apiKeys (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, machineId TEXT, isActive INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL, accessRestricted INTEGER NOT NULL DEFAULT 0, accessAllow TEXT)",
+        "CREATE TABLE combos (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'fallback', models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+        "CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key))",
+        "CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, apiKeyId TEXT, endpoint TEXT, promptTokens INTEGER NOT NULL DEFAULT 0, completionTokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0.0, meta TEXT)",
+        "CREATE TABLE usageDaily (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL)",
+        "CREATE TABLE requestDetails (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, status INTEGER NOT NULL, data TEXT NOT NULL)",
+    ] {
+        sqlx::query(stmt).execute(&db.pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO _meta (key, value) VALUES ('schema_version', '2')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, cost) VALUES ('2026-12-10T00:00:00Z', 'openai', 'gpt-4o', 100, 20, 0.5)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    db.migrate().await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), 3);
+    assert!(root.join("backups/pre-schema-v2.sqlite").exists());
+    // Idempotent re-run on v3.
+    db.migrate().await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), 3);
+
+    let summary = db.query_usage_summary().await.unwrap();
+    assert_eq!(summary.total_requests, 1);
+    assert_eq!(summary.total_cached_tokens, 0);
+    assert_eq!(summary.history[0].cached_tokens, 0);
+
+    let keys = InMemoryKeyProvider::single(1, [7u8; 32]).unwrap();
+    let v2_bundle = json!({
+        "format": crate::db::EXPORT_FORMAT_V1,
+        "schemaVersion": 2,
+        "settings": {},
+        "providerConnections": [],
+        "providerNodes": [],
+        "proxyPools": [],
+        "apiKeys": [],
+        "combos": [],
+        "kv": [],
+        "usageHistory": [{
+            "timestamp": "2026-12-11T00:00:00Z",
+            "provider": "openai",
+            "model": "gpt-4o",
+            "promptTokens": 50,
+            "completionTokens": 10,
+            "cost": 0.1
+        }],
+        "usageDaily": [],
+        "requestDetails": []
+    });
+    db.import_database(&keys, &v2_bundle).await.unwrap();
+    let after_v2 = db.query_usage_summary().await.unwrap();
+    assert_eq!(after_v2.total_requests, 1);
+    assert_eq!(after_v2.total_cached_tokens, 0);
+
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }

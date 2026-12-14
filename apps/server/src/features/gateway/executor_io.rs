@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::{
     Json,
-    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+    http::{StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use crate::{
     db::{ExecutionCandidate, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
-    shared::http::{ApiError, headers_to_json, map_outbound_error, next_detail_id},
+    shared::http::{
+        ActiveRequestGuard, ApiError, headers_to_json, map_outbound_error, next_detail_id,
+    },
     stream::collect_sse_frames,
 };
 
@@ -20,8 +22,8 @@ use super::{
     executor::ExecutionContext,
     streaming::{StreamResponseContext, stream_gateway_response},
     translate::{
-        FormatLabel, aggregate_sse_to_client_json, extract_usage_tokens, translate_request,
-        translate_response,
+        FormatLabel, aggregate_sse_to_client_json, extract_usage_tokens_with_cached,
+        translate_request, translate_response,
     },
 };
 
@@ -72,12 +74,30 @@ pub(super) async fn build_upstream_request(
     Ok(req)
 }
 
+pub(super) fn build_usage_meta(requested_model: &str, upstream_model: &str) -> Option<String> {
+    (requested_model != upstream_model)
+        .then(|| json!({ "requestedModel": requested_model }).to_string())
+}
+
+const MAX_ERROR_BODY_PREVIEW_BYTES: usize = 4096;
+
 pub(super) async fn record_client_error_detail(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
-    status: StatusCode,
-    resp_headers: &HeaderMap,
+    byte_stream: OutboundByteStream,
 ) {
+    let status = byte_stream.status;
+    let resp_headers_json = headers_to_json(&byte_stream.headers);
+    let body_preview = collect_error_body_preview(byte_stream, MAX_ERROR_BODY_PREVIEW_BYTES).await;
+    let mut provider_response = json!({
+        "headers": resp_headers_json,
+        "status": status.as_u16()
+    });
+    if let Some(body) = body_preview
+        && let Some(obj) = provider_response.as_object_mut()
+    {
+        obj.insert("body".to_owned(), body);
+    }
     let detail_id = next_detail_id("req", ctx.now_secs);
     let _ = ctx
         .db
@@ -85,27 +105,129 @@ pub(super) async fn record_client_error_detail(
             timestamp: ctx.timestamp.clone(),
             date_key: ctx.date_key.clone(),
             provider: Some(candidate.provider.clone()),
-            model: Some(ctx.requested_model.clone()),
+            model: Some(candidate.upstream_model.clone()),
             connection_id: Some(candidate.connection_id.clone()),
             api_key_id: ctx.api_key_id.clone(),
             endpoint: Some(ctx.endpoint.to_owned()),
             prompt_tokens: 0,
             completion_tokens: 0,
+            cached_tokens: 0,
             cost: 0.0,
+            meta: build_usage_meta(&ctx.requested_model, &candidate.upstream_model),
             detail_id,
             status: i64::from(status.as_u16()),
             detail_data: json!({
-                "request": { "headers": ctx.req_headers_json },
-                "provider": { "response": { "headers": headers_to_json(resp_headers), "status": status.as_u16() } }
+                "request": {
+                    "requestedModel": ctx.requested_model,
+                    "resolvedModel": candidate.upstream_model,
+                    "headers": ctx.req_headers_json
+                },
+                "provider": { "response": provider_response }
             }),
         })
         .await;
+    ctx.state.live_usage.notify_update();
+}
+
+async fn collect_error_body_preview(
+    mut stream: OutboundByteStream,
+    max_bytes: usize,
+) -> Option<Value> {
+    let mut buf = Vec::new();
+    let mut truncated = false;
+    while let Some(item) = stream.rx.recv().await {
+        let Ok(chunk) = item else {
+            break;
+        };
+        if buf.len() >= max_bytes {
+            truncated = true;
+            break;
+        }
+        let remaining = max_bytes - buf.len();
+        if chunk.len() > remaining {
+            buf.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let raw_text = String::from_utf8_lossy(&buf);
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if !truncated && let Ok(mut parsed) = serde_json::from_str::<Value>(trimmed) {
+        scrub_inline_secrets_in_value(&mut parsed);
+        return Some(parsed);
+    }
+    let scrubbed = scrub_inline_error_secrets(trimmed);
+    Some(if truncated {
+        Value::String(format!("{scrubbed}…[truncated]"))
+    } else {
+        Value::String(scrubbed)
+    })
+}
+
+fn scrub_inline_secrets_in_value(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = scrub_inline_error_secrets(text),
+        Value::Array(items) => items.iter_mut().for_each(scrub_inline_secrets_in_value),
+        Value::Object(map) => {
+            for inner in map.values_mut() {
+                scrub_inline_secrets_in_value(inner);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn scrub_inline_error_secrets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].len() >= 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
+            out.push_str(&text[i..i + 7]);
+            i += 7;
+            let token_start = i;
+            while i < bytes.len()
+                && !bytes[i].is_ascii_whitespace()
+                && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}')
+            {
+                i += 1;
+            }
+            if i > token_start {
+                out.push_str("[REDACTED]");
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"sk-") && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let mut j = i + 3;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
+            {
+                j += 1;
+            }
+            if j - (i + 3) >= 6 {
+                out.push_str("[REDACTED]");
+                i = j;
+                continue;
+            }
+        }
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 pub(super) async fn finish_successful_candidate(
     ctx: &ExecutionContext<'_>,
     candidate: ExecutionCandidate,
     byte_stream: OutboundByteStream,
+    guard: ActiveRequestGuard,
     client_wants_stream: bool,
 ) -> Response {
     let upstream_is_sse = byte_stream
@@ -120,6 +242,8 @@ pub(super) async fn finish_successful_candidate(
             byte_stream,
             StreamResponseContext {
                 db: Arc::clone(ctx.db),
+                live_usage: Arc::clone(&ctx.state.live_usage),
+                active_guard: Some(guard),
                 client_format: ctx.client_format,
                 upstream_format: candidate.format,
                 provider: candidate.provider,
@@ -146,10 +270,12 @@ pub(super) async fn finish_successful_candidate(
     )
     .await
     else {
+        guard.finish_error();
         return ApiError::BadGateway.into_response();
     };
 
     record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await;
+    guard.finish_success();
     (StatusCode::OK, Json(client_json)).into_response()
 }
 
@@ -159,7 +285,8 @@ async fn record_success_usage(
     client_json: &Value,
     resp_headers_json: Value,
 ) {
-    let (prompt_tokens, completion_tokens) = extract_usage_tokens(ctx.client_format, client_json);
+    let (prompt_tokens, completion_tokens, cached_tokens) =
+        extract_usage_tokens_with_cached(ctx.client_format, client_json);
     let cost = ctx
         .db
         .calculate_usage_cost(
@@ -177,21 +304,28 @@ async fn record_success_usage(
             timestamp: ctx.timestamp.clone(),
             date_key: ctx.date_key.clone(),
             provider: Some(candidate.provider.clone()),
-            model: Some(ctx.requested_model.clone()),
+            model: Some(candidate.upstream_model.clone()),
             connection_id: Some(candidate.connection_id.clone()),
             api_key_id: ctx.api_key_id.clone(),
             endpoint: Some(ctx.endpoint.to_owned()),
             prompt_tokens,
             completion_tokens,
+            cached_tokens,
             cost,
+            meta: build_usage_meta(&ctx.requested_model, &candidate.upstream_model),
             detail_id,
             status: 200,
             detail_data: json!({
-                "request": { "headers": ctx.req_headers_json },
+                "request": {
+                    "requestedModel": ctx.requested_model,
+                    "resolvedModel": candidate.upstream_model,
+                    "headers": ctx.req_headers_json
+                },
                 "provider": { "response": { "headers": resp_headers_json, "status": 200 } }
             }),
         })
         .await;
+    ctx.state.live_usage.notify_update();
 }
 
 async fn decode_non_streaming_response(

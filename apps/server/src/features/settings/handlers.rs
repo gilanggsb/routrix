@@ -101,6 +101,7 @@ pub(crate) async fn database_import_route(
         db.import_database(keys.as_ref(), &payload)
             .await
             .map_err(map_db_error)?;
+        state.live_usage.notify_update();
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({"imported": true}))).into_response())
     }
     .await;

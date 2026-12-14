@@ -300,17 +300,13 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByRole('status')).toContainText('Proxy pool "pool-ui-1" probe:', { timeout: 15_000 });
   await expect(page.locator('tr', { hasText: 'pool-ui-1' })).toContainText(/ok|unreachable|timeout|tls_failed/);
 
-  // Usage page pricing editor + Overview render cleanly.
+  // Usage page Overview + Details render cleanly (pricing UI removed per UX decision).
   await page.goto('/dashboard/usage');
   await expect(page.getByRole('heading', { name: 'Usage & Redacted Request Details', level: 1 })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /Model Pricing/ })).toBeVisible();
-  await page.locator('#pricing-model').fill('openai/gpt-4o-mini');
-  await page.locator('#pricing-input').fill('1.25');
-  await page.locator('#pricing-output').fill('3.5');
-  await page.getByRole('button', { name: 'Save Rate' }).click();
-  await expect(page.locator('tr', { hasText: 'openai/gpt-4o-mini' })).toContainText('override');
-  await page.locator('tr', { hasText: 'openai/gpt-4o-mini' }).getByRole('button', { name: 'Reset' }).click();
-  await expect(page.locator('tr', { hasText: 'openai/gpt-4o-mini' })).toContainText('default');
+  await expect(page.getByLabel('Live Provider Topology')).toBeVisible();
+  await page.getByRole('tab', { name: 'Details' }).click();
+  await expect(page.getByRole('heading', { name: 'Sanitized Request Details' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Model Pricing/ })).toHaveCount(0);
 
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Core Overview' })).toBeVisible();

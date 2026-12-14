@@ -18,11 +18,21 @@ export async function installDetailFixture(page: Page, overrides?: (route: Route
     const url = new URL(route.request().url());
     calls.push(url.pathname + url.search);
     if (overrides && await overrides(route, url)) return;
+    if (url.pathname === '/api/usage/stream') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: 'data: {"activeRequests":[],"recentRequests":[],"lastProvider":null,"errorProvider":null}\n\n'
+      });
+      return;
+    }
     const empty = { items: [], truncated: false };
     const payloads: Record<string, unknown> = {
-      '/api/usage/stats': { totalRequests: 0, totalPromptTokens: 0, totalCompletionTokens: 0, totalCost: 0, daily: [], history: [] },
+      '/api/usage/stats': { totalRequests: 0, totalPromptTokens: 0, totalCompletionTokens: 0, totalCachedTokens: 0, totalCost: 0, daily: [], history: [] },
       '/api/usage/history': { history: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } },
       '/api/usage/breakdown': { period: 'all', start: null, end: null, limit: 10, providers: empty, models: empty, accounts: empty, apiKeys: empty },
+      '/api/providers': { connections: [] },
+      '/api/provider-nodes': { nodes: [] },
       '/api/pricing': { rates: {}, overrides: {} },
       [detailPath]: detailResponse(url),
       [`${detailPath}/options`]: { providers: ['alpha', 'beta'], models: ['model-a', 'model-b'] }

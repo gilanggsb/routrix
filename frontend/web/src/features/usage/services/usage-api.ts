@@ -8,6 +8,12 @@ import {
   type UsageStatsResponse
 } from '../../../lib/api-client.ts';
 import { API_ROUTES } from '../../../lib/routes.ts';
+import {
+  deduplicateTopologyProviders,
+  normalizeLiveSnapshot,
+  type TopologyProviderInput,
+  type UsageLiveSnapshot
+} from '../logic/topology.ts';
 
 export const USAGE_PERIODS = ['today', '24h', '7d', '30d', '60d', 'all'] as const;
 export type UsagePeriod = (typeof USAGE_PERIODS)[number];
@@ -182,4 +188,43 @@ export async function deletePricingOverride(
   return apiRequest<PricingSnapshot & { deleted: number }>(API_ROUTES.pricingByModel(model), {
     method: 'DELETE'
   });
+}
+
+export async function fetchTopologyProviders(): Promise<TopologyProviderInput[]> {
+  const [providersRes, nodesRes] = await Promise.all([
+    apiRequest<{ connections?: Array<{ provider?: unknown; name?: unknown; isActive?: unknown }> }>(
+      API_ROUTES.providers
+    ),
+    apiRequest<{ nodes?: Array<{ id?: unknown; name?: unknown }> }>(API_ROUTES.providerNodes)
+  ]);
+  const connections = providersRes.ok && Array.isArray(providersRes.data?.connections)
+    ? providersRes.data.connections
+    : [];
+  const nodes = nodesRes.ok && Array.isArray(nodesRes.data?.nodes)
+    ? nodesRes.data.nodes
+    : [];
+  return deduplicateTopologyProviders(connections, nodes);
+}
+
+export function subscribeUsageStream(
+  onSnapshot: (snapshot: UsageLiveSnapshot) => void,
+  onError?: () => void
+): () => void {
+  if (typeof EventSource === 'undefined') return () => {};
+  const source = new EventSource(API_ROUTES.usageStream);
+  source.onmessage = (event) => {
+    try {
+      const parsed = JSON.parse(event.data);
+      const snapshot = normalizeLiveSnapshot(parsed);
+      if (snapshot) onSnapshot(snapshot);
+    } catch {
+      // Ignore malformed SSE keepalive/frame payloads.
+    }
+  };
+  source.onerror = () => {
+    onError?.();
+  };
+  return () => {
+    source.close();
+  };
 }

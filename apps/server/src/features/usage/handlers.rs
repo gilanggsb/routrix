@@ -8,7 +8,7 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 
-use super::repo::RequestDetailFilters;
+use super::repo::{RequestDetailFilters, extract_requested_model_from_meta};
 use crate::shared::{
     db_core::{PricingRate, UsageHistoryRecord},
     http::{
@@ -19,16 +19,19 @@ use crate::shared::{
 };
 
 fn usage_history_json(h: UsageHistoryRecord) -> Value {
+    let requested_model = extract_requested_model_from_meta(h.meta.as_deref());
     json!({
         "id": h.id,
         "timestamp": h.timestamp,
         "provider": h.provider,
         "model": h.model,
+        "requestedModel": requested_model,
         "connectionId": h.connection_id,
         "apiKeyId": h.api_key_id,
         "endpoint": h.endpoint,
         "promptTokens": h.prompt_tokens,
         "completionTokens": h.completion_tokens,
+        "cachedTokens": h.cached_tokens,
         "cost": h.cost,
     })
 }
@@ -107,14 +110,32 @@ pub(crate) async fn usage_breakdown_route(
             "providers": {"items": breakdown.providers.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.providers.truncated},
             "models": {"items": breakdown.models.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.models.truncated},
             "accounts": {"items": breakdown.accounts.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.accounts.truncated},
-            "apiKeys": {"items": breakdown.api_keys.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.api_keys.truncated}
+            "apiKeys": {"items": breakdown.api_keys.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.api_keys.truncated},
+            "modelDetails": breakdown.model_details.into_iter().map(model_detail_json).collect::<Vec<_>>()
         }))).into_response(),
         Err(error) => map_db_error(error).into_response(),
     }
 }
 
 fn breakdown_item_json(item: crate::shared::db_core::UsageBreakdownItem) -> Value {
-    json!({"id": item.id, "label": item.label, "missing": item.missing, "requests": item.requests, "promptTokens": item.prompt_tokens, "completionTokens": item.completion_tokens, "totalTokens": item.total_tokens, "cost": item.cost})
+    json!({"id": item.id, "label": item.label, "missing": item.missing, "requests": item.requests, "promptTokens": item.prompt_tokens, "completionTokens": item.completion_tokens, "cachedTokens": item.cached_tokens, "totalTokens": item.total_tokens, "cost": item.cost, "lastUsed": item.last_used})
+}
+
+fn model_detail_json(item: crate::shared::db_core::UsageModelProviderDetail) -> Value {
+    json!({
+        "model": item.model,
+        "providerId": item.provider_id,
+        "providerLabel": item.provider_label,
+        "providerMissing": item.provider_missing,
+        "requestedModel": item.requested_model,
+        "requests": item.requests,
+        "promptTokens": item.prompt_tokens,
+        "completionTokens": item.completion_tokens,
+        "cachedTokens": item.cached_tokens,
+        "totalTokens": item.total_tokens,
+        "cost": item.cost,
+        "lastUsed": item.last_used,
+    })
 }
 
 pub(crate) async fn usage_get_route(
@@ -154,6 +175,7 @@ pub(crate) async fn usage_get_route(
                     "totalRequests": summary.total_requests,
                     "totalPromptTokens": summary.total_prompt_tokens,
                     "totalCompletionTokens": summary.total_completion_tokens,
+                    "totalCachedTokens": summary.total_cached_tokens,
                     "totalCost": summary.total_cost,
                     "daily": daily,
                     "history": history,

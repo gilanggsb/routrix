@@ -18,17 +18,23 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::{
     db::{Database, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError},
-    shared::http::next_detail_id,
+    shared::http::{ActiveRequestGuard, UsageLiveTracker, next_detail_id},
     stream::{SseFrame, SseLineParser},
 };
 
-use super::translate::{
-    FormatLabel, StreamTranslatorState, extract_usage_tokens, render_json_as_sse_frames,
-    translate_response, translate_sse_event,
+use super::{
+    executor_io::build_usage_meta,
+    translate::{
+        FormatLabel, StreamTranslatorState, extract_sse_usage_tokens,
+        extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
+        translate_sse_event,
+    },
 };
 
 pub(crate) struct StreamResponseContext {
     pub(crate) db: Arc<Database>,
+    pub(crate) live_usage: Arc<UsageLiveTracker>,
+    pub(crate) active_guard: Option<ActiveRequestGuard>,
     pub(crate) client_format: FormatLabel,
     pub(crate) upstream_format: FormatLabel,
     pub(crate) provider: String,
@@ -50,6 +56,7 @@ struct StreamRelayState {
     translator_state: StreamTranslatorState,
     prompt_tokens: i64,
     completion_tokens: i64,
+    cached_tokens: i64,
     disconnected: bool,
     stream_error_status: Option<i64>,
     raw_json_buf: Vec<u8>,
@@ -62,6 +69,7 @@ impl Default for StreamRelayState {
             translator_state: StreamTranslatorState::default(),
             prompt_tokens: 0,
             completion_tokens: 0,
+            cached_tokens: 0,
             disconnected: false,
             stream_error_status: None,
             raw_json_buf: Vec::new(),
@@ -71,10 +79,11 @@ impl Default for StreamRelayState {
 
 pub(crate) fn stream_gateway_response(
     mut upstream_stream: OutboundByteStream,
-    ctx: StreamResponseContext,
+    mut ctx: StreamResponseContext,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::convert::Infallible>>(32);
     tokio::spawn(async move {
+        let guard = ctx.active_guard.take();
         let mut relay = StreamRelayState::default();
         relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
         if !relay.disconnected && relay.stream_error_status.is_none() {
@@ -82,6 +91,15 @@ pub(crate) fn stream_gateway_response(
         }
         drop(upstream_stream);
         record_stream_usage(&ctx, &relay).await;
+        if let Some(guard) = guard {
+            if !relay.disconnected && relay.stream_error_status.is_none() {
+                guard.finish_success();
+            } else {
+                guard.finish_error();
+            }
+        } else {
+            ctx.live_usage.notify_update();
+        }
     });
 
     let mut resp = Response::new(Body::from_stream(ReceiverStream::new(rx)));
@@ -167,9 +185,10 @@ async fn finalize_stream_tail(
         && let Ok(client_json) =
             translate_response(ctx.upstream_format, ctx.client_format, &up_json)
     {
-        let (p, c) = extract_usage_tokens(ctx.client_format, &client_json);
+        let (p, c, cached) = extract_usage_tokens_with_cached(ctx.client_format, &client_json);
         relay.prompt_tokens = p;
         relay.completion_tokens = c;
+        relay.cached_tokens = cached;
         for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
             if tx
                 .send(Ok(Bytes::from(frame.to_sse_bytes())))
@@ -208,17 +227,23 @@ async fn record_stream_usage(ctx: &StreamResponseContext, relay: &StreamRelaySta
             timestamp: ctx.timestamp.clone(),
             date_key: ctx.date_key.clone(),
             provider: Some(ctx.provider.clone()),
-            model: Some(ctx.requested_model.clone()),
+            model: Some(ctx.upstream_model.clone()),
             connection_id: Some(ctx.connection_id.clone()),
             api_key_id: ctx.api_key_id.clone(),
             endpoint: Some(ctx.endpoint.to_owned()),
             prompt_tokens: relay.prompt_tokens,
             completion_tokens: relay.completion_tokens,
+            cached_tokens: relay.cached_tokens,
             cost,
+            meta: build_usage_meta(&ctx.requested_model, &ctx.upstream_model),
             detail_id,
             status: final_status,
             detail_data: json!({
-                "request": { "headers": ctx.req_headers_json },
+                "request": {
+                    "requestedModel": ctx.requested_model,
+                    "resolvedModel": ctx.upstream_model,
+                    "headers": ctx.req_headers_json
+                },
                 "provider": { "response": { "headers": ctx.resp_headers_json, "disconnected": relay.disconnected } }
             }),
         })
@@ -232,6 +257,20 @@ async fn emit_translated_sse_frames(
     relay: &mut StreamRelayState,
 ) -> bool {
     for frame in frames {
+        if !frame.is_done()
+            && let Ok(up_val) = serde_json::from_str::<Value>(&frame.data)
+        {
+            let (p, c, cached) = extract_sse_usage_tokens(ctx.upstream_format, &up_val);
+            if p > 0 {
+                relay.prompt_tokens = p;
+            }
+            if c > 0 {
+                relay.completion_tokens = c;
+            }
+            if cached > 0 {
+                relay.cached_tokens = cached;
+            }
+        }
         for out_frame in translate_sse_event(
             ctx.upstream_format,
             ctx.client_format,
@@ -241,12 +280,15 @@ async fn emit_translated_sse_frames(
             if !out_frame.is_done()
                 && let Ok(val) = serde_json::from_str::<Value>(&out_frame.data)
             {
-                let (p, c) = extract_usage_tokens(ctx.client_format, &val);
+                let (p, c, cached) = extract_sse_usage_tokens(ctx.client_format, &val);
                 if p > 0 {
                     relay.prompt_tokens = p;
                 }
                 if c > 0 {
                     relay.completion_tokens = c;
+                }
+                if cached > 0 {
+                    relay.cached_tokens = cached;
                 }
             }
             if tx

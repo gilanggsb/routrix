@@ -15,7 +15,9 @@ pub struct UsageRecordInput {
     pub endpoint: Option<String>,
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    pub cached_tokens: i64,
     pub cost: f64,
+    pub meta: Option<String>,
     pub detail_id: String,
     pub status: i64,
     pub detail_data: Value,
@@ -51,6 +53,7 @@ pub struct UsageHistoryRecord {
     pub endpoint: Option<String>,
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    pub cached_tokens: i64,
     pub cost: f64,
     pub meta: Option<String>,
 }
@@ -60,6 +63,7 @@ pub struct UsageSummary {
     pub total_requests: i64,
     pub total_prompt_tokens: i64,
     pub total_completion_tokens: i64,
+    pub total_cached_tokens: i64,
     pub total_cost: f64,
     pub daily: Vec<UsageDailyRecord>,
     pub history: Vec<UsageHistoryRecord>,
@@ -73,8 +77,26 @@ pub struct UsageBreakdownItem {
     pub requests: i64,
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    pub cached_tokens: i64,
     pub total_tokens: i64,
     pub cost: f64,
+    pub last_used: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageModelProviderDetail {
+    pub model: String,
+    pub provider_id: Option<String>,
+    pub provider_label: String,
+    pub provider_missing: bool,
+    pub requested_model: Option<String>,
+    pub requests: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cached_tokens: i64,
+    pub total_tokens: i64,
+    pub cost: f64,
+    pub last_used: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,4 +111,5 @@ pub struct UsageBreakdown {
     pub models: UsageBreakdownDimension,
     pub accounts: UsageBreakdownDimension,
     pub api_keys: UsageBreakdownDimension,
+    pub model_details: Vec<UsageModelProviderDetail>,
 }

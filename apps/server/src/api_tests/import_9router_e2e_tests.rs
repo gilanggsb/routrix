@@ -166,6 +166,48 @@ async fn database_import_9router_routes_prefix_combo_end_to_end() {
         "prefix ok"
     );
 
+    let history_res = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/usage/history?page=1&pageSize=10",
+            &cookie,
+            "",
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(history_res.status(), StatusCode::OK);
+    let history_json = response_json(history_res).await;
+    assert_eq!(
+        history_json["history"][0]["model"],
+        "wz/deepseek-v4.1-flash"
+    );
+    assert_eq!(history_json["history"][0]["requestedModel"], "Fast");
+
+    let breakdown_res = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/usage/breakdown?period=all",
+            &cookie,
+            "",
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(breakdown_res.status(), StatusCode::OK);
+    let breakdown_json = response_json(breakdown_res).await;
+    assert_eq!(
+        breakdown_json["models"]["items"][0]["label"],
+        "wz/deepseek-v4.1-flash"
+    );
+    assert_eq!(
+        breakdown_json["modelDetails"][0]["model"],
+        "wz/deepseek-v4.1-flash"
+    );
+    assert_eq!(breakdown_json["modelDetails"][0]["requestedModel"], "Fast");
+
     h_up.abort();
     db.close().await;
     let _ = std::fs::remove_dir_all(&root);

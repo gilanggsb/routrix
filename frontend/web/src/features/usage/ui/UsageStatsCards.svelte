@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { UsageStatsResponse } from '../../../lib/api-client';
-  import { formatCostUsd, formatTokensSummary } from '../logic/usage-pure';
+  import { formatCostUsd } from '../logic/usage-pure';
 
   interface Props {
     stats: UsageStatsResponse | null;
@@ -10,19 +10,26 @@
   let { stats, loading }: Props = $props();
 </script>
 
-<section class="rx-grid cols-3" aria-label="Usage Totals">
-  <div class="rx-card stat-card">
-    <span class="rx-muted">Total Requests</span>
-    <strong>{loading ? '…' : stats ? stats.totalRequests : '—'}</strong>
+<section class="usage-kpi-grid" aria-label="Usage Totals">
+  <div class="rx-card stat-card kpi-requests">
+    <span class="kpi-label">Total Requests</span>
+    <strong>{loading ? '…' : stats ? stats.totalRequests.toLocaleString('en-US') : '—'}</strong>
   </div>
-  <div class="rx-card stat-card">
-    <span class="rx-muted">Prompt / Completion Tokens</span>
-    <strong>
-      {loading ? '…' : stats ? formatTokensSummary(stats) : '—'}
-    </strong>
+  <div class="rx-card stat-card kpi-input">
+    <span class="kpi-label">Total Input Tokens</span>
+    <strong>{loading ? '…' : stats ? stats.totalPromptTokens.toLocaleString('en-US') : '—'}</strong>
   </div>
-  <div class="rx-card stat-card">
-    <span class="rx-muted">Estimated Cost</span>
-    <strong>{loading ? '…' : stats ? formatCostUsd(stats) : '—'}</strong>
+  <div class="rx-card stat-card kpi-cached">
+    <span class="kpi-label">Cached Tokens</span>
+    <strong>{loading ? '…' : stats ? (stats.totalCachedTokens ?? 0).toLocaleString('en-US') : '—'}</strong>
+  </div>
+  <div class="rx-card stat-card kpi-output">
+    <span class="kpi-label">Output Tokens</span>
+    <strong>{loading ? '…' : stats ? stats.totalCompletionTokens.toLocaleString('en-US') : '—'}</strong>
+  </div>
+  <div class="rx-card stat-card kpi-cost">
+    <span class="kpi-label">Est. Cost</span>
+    <strong>{loading ? '…' : stats ? `~${formatCostUsd(stats)}` : '—'}</strong>
+    <span class="kpi-hint">Estimated, not actual billing</span>
   </div>
 </section>

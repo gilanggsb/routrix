@@ -17,7 +17,7 @@ use crate::{
 
 use super::{
     AliasService, ApiError, Clock, LOGIN_FAILURE_THRESHOLD, LOGIN_FAILURE_WINDOW_SECS,
-    LOGIN_LOCKOUT_SECS, PBKDF2_MAX_CONCURRENCY,
+    LOGIN_LOCKOUT_SECS, PBKDF2_MAX_CONCURRENCY, UsageLiveTracker,
 };
 
 #[derive(Clone, Copy)]
@@ -56,6 +56,7 @@ pub(crate) struct ProductionState {
     pub(crate) limiter: Arc<Mutex<HashMap<IpAddr, LoginBucket>>>,
     pub(crate) peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     pub(crate) blocking: Arc<Semaphore>,
+    pub(crate) live_usage: Arc<UsageLiveTracker>,
 }
 
 impl ProductionState {
@@ -170,5 +171,6 @@ pub(crate) fn production_state_with_outbound(
         limiter: Arc::new(Mutex::new(HashMap::new())),
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
+        live_usage: Arc::new(UsageLiveTracker::new()),
     }
 }

@@ -1,7 +1,11 @@
 <script lang="ts">
+  import { Calendar, RefreshCw } from '@lucide/svelte';
   import type { RequestDetailItem } from '../../../lib/api-client';
-  import { formatDetailJson, toggleSelectedDetail } from '../logic/usage-pure';
+  import { formatUserDateTime, formatUserTimeZoneLabel } from '../../../lib/datetime';
+  import { toggleSelectedDetail } from '../logic/usage-pure';
   import type { UsageDetailsFilters, UsageHistoryPagination } from '../services/usage-api';
+  import RequestDetailModal from './RequestDetailModal.svelte';
+  import UtcCalendarModal from './UtcCalendarModal.svelte';
 
   interface Props {
     details: RequestDetailItem[];
@@ -22,6 +26,10 @@
   let { details, filters, providerOptions, modelOptions, optionsLoading, optionsError, pagination, loading, error, onfilter, onpage, onrefresh, onoptionsrefresh }: Props = $props();
   let selectedDetail: RequestDetailItem | null = $state(null);
   let statusError = $state('');
+  let calendarOpen = $state(false);
+  let calendarTarget = $state<'start' | 'end'>('start');
+
+  const timeZoneLabel = formatUserTimeZoneLabel();
 
   $effect(() => {
     details;
@@ -60,6 +68,29 @@
     onfilter({});
   }
 
+  function openCalendar(target: 'start' | 'end') {
+    calendarTarget = target;
+    calendarOpen = true;
+  }
+
+  function applyCalendarRange(startDate: string | null, endDate: string | null) {
+    const next = { ...filters };
+    if (startDate) next.startDate = startDate;
+    else delete next.startDate;
+    if (endDate) next.endDate = endDate;
+    else delete next.endDate;
+    calendarOpen = false;
+    onfilter(next);
+  }
+
+  function clearCalendarRange() {
+    const next = { ...filters };
+    delete next.startDate;
+    delete next.endDate;
+    calendarOpen = false;
+    onfilter(next);
+  }
+
   function resultAnnouncement() {
     if (loading) return 'Loading sanitized request details.';
     if (error) return `Request details error: ${error}`;
@@ -68,7 +99,6 @@
     const page = pagination?.page ?? 1;
     return `Showing ${details.length} request details on page ${page}; ${total} total.`;
   }
-
 </script>
 
 <section class="rx-card usage-details" aria-labelledby="details-heading" aria-busy={loading}>
@@ -79,7 +109,26 @@
         Detail filters are independent from the Usage period selector and use metadata only.
       </p>
     </div>
-    <button class="rx-btn secondary small" type="button" onclick={onrefresh} disabled={loading}>Refresh</button>
+    <div class="detail-header-actions">
+      <button
+        class="rx-btn secondary small"
+        type="button"
+        onclick={resetFilters}
+        disabled={loading || Object.keys(filters).length === 0}
+      >
+        Reset filters
+      </button>
+      <button
+        class="rx-icon-btn"
+        type="button"
+        onclick={onrefresh}
+        disabled={loading}
+        aria-label="Refresh"
+        title="Refresh"
+      >
+        <RefreshCw size={15} />
+      </button>
+    </div>
   </div>
 
   {#if optionsLoading}
@@ -130,17 +179,32 @@
       />
       {#if statusError}<span id="request-detail-status-error" class="field-error">{statusError}</span>{/if}
     </label>
-    <label>
-      Start date (UTC)
-      <input type="date" value={filters.startDate ?? ''} onchange={(event) => updateFilter('startDate', (event.currentTarget as HTMLInputElement).value)} />
-    </label>
-    <label>
-      End date (UTC)
-      <input type="date" value={filters.endDate ?? ''} onchange={(event) => updateFilter('endDate', (event.currentTarget as HTMLInputElement).value)} />
-    </label>
-    <button class="rx-btn secondary small detail-filter-reset" type="button" onclick={resetFilters} disabled={loading || Object.keys(filters).length === 0}>
-      Reset filters
-    </button>
+    <div class="detail-date-field">
+      <span class="detail-field-label" id="detail-start-date-label">Start date (UTC)</span>
+      <button
+        type="button"
+        class="detail-date-trigger"
+        aria-labelledby="detail-start-date-label"
+        aria-haspopup="dialog"
+        onclick={() => openCalendar('start')}
+      >
+        <span class:placeholder={!filters.startDate}>{filters.startDate ?? 'YYYY-MM-DD'}</span>
+        <Calendar size={15} />
+      </button>
+    </div>
+    <div class="detail-date-field">
+      <span class="detail-field-label" id="detail-end-date-label">End date (UTC)</span>
+      <button
+        type="button"
+        class="detail-date-trigger"
+        aria-labelledby="detail-end-date-label"
+        aria-haspopup="dialog"
+        onclick={() => openCalendar('end')}
+      >
+        <span class:placeholder={!filters.endDate}>{filters.endDate ?? 'YYYY-MM-DD'}</span>
+        <Calendar size={15} />
+      </button>
+    </div>
   </div>
 
   {#if error}
@@ -153,33 +217,46 @@
   {:else if details.length === 0}
     <p class="rx-muted">No request details match these filters.</p>
   {:else}
-    <div class="rx-table-wrap">
-      <table class="rx-table">
+    <div class="rx-table-wrap details-table-wrap">
+      <table class="rx-table usage-details-table">
         <thead>
           <tr>
             <th>Detail ID</th>
-            <th>Timestamp</th>
+            <th title={`Local time (${timeZoneLabel})`}>Time</th>
             <th>Provider</th>
             <th>Model</th>
-            <th>Status</th>
-            <th>Inspect</th>
+            <th class="center">Status</th>
+            <th class="right">Inspect</th>
           </tr>
         </thead>
         <tbody>
           {#each details as det}
+            {@const reqMeta = det.data && typeof det.data === 'object' ? (det.data as Record<string, unknown>).request : null}
+            {@const requestedModel = reqMeta && typeof reqMeta === 'object' && typeof (reqMeta as Record<string, unknown>).requestedModel === 'string' ? ((reqMeta as Record<string, unknown>).requestedModel as string) : null}
             <tr>
-              <td class="rx-mono">{det.id}</td>
-              <td class="rx-mono">{det.timestamp}</td>
-              <td class="rx-mono">{det.provider ?? '-'}</td>
-              <td class="rx-mono">{det.model ?? '-'}</td>
-              <td><span class="rx-badge">{det.status}</span></td>
-              <td>
+              <td class="rx-mono detail-id-cell" title={det.id}>{det.id}</td>
+              <td class="rx-mono usage-time-cell" title={det.timestamp}>
+                {formatUserDateTime(det.timestamp)}
+              </td>
+              <td class="rx-mono detail-provider-cell" title={det.provider ?? '-'}>
+                {det.provider ?? '-'}
+              </td>
+              <td class="rx-mono">
+                <div class="usage-model-inline">
+                  <span class="usage-model-text" title={det.model ?? '-'}>{det.model ?? '-'}</span>
+                  {#if requestedModel && requestedModel !== det.model}
+                    <span class="via-badge">via {requestedModel}</span>
+                  {/if}
+                </div>
+              </td>
+              <td class="center"><span class="rx-badge">{det.status}</span></td>
+              <td class="right">
                 <button
-                  class="rx-btn secondary small"
+                  class="rx-btn secondary small detail-inspect-btn"
                   type="button"
                   onclick={() => (selectedDetail = toggleSelectedDetail(selectedDetail, det))}
                 >
-                  {selectedDetail?.id === det.id ? 'Hide JSON' : 'Inspect JSON'}
+                  Inspect JSON
                 </button>
               </td>
             </tr>
@@ -187,10 +264,6 @@
         </tbody>
       </table>
     </div>
-
-    {#if selectedDetail}
-      <pre class="detail-json">{formatDetailJson(selectedDetail)}</pre>
-    {/if}
   {/if}
 
   {#if pagination}
@@ -202,3 +275,18 @@
     </nav>
   {/if}
 </section>
+
+<RequestDetailModal
+  detail={selectedDetail}
+  onclose={() => (selectedDetail = null)}
+/>
+
+<UtcCalendarModal
+  open={calendarOpen}
+  target={calendarTarget}
+  startDate={filters.startDate ?? null}
+  endDate={filters.endDate ?? null}
+  onapply={applyCalendarRange}
+  onclear={clearCalendarRange}
+  onclose={() => (calendarOpen = false)}
+/>

@@ -14,8 +14,8 @@ use crate::{
     keys::ExternalKeyProvider,
     outbound::{OutboundByteStream, OutboundError},
     shared::http::{
-        ApiError, ProductionState, format_epoch_utc, headers_to_json, map_db_error,
-        map_outbound_error,
+        ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc, headers_to_json,
+        map_db_error, map_outbound_error,
     },
 };
 
@@ -43,7 +43,7 @@ pub(super) struct ExecutionContext<'a> {
 enum AttemptControl {
     RetryNext,
     Respond(Response),
-    Ready(OutboundByteStream),
+    Ready(OutboundByteStream, ActiveRequestGuard),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,11 +167,12 @@ async fn run_candidate_loop(
         {
             AttemptControl::RetryNext => continue,
             AttemptControl::Respond(resp) => return resp,
-            AttemptControl::Ready(byte_stream) => {
+            AttemptControl::Ready(byte_stream, guard) => {
                 return finish_successful_candidate(
                     ctx,
                     candidate,
                     byte_stream,
+                    guard,
                     client_wants_stream,
                 )
                 .await;
@@ -199,6 +200,14 @@ async fn dispatch_candidate(
             Ok(req) => req,
             Err(resp) => return AttemptControl::Respond(resp),
         };
+    let requested_alias =
+        (ctx.requested_model != candidate.upstream_model).then(|| ctx.requested_model.clone());
+    let guard = ctx.state.live_usage.begin(
+        candidate.provider.clone(),
+        candidate.upstream_model.clone(),
+        requested_alias,
+        ctx.now_secs,
+    );
     let byte_stream = match ctx
         .state
         .outbound
@@ -207,15 +216,20 @@ async fn dispatch_candidate(
     {
         Ok(stream) => stream,
         Err(OutboundError::UnsafeUrl) => {
+            guard.finish_error();
             return AttemptControl::Respond(ApiError::InvalidInput.into_response());
         }
-        Err(_) => return AttemptControl::RetryNext,
+        Err(_) => {
+            guard.finish_error();
+            return AttemptControl::RetryNext;
+        }
     };
 
     classify_upstream_status(
         ctx,
         candidate,
         byte_stream,
+        guard,
         saw_rate_limit,
         last_upstream_rejection,
     )
@@ -226,27 +240,30 @@ async fn classify_upstream_status(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
     byte_stream: OutboundByteStream,
+    guard: ActiveRequestGuard,
     saw_rate_limit: &mut bool,
     last_upstream_rejection: &mut Option<StatusCode>,
 ) -> AttemptControl {
     let status = byte_stream.status;
     if status == StatusCode::TOO_MANY_REQUESTS {
         *saw_rate_limit = true;
+        guard.finish_error();
         drop(byte_stream);
         return AttemptControl::RetryNext;
     }
     if status.is_server_error() {
+        guard.finish_error();
         drop(byte_stream);
         return AttemptControl::RetryNext;
     }
     if status.is_client_error() {
         *last_upstream_rejection = Some(status);
-        record_client_error_detail(ctx, candidate, status, &byte_stream.headers).await;
+        record_client_error_detail(ctx, candidate, byte_stream).await;
+        guard.finish_error();
         if matches!(
             status,
             StatusCode::UNAUTHORIZED | StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN
         ) {
-            drop(byte_stream);
             return AttemptControl::RetryNext;
         }
         return AttemptControl::Respond(
@@ -254,10 +271,11 @@ async fn classify_upstream_status(
         );
     }
     if !status.is_success() {
+        guard.finish_error();
         drop(byte_stream);
         return AttemptControl::RetryNext;
     }
-    AttemptControl::Ready(byte_stream)
+    AttemptControl::Ready(byte_stream, guard)
 }
 
 fn exhausted_candidates_response(

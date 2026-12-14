@@ -5,6 +5,7 @@ pub(crate) mod clock;
 pub(crate) mod extractors;
 pub(crate) mod guards;
 pub(crate) mod legacy_fixture;
+pub(crate) mod live_usage;
 pub(crate) mod reauth;
 pub(crate) mod state;
 
@@ -34,6 +35,7 @@ pub(crate) use legacy_fixture::strict_alias_object;
 pub use legacy_fixture::{AliasService, ChatCompletionsRequest, DashboardAuthVerifier, router};
 #[cfg(test)]
 pub(crate) use legacy_fixture::{ApiState, router_with_state};
+pub(crate) use live_usage::{ActiveRequestGuard, UsageLiveTracker};
 pub(crate) use reauth::reauth_header_gate;
 pub use reauth::{ReauthCredential, strict_reauth_credential};
 #[cfg(test)]

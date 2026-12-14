@@ -2,6 +2,7 @@ pub(crate) mod breakdown_repo;
 pub(crate) mod handlers;
 pub(crate) mod pricing;
 pub(crate) mod repo;
+pub(crate) mod stream;
 
 pub(crate) use handlers::{
     pricing_delete_route, pricing_get_route, pricing_patch_route, usage_breakdown_route,
@@ -11,3 +12,4 @@ pub(crate) use handlers::{
 pub(crate) use repo::{
     insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row,
 };
+pub(crate) use stream::usage_stream_route;

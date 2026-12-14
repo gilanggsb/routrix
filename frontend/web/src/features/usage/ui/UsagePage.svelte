@@ -1,19 +1,43 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Activity, FileText } from '@lucide/svelte';
   import { formatApiError, type RequestDetailItem, type UsageBreakdownResponse, type UsageHistoryItem, type UsageStatsResponse } from '../../../lib/api-client';
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import { clampUsagePage, resetPricingAction, savePricingAction } from '../logic/usage';
-  import { fetchPricing, fetchUsageBreakdown, fetchUsageDetails, fetchUsageDetailsOptions, fetchUsageHistory, fetchUsageSummary, type PricingSnapshot, type UsageDetailsFilters, type UsageHistoryPagination, type UsagePeriod } from '../services/usage-api';
+  import { clampUsagePage } from '../logic/usage';
+  import type { RecentRequestSnapshot, TopologyProviderInput, UsageLiveSnapshot } from '../logic/topology';
+  import {
+    fetchTopologyProviders,
+    fetchUsageBreakdown,
+    fetchUsageDetails,
+    fetchUsageDetailsOptions,
+    fetchUsageHistory,
+    fetchUsageSummary,
+    subscribeUsageStream,
+    type UsageDetailsFilters,
+    type UsageHistoryPagination,
+    type UsagePeriod
+  } from '../services/usage-api';
   import UsageStatsCards from './UsageStatsCards.svelte';
+  import ProviderTopology from './ProviderTopology.svelte';
+  import RecentRequestsFeed from './RecentRequestsFeed.svelte';
   import DailyUsageChart from './DailyUsageChart.svelte';
-  import PricingRatesCard from './PricingRatesCard.svelte';
   import UsageHistoryTable from './UsageHistoryTable.svelte';
   import RequestDetailsPanel from './RequestDetailsPanel.svelte';
   import UsageBreakdown from './UsageBreakdown.svelte';
   import './UsagePage.css';
 
-  let stats: UsageStatsResponse | null = $state(null);
+  const PERIOD_OPTIONS: Array<{ value: UsagePeriod; label: string }> = [
+    { value: 'today', label: 'Today' },
+    { value: '24h', label: '24h' },
+    { value: '7d', label: '7D' },
+    { value: '30d', label: '30D' },
+    { value: '60d', label: '60D' },
+    { value: 'all', label: 'All' }
+  ];
+
+  let activeTab: 'overview' | 'details' = $state('overview');
+  let stats = $state<UsageStatsResponse | null>(null);
   let history: UsageHistoryItem[] = $state([]);
   let pagination: UsageHistoryPagination | null = $state(null);
   let details: RequestDetailItem[] = $state([]);
@@ -23,26 +47,48 @@
   let optionsLoading = $state(true);
   let optionsError = $state('');
   let optionsRequest = 0;
-  let pricing: PricingSnapshot = $state({ rates: {}, overrides: {} });
   let breakdown: UsageBreakdownResponse | null = $state(null);
+  let topologyProviders: TopologyProviderInput[] = $state([]);
+  let topologyLoading = $state(true);
+  let liveSnapshot = $state<UsageLiveSnapshot | null>(null);
   let period: UsagePeriod = $state('all');
   let page = $state(1);
   let statsLoading = $state(true);
   let historyLoading = $state(true);
   let detailsLoading = $state(true);
-  let pricingLoading = $state(true);
   let breakdownLoading = $state(true);
   let statsError = $state('');
   let historyError = $state('');
   let detailsError = $state('');
-  let pricingError = $state('');
   let breakdownError = $state('');
   let ui = $state(createActionState());
   let statsRequest = 0;
   let historyRequest = 0;
   let detailsRequest = 0;
-  let pricingRequest = 0;
   let breakdownRequest = 0;
+
+  let recentFeed = $derived<RecentRequestSnapshot[]>(
+    liveSnapshot?.recentRequests
+      ?? (stats?.history ?? []).slice(0, 20).map((item) => ({
+        timestamp: item.timestamp,
+        provider: item.provider,
+        model: item.model,
+        requestedModel: item.requestedModel ?? null,
+        promptTokens: item.promptTokens,
+        completionTokens: item.completionTokens,
+        cachedTokens: item.cachedTokens ?? 0,
+        status: 200
+      }))
+  );
+
+  async function refreshTopology() {
+    topologyLoading = true;
+    try {
+      topologyProviders = await fetchTopologyProviders();
+    } finally {
+      topologyLoading = false;
+    }
+  }
 
   async function refreshBreakdown(selected: UsagePeriod) {
     const request = ++breakdownRequest;
@@ -123,23 +169,20 @@
     void refreshDetails(detailFilters, next);
   }
 
-  async function refreshPricing() {
-    const request = ++pricingRequest;
-    pricingLoading = true;
-    pricingError = '';
-    const res = await fetchPricing();
-    if (request !== pricingRequest) return;
-    pricing = res.ok ? res.data : { rates: {}, overrides: {} };
-    pricingError = res.ok ? '' : `Pricing: ${formatApiError(res)}`;
-    pricingLoading = false;
-  }
-
   async function refresh() {
-    await Promise.all([refreshStats(period), refreshHistory(period, page), refreshBreakdown(period), refreshDetails(), refreshDetailOptions(), refreshPricing()]);
+    await Promise.all([
+      refreshStats(period),
+      refreshHistory(period, page),
+      refreshBreakdown(period),
+      refreshDetails(),
+      refreshDetailOptions(),
+      refreshTopology()
+    ]);
   }
 
-  function changePeriod(event: Event) {
-    period = (event.currentTarget as HTMLSelectElement).value as UsagePeriod;
+  function selectPeriod(next: UsagePeriod) {
+    if (next === period) return;
+    period = next;
     page = 1;
     void refreshStats(period);
     void refreshHistory(period, page);
@@ -152,52 +195,101 @@
     void refreshHistory(period, page);
   }
 
-  onMount(() => { void refresh(); });
-
-  async function handleSaveRate(model: string, rate: { input: number; output: number }) {
-    const res = await savePricingAction(ui, model, rate, refresh);
-    return res.ok;
-  }
-
-  async function handleResetRate(model: string) {
-    await resetPricingAction(ui, model, refresh);
-  }
+  onMount(() => {
+    void refresh();
+    return subscribeUsageStream((snapshot) => {
+      liveSnapshot = snapshot;
+    });
+  });
 </script>
 
 <div class="usage-page">
   <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
-  {#each [statsError, historyError, pricingError, breakdownError] as error}
+  {#each [statsError, historyError, breakdownError] as error}
     {#if error}<div class="rx-banner error" role="alert">{error}</div>{/if}
   {/each}
-  <div class="usage-period">
-    <label for="usage-period">Usage period</label>
-    <select id="usage-period" value={period} onchange={changePeriod}>
-      <option value="all">All</option>
-      <option value="today">Today (UTC)</option>
-      <option value="24h">Last 24 hours</option>
-      <option value="7d">Last 7 days</option>
-      <option value="30d">Last 30 days</option>
-      <option value="60d">Last 60 days</option>
-    </select>
+
+  <div class="usage-toolbar">
+    <div class="usage-segmented" role="tablist" aria-label="Usage views">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'overview'}
+        class="usage-seg-btn"
+        class:active={activeTab === 'overview'}
+        onclick={() => { activeTab = 'overview'; }}
+      >
+        <Activity size={15} />
+        <span>Overview</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'details'}
+        class="usage-seg-btn"
+        class:active={activeTab === 'details'}
+        onclick={() => { activeTab = 'details'; }}
+      >
+        <FileText size={15} />
+        <span>Details</span>
+        {#if detailsPagination}
+          <span class="usage-tab-badge">{detailsPagination.total}</span>
+        {/if}
+      </button>
+    </div>
+
+    <div class="usage-segmented small" role="group" aria-label="Usage period">
+      {#each PERIOD_OPTIONS as opt}
+        <button
+          type="button"
+          aria-pressed={period === opt.value}
+          class="usage-seg-btn"
+          class:active={period === opt.value}
+          onclick={() => selectPeriod(opt.value)}
+        >
+          {opt.label}
+        </button>
+      {/each}
+    </div>
   </div>
-  <UsageStatsCards {stats} loading={statsLoading} />
-  <DailyUsageChart {stats} loading={statsLoading} {period} />
-  <UsageBreakdown {breakdown} loading={breakdownLoading} error={breakdownError} />
-  <PricingRatesCard {pricing} loading={pricingLoading} busy={ui.busy} onsaveRate={handleSaveRate} onresetRate={handleResetRate} />
-  <UsageHistoryTable {history} {pagination} loading={historyLoading} error={historyError} onpage={changePage} onrefresh={() => void refresh()} />
-  <RequestDetailsPanel
-    {details}
-    filters={detailFilters}
-    providerOptions={detailOptions.providers}
-    modelOptions={detailOptions.models}
-    optionsLoading={optionsLoading}
-    optionsError={optionsError}
-    pagination={detailsPagination}
-    loading={detailsLoading}
-    error={detailsError}
-    onfilter={changeDetailFilters}
-    onpage={changeDetailPage}
-    onrefresh={() => void refreshDetails(detailFilters, detailsPagination?.page ?? 1)}
-    onoptionsrefresh={() => void refreshDetailOptions()}
-  />
+
+  {#if activeTab === 'overview'}
+    <UsageStatsCards {stats} loading={statsLoading} />
+    <div class="usage-live-grid">
+      <ProviderTopology
+        providers={topologyProviders}
+        activeRequests={liveSnapshot?.activeRequests ?? []}
+        lastProvider={liveSnapshot?.lastProvider ?? null}
+        errorProvider={liveSnapshot?.errorProvider ?? null}
+        loading={topologyLoading}
+      />
+      <RecentRequestsFeed requests={recentFeed} loading={statsLoading && !liveSnapshot} />
+    </div>
+    <DailyUsageChart {stats} loading={statsLoading} {period} />
+    <UsageBreakdown {breakdown} loading={breakdownLoading} error={breakdownError} />
+  {:else}
+    <RequestDetailsPanel
+      {details}
+      filters={detailFilters}
+      providerOptions={detailOptions.providers}
+      modelOptions={detailOptions.models}
+      optionsLoading={optionsLoading}
+      optionsError={optionsError}
+      pagination={detailsPagination}
+      loading={detailsLoading}
+      error={detailsError}
+      onfilter={changeDetailFilters}
+      onpage={changeDetailPage}
+      onrefresh={() => void refreshDetails(detailFilters, detailsPagination?.page ?? 1)}
+      onoptionsrefresh={() => void refreshDetailOptions()}
+    />
+    <UsageHistoryTable
+      {history}
+      {pagination}
+      loading={historyLoading}
+      error={historyError}
+      onpage={changePage}
+      onrefresh={() => void refresh()}
+    />
+  {/if}
 </div>

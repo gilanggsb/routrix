@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{FormatLabel, extract_usage_tokens};
+use super::{FormatLabel, extract_usage_tokens_with_cached};
 
 pub(super) fn openai_to_response(to: FormatLabel, openai: &Value) -> Value {
     match to {
@@ -32,7 +32,14 @@ fn openai_to_claude_response(openai: &Value) -> Value {
         Some("length") => "max_tokens",
         _ => "end_turn",
     };
-    let (in_tok, out_tok) = extract_usage_tokens(FormatLabel::OpenAi, openai);
+    let (in_tok, out_tok, cached_tok) =
+        extract_usage_tokens_with_cached(FormatLabel::OpenAi, openai);
+    let mut usage = serde_json::Map::new();
+    usage.insert("input_tokens".to_owned(), json!(in_tok));
+    usage.insert("output_tokens".to_owned(), json!(out_tok));
+    if cached_tok > 0 {
+        usage.insert("cache_read_input_tokens".to_owned(), json!(cached_tok));
+    }
     json!({
         "id": id,
         "type": "message",
@@ -40,7 +47,7 @@ fn openai_to_claude_response(openai: &Value) -> Value {
         "model": model,
         "content": content,
         "stop_reason": stop_reason,
-        "usage": { "input_tokens": in_tok, "output_tokens": out_tok }
+        "usage": Value::Object(usage)
     })
 }
 
@@ -94,18 +101,25 @@ fn openai_to_responses_body(openai: &Value) -> Value {
         .and_then(|c| c.get("message"))
         .and_then(Value::as_object);
     let output = msg.map(openai_msg_to_responses_output).unwrap_or_default();
-    let (in_tok, out_tok) = extract_usage_tokens(FormatLabel::OpenAi, openai);
+    let (in_tok, out_tok, cached_tok) =
+        extract_usage_tokens_with_cached(FormatLabel::OpenAi, openai);
+    let mut usage = serde_json::Map::new();
+    usage.insert("input_tokens".to_owned(), json!(in_tok));
+    usage.insert("output_tokens".to_owned(), json!(out_tok));
+    usage.insert("total_tokens".to_owned(), json!(in_tok + out_tok));
+    if cached_tok > 0 {
+        usage.insert(
+            "input_tokens_details".to_owned(),
+            json!({ "cached_tokens": cached_tok }),
+        );
+    }
     json!({
         "id": id,
         "object": "response",
         "status": "completed",
         "model": model,
         "output": output,
-        "usage": {
-            "input_tokens": in_tok,
-            "output_tokens": out_tok,
-            "total_tokens": in_tok + out_tok
-        }
+        "usage": Value::Object(usage)
     })
 }
 

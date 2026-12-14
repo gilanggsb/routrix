@@ -1,4 +1,4 @@
-//! Core SQLite + SQLx pool lifecycle, shared DB models, schema v2 migrations,
+//! Core SQLite + SQLx pool lifecycle, shared DB models, schema v3 migrations,
 //! legacy JSON import, and request-detail header scrubbing.
 
 pub(crate) mod helpers;
@@ -32,7 +32,7 @@ use crate::shared::{
     storage::StorageError,
 };
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 pub const EXPORT_FORMAT_V1: &str = "routrix-encrypted-export-v1";
 pub(crate) const MAX_LEGACY_JSON_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_IMPORT_ROWS: usize = 50_000;
@@ -51,7 +51,7 @@ pub use routing_models::{
 pub use sanitize::sanitize_request_details_json;
 pub use usage_models::{
     UsageBreakdown, UsageBreakdownDimension, UsageBreakdownItem, UsageDailyRecord,
-    UsageHistoryRecord, UsageRecordInput, UsageSummary,
+    UsageHistoryRecord, UsageModelProviderDetail, UsageRecordInput, UsageSummary,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
