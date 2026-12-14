@@ -55,6 +55,13 @@ pub struct UsageHistoryRecord {
     pub meta: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApiKeyUsage {
+    pub daily_tokens: i64,
+    pub monthly_tokens: i64,
+    pub lifetime_tokens: i64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageSummary {
     pub total_requests: i64,

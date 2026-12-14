@@ -10,7 +10,10 @@ use crate::{
             insert_provider_node_row, normalize_9router_connection, normalize_9router_node,
         },
         proxy_pools::{insert_proxy_pool_row, normalize_9router_proxy_pool},
-        usage::{insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row},
+        usage::{
+            insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row,
+            rebuild_api_key_usage,
+        },
     },
     shared::{
         keys::{ExternalKeyProvider, KeyMaterial},
@@ -77,6 +80,7 @@ impl Database {
             .await?;
         }
         apply_legacy_auxiliary_docs(&mut tx, &parsed_docs, &mut expected_counts).await?;
+        rebuild_api_key_usage(&mut tx).await?;
         if failpoint == MigrationFailpoint::LegacyCountMismatch {
             expected_counts.push(("apiKeys", -1));
         }

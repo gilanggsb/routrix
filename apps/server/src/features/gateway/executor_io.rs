@@ -10,7 +10,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use crate::{
-    db::{ExecutionCandidate, UsageRecordInput},
+    db::{DbError, ExecutionCandidate, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
     shared::http::{ApiError, headers_to_json, map_outbound_error, next_detail_id},
     stream::collect_sse_frames,
@@ -80,7 +80,7 @@ pub(super) async fn record_client_error_detail(
     resp_headers: &HeaderMap,
 ) {
     let detail_id = next_detail_id("req", ctx.now_secs);
-    let _ = ctx
+    if let Err(error) = ctx
         .db
         .record_usage_and_detail(&UsageRecordInput {
             timestamp: ctx.timestamp.clone(),
@@ -100,7 +100,10 @@ pub(super) async fn record_client_error_detail(
                 "provider": { "response": { "headers": headers_to_json(resp_headers), "status": status.as_u16() } }
             }),
         })
-        .await;
+        .await
+    {
+        eprintln!("gateway client error detail persistence failed: {error}");
+    }
 }
 
 pub(super) async fn finish_successful_candidate(
@@ -159,7 +162,22 @@ pub(super) async fn finish_successful_candidate(
         }
     };
 
-    record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await;
+    if let Err(error) = record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await
+    {
+        eprintln!("gateway usage accounting persistence failed: {error}");
+        let err_response = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "usage accounting persistence failed",
+                "code": "usage_persistence_failed"
+            })),
+        )
+            .into_response();
+        return match permit {
+            Some(owner) => admission::attach(err_response, owner),
+            None => err_response,
+        };
+    }
     let response = (StatusCode::OK, Json(client_json)).into_response();
     match permit {
         Some(owner) => admission::attach(response, owner),
@@ -172,7 +190,7 @@ async fn record_success_usage(
     candidate: &ExecutionCandidate,
     client_json: &Value,
     resp_headers_json: Value,
-) {
+) -> Result<(), DbError> {
     let (prompt_tokens, completion_tokens) = extract_usage_tokens(ctx.client_format, client_json);
     let cost = ctx
         .db
@@ -185,8 +203,7 @@ async fn record_success_usage(
         .await
         .unwrap_or(0.0);
     let detail_id = next_detail_id("req", ctx.now_secs);
-    let _ = ctx
-        .db
+    ctx.db
         .record_usage_and_detail(&UsageRecordInput {
             timestamp: ctx.timestamp.clone(),
             date_key: ctx.date_key.clone(),
@@ -205,7 +222,7 @@ async fn record_success_usage(
                 "provider": { "response": { "headers": resp_headers_json, "status": 200 } }
             }),
         })
-        .await;
+        .await
 }
 
 async fn decode_non_streaming_response(

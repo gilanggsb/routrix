@@ -1,5 +1,6 @@
 mod pinning_redirect_tests;
 mod stream_proxy_tests;
+mod timeout_override_tests;
 
 use std::{
     net::{IpAddr, Ipv4Addr},

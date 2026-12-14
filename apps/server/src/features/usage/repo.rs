@@ -8,6 +8,8 @@ use crate::shared::db_core::{
     sanitize_request_details_json,
 };
 
+use super::key_usage::add_key_usage;
+
 impl Database {
     pub async fn record_usage_and_detail(&self, input: &UsageRecordInput) -> Result<(), DbError> {
         if input.timestamp.trim().is_empty()
@@ -37,6 +39,20 @@ impl Database {
         .execute(&mut *tx)
         .await?;
 
+        if let Some(key) = input
+            .api_key_id
+            .as_deref()
+            .filter(|key| !key.trim().is_empty())
+        {
+            add_key_usage(
+                &mut tx,
+                key,
+                &input.timestamp,
+                input.prompt_tokens,
+                input.completion_tokens,
+            )
+            .await?;
+        }
         upsert_daily_usage_rollup(&mut tx, input).await?;
 
         sqlx::query(

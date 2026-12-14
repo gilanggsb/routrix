@@ -43,6 +43,12 @@ import {
   toggleAllowEntry
 } from '../src/features/keys/logic/keys-pure.ts';
 import {
+  MAX_SAFE_LIMIT,
+  buildLimitsPayload,
+  formatKeyLimitSummary,
+  limitsDraftFromMeta
+} from '../src/features/keys/logic/limits-pure.ts';
+import {
   aliasEntriesFromRecord,
   buildComboPayload,
   comboDraftFromModel,
@@ -1070,5 +1076,100 @@ describe('session-verified 401 redirect guards', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+});
+
+describe('API key limits pure logic', () => {
+  it('initializes null limits as unlimited and validates positive safe integers only', () => {
+    const draft = limitsDraftFromMeta({
+      id: 'k-1',
+      name: 'Key 1',
+      machineId: null,
+      isActive: true,
+      createdAt: '2026-12-13T00:00:00Z',
+      accessRestricted: true,
+      accessAllow: 'openai/*',
+      dailyTokenLimit: null,
+      monthlyTokenLimit: 5000,
+      lifetimeTokenLimit: null,
+      rpmLimit: 30,
+      concurrentLimit: null
+    });
+    assert.equal(draft.dailyTokenLimit.unlimited, true);
+    assert.equal(draft.monthlyTokenLimit.unlimited, false);
+    assert.equal(draft.monthlyTokenLimit.rawValue, '5000');
+    assert.equal(draft.rpmLimit.rawValue, '30');
+
+    // Unchecked with blank input does not coerce blank to zero.
+    draft.dailyTokenLimit = { unlimited: false, rawValue: '   ' };
+    assert.equal(buildLimitsPayload(draft).ok, false);
+
+    // Rejects zero, negative, decimal, non-numeric, and > MAX_SAFE_INTEGER.
+    for (const bad of ['0', '-5', '1.5', '10abc', String(MAX_SAFE_LIMIT + 1)]) {
+      draft.dailyTokenLimit = { unlimited: false, rawValue: bad };
+      assert.equal(buildLimitsPayload(draft).ok, false, `expected invalid for ${bad}`);
+    }
+
+    // Valid partial payload contains only the five limit keys and preserves none of access/name.
+    draft.dailyTokenLimit = { unlimited: false, rawValue: '1000' };
+    const built = buildLimitsPayload(draft);
+    assert.equal(built.ok, true);
+    if (built.ok) {
+      assert.deepEqual(Object.keys(built.payload).sort(), [
+        'concurrentLimit',
+        'dailyTokenLimit',
+        'lifetimeTokenLimit',
+        'monthlyTokenLimit',
+        'rpmLimit'
+      ]);
+      assert.deepEqual(built.payload, {
+        dailyTokenLimit: 1000,
+        monthlyTokenLimit: 5000,
+        lifetimeTokenLimit: null,
+        rpmLimit: 30,
+        concurrentLimit: null
+      });
+    }
+  });
+
+  it('formats committed usage and limits concisely without live telemetry claims', () => {
+    const summary = formatKeyLimitSummary({
+      id: 'k-2',
+      name: 'Key 2',
+      machineId: null,
+      isActive: true,
+      createdAt: '2026-12-13T00:00:00Z',
+      accessRestricted: false,
+      accessAllow: null,
+      dailyTokenLimit: 1500,
+      monthlyTokenLimit: null,
+      lifetimeTokenLimit: 9000,
+      rpmLimit: 12,
+      concurrentLimit: null,
+      usage: { dailyTokens: 120, monthlyTokens: 450, lifetimeTokens: 890 }
+    });
+    assert.equal(summary.hasAnyLimit, true);
+    assert.deepEqual(
+      summary.items.map((item) => item.text),
+      [
+        'Daily: 120 / 1,500 tokens',
+        'Total: 890 / 9,000 tokens',
+        'Speed: 12 req/min'
+      ]
+    );
+
+    const noLimits = formatKeyLimitSummary({
+      id: 'k-3',
+      name: 'Key 3',
+      machineId: null,
+      isActive: true,
+      createdAt: '2026-12-13T00:00:00Z',
+      accessRestricted: false,
+      accessAllow: null,
+      usage: { dailyTokens: 0, monthlyTokens: 0, lifetimeTokens: 320 }
+    });
+    assert.equal(noLimits.hasAnyLimit, false);
+    assert.deepEqual(noLimits.items, []);
+    assert.equal(noLimits.emptyLabel, 'No limits · 320 tokens used');
   });
 });

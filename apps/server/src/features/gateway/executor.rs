@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
+    features::keys::check_key_token_quota,
     keys::ExternalKeyProvider,
     outbound::{OutboundByteStream, OutboundError},
     shared::http::{
@@ -95,10 +96,15 @@ pub(crate) async fn execute_gateway_chat(
     };
 
     let permit = match api_key {
-        Some(key) => match admission::admit(state, key).await {
-            Ok(permit) => Some(admission::ownership(permit)),
-            Err(response) => return response,
-        },
+        Some(key) => {
+            if let Err(response) = check_key_token_quota(db, key, now_secs, &ctx.date_key).await {
+                return response;
+            }
+            match admission::admit(state, key).await {
+                Ok(permit) => Some(admission::ownership(permit)),
+                Err(response) => return response,
+            }
+        }
         None => None,
     };
 
@@ -226,7 +232,12 @@ async fn dispatch_candidate(
     let byte_stream = match ctx
         .state
         .outbound
-        .execute_pinned_stream(pinned, upstream_req, None)
+        .execute_pinned_stream(
+            pinned,
+            upstream_req,
+            None,
+            permit.clone().map(|owner| owner as Arc<dyn Send + Sync>),
+        )
         .await
     {
         Ok(stream) => stream,

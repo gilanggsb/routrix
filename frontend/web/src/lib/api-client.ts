@@ -27,6 +27,12 @@ export interface ProviderNode {
   updatedAt: string;
 }
 
+export interface ApiKeyUsageSummary {
+  dailyTokens: number;
+  monthlyTokens: number;
+  lifetimeTokens: number;
+}
+
 export interface ApiKeyMeta {
   id: string;
   name: string;
@@ -35,6 +41,12 @@ export interface ApiKeyMeta {
   createdAt: string;
   accessRestricted: boolean;
   accessAllow: string | null;
+  dailyTokenLimit?: number | null;
+  monthlyTokenLimit?: number | null;
+  lifetimeTokenLimit?: number | null;
+  rpmLimit?: number | null;
+  concurrentLimit?: number | null;
+  usage?: ApiKeyUsageSummary;
 }
 
 export interface ComboItem {

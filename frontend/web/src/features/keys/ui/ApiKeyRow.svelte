@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Plus, Trash2, X } from '@lucide/svelte';
+  import { Plus, SlidersHorizontal, Trash2, X } from '@lucide/svelte';
   import type { ApiKeyMeta } from '../../../lib/api-client';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
   import { formatKeyCreatedDate, parseAllowList } from '../logic/keys-pure';
+  import { formatKeyLimitSummary } from '../logic/limits-pure';
 
   interface Props {
     apiKey: ApiKeyMeta;
@@ -10,6 +11,7 @@
     ontoggleActive: (key: ApiKeyMeta, nextActive: boolean) => void;
     ontoggleRestrict: (key: ApiKeyMeta, nextRestricted: boolean) => void;
     onopenAccessPicker: (key: ApiKeyMeta) => void;
+    onopenLimits: (key: ApiKeyMeta) => void;
     onremoveAllowEntry: (key: ApiKeyMeta, entry: string) => void;
     ondelete: (id: string) => void;
   }
@@ -20,11 +22,13 @@
     ontoggleActive,
     ontoggleRestrict,
     onopenAccessPicker,
+    onopenLimits,
     onremoveAllowEntry,
     ondelete
   }: Props = $props();
 
   let allowEntries = $derived(parseAllowList(apiKey.accessAllow));
+  let limitSummary = $derived(formatKeyLimitSummary(apiKey));
 </script>
 
 <div class="key-row" class:is-paused={!apiKey.isActive} data-key-row={apiKey.name}>
@@ -39,6 +43,16 @@
     <code class="rx-mono key-masked-secret">sk-••••••••••••••••••••[REDACTED]</code>
 
     <p class="key-created-date">Created {formatKeyCreatedDate(apiKey.createdAt)}</p>
+
+    <div class="key-limits-chips" data-key-limits-summary={apiKey.id}>
+      {#if limitSummary.items.length === 0}
+        <span class="key-limit-chip">{limitSummary.emptyLabel}</span>
+      {:else}
+        {#each limitSummary.items as item (item.key)}
+          <span class="key-limit-chip is-limited" title={item.title}>{item.text}</span>
+        {/each}
+      {/if}
+    </div>
 
     <div class="key-restrict-row">
       <PillToggle
@@ -87,6 +101,16 @@
   </div>
 
   <div class="key-row-actions">
+    <button
+      type="button"
+      class="rx-btn secondary small"
+      aria-label={`Limits for ${apiKey.name}`}
+      disabled={busy}
+      onclick={() => onopenLimits(apiKey)}
+    >
+      <SlidersHorizontal size={14} />
+      <span>Limits</span>
+    </button>
     <PillToggle
       checked={apiKey.isActive}
       disabled={busy}

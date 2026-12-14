@@ -6,7 +6,10 @@ use hyper::{Uri, body::Bytes};
 use rustls::{ClientConfig, RootCertStore};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::{OutboundError, PinnedTarget, cleanup::ConnectionTask};
+use super::{
+    OutboundError, PinnedTarget,
+    cleanup::{ConnectionTask, ConnectionTracker},
+};
 
 #[allow(deprecated)]
 pub(super) fn build_tls_client_config() -> Result<ClientConfig, OutboundError> {
@@ -65,13 +68,8 @@ pub(super) fn build_hyper_request(
 pub(super) async fn send_http1_raw<IO>(
     stream: IO,
     request: hyper::Request<Full<Bytes>>,
-) -> Result<
-    (
-        hyper::Response<hyper::body::Incoming>,
-        tokio::task::JoinHandle<()>,
-    ),
-    OutboundError,
->
+    tracker: &ConnectionTracker,
+) -> Result<(hyper::Response<hyper::body::Incoming>, ConnectionTask), OutboundError>
 where
     IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -79,11 +77,11 @@ where
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
         .map_err(|_| OutboundError::HttpFailed)?;
-    let mut conn_handle = ConnectionTask::new(tokio::spawn(async move {
+    let mut conn_handle = tracker.register(tokio::spawn(async move {
         let _ = conn.await;
     }));
     match sender.send_request(request).await {
-        Ok(resp) => Ok((resp, conn_handle.take())),
+        Ok(resp) => Ok((resp, conn_handle)),
         Err(_) => {
             conn_handle.abort_and_wait().await;
             Err(OutboundError::HttpFailed)

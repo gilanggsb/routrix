@@ -29,6 +29,7 @@ use crate::{
     api::{
         DASHBOARD_AUTH_HEADER, DashboardAuthVerifier, ManualClock, ProductionState,
         production_router_with_mock_peer, production_router_with_outbound,
+        production_router_with_outbound_and_limiter_for_test,
     },
     auth::{AuthConfig, CookieTransport, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS},
     db::Database,
@@ -203,6 +204,87 @@ pub(super) async fn setup_outbound_db_router(
     hosts: Vec<(&str, IpAddr)>,
     ports: Vec<u16>,
 ) -> (PathBuf, Arc<Database>, Arc<dyn ExternalKeyProvider>, Router) {
+    setup_outbound_db_router_with_barrier(
+        dir_prefix, key_byte, clock_secs, peer, hosts, ports, None,
+    )
+    .await
+}
+
+pub(super) async fn setup_outbound_db_router_with_barrier(
+    dir_prefix: &str,
+    key_byte: u8,
+    clock_secs: u64,
+    peer: &str,
+    hosts: Vec<(&str, IpAddr)>,
+    ports: Vec<u16>,
+    barrier: Option<crate::shared::outbound::cleanup::TestBarrier>,
+) -> (PathBuf, Arc<Database>, Arc<dyn ExternalKeyProvider>, Router) {
+    setup_outbound_db_router_with_config(
+        dir_prefix,
+        key_byte,
+        clock_secs,
+        peer,
+        hosts,
+        ports,
+        barrier,
+        OutboundClientConfig::default(),
+    )
+    .await
+}
+
+pub(super) async fn setup_outbound_db_router_with_config(
+    dir_prefix: &str,
+    key_byte: u8,
+    clock_secs: u64,
+    peer: &str,
+    hosts: Vec<(&str, IpAddr)>,
+    ports: Vec<u16>,
+    barrier: Option<crate::shared::outbound::cleanup::TestBarrier>,
+    config: OutboundClientConfig,
+) -> (PathBuf, Arc<Database>, Arc<dyn ExternalKeyProvider>, Router) {
+    let root = temp_test_dir(dir_prefix);
+    let db = Arc::new(Database::open(&root).await.unwrap());
+    db.migrate().await.unwrap();
+    let keys: Arc<dyn ExternalKeyProvider> =
+        Arc::new(InMemoryKeyProvider::single(1, [key_byte; 32]).unwrap());
+    let resolver = Arc::new(StaticDnsResolver::new(
+        hosts
+            .into_iter()
+            .map(|(h, ip)| (h.to_owned(), vec![ip]))
+            .collect(),
+    ));
+    let mut outbound = OutboundClient::for_test_loopback_ports(resolver, config, ports);
+    if let Some(barrier) = barrier {
+        outbound = outbound.with_test_barrier(barrier);
+    }
+    let outbound = Arc::new(outbound);
+    let router = production_router_with_outbound(
+        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Some(db.clone()),
+        Some(keys.clone()),
+        outbound,
+        Arc::new(ManualClock::new(clock_secs)),
+    )
+    .layer(axum::extract::connect_info::MockConnectInfo(
+        peer.parse::<SocketAddr>().unwrap(),
+    ));
+    (root, db, keys, router)
+}
+
+pub(super) async fn setup_outbound_db_router_with_clock(
+    dir_prefix: &str,
+    key_byte: u8,
+    clock_secs: u64,
+    peer: &str,
+    hosts: Vec<(&str, IpAddr)>,
+    ports: Vec<u16>,
+) -> (
+    PathBuf,
+    Arc<Database>,
+    Arc<dyn ExternalKeyProvider>,
+    Arc<ManualClock>,
+    Router,
+) {
     let root = temp_test_dir(dir_prefix);
     let db = Arc::new(Database::open(&root).await.unwrap());
     db.migrate().await.unwrap();
@@ -219,17 +301,50 @@ pub(super) async fn setup_outbound_db_router(
         OutboundClientConfig::default(),
         ports,
     ));
+    let clock = Arc::new(ManualClock::new(clock_secs));
     let router = production_router_with_outbound(
         Some(auth_config(CookieTransport::LoopbackHttp)),
         Some(db.clone()),
         Some(keys.clone()),
         outbound,
-        Arc::new(ManualClock::new(clock_secs)),
+        clock.clone(),
     )
     .layer(axum::extract::connect_info::MockConnectInfo(
         peer.parse::<SocketAddr>().unwrap(),
     ));
-    (root, db, keys, router)
+    (root, db, keys, clock, router)
+}
+
+pub(super) fn test_router_with_limiter(
+    db: Arc<Database>,
+    keys: Arc<dyn ExternalKeyProvider>,
+    port: u16,
+    limiter: Arc<dyn crate::features::keys::limiter::Limiter>,
+) -> Router {
+    let resolver = Arc::new(StaticDnsResolver::new(
+        [(
+            "rl.example".to_owned(),
+            vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        )]
+        .into_iter()
+        .collect(),
+    ));
+    let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+        resolver,
+        OutboundClientConfig::default(),
+        vec![port],
+    ));
+    production_router_with_outbound_and_limiter_for_test(
+        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Some(db),
+        Some(keys),
+        outbound,
+        Arc::new(ManualClock::new(1_765_325_000)),
+        limiter,
+    )
+    .layer(axum::extract::connect_info::MockConnectInfo(
+        "127.0.0.1:4316".parse::<SocketAddr>().unwrap(),
+    ))
 }
 
 pub(super) async fn spawn_http_script_server(

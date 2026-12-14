@@ -234,6 +234,27 @@ pub fn production_router_with_outbound(
     ))
 }
 
+#[cfg(test)]
+pub(crate) fn production_router_with_outbound_and_limiter_for_test(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+    key_limiter: Arc<dyn crate::features::keys::limiter::Limiter>,
+) -> Router {
+    production_router_from_state(
+        crate::shared::http::production_state_with_outbound_and_limiter(
+            config,
+            db,
+            keys,
+            outbound,
+            clock,
+            key_limiter,
+        ),
+    )
+}
+
 /// Test/embedded use without a real listener supplies a deterministic peer.
 pub fn production_router_with_mock_peer(
     config: Option<AuthConfig>,

@@ -169,6 +169,33 @@
   color: var(--rx-text-muted);
 }
 
+.keys-page .key-limits-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.2rem;
+}
+
+.keys-page .key-limit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--rx-border);
+  background: var(--rx-surface-muted);
+  color: var(--rx-text-muted);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.keys-page .key-limit-chip.is-limited {
+  border-color: rgba(120, 212, 255, 0.4);
+  background: rgba(120, 212, 255, 0.1);
+  color: var(--rx-text);
+  font-weight: 600;
+}
+
 .keys-page .key-restrict-row {
   display: flex;
   align-items: center;

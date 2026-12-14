@@ -4,7 +4,7 @@ use sqlx::Row;
 
 use crate::shared::{
     db_core::{
-        ApiKeyAccessRecord, ApiKeyInput, Database, DbError,
+        ApiKeyAccessRecord, ApiKeyInput, ApiKeyUsage, Database, DbError,
         helpers::{bool_int, req_str},
     },
     keys::{ExternalKeyProvider, open_string, seal_string},
@@ -79,6 +79,41 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.iter().map(api_key_metadata_from_row).collect())
+    }
+
+    pub async fn list_api_key_metadata_with_usage(&self, day: &str) -> Result<Vec<Value>, DbError> {
+        let keys = self.list_api_key_metadata().await?;
+        let usages = self.read_all_api_key_usages(day).await?;
+        Ok(keys
+            .into_iter()
+            .map(|mut item| {
+                let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+                let usage = usages.get(id).copied().unwrap_or(ApiKeyUsage {
+                    daily_tokens: 0,
+                    monthly_tokens: 0,
+                    lifetime_tokens: 0,
+                });
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert("usage".to_owned(), api_key_usage_json(usage));
+                }
+                item
+            })
+            .collect())
+    }
+
+    pub async fn get_api_key_metadata_with_usage(
+        &self,
+        id: &str,
+        day: &str,
+    ) -> Result<Option<Value>, DbError> {
+        let Some(mut item) = self.get_api_key_metadata(id).await? else {
+            return Ok(None);
+        };
+        let usage = self.read_api_key_usage(id, day).await?;
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert("usage".to_owned(), api_key_usage_json(usage));
+        }
+        Ok(Some(item))
     }
 
     pub async fn get_api_key_metadata(&self, id: &str) -> Result<Option<Value>, DbError> {
@@ -265,6 +300,14 @@ impl Database {
         }
         Ok(matched)
     }
+}
+
+fn api_key_usage_json(usage: ApiKeyUsage) -> Value {
+    json!({
+        "dailyTokens": usage.daily_tokens,
+        "monthlyTokens": usage.monthly_tokens,
+        "lifetimeTokens": usage.lifetime_tokens,
+    })
 }
 
 pub(crate) fn normalize_9router_api_key(item: &Value) -> Result<Value, DbError> {

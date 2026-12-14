@@ -188,7 +188,10 @@ async fn import_database_supports_9router_db_json_and_prefix_routing() {
     let custom_entries = db.list_custom_model_entries().await.unwrap();
     assert_eq!(custom_entries.len(), 1);
     assert_eq!(custom_entries[0]["rawId"], "wz/deepseek-v4.1-flash");
-    assert_eq!(custom_entries[0]["scopedId"], "weize/wz/deepseek-v4.1-flash");
+    assert_eq!(
+        custom_entries[0]["scopedId"],
+        "weize/wz/deepseek-v4.1-flash"
+    );
     assert_eq!(custom_entries[0]["prefix"], "weize");
     assert_eq!(custom_entries[0]["providerName"], "Weize Router");
 

@@ -23,6 +23,14 @@ export interface UpdateApiKeyPayload {
   accessAllow: string | null;
 }
 
+export interface ApiKeyLimitsPayload {
+  dailyTokenLimit: number | null;
+  monthlyTokenLimit: number | null;
+  lifetimeTokenLimit: number | null;
+  rpmLimit: number | null;
+  concurrentLimit: number | null;
+}
+
 export async function listApiKeys(): Promise<{ apiKeys: ApiKeyMeta[]; error: string }> {
   const res = await apiRequest<{ apiKeys: ApiKeyMeta[] }>(API_ROUTES.keys);
   return {
@@ -49,6 +57,16 @@ export async function saveApiKey(
   }
   return apiRequest<{ apiKey: ApiKeyMeta }>(API_ROUTES.keys, {
     method: 'POST',
+    body: payload
+  });
+}
+
+export async function updateApiKeyLimits(
+  id: string,
+  payload: ApiKeyLimitsPayload
+): Promise<ApiCallResult<{ apiKey: ApiKeyMeta }>> {
+  return apiRequest<{ apiKey: ApiKeyMeta }>(API_ROUTES.keyById(id), {
+    method: 'PUT',
     body: payload
   });
 }

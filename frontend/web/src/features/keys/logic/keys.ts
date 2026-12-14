@@ -1,9 +1,16 @@
 import type { ApiKeyMeta } from '../../../lib/api-client';
 import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
-import { deleteApiKey, saveApiKey, type CreateApiKeyPayload } from '../services/keys-api';
+import {
+  deleteApiKey,
+  saveApiKey,
+  updateApiKeyLimits,
+  type ApiKeyLimitsPayload,
+  type CreateApiKeyPayload
+} from '../services/keys-api';
 import { generatePlaintextApiKey, generateUniqueKeyId } from './keys-pure';
 
 export * from './keys-pure';
+export * from './limits-pure';
 
 /** Create or update an API key and refresh state on success. */
 export function saveKeyAction(
@@ -76,6 +83,20 @@ export function updateKeyMetadataAction(
     successNotice: `Updated "${payload.name}".`,
     onSuccess
   });
+}
+
+/** Partially update only limit policy fields for an existing API key. */
+export async function updateKeyLimitsAction(
+  ui: ActionState,
+  key: ApiKeyMeta,
+  payload: ApiKeyLimitsPayload,
+  onSuccess: () => Promise<void>
+): Promise<string | null> {
+  const res = await runApiAction(ui, () => updateApiKeyLimits(key.id, payload), {
+    successNotice: `Updated limits for "${key.name}".`,
+    onSuccess
+  });
+  return res.ok ? null : res.errorMsg;
 }
 
 /** Delete an API key and refresh state on success. */

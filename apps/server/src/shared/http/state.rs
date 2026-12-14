@@ -162,6 +162,24 @@ pub(crate) fn production_state_with_outbound(
     outbound: Arc<OutboundClient>,
     clock: Arc<dyn Clock>,
 ) -> ProductionState {
+    production_state_with_outbound_and_limiter(
+        config,
+        db,
+        keys,
+        outbound,
+        clock,
+        Arc::new(MemoryLimiter::default()),
+    )
+}
+
+pub(crate) fn production_state_with_outbound_and_limiter(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+    key_limiter: Arc<dyn Limiter>,
+) -> ProductionState {
     ProductionState {
         config: config.map(Arc::new),
         db,
@@ -172,7 +190,7 @@ pub(crate) fn production_state_with_outbound(
         active: Arc::new(Mutex::new(HashMap::new())),
         refresh_state: Arc::new(Mutex::new(RefreshState::default())),
         limiter: Arc::new(Mutex::new(HashMap::new())),
-        key_limiter: Arc::new(MemoryLimiter::default()),
+        key_limiter,
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
     }

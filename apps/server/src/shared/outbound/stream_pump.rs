@@ -3,26 +3,21 @@ use std::time::Duration;
 use axum::http::HeaderMap;
 use tokio::time::timeout;
 
-use super::{
-    OutboundByteStream, OutboundClient, OutboundError,
-    cleanup::{ConnectionTask, ConnectionTracker},
-};
+use super::{OutboundByteStream, OutboundClient, OutboundError, cleanup::ConnectionTask};
 
 impl OutboundClient {
     pub(super) async fn spawn_stream_pump(
         &self,
         response: hyper::Response<hyper::body::Incoming>,
-        conn_handle: tokio::task::JoinHandle<()>,
+        mut conn_handle: ConnectionTask,
         final_url: String,
         max_bytes: usize,
         chunk_idle: Duration,
-        tracker: ConnectionTracker,
     ) -> Result<OutboundByteStream, OutboundError> {
         let status = response.status();
         let headers = response.headers().clone();
         if declared_content_length(&headers).is_some_and(|len| len > max_bytes) {
-            conn_handle.abort();
-            let _ = conn_handle.await;
+            conn_handle.abort_and_wait().await;
             return Err(OutboundError::ResponseTooLarge);
         }
 
@@ -30,7 +25,7 @@ impl OutboundClient {
         let incoming = response.into_body();
         let cleanup = tokio::spawn(pump_incoming_frames(
             incoming,
-            tracker.register(conn_handle),
+            conn_handle,
             tx,
             max_bytes,
             chunk_idle,

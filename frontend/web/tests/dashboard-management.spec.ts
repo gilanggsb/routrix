@@ -224,11 +224,65 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('button', { name: 'Add pattern' }).click();
   await page.getByRole('button', { name: 'Close modal' }).click();
   await expect(keyRow).toContainText('openai/*');
+  await expect(keyRow).toContainText('No limits');
 
-  await keyRow.getByRole('switch', { name: 'Disable UI Key' }).click();
-  await expect(keyRow).toContainText('Paused');
-  await keyRow.getByRole('switch', { name: 'Enable UI Key' }).click();
-  await expect(keyRow).not.toContainText('Paused');
+  // Limits modal: cancel discards draft, invalid/server failure retains draft, save preserves access & persists reload.
+  await keyRow.getByRole('button', { name: 'Limits for UI Key' }).click();
+  const limitsDialog = page.getByRole('dialog', { name: 'Limits for "UI Key"' });
+  await expect(limitsDialog).toBeVisible();
+  await limitsDialog.getByRole('checkbox', { name: 'No limit for Daily limit' }).uncheck();
+  await limitsDialog.locator('#limit-input-dailyTokenLimit').fill('1500');
+  await limitsDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(limitsDialog).toHaveCount(0);
+
+  await keyRow.getByRole('button', { name: 'Limits for UI Key' }).click();
+  await expect(
+    limitsDialog.getByRole('checkbox', { name: 'No limit for Daily limit' })
+  ).toBeChecked();
+  await limitsDialog.getByRole('checkbox', { name: 'No limit for Daily limit' }).uncheck();
+  await limitsDialog.getByRole('button', { name: 'Save limits' }).click();
+  await expect(limitsDialog.getByRole('alert')).toContainText('Daily limit');
+
+  await limitsDialog.locator('#limit-input-dailyTokenLimit').fill('1500');
+  await limitsDialog.getByRole('checkbox', { name: 'No limit for Requests per minute' }).uncheck();
+  await limitsDialog.locator('#limit-input-rpmLimit').fill('12');
+
+  let failOnce = true;
+  await page.route('**/api/keys/*', async (route) => {
+    if (failOnce && route.request().method() === 'PUT') {
+      failOnce = false;
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'simulated limits save failure' })
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await limitsDialog.getByRole('button', { name: 'Save limits' }).click();
+  await expect(limitsDialog.getByRole('alert')).toContainText('simulated limits save failure');
+  await expect(limitsDialog.locator('#limit-input-dailyTokenLimit')).toHaveValue('1500');
+  await expect(limitsDialog.locator('#limit-input-rpmLimit')).toHaveValue('12');
+
+  await limitsDialog.getByRole('button', { name: 'Save limits' }).click();
+  await expect(limitsDialog).toHaveCount(0);
+  await expect(keyRow).toContainText('Daily: 0 / 1,500 tokens');
+  await expect(keyRow).toContainText('Speed: 12 req/min');
+  await expect(keyRow).not.toContainText('Monthly:');
+  await expect(keyRow).toContainText('openai/*');
+
+  await page.reload();
+  const reloadedKeyRow = page.locator('[data-key-row="UI Key"]');
+  await expect(reloadedKeyRow).toContainText('Daily: 0 / 1,500 tokens');
+  await expect(reloadedKeyRow).toContainText('Speed: 12 req/min');
+  await expect(reloadedKeyRow).not.toContainText('Monthly:');
+  await expect(reloadedKeyRow).toContainText('openai/*');
+
+  await reloadedKeyRow.getByRole('switch', { name: 'Disable UI Key' }).click();
+  await expect(reloadedKeyRow).toContainText('Paused');
+  await reloadedKeyRow.getByRole('switch', { name: 'Enable UI Key' }).click();
+  await expect(reloadedKeyRow).not.toContainText('Paused');
 
   // Create and delete a temporary key to verify Delete flow cleanly.
   await page.getByRole('button', { name: 'Create Key' }).first().click();

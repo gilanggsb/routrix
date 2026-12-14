@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::http::{Method, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError};
 use hyper::body::Bytes;
@@ -11,6 +13,7 @@ use tokio_rustls::{TlsConnector, rustls::pki_types::ServerName};
 use super::{
     OutboundClient, OutboundError, OutboundProxyConfig, OutboundRequest, OutboundResponse,
     PinnedTarget,
+    cleanup::{ConnectionTask, ConnectionTracker},
     request_builder::{
         build_hyper_request, is_redirect_status, send_http1_raw, strip_body_headers,
         strip_sensitive_headers,
@@ -24,22 +27,27 @@ impl OutboundClient {
         initial_target: PinnedTarget,
         request: OutboundRequest,
         max_response_bytes: usize,
+        timeout_duration: Duration,
     ) -> Result<OutboundResponse, OutboundError> {
-        let (response, conn_handle, final_url) =
-            self.open_final_response(initial_target, request).await?;
+        let (response, mut conn_handle, final_url) = self
+            .supervise_open(
+                Some(initial_target),
+                request,
+                ConnectionTracker::new(),
+                timeout_duration,
+            )
+            .await?;
         let status = response.status();
         let headers = response.headers().clone();
 
         if declared_content_length(&headers).is_some_and(|len| len > max_response_bytes) {
-            conn_handle.abort();
-            let _ = conn_handle.await;
+            conn_handle.abort_and_wait().await;
             return Err(OutboundError::ResponseTooLarge);
         }
 
         let limited = http_body_util::Limited::new(response.into_body(), max_response_bytes);
         let collected = limited.collect().await;
-        conn_handle.abort();
-        let _ = conn_handle.await;
+        conn_handle.abort_and_wait().await;
         let collected = collected.map_err(|err| {
             if err.is::<LengthLimitError>() {
                 OutboundError::ResponseTooLarge
@@ -60,10 +68,11 @@ impl OutboundClient {
         &self,
         initial_target: PinnedTarget,
         request: OutboundRequest,
+        tracker: ConnectionTracker,
     ) -> Result<
         (
             hyper::Response<hyper::body::Incoming>,
-            tokio::task::JoinHandle<()>,
+            ConnectionTask,
             String,
         ),
         OutboundError,
@@ -76,15 +85,21 @@ impl OutboundClient {
         let proxy = request.proxy;
 
         loop {
-            let (response, conn_handle) = self
-                .send_single_hop_raw(&target, &method, &headers, &body, proxy.as_ref())
+            let (response, mut conn_handle) = self
+                .send_single_hop_raw(
+                    &target,
+                    &method,
+                    &headers,
+                    &body,
+                    proxy.as_ref(),
+                    tracker.clone(),
+                )
                 .await?;
             if !is_redirect_status(response.status()) {
                 return Ok((response, conn_handle, target.url.to_string()));
             }
             if redirects_followed >= self.config.max_redirects {
-                conn_handle.abort();
-                let _ = conn_handle.await;
+                conn_handle.abort_and_wait().await;
                 return Err(OutboundError::UnsafeUrl);
             }
             redirects_followed += 1;
@@ -104,7 +119,7 @@ impl OutboundClient {
     async fn advance_redirect(
         &self,
         response: hyper::Response<hyper::body::Incoming>,
-        conn_handle: tokio::task::JoinHandle<()>,
+        mut conn_handle: ConnectionTask,
         target: &PinnedTarget,
         method: &mut Method,
         headers: &mut Vec<(String, String)>,
@@ -119,8 +134,7 @@ impl OutboundClient {
             .map(str::to_owned);
         let status = response.status();
         drop(response);
-        conn_handle.abort();
-        let _ = conn_handle.await;
+        conn_handle.abort_and_wait().await;
 
         let location = location.ok_or(OutboundError::HttpFailed)?;
         let next_url = target
@@ -187,21 +201,16 @@ impl OutboundClient {
         stream: IO,
         target: &PinnedTarget,
         request: hyper::Request<Full<Bytes>>,
-    ) -> Result<
-        (
-            hyper::Response<hyper::body::Incoming>,
-            tokio::task::JoinHandle<()>,
-        ),
-        OutboundError,
-    >
+        tracker: ConnectionTracker,
+    ) -> Result<(hyper::Response<hyper::body::Incoming>, ConnectionTask), OutboundError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         if target.url.scheme() == "https" {
             let tls_stream = self.connect_tls(target, stream).await?;
-            send_http1_raw(tls_stream, request).await
+            send_http1_raw(tls_stream, request, &tracker).await
         } else {
-            send_http1_raw(stream, request).await
+            send_http1_raw(stream, request, &tracker).await
         }
     }
 
@@ -212,18 +221,13 @@ impl OutboundClient {
         headers: &[(String, String)],
         body: &[u8],
         proxy: Option<&OutboundProxyConfig>,
-    ) -> Result<
-        (
-            hyper::Response<hyper::body::Incoming>,
-            tokio::task::JoinHandle<()>,
-        ),
-        OutboundError,
-    > {
+        tracker: ConnectionTracker,
+    ) -> Result<(hyper::Response<hyper::body::Incoming>, ConnectionTask), OutboundError> {
         let request = build_hyper_request(target, method, headers, body)?;
         let Some(proxy_cfg) = proxy else {
             let tcp_stream = self.connect_pinned_tcp(target).await?;
             return self
-                .finish_upstream_http1(tcp_stream, target, request)
+                .finish_upstream_http1(tcp_stream, target, request, tracker)
                 .await;
         };
         let proxy_tcp = self.connect_pinned_tcp(&proxy_cfg.target).await?;
@@ -235,7 +239,8 @@ impl OutboundClient {
                 proxy_cfg.auth_header.as_deref(),
             )
             .await?;
-            self.finish_upstream_http1(proxy_tls, target, request).await
+            self.finish_upstream_http1(proxy_tls, target, request, tracker)
+                .await
         } else {
             let mut proxy_tcp = proxy_tcp;
             self.maybe_connect_tunnel(
@@ -244,7 +249,8 @@ impl OutboundClient {
                 proxy_cfg.auth_header.as_deref(),
             )
             .await?;
-            self.finish_upstream_http1(proxy_tcp, target, request).await
+            self.finish_upstream_http1(proxy_tcp, target, request, tracker)
+                .await
         }
     }
 }

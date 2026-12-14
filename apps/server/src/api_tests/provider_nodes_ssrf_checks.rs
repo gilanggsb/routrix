@@ -55,7 +55,8 @@ pub(super) async fn spawn_ssrf_probe_servers() -> (
             captured_auth_clone.lock().unwrap().push(raw_req.clone());
             let first_line = raw_req.lines().next().unwrap_or("");
             let response = if first_line.starts_with("GET /v1 ") {
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found".as_slice()
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found"
+                    .as_slice()
             } else {
                 b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".as_slice()
             };

@@ -16,7 +16,7 @@ use tokio::sync::mpsc::Sender;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::{
-    db::{Database, UsageRecordInput},
+    db::{Database, DbError, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError},
     shared::http::next_detail_id,
     stream::{SseFrame, SseLineParser},
@@ -87,7 +87,16 @@ pub(super) fn stream_gateway_response(
         }
         upstream_stream.finish_cleanup().await;
         drop(relay_owner);
-        record_stream_usage(&ctx, &relay).await;
+        if let Err(error) = record_stream_usage(&ctx, &relay).await {
+            eprintln!("gateway stream usage accounting persistence failed: {error}");
+            if !relay.disconnected {
+                let _ = tx
+                    .send(Ok(Bytes::from_static(
+                        b"event: error\ndata: {\"error\":\"usage accounting persistence failed\",\"code\":\"usage_persistence_failed\"}\n\n",
+                    )))
+                    .await;
+            }
+        }
     });
 
     let body = Body::from_stream(ReceiverStream::new(rx));
@@ -195,7 +204,10 @@ async fn finalize_stream_tail(
     }
 }
 
-async fn record_stream_usage(ctx: &StreamResponseContext, relay: &StreamRelayState) {
+async fn record_stream_usage(
+    ctx: &StreamResponseContext,
+    relay: &StreamRelayState,
+) -> Result<(), DbError> {
     let final_status = if relay.disconnected {
         499
     } else {
@@ -212,8 +224,7 @@ async fn record_stream_usage(ctx: &StreamResponseContext, relay: &StreamRelaySta
         .await
         .unwrap_or(0.0);
     let detail_id = next_detail_id("stream", ctx.now_secs);
-    let _ = ctx
-        .db
+    ctx.db
         .record_usage_and_detail(&UsageRecordInput {
             timestamp: ctx.timestamp.clone(),
             date_key: ctx.date_key.clone(),
@@ -232,7 +243,7 @@ async fn record_stream_usage(ctx: &StreamResponseContext, relay: &StreamRelaySta
                 "provider": { "response": { "headers": ctx.resp_headers_json, "disconnected": relay.disconnected } }
             }),
         })
-        .await;
+        .await
 }
 
 async fn emit_translated_sse_frames(

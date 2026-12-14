@@ -14,6 +14,85 @@ use crate::{
 use super::unique_dir;
 
 #[tokio::test]
+async fn api_key_usage_isolated_and_durable() {
+    use crate::db::UsageRecordInput;
+
+    let root = unique_dir("key-usage-durability");
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+    for (key, tokens) in [("a", 11), ("b", 23), ("a", 7)] {
+        db.record_usage_and_detail(&UsageRecordInput {
+            timestamp: "2026-12-10T00:00:00Z".into(),
+            date_key: "2026-12-10".into(),
+            provider: None,
+            model: None,
+            connection_id: None,
+            api_key_id: Some(key.into()),
+            endpoint: None,
+            prompt_tokens: tokens,
+            completion_tokens: 1,
+            cost: 0.0,
+            detail_id: format!("{key}-{tokens}"),
+            status: 200,
+            detail_data: json!({}),
+        })
+        .await
+        .unwrap();
+    }
+    db.close().await;
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+    let a = db.read_api_key_usage("a", "2026-12-10").await.unwrap();
+    let b = db.read_api_key_usage("b", "2026-12-10").await.unwrap();
+    assert_eq!(
+        (a.daily_tokens, a.monthly_tokens, a.lifetime_tokens),
+        (20, 20, 20)
+    );
+    assert_eq!(
+        (b.daily_tokens, b.monthly_tokens, b.lifetime_tokens),
+        (24, 24, 24)
+    );
+
+    // Export + re-import rebuilds apiKeyUsage deterministically from usageHistory.
+    let bundle = db.export_database(&keys_provider_for_test()).await;
+    assert!(bundle.is_ok());
+    let bundle = bundle.unwrap();
+    let root2 = unique_dir("key-usage-import-rebuild");
+    let db2 = Database::open(&root2).await.unwrap();
+    db2.migrate().await.unwrap();
+    db2.import_database(&keys_provider_for_test(), &bundle)
+        .await
+        .unwrap();
+    let a2 = db2.read_api_key_usage("a", "2026-12-10").await.unwrap();
+    assert_eq!(
+        (a2.daily_tokens, a2.monthly_tokens, a2.lifetime_tokens),
+        (20, 20, 20)
+    );
+    // Missing/pruned history leaves aggregate at zero rather than fabricating totals.
+    let missing = db2
+        .read_api_key_usage("missing", "2026-12-10")
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            missing.daily_tokens,
+            missing.monthly_tokens,
+            missing.lifetime_tokens
+        ),
+        (0, 0, 0)
+    );
+    db2.close().await;
+    let _ = fs::remove_dir_all(&root2);
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn keys_provider_for_test() -> InMemoryKeyProvider {
+    InMemoryKeyProvider::single(1, [41u8; 32]).unwrap()
+}
+
+#[tokio::test]
 async fn api_key_limit_metadata_defaults_to_unlimited_after_reopen() {
     let root = unique_dir("api-key-limit-defaults");
     let keys = InMemoryKeyProvider::single(1, [42u8; 32]).unwrap();

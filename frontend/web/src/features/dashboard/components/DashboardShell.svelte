@@ -54,7 +54,7 @@
 </script>
 
 <div class="rx-shell rx-dark-page">
-  <aside class="rx-sidebar" aria-label="Dashboard navigation">
+  <aside class="rx-sidebar">
     <div class="rx-brand">
       <p class="rx-eyebrow">Routrix Gateway</p>
       <strong>Core Control</strong>
@@ -64,7 +64,7 @@
       </div>
     </div>
 
-    <nav class="rx-nav">
+    <nav class="rx-nav" aria-label="Dashboard navigation">
       {#each DASHBOARD_NAV_ITEMS as item}
         {@const Icon = NAV_ICONS[item.iconKey]}
         <a

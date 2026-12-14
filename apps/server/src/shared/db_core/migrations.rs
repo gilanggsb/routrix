@@ -16,6 +16,7 @@ pub(crate) const DELETE_ALL_TABLES: &[&str] = &[
     "DELETE FROM kv",
     "DELETE FROM usageHistory",
     "DELETE FROM usageDaily",
+    "DELETE FROM apiKeyUsage",
     "DELETE FROM requestDetails",
     "DELETE FROM settings",
 ];
@@ -31,9 +32,11 @@ const SCHEMA_V2_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key))",
     "CREATE TABLE IF NOT EXISTS usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, apiKeyId TEXT, endpoint TEXT, promptTokens INTEGER NOT NULL DEFAULT 0, completionTokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0.0, meta TEXT)",
     "CREATE TABLE IF NOT EXISTS usageDaily (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS apiKeyUsage (apiKeyId TEXT NOT NULL, period TEXT NOT NULL, tokens INTEGER NOT NULL CHECK (typeof(tokens) = 'integer'), PRIMARY KEY (apiKeyId, period))",
     "CREATE TABLE IF NOT EXISTS requestDetails (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, status INTEGER NOT NULL, data TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS idx_provider_connections_provider ON providerConnections(provider)",
     "CREATE INDEX IF NOT EXISTS idx_usage_history_timestamp ON usageHistory(timestamp)",
+    "CREATE INDEX IF NOT EXISTS idx_api_key_usage_period ON apiKeyUsage(period)",
     "CREATE INDEX IF NOT EXISTS idx_request_details_timestamp ON requestDetails(timestamp)",
 ];
 
@@ -87,6 +90,9 @@ impl Database {
             ] {
                 sqlx::query(statement).execute(&mut *tx).await?;
             }
+        }
+        if current < 4 {
+            crate::features::usage::rebuild_api_key_usage(&mut tx).await?;
         }
         sqlx::query("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)")
             .bind(SCHEMA_VERSION.to_string())

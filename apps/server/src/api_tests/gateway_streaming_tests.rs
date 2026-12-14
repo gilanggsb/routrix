@@ -15,7 +15,86 @@ use tower::ServiceExt;
 
 use crate::db::{ApiKeyInput, ProviderConnectionInput};
 
-use super::helpers::{localhost_entry, setup_outbound_db_router};
+use super::{
+    gateway_fallback_tests::seed_fallback_fixture,
+    helpers::{localhost_entry, setup_outbound_db_router},
+};
+
+#[tokio::test]
+async fn queued_json_and_sse_hold_admission_until_eof_or_drop() {
+    use super::helpers::spawn_http_script_server;
+    use tokio::time::{Duration, timeout};
+
+    for (stream, drop_body) in [(false, false), (false, true), (true, false), (true, true)] {
+        let payload = if stream {
+            "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_owned()
+        } else {
+            json!({"id":"test","object":"chat.completion","model":"gpt-primary","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}).to_string()
+        };
+        let content_type = if stream {
+            "text/event-stream"
+        } else {
+            "application/json"
+        };
+        let wire = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+        let (port, hits, server) = spawn_http_script_server(vec![wire.clone(), wire]).await;
+        let (root, db, keys, router) = setup_outbound_db_router(
+            "queued-body",
+            94,
+            1_765_325_000,
+            "127.0.0.1:4314",
+            vec![localhost_entry("rl.example"), localhost_entry("cl.example")],
+            vec![port],
+        )
+        .await;
+        seed_fallback_fixture(&db, keys.as_ref(), port, port).await;
+        db.update_api_key_metadata(
+            "k-pub",
+            None,
+            None,
+            None,
+            None,
+            [None, None, None, None, Some(Some(1))],
+        )
+        .await
+        .unwrap();
+        let make_request = || {
+            Request::builder().method(Method::POST).uri("/v1/chat/completions")
+            .header(AUTHORIZATION, "Bearer sk-live-wire").header(CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"model":"openai/gpt-primary","stream":stream,"messages":[{"role":"user","content":"hi"}]}).to_string())).unwrap()
+        };
+        let response = router.clone().oneshot(make_request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let rejected = router.clone().oneshot(make_request()).await.unwrap();
+        assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(hits.lock().unwrap().len(), 1);
+        if drop_body {
+            drop(response);
+        } else {
+            to_bytes(response.into_body(), 65536).await.unwrap();
+        }
+        let admitted = timeout(Duration::from_secs(5), async {
+            loop {
+                let response = router.clone().oneshot(make_request()).await.unwrap();
+                if response.status() != StatusCode::TOO_MANY_REQUESTS {
+                    break response;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("admission did not recover");
+        assert_eq!(admitted.status(), StatusCode::OK);
+        to_bytes(admitted.into_body(), 65536).await.unwrap();
+        assert_eq!(hits.lock().unwrap().len(), 2);
+        server.await.unwrap();
+        db.close().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
 
 #[tokio::test]
 async fn stream_gateway_handles_trailing_eof_frame_disconnect_499_and_non_sse_claude_stream() {
@@ -233,7 +312,16 @@ async fn stream_gateway_handles_trailing_eof_frame_disconnect_499_and_non_sse_cl
         .await
         .expect("client drop should abort upstream socket")
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let mut recorded_499 = false;
+    for _ in 0..40 {
+        let details = db.list_request_details_sanitized(20).await.unwrap();
+        if details.iter().any(|d| d.status == 499) {
+            recorded_499 = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(recorded_499);
     let exported = db.export_database(keys.as_ref()).await.unwrap();
     assert!(
         exported["requestDetails"]

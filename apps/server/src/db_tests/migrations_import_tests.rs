@@ -45,6 +45,7 @@ async fn fresh_open_migrate_creates_restrictive_modes_and_v2_tables() {
         tables,
         vec![
             "_meta",
+            "apiKeyUsage",
             "apiKeys",
             "combos",
             "kv",
@@ -133,6 +134,14 @@ async fn populated_v2_api_key_and_usage_survive_upgrade_and_reopen() {
     .await
     .unwrap();
     assert_eq!(usage, (7, 4));
+    let agg = db
+        .read_api_key_usage("old-key", "2026-01-01")
+        .await
+        .unwrap();
+    assert_eq!(
+        (agg.daily_tokens, agg.monthly_tokens, agg.lifetime_tokens),
+        (11, 11, 11)
+    );
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }

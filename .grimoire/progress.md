@@ -15,26 +15,29 @@ Latest plan: .grimoire/plans/20261213-01-api-key-limits.md (active)
 
 - [x] T1: Durable policy and admin API (acceptance tests and independent review approved)
 - [x] T2: Backend-independent admission and in-memory implementation (independent review approved)
-- [ ] T3: Gateway admission and streaming permit lifecycle (current; NEEDS_CHANGES)
-- [ ] T4: Durable soft token quota checks (not implemented)
-- [ ] T5: Admin limits modal and clear usage summary (not implemented)
-- [ ] T6: Integration verification, documentation and review (not implemented)
+- [x] T3: Gateway admission and streaming permit lifecycle (request supervisor & pre-header cleanup verified; all admission & streaming tests pass)
+- [x] T4: Durable soft token quota checks (schema v4 `apiKeyUsage`, UTC quota enforcement, persistence failure surfacing, and quota/rollover/overshoot tests pass)
+- [x] T5: Admin limits modal and clear usage summary (`GET /api/keys` committed usage summary, `ApiKeyLimitsModal`, `limits-pure`, unit tests, `svelte-check`, and `vite build` pass; Playwright E2E spec added)
+- [x] T6: Integration verification, documentation and review (docs, full Rust + frontend + all 3 Playwright E2E suites, and independent review `5fa110f9-ddc2-4df2-adca-8930756b1318` APPROVED)
 
 ### Decisions
 
-- User approved full implementation with an abstract limiter, initial in-memory backend, UTC and soft token cap; no new dependency, merge or push. A WIP checkpoint commit is explicitly approved; future commits are not authorized.
-- T1 and T2 are approved. T3 is NEEDS_CHANGES; pre-header cancellation/permit cleanup and cleanup-race behavior remain unresolved, with required production-path regression tests missing. T4–T6 are not implemented.
-- Parent authored plan to respect implementer role separation. Missing T1 test coverage is unfinished work, not an external blocker.
+- User approved full implementation with an abstract limiter, initial in-memory backend, UTC and soft token cap; no new dependency, merge or push. A WIP checkpoint commit (`f07ec51900440b42754b2876c07e9ff8dec53de8`) was completed earlier; no additional commit, staging, merge, or push performed.
+- Quota enforcement in `apps/server/src/features/keys/quota.rs` runs prior to `admission::admit` using admission-time UTC epoch (`ctx.date_key` / `ctx.now_secs`), omitting `Retry-After` on lifetime caps and failing closed (`503`) on DB read/write accounting errors without exposing upstream secrets.
+- `GET /api/keys` and `GET /api/keys/{id}` include committed `usage: { dailyTokens, monthlyTokens, lifetimeTokens }` via `read_all_api_key_usages` / `read_api_key_usage`, while `PUT /api/keys/{id}` from `ApiKeyLimitsModal` sends only the 5 limit fields so concurrent edits to name/active/access are never clobbered.
+- Fixed pre-existing `DashboardShell.svelte` ARIA landmark (`aria-label="Dashboard navigation"` moved from `<aside>` to `<nav>`) so `dashboard-management.spec.ts:400` passes cleanly.
 
 ### Blockers
 
-- T3 supervisor redesign/fix round 4 ended NEEDS_CHANGES: pre-header permit/connection cleanup remain independently owned and cleanup await is cancellation-unsafe; required production-path regressions are absent. User explicitly approved continuation beyond the prior retry limit. T4–T6 are not implemented.
+- None (T1–T6 completed and verified; uncommitted working tree preserved per user instruction).
 
 ### Log
 
-- 2026-12-13: Approved plan created on feature/api-key-limits; implementation resumed after initial role-separation escalation.
-- 2026-12-13: T1 partial code reported with default metadata/reopen, CRUD and workspace tests passing; full acceptance coverage and independent review still pending. These are delegated reports, not final verification.
-- 2026-12-13: User approved a WIP checkpoint commit and continuation; checkpoint only, with no merge/push and no authorization for future commits. T1/T2 approved; T3 NEEDS_CHANGES for pre-header cancellation/permit cleanup race and missing production-path tests; T4–T6 not implemented.
+- 2026-12-14: Moved `aria-label="Dashboard navigation"` onto `<nav class="rx-nav">` in `frontend/web/src/features/dashboard/components/DashboardShell.svelte` and verified all frontend suites: `npm --prefix frontend/web run test:unit` (26/26), `check` (0 errors/0 warnings), `build` (11 routes), `test:e2e` (2/2), `test:e2e:production-auth` (7/7), and `test:e2e:dashboard` (1/1).
+- 2026-12-14: Ran Playwright E2E suites on port `20127` (`BypassSandbox: true`): `test:e2e` (2/2 passed), `test:e2e:production-auth` (7/7 passed), `test:e2e:dashboard` failed at pre-existing `dashboard-management.spec.ts:400` (`DashboardShell.svelte:57` `<aside>` vs `<nav>` landmark mismatch from `6d01b5f`).
+
+- 2026-12-14: Completed T4 quota enforcement (`apps/server/src/features/keys/quota.rs`, `apps/server/src/features/usage/key_usage.rs`, `apps/server/src/shared/http/clock.rs`, `executor.rs`, `executor_io.rs`, `streaming.rs`, `api_tests/gateway_quota_tests.rs`), T5 admin limits UI (`apps/server/src/features/keys/{repo,handlers}.rs`, `frontend/web/src/lib/api-client.ts`, `frontend/web/src/features/keys/{services/keys-api.ts,logic/limits-pure.ts,logic/keys.ts,ui/ApiKeyLimitsModal.svelte,ui/ApiKeyLimitsModal.css,ui/ApiKeyRow.svelte,ui/KeysPage.svelte,ui/KeysPage.css}`, `tests/feature-logic.test.ts`, `tests/dashboard-management.spec.ts`), and T6 documentation (`README.md`).
+- 2026-12-14: Verified after final code edits: `cargo fmt --check`, `cargo check --workspace --tests --offline --locked`, `cargo check --workspace --tests --features server/e2e-fixture --offline --locked`, `cargo test --workspace --offline --locked` (162 lib + 4 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 173 passed; `BypassSandbox: true`), `cargo test --workspace --features server/e2e-fixture --offline --locked` (162 lib + 6 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 175 passed; `BypassSandbox: true`), `npm --prefix frontend/web run test:unit` (26/26 passed in 10 suites), `npm --prefix frontend/web run check` (`svelte-check`: 0 errors, 0 warnings), `npm --prefix frontend/web run build` (11 prerendered routes). Independent review (`5fa110f9-ddc2-4df2-adca-8930756b1318`) returned **APPROVED**. Not run (blocked by `PID 23538` on port 20127): `test:e2e`, `test:e2e:production-auth`, `test:e2e:dashboard`.
 
 ---
 

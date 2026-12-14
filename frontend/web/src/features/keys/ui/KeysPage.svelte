@@ -13,11 +13,13 @@
     parseAllowList,
     serializeAllowList,
     toggleAllowEntry,
+    updateKeyLimitsAction,
     updateKeyMetadataAction,
     type KeyAccessGroup
   } from '../logic/keys';
-  import { fetchKeyAccessCatalog, listApiKeys } from '../services/keys-api';
+  import { fetchKeyAccessCatalog, listApiKeys, type ApiKeyLimitsPayload } from '../services/keys-api';
   import ApiEndpointCard from './ApiEndpointCard.svelte';
+  import ApiKeyLimitsModal from './ApiKeyLimitsModal.svelte';
   import ApiKeyRow from './ApiKeyRow.svelte';
   import CreatedKeyModal from './CreatedKeyModal.svelte';
   import CreateKeyModal from './CreateKeyModal.svelte';
@@ -33,9 +35,13 @@
   let accessPickerKeyId: string | null = $state(null);
   let accessCatalogGroups: KeyAccessGroup[] = $state([]);
   let loadingCatalog = $state(false);
+  let limitsModalKeyId: string | null = $state(null);
 
   let accessPickerKey = $derived(
     accessPickerKeyId ? (apiKeys.find((k) => k.id === accessPickerKeyId) ?? null) : null
+  );
+  let limitsModalKey = $derived(
+    limitsModalKeyId ? (apiKeys.find((k) => k.id === limitsModalKeyId) ?? null) : null
   );
 
   async function loadKeys() {
@@ -61,6 +67,17 @@
   async function handleDelete(id: string) {
     await deleteKeyAction(ui, id, async () => {
       if (accessPickerKeyId === id) accessPickerKeyId = null;
+      if (limitsModalKeyId === id) limitsModalKeyId = null;
+      await loadKeys();
+    });
+  }
+
+  async function handleSaveLimits(
+    key: ApiKeyMeta,
+    payload: ApiKeyLimitsPayload
+  ): Promise<string | null> {
+    return updateKeyLimitsAction(ui, key, payload, async () => {
+      limitsModalKeyId = null;
       await loadKeys();
     });
   }
@@ -197,6 +214,7 @@
             ontoggleActive={(k, next) => void handleToggleActive(k, next)}
             ontoggleRestrict={(k, next) => void handleToggleRestrict(k, next)}
             onopenAccessPicker={(k) => void openAccessPicker(k)}
+            onopenLimits={(k) => (limitsModalKeyId = k.id)}
             onremoveAllowEntry={(k, entry) => void handleRemoveAllowEntry(k, entry)}
             ondelete={(id) => void handleDelete(id)}
           />
@@ -229,5 +247,12 @@
     onselectBatch={(entries) => void handleSelectBatch(entries)}
     ondeselectBatch={(entries) => void handleDeselectBatch(entries)}
     onclose={() => (accessPickerKeyId = null)}
+  />
+
+  <ApiKeyLimitsModal
+    apiKey={limitsModalKey}
+    busy={ui.busy}
+    onsave={handleSaveLimits}
+    onclose={() => (limitsModalKeyId = null)}
   />
 </div>

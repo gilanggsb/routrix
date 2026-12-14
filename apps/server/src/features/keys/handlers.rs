@@ -25,7 +25,8 @@ pub(crate) async fn api_keys_get_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.list_api_key_metadata().await {
+    let (day, _) = format_epoch_utc(state.clock.now());
+    match db.list_api_key_metadata_with_usage(&day).await {
         Ok(keys) => (StatusCode::OK, Json(json!({ "apiKeys": keys }))).into_response(),
         Err(error) => map_db_error(error).into_response(),
     }
@@ -124,7 +125,8 @@ pub(crate) async fn api_keys_get_id_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.get_api_key_metadata(&id).await {
+    let (day, _) = format_epoch_utc(state.clock.now());
+    match db.get_api_key_metadata_with_usage(&id, &day).await {
         Ok(Some(meta)) => (StatusCode::OK, Json(json!({ "apiKey": meta }))).into_response(),
         Ok(None) => ApiError::NotFound.into_response(),
         Err(error) => map_db_error(error).into_response(),

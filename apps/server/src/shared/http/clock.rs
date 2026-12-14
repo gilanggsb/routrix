@@ -42,13 +42,8 @@ impl Clock for ManualClock {
     }
 }
 
-pub(crate) fn format_epoch_utc(secs: u64) -> (String, String) {
+pub(crate) fn utc_date_parts(secs: u64) -> (i64, u64, u64) {
     let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let hour = rem / 3_600;
-    let minute = (rem % 3_600) / 60;
-    let second = rem % 60;
-
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -59,6 +54,40 @@ pub(crate) fn format_epoch_utc(secs: u64) -> (String, String) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(m <= 2);
+    (year, m, d)
+}
+
+fn days_from_civil(year: i64, month: u64, day: u64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+pub(crate) fn seconds_until_next_utc_day(secs: u64) -> u64 {
+    (86_400 - (secs % 86_400)).max(1)
+}
+
+pub(crate) fn seconds_until_next_utc_month(secs: u64) -> u64 {
+    let (year, month, _) = utc_date_parts(secs);
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let next_start_secs = (days_from_civil(next_year, next_month, 1) as u64).saturating_mul(86_400);
+    next_start_secs.saturating_sub(secs).max(1)
+}
+
+pub(crate) fn format_epoch_utc(secs: u64) -> (String, String) {
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    let (year, m, d) = utc_date_parts(secs);
 
     let date = format!("{year:04}-{m:02}-{d:02}");
     let iso = format!("{date}T{hour:02}:{minute:02}:{second:02}Z");

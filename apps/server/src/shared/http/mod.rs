@@ -17,8 +17,10 @@ use axum::{
 };
 use serde_json::json;
 
-pub(crate) use clock::format_epoch_utc;
 pub use clock::{Clock, ManualClock, SystemClock};
+pub(crate) use clock::{
+    format_epoch_utc, seconds_until_next_utc_day, seconds_until_next_utc_month,
+};
 pub(crate) use extractors::{
     headers_to_json, map_db_error, map_outbound_error, opt_json_non_empty_str,
     optional_request_json, req_json_str, request_json, request_json_limited, require_json,
@@ -40,6 +42,8 @@ pub use reauth::{ReauthCredential, strict_reauth_credential};
 pub(crate) use reauth::{verify_reauth_credential, verify_sensitive_reauth};
 #[cfg(test)]
 pub(crate) use state::production_state;
+#[cfg(test)]
+pub(crate) use state::production_state_with_outbound_and_limiter;
 pub(crate) use state::{
     Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
     production_state_with_persistence,

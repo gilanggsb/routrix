@@ -7,7 +7,10 @@ use crate::{
         models::insert_combo_row,
         providers::{insert_provider_node_row, validate_outbound_urls_in_json},
         proxy_pools::insert_proxy_pool_row_with_data,
-        usage::{insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row},
+        usage::{
+            insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row,
+            rebuild_api_key_usage,
+        },
     },
     shared::{
         db_core::{
@@ -262,6 +265,7 @@ async fn insert_validated_entities(
     for item in validated.request_details {
         insert_request_detail_row(tx, item).await?;
     }
+    rebuild_api_key_usage(tx).await?;
     Ok(())
 }
 

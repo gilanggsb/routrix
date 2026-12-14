@@ -88,11 +88,10 @@ impl Database {
     }
 
     pub async fn list_custom_model_entries(&self) -> Result<Vec<Value>, DbError> {
-        let rows = sqlx::query(
-            "SELECT key, value FROM kv WHERE scope = 'custom_models' ORDER BY key",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows =
+            sqlx::query("SELECT key, value FROM kv WHERE scope = 'custom_models' ORDER BY key")
+                .fetch_all(&self.pool)
+                .await?;
         let nodes = self.list_provider_nodes().await?;
         let connections = self.list_provider_connections_redacted().await?;
 
