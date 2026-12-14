@@ -20,9 +20,20 @@ use super::{
 
 #[tokio::test]
 async fn upstream_401_402_triggers_fallback_and_never_emits_local_401() {
+    let err_401_body = json!({
+        "error": {
+            "message": "Incorrect API key provided: sk-upstream-leak-xyz",
+            "type": "invalid_api_key",
+            "api_key": "rl-secret-inline"
+        }
+    })
+    .to_string();
     let (rl_port, rl_hits, rl_handle) = spawn_http_script_server(vec![
-        "HTTP/1.1 401 Unauthorized\r\nSet-Cookie: upstream-401=rl-secret-cookie\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            .to_owned(),
+        format!(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nSet-Cookie: upstream-401=rl-secret-cookie\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_401_body.len(),
+            err_401_body
+        ),
         "HTTP/1.1 402 Payment Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             .to_owned(),
         "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),

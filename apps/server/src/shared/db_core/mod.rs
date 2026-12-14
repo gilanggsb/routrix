@@ -1,4 +1,4 @@
-//! Core SQLite + SQLx pool lifecycle, shared DB models, schema v2 migrations,
+//! Core SQLite + SQLx pool lifecycle, shared DB models, schema v3 migrations,
 //! legacy JSON import, and request-detail header scrubbing.
 
 pub(crate) mod helpers;
@@ -50,7 +50,8 @@ pub use routing_models::{
 };
 pub use sanitize::sanitize_request_details_json;
 pub use usage_models::{
-    ApiKeyUsage, UsageDailyRecord, UsageHistoryRecord, UsageRecordInput, UsageSummary,
+    ApiKeyUsage, UsageBreakdown, UsageBreakdownDimension, UsageBreakdownItem, UsageDailyRecord,
+    UsageHistoryRecord, UsageModelProviderDetail, UsageRecordInput, UsageSummary,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +62,7 @@ pub enum DbError {
     Key(KeyError),
     Storage(StorageError),
     Sqlx,
+    Internal,
     Io,
 }
 
@@ -73,6 +75,7 @@ impl fmt::Display for DbError {
             Self::Key(error) => return error.fmt(formatter),
             Self::Storage(error) => return error.fmt(formatter),
             Self::Sqlx => "database query or transaction failed",
+            Self::Internal => "internal database aggregation failed",
             Self::Io => "database filesystem operation failed",
         })
     }

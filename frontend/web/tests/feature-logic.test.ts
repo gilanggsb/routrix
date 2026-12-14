@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
+import { buildTopologyLayout, deduplicateTopologyProviders, formatRelativeAge, normalizeLiveSnapshot } from '../src/features/usage/logic/topology.ts';
+import { clampUsagePage } from '../src/features/usage/logic/usage.ts';
+import { buildUsageDetailsQuery, buildUsageQuery, usageBreakdownRoute, usageDetailsRoute, usageHistoryRoute, usageStatsRoute } from '../src/features/usage/services/usage-api.ts';
+
 import {
   createActionState,
   formatActionError,
@@ -72,6 +77,29 @@ import {
   parsePricingDraft,
   toggleSelectedDetail
 } from '../src/features/usage/logic/usage-pure.ts';
+import {
+  buildAreaChartGeometry,
+  formatMetricAxisValue
+} from '../src/features/usage/logic/daily-usage.ts';
+import {
+  allocateCosts,
+  groupModelBreakdownRows
+} from '../src/features/usage/logic/breakdown.ts';
+import {
+  buildUtcCalendarDays,
+  formatUtcDateKey,
+  initialCalendarMonth,
+  isDateInRange,
+  nextRangeSelection,
+  parseUtcDateKey,
+  shiftUtcMonth
+} from '../src/features/usage/logic/calendar.ts';
+import {
+  formatUserDate,
+  formatUserDateTime,
+  formatUserTimeZoneLabel
+} from '../src/lib/datetime.ts';
+import { extractRequestDetailBlocks } from '../src/features/usage/logic/detail-blocks.ts';
 import {
   buildExportSummary,
   buildSettingsPatch,
@@ -1171,5 +1199,284 @@ describe('API key limits pure logic', () => {
     assert.equal(noLimits.hasAnyLimit, false);
     assert.deepEqual(noLimits.items, []);
     assert.equal(noLimits.emptyLabel, 'No limits · 320 tokens used');
+  });
+});
+
+describe('daily usage presentation', () => {
+  it('formats zero, small nonzero and invalid costs', () => {
+    assert.equal(formatEstimatedUsd(0), '$0.0000');
+    assert.equal(formatEstimatedUsd(0.00000001), '$1.00e-8');
+    assert.equal(formatEstimatedUsd(1.25), '$1.2500');
+    assert.equal(formatEstimatedUsd(NaN), '—');
+    assert.equal(formatEstimatedUsd(null), '—');
+  });
+
+  it('sorts dates without mutation and preserves zeros', () => {
+    const rows = [
+      { dateKey: '2026-12-02', data: { requests: 0, totalTokens: 0, cost: 0 } },
+      { dateKey: '2026-12-01', data: { requests: 2, totalTokens: 5, cost: 0.01 } }
+    ];
+    const before = structuredClone(rows);
+    const result = dailyUsage(rows);
+    assert.deepEqual(result.map((day) => day.dateKey), ['2026-12-01', '2026-12-02']);
+    assert.deepEqual(result[1], { dateKey: '2026-12-02', requests: 0, tokens: 0, cost: 0 });
+    assert.deepEqual(rows, before);
+  });
+
+  it('scales each selected metric independently and leaves zero values at zero', () => {
+    const days = dailyUsage([
+      { dateKey: '2026-01-01', data: { requests: 10, totalTokens: 50, cost: 0 } },
+      { dateKey: '2026-01-02', data: { requests: 5, totalTokens: 100, cost: 0.001 } }
+    ]);
+    assert.deepEqual(dailyBarWidths(days, 'requests'), [100, 50]);
+    assert.deepEqual(dailyBarWidths(days, 'tokens'), [50, 100]);
+    assert.deepEqual(dailyBarWidths(days, 'cost'), [0, 100]);
+    assert.deepEqual(dailyBarWidths(dailyUsage([{ dateKey: '2026-01-01', data: { requests: 0, totalTokens: 0, cost: 0 } }]), 'cost'), [0]);
+    assert.deepEqual(dailyBarWidths([], 'requests'), []);
+  });
+
+  it('handles missing, empty, single and invalid daily values', () => {
+    assert.deepEqual(dailyUsage(null), []);
+    assert.deepEqual(dailyUsage([]), []);
+    assert.deepEqual(dailyUsage([{ dateKey: '2026-01-01', data: { requests: NaN } }]), [
+      { dateKey: '2026-01-01', requests: null, tokens: null, cost: null }
+    ]);
+  });
+});
+
+describe('usage period and pagination queries', () => {
+  it('builds bounded usage breakdown routes for all and selected periods', () => {
+    assert.equal(API_ROUTES.usageBreakdown, '/api/usage/breakdown');
+    assert.equal(usageBreakdownRoute('all'), '/api/usage/breakdown?limit=10');
+    assert.equal(usageBreakdownRoute('7d'), '/api/usage/breakdown?period=7d&limit=10');
+  });
+  it('builds default and filtered query routes', () => {
+    assert.equal(buildUsageQuery(), '');
+    assert.equal(usageStatsRoute('all'), '/api/usage/stats');
+    for (const period of ['today', '24h', '7d', '30d', '60d'] as const) {
+      assert.equal(usageStatsRoute(period), `/api/usage/stats?period=${period}`);
+      assert.equal(usageHistoryRoute(period, 2), `/api/usage/history?period=${period}&page=2&pageSize=20`);
+    }
+    assert.equal(usageHistoryRoute('all', 1), '/api/usage/history?page=1&pageSize=20');
+    assert.equal(usageHistoryRoute('all', 3, 50), '/api/usage/history?page=3&pageSize=50');
+  });
+
+  it('builds metadata-only request detail filters and pagination', () => {
+    assert.equal(
+      buildUsageDetailsQuery({ provider: 'Open AI', model: 'gpt/4', status: 200, startDate: '2026-01-01', endDate: '2026-01-31' }, 2, 25),
+      '?provider=Open+AI&model=gpt%2F4&status=200&startDate=2026-01-01&endDate=2026-01-31&page=2&pageSize=25'
+    );
+    assert.equal(usageDetailsRoute({}, 1, 100), '/api/usage/request-details?page=1&pageSize=100');
+  });
+
+  it('bounds history pages using metadata including empty results', () => {
+    assert.equal(clampUsagePage(4, 0), 1);
+    assert.equal(clampUsagePage(0, 3), 1);
+    assert.equal(clampUsagePage(2, 3), 2);
+    assert.equal(clampUsagePage(5, 3), 3);
+  });
+
+  it('builds live topology layout, deduplicates providers, and normalizes SSE snapshots', () => {
+    assert.equal(API_ROUTES.usageStream, '/api/usage/stream');
+    const providers = deduplicateTopologyProviders(
+      [
+        { provider: 'openai', name: 'Primary OpenAI', isActive: true },
+        { provider: 'openai', name: 'Secondary OpenAI', isActive: true },
+        { provider: 'anthropic-node-1', name: '', isActive: true },
+        { provider: 'groq', name: 'Disabled Groq', isActive: false }
+      ],
+      [{ id: 'anthropic-node-1', name: 'Weize Router' }]
+    );
+    assert.deepEqual(providers.map((p) => [p.provider, p.name]), [
+      ['openai', 'Primary OpenAI'],
+      ['anthropic-node-1', 'Weize Router']
+    ]);
+
+    const layout = buildTopologyLayout(providers, new Set(['openai']), 'anthropic-node-1', null);
+    assert.equal(layout.hub.activeCount, 1);
+    assert.equal(layout.nodes.length, 2);
+    assert.equal(layout.edges.find((e) => e.provider === 'openai')?.state, 'active');
+    assert.equal(layout.edges.find((e) => e.provider === 'anthropic-node-1')?.state, 'last');
+
+    const emptyLayout = buildTopologyLayout([], new Set(), null, null);
+    assert.equal(emptyLayout.nodes.length, 0);
+    assert.equal(emptyLayout.edges.length, 0);
+
+    const snapshot = normalizeLiveSnapshot({
+      activeRequests: [{ provider: 'openai', model: 'gpt-4o', startedAt: 100 }],
+      recentRequests: [{ timestamp: '2026-01-01T00:00:00Z', provider: 'openai', model: 'gpt-4o', promptTokens: 10, completionTokens: 5, cachedTokens: 3, status: 200 }],
+      lastProvider: 'openai',
+      errorProvider: null
+    });
+    assert.equal(snapshot?.activeRequests.length, 1);
+    assert.equal(snapshot?.recentRequests[0].cachedTokens, 3);
+    assert.equal(normalizeLiveSnapshot(null), null);
+    assert.equal(formatRelativeAge('2026-01-01T00:00:00Z', Date.parse('2026-01-01T00:00:45Z')), '45s ago');
+    assert.equal(formatRelativeAge('2026-01-01T00:00:00Z', Date.parse('2026-01-01T00:03:00Z')), '3m ago');
+  });
+});
+
+describe('daily area chart geometry and breakdown grouping', () => {
+  it('formats axis metric values across tokens, requests, and cost', () => {
+    assert.equal(formatMetricAxisValue(2_500_000, 'tokens'), '2.5M');
+    assert.equal(formatMetricAxisValue(1_500, 'tokens'), '1.5K');
+    assert.equal(formatMetricAxisValue(42, 'requests'), '42');
+    assert.equal(formatMetricAxisValue(0.25, 'cost'), '$0.2500');
+  });
+
+  it('buildAreaChartGeometry computes SVG paths, ticks, and single-day edge cases', () => {
+    const geom = buildAreaChartGeometry(
+      [
+        { dateKey: '2026-12-12', requests: 10, tokens: 1000, cost: 0.1 },
+        { dateKey: '2026-12-13', requests: 20, tokens: 4000, cost: 0.4 },
+        { dateKey: '2026-12-14', requests: 5, tokens: 500, cost: 0.05 }
+      ],
+      'tokens'
+    );
+    assert.equal(geom.points.length, 3);
+    assert.equal(geom.yTicks.length, 5);
+    assert.ok(geom.linePath.startsWith('M '));
+    assert.ok(geom.areaPath.endsWith('Z'));
+
+    const single = buildAreaChartGeometry(
+      [{ dateKey: '2026-12-14', requests: 0, tokens: 0, cost: 0 }],
+      'tokens'
+    );
+    assert.equal(single.points.length, 1);
+    assert.equal(single.areaPath, '');
+  });
+
+  it('allocateCosts splits non-cached input, cached, and output cost proportionally', () => {
+    const split = allocateCosts(1000, 200, 500, 1.5);
+    assert.ok(Math.abs(split.inputCost - 0.8) < 1e-9);
+    assert.ok(Math.abs(split.cachedCost - 0.2) < 1e-9);
+    assert.ok(Math.abs(split.outputCost - 0.5) < 1e-9);
+    assert.deepEqual(allocateCosts(0, 0, 0, 1.0), { inputCost: 0, cachedCost: 0, outputCost: 0 });
+  });
+
+  it('groupModelBreakdownRows groups modelDetails by resolved model and preserves combo aliases', () => {
+    const groups = groupModelBreakdownRows({
+      period: 'all',
+      start: null,
+      end: null,
+      limit: 10,
+      providers: { items: [], truncated: false },
+      models: { items: [], truncated: false },
+      accounts: { items: [], truncated: false },
+      apiKeys: { items: [], truncated: false },
+      modelDetails: [
+        {
+          model: 'cx/gpt-6.1-sol',
+          providerId: 'openai-1',
+          providerLabel: 'Weize Router',
+          providerMissing: false,
+          requestedModel: 'Fast',
+          requests: 12,
+          lastUsed: '2026-12-14T02:00:00.000Z',
+          promptTokens: 600,
+          completionTokens: 200,
+          cachedTokens: 100,
+          totalTokens: 800,
+          cost: 0.8
+        },
+        {
+          model: 'cx/gpt-6.1-sol',
+          providerId: 'openai-2',
+          providerLabel: 'Backup OpenAI',
+          providerMissing: false,
+          requestedModel: null,
+          requests: 4,
+          lastUsed: '2026-12-14T01:00:00.000Z',
+          promptTokens: 400,
+          completionTokens: 100,
+          cachedTokens: 0,
+          totalTokens: 500,
+          cost: 0.5
+        }
+      ]
+    });
+
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].groupKey, 'cx/gpt-6.1-sol');
+    assert.equal(groups[0].summary.providerLabel, '—');
+    assert.equal(groups[0].summary.requests, 16);
+    assert.equal(groups[0].summary.lastUsed, '2026-12-14T02:00:00.000Z');
+    assert.equal(groups[0].children.length, 2);
+    assert.equal(groups[0].children[0].providerLabel, 'Weize Router');
+    assert.equal(groups[0].children[0].requestedModel, 'Fast');
+    assert.equal(groups[0].children[1].requestedModel, null);
+  });
+});
+
+describe('UTC calendar modal helpers', () => {
+  it('parses strict YYYY-MM-DD UTC dates and formats month shifts accurately', () => {
+    assert.deepEqual(parseUtcDateKey('2026-01-15'), { year: 2026, month: 0, day: 15 });
+    assert.equal(parseUtcDateKey('2026-02-30'), null);
+    assert.equal(parseUtcDateKey('invalid'), null);
+    assert.equal(formatUtcDateKey(2026, 0, 5), '2026-01-05');
+    assert.deepEqual(shiftUtcMonth(2026, 0, -1), { year: 2025, month: 11 });
+    assert.deepEqual(shiftUtcMonth(2026, 11, 1), { year: 2027, month: 0 });
+    assert.deepEqual(initialCalendarMonth(null, '2026-03-10'), { year: 2026, month: 2 });
+  });
+
+  it('builds 42-day Monday-first grid and advances range selection chronologically', () => {
+    const grid = buildUtcCalendarDays(2026, 0);
+    assert.equal(grid.length, 42);
+    assert.equal(grid.filter((d) => d.inMonth).length, 31);
+
+    const first = nextRangeSelection(null, null, '2026-01-20');
+    assert.deepEqual(first, { startDate: '2026-01-20', endDate: null });
+    const reversed = nextRangeSelection(first.startDate, first.endDate, '2026-01-05');
+    assert.deepEqual(reversed, { startDate: '2026-01-05', endDate: '2026-01-20' });
+    assert.equal(isDateInRange('2026-01-12', reversed.startDate, reversed.endDate), true);
+    assert.equal(isDateInRange('2026-01-25', reversed.startDate, reversed.endDate), false);
+  });
+});
+
+describe('shared user-timezone datetime helpers and detail blocks', () => {
+  it('converts UTC ISO timestamps to the requested user locale/timezone and preserves date-only strings', () => {
+    assert.equal(formatUserDateTime('2026-12-14T09:46:12Z', '—', 'Asia/Jakarta', 'id-ID'), 'Senin, 14 Des 2026, 16:46:12 WIB');
+    assert.equal(formatUserDateTime('2026-12-11T20:00:00Z', '—', 'Asia/Jakarta', 'id-ID'), 'Sabtu, 12 Des 2026, 03:00:00 WIB');
+    assert.equal(formatUserDate('2026-12-11T20:00:00Z', '-', 'Asia/Jakarta'), '2026-12-12');
+    assert.equal(formatUserDateTime('2026-01-01', '—', 'Asia/Jakarta', 'id-ID'), '2026-01-01');
+    assert.equal(formatUserDateTime('', '—'), '—');
+    assert.equal(formatUserDateTime('not-a-date', '—'), 'not-a-date');
+    assert.equal(formatUserTimeZoneLabel('Asia/Jakarta'), 'Asia/Jakarta');
+  });
+
+  it('extractRequestDetailBlocks splits provider, request, and response blocks with error preview', () => {
+    const blocks = extractRequestDetailBlocks({
+      id: 'req-1',
+      timestamp: '2026-12-14T09:46:12Z',
+      provider: 'weize-1',
+      model: 'cx/gpt-6.1-sol',
+      connectionId: null,
+      status: 401,
+      data: {
+        request: {
+          requestedModel: 'Fast',
+          resolvedModel: 'cx/gpt-6.1-sol',
+          headers: { authorization: '[REDACTED]', 'content-type': 'application/json' }
+        },
+        provider: {
+          response: {
+            status: 401,
+            disconnected: false,
+            headers: { server: 'nginx' },
+            body: { error: { message: 'Invalid API key' } }
+          }
+        }
+      }
+    });
+
+    assert.equal(blocks.requestedModel, 'Fast');
+    assert.equal(blocks.resolvedModel, 'cx/gpt-6.1-sol');
+    assert.equal(blocks.responseStatus, 401);
+    assert.equal(blocks.providerDisconnected, false);
+    assert.equal(blocks.requestHeaders.length, 2);
+    assert.equal(blocks.responseHeaders.length, 1);
+    assert.ok(blocks.errorBodyText?.includes('Invalid API key'));
+    assert.ok(blocks.requestSummary.includes('Fast → cx/gpt-6.1-sol'));
+    assert.ok(blocks.responseSummary.includes('Error body captured'));
   });
 });

@@ -5,6 +5,7 @@ pub(crate) mod clock;
 pub(crate) mod extractors;
 pub(crate) mod guards;
 pub(crate) mod legacy_fixture;
+pub(crate) mod live_usage;
 pub(crate) mod reauth;
 pub(crate) mod state;
 
@@ -36,6 +37,7 @@ pub(crate) use legacy_fixture::strict_alias_object;
 pub use legacy_fixture::{AliasService, ChatCompletionsRequest, DashboardAuthVerifier, router};
 #[cfg(test)]
 pub(crate) use legacy_fixture::{ApiState, router_with_state};
+pub(crate) use live_usage::{ActiveRequestGuard, UsageLiveTracker};
 pub(crate) use reauth::reauth_header_gate;
 pub use reauth::{ReauthCredential, strict_reauth_credential};
 #[cfg(test)]
@@ -80,6 +82,7 @@ pub enum ApiError {
     NotFound,
     BadGateway,
     GatewayTimeout,
+    Internal,
 }
 
 impl ApiError {
@@ -94,6 +97,7 @@ impl ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadGateway => StatusCode::BAD_GATEWAY,
             Self::GatewayTimeout => StatusCode::GATEWAY_TIMEOUT,
+            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 }
@@ -110,6 +114,7 @@ impl IntoResponse for ApiError {
             Self::NotFound => "alias not found",
             Self::BadGateway => "upstream request failed",
             Self::GatewayTimeout => "upstream request timed out",
+            Self::Internal => "internal server error",
         };
         (self.status(), Json(json!({"error": message}))).into_response()
     }

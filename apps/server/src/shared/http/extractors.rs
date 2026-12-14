@@ -115,6 +115,7 @@ pub(crate) fn map_db_error(error: DbError) -> ApiError {
             }
         },
         DbError::Permission | DbError::Sqlx | DbError::Io => ApiError::Unavailable,
+        DbError::Internal => ApiError::Internal,
     }
 }
 

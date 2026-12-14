@@ -35,6 +35,13 @@ pub(super) fn claude_sse_to_openai(
         {
             state.input_tokens = in_tok.max(0);
         }
+        if let Some(cached_tok) = m
+            .get("usage")
+            .and_then(|u| u.get("cache_read_input_tokens"))
+            .and_then(Value::as_i64)
+        {
+            state.cached_tokens = cached_tok.max(0);
+        }
     }
     let id = state
         .response_id
@@ -193,12 +200,27 @@ fn claude_message_delta(
             .and_then(Value::as_i64)
             .unwrap_or(state.input_tokens)
             .max(state.input_tokens);
-        let out_tok = u.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
-        json!({
-            "prompt_tokens": in_tok,
-            "completion_tokens": out_tok,
-            "total_tokens": in_tok + out_tok
-        })
+        let out_tok = u
+            .get("output_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0);
+        let cached_tok = u
+            .get("cache_read_input_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(state.cached_tokens)
+            .max(state.cached_tokens);
+        let mut usage_obj = serde_json::Map::new();
+        usage_obj.insert("prompt_tokens".to_owned(), json!(in_tok));
+        usage_obj.insert("completion_tokens".to_owned(), json!(out_tok));
+        usage_obj.insert("total_tokens".to_owned(), json!(in_tok + out_tok));
+        if cached_tok > 0 {
+            usage_obj.insert(
+                "prompt_tokens_details".to_owned(),
+                json!({ "cached_tokens": cached_tok }),
+            );
+        }
+        Value::Object(usage_obj)
     });
     let mut frames = vec![openai_chunk_frame(
         id,

@@ -3,9 +3,9 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261213-01-api-key-limits.md (active)
+Latest plan: .grimoire/plans/20261213-01-api-key-limits.md (done)
 
-## Active: Admin per-API-key limits
+## Done: Admin per-API-key limits
 
 **Started:** 2026-12-13 WIB
 **Goal:** Independent token quotas, RPM and concurrency with swappable limiter and admin modal.
@@ -40,6 +40,123 @@ Latest plan: .grimoire/plans/20261213-01-api-key-limits.md (active)
 - 2026-12-14: Verified after final code edits: `cargo fmt --check`, `cargo check --workspace --tests --offline --locked`, `cargo check --workspace --tests --features server/e2e-fixture --offline --locked`, `cargo test --workspace --offline --locked` (162 lib + 4 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 173 passed; `BypassSandbox: true`), `cargo test --workspace --features server/e2e-fixture --offline --locked` (162 lib + 6 main + 2 compatibility_corpus + 2 persistence_permissions + 1 provider_execution + 2 ssrf_transport = 175 passed; `BypassSandbox: true`), `npm --prefix frontend/web run test:unit` (26/26 passed in 10 suites), `npm --prefix frontend/web run check` (`svelte-check`: 0 errors, 0 warnings), `npm --prefix frontend/web run build` (11 prerendered routes). Independent review (`5fa110f9-ddc2-4df2-adca-8930756b1318`) returned **APPROVED**. Not run (blocked by `PID 23538` on port 20127): `test:e2e`, `test:e2e:production-auth`, `test:e2e:dashboard`.
 
 ---
+
+Latest plan: .grimoire/plans/20261214-01-usage-live-graph-parity.md (done)
+
+## Done: Usage Live Graph, `cachedTokens` Migration, & 9router-Style Layout
+
+**Started:** 2026-12-14 | **Baseline:** `development` commit `b0f3fa3` (branch `feat/usage-live-graph`)
+**Goal:** Add SQLite schema v3 `cachedTokens` tracking, authenticated `/api/usage/stream` SSE in-flight telemetry, and 9router-style Usage overview layout with a lightweight 60fps SVG `ProviderTopology` and `RecentRequestsFeed`.
+**Completed:** 2026-12-14 | Changes remain unstaged/uncommitted on `feat/usage-live-graph` (post-review enhancements verified via Rust/frontend test suites).
+**Plan:** `.grimoire/plans/20261214-01-usage-live-graph-parity.md`
+**Summary:**
+- Bumped `SCHEMA_VERSION` 2 → 3 with idempotent `ALTER TABLE usageHistory ADD COLUMN cachedTokens INTEGER NOT NULL DEFAULT 0` (pre-migration backup `pre-schema-v2.sqlite` preserved), v2 export import compatibility, and OpenAI/Responses/Claude cached-token extraction across streaming and non-streaming gateway paths.
+- Fixed combo/alias model attribution so gateway streaming/non-streaming records persist `candidate.upstream_model` (e.g. `wz/deepseek-v4.1-flash`, `cx/gpt-...`) in `usageHistory.model`, `requestDetails.model`, and `UsageLiveTracker`, while preserving the triggering combo/alias in `usageHistory.meta` (`requestedModel`) and `requestDetails.data.request`.
+- Extended `/api/usage/breakdown` (`UsageBreakdown`, `UsageBreakdownItem`) with `lastUsed` and grouped `modelDetails` (`(model, providerId, providerLabel, requestedModel)`), plus `requestedModel` on `/api/usage/history` and `/api/usage/stream`.
+- Added RAII `ActiveRequestGuard` + `UsageLiveTracker` broadcast state on `ProductionState` and authenticated `GET /api/usage/stream` SSE (`401` fail-closed, keepalive ping, sanitized metadata only).
+- Rebuilt `UsagePage.svelte` with Routrix `--rx-accent` (`#78d4ff`) `Overview | Details` tabs (with icon & details count badge), period pills (`Today`–`All`), 5 KPI cards, custom lightweight SVG `ProviderTopology.svelte` (zero `<feTurbulence>` filters, zero idle timers, pan/zoom/fit), isolated 1s `RecentRequestsFeed.svelte`, smooth SVG AreaChart `DailyUsageChart.svelte` (`Tokens | Requests | Cost` with hover tooltip), 9router-layout `UsageBreakdown.svelte` (distinct `--rx-accent`-aligned `By Provider` & `Top Models` palettes + compact top-aligned `Top Models` spacing, full-width `Usage by Model / Provider / Account / API Key` table with `Costs | Tokens` toggle, `Last Used`, allocated cost breakdown, expandable `▸`/`▾` grouped model rows without desktop horizontal overflow at `1280px`), `via <requestedModel>` attribution badges across feeds/history/details, and removed `PricingRatesCard` from Usage UI (keeping backend `/api/pricing` intact).
+- Added sanitized upstream error body preview (max 4 KB, JSON/inline `Bearer`/`sk-...` secret redaction, zero body storage on `200 OK`) in `gateway/executor_io.rs` + `executor.rs`, plus `RequestDetailModal.svelte` (wrapped `.modal-detail-json` without horizontal scroll, subtle vertical scrollbar, Copy JSON) and `UtcCalendarModal.svelte` split cleanly out of `RequestDetailsPanel.svelte` (5-column filter bar, header `Reset filters` + icon-only Refresh, aligned 1-line table cells, and zero desktop overflow at `1280px` on both `RequestDetailsPanel` and `UsageHistoryTable`).
+- Added shared `$lib/datetime.ts` (`formatUserDateTime` with device locale + timezone such as `Senin, 14 Des 2026, 16:46:12 WIB`, `formatUserDate`, `formatUserTimeZoneLabel`) wired across `UsageHistoryTable`, `RequestDetailsPanel`, `RequestDetailModal`, `RecentRequestsFeed`, `UsageBreakdown`, and `keys-pure.ts` (`formatKeyCreatedDate`).
+- Revamped `RequestDetailModal.svelte` (+ `detail-blocks.ts`) with a 2x2 summary grid, upstream sanitized error body callout, and 4 default-collapsed accordion blocks (`Provider`, `Request`, `Response`, `Raw JSON`); left-aligned full-width `DailyUsageChart` SVG (`1040x175`, `xMinYMid meet`, `height: auto`); and aligned `RecentRequestsFeed` columns (`table-layout: fixed`, 2-column `In / Out` grid).
+- **Limitation:** Live smoke / full dashboard E2E (`run-live-usage-smoke.mjs` / `run-dashboard-e2e.mjs`) stopped at `port preflight: port unavailable` because canonical port `20127` was occupied by an external process (left untouched); all Rust tests (`cargo test --workspace --offline --locked` and `--features server/e2e-fixture`, including sanitized 401 error body tests), `svelte-check`, Vite build, 41 frontend unit tests, and 29 Usage Playwright fixture tests passed.
+
+### Steps
+
+- [x] T1: Schema v3 `cachedTokens` migration, gateway extraction, & v2 import compat
+- [x] T2: RAII in-flight tracker & authenticated `/api/usage/stream` SSE
+- [x] T3: Frontend 9router-style Usage UI, SVG `ProviderTopology`, & `RecentRequestsFeed`
+- [x] T4: Backend/frontend checks, 29 Usage Playwright fixture tests, & independent review (APPROVED)
+- [x] T5: Smooth AreaChart, 9router Breakdown layout parity, expandable combo/model attribution (`upstream_model` + `via <requestedModel>`), & full verification
+- [x] T6: Breakdown palette/spacing polish, sanitized provider 4xx error body capture, `Inspect JSON` & UTC Calendar modals, Usage Pricing UI removal
+- [x] T7: Split detail/calendar modals, tighten chart/table spacing & wrapping without desktop overflow, icon-only Refresh, shared user-timezone datetime helper (`$lib/datetime.ts`)
+- [x] T8: Full-width left-aligned `DailyUsageChart` SVG, locale+timezone `formatUserDateTime`, accordion `RequestDetailModal` (default collapsed `Provider`/`Request`/`Response`/`Raw JSON`), aligned `RecentRequestsFeed`, & full verification (41 unit + 29 Playwright + Rust suites)
+
+## Done: Live authenticated usage smoke
+
+**Started:** 2026-12-13 | **Baseline:** Phase4 commit `40222e646d9911029cd034465abc95350868f018`
+**Goal:** Exercise the real dashboard and production-auth backend against isolated synthetic SQLite data with no provider traffic.
+**Completed:** 2026-12-14 | Independent review APPROVED. Smoke changes remain unstaged/uncommitted on baseline `40222e646d9911029cd034465abc95350868f018`.
+**Plan:** `.grimoire/plans/20261213-03-live-usage-smoke.md`
+**Summary:** Verified real authenticated dashboard → production-auth Rust backend integration against isolated synthetic SQLite data (`Live usage smoke completed; owned resources cleaned.`, zero external requests, zero temp roots remaining, port 20127 free). No API, schema, migration, or dependency changes. Non-blocking note: `frontend/web/playwright.config.ts` does not ignore `live-usage-smoke.spec.ts`, so default `npm run test:e2e` requires either skipping it or running `run-live-usage-smoke.mjs` directly.
+
+### Steps
+
+- [x] Prepare approved smoke plan and factual Phase4 tracking correction
+- [x] Implement and run isolated live smoke harness
+- [x] Independent review after implementation and coordinator checks (APPROVED)
+
+### Decisions
+
+- Temporary synthetic auth configuration is approved only under the task-owned private temp root; runtime values must never be printed, shell-read, logged, or committed.
+- Smoke changes remain unstaged and uncommitted.
+
+### Log
+
+- 2026-12-13: Verified clean baseline on `feat/usage-phase1-parity` at `40222e646d9911029cd034465abc95350868f018`.
+- 2026-12-13: Previous smoke failure was hidden by generic diagnostics; its precise failing stage and root cause were not established. Source inspection found inherited child environments and forwarded test output, preventing safe diagnosis; cleanup verification also needed strengthening. Added isolated child environments, redacted stage diagnostics and exact-root/owned-child cleanup checks. Current preflight reports canonical port 20127 unavailable; the unknown owner was not inspected or signaled. Node syntax checks passed and launcher fault injection passed 6/6. A focused launcher attempt stopped at port preflight with exit 1; production auth and SQLite were not exercised. Offline Cargo with a fresh isolated Cargo/Rustup home remained unverified and may require a task-owned toolchain/dependency cache. An attempted fault check under an empty environment also failed before harness execution because the approved temp parent was absent; no repository runtime was involved.
+- 2026-12-13: Applied one harness-only diagnostic fix: Cargo build now runs from the repository workspace root with `--workspace --release --offline --locked` and isolated `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, and minimal environment; stderr remains suppressed except for a redacted first-line category. Node syntax checks passed. The single isolated build attempt failed at `cargo build` with exit 1, category `toolchain-unavailable`; no smoke retry ran, and production auth/SQLite/dashboard were not exercised. Harness cleanup completed without a reported cleanup error.
+- 2026-12-14: Safe metadata showed installed Rust 1.92.0 toolchain and local Cargo registry cache; launcher syntax and fault checks passed 6/6. Added task-owned cache/toolchain preparation without reading user config or credentials. Added allowlisted test phase markers and response-header-timeout category capture without forwarding raw output. Final live attempt on preflight-free port 20127 failed before server startup at `cargo build`: sanitized exit 101, first-line category `unclassified`; therefore the prior `Timed out waiting for response headers` phase remains unconfirmed and no dashboard assertion evidence exists. Cleanup verification passed: owned temporary roots=0 and canonical port 20127 free. No product/backend changes made.
+- 2026-12-14: Sanitized Cargo diagnosis established the root cause: `rustc 1.92.0` fails MSRV for `sqlx@0.9.1` (`sqlx-core@0.9.1`, `sqlx-sqlite@0.9.1`, requires `rustc 1.94.0`). Updated harness only: `run-live-usage-smoke.mjs` uses installed `1.99.1-aarch64-apple-darwin`, sets `enableControl: false` (socket path under `tempParent` reached 109 bytes > macOS 104-byte `sun_path` limit; `control.sock` unused by smoke test), and raises cold release build timeout (`commandTimeoutMs: 600_000`, total `720_000`); `production-auth-launcher.mjs` classifies `rustc .* is not supported` as `toolchain-unavailable` and supports `enableControl !== false`; `live-usage-smoke.spec.ts` adds `declare const process` for `svelte-check`. Coordinator checks passed after final edits: `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run build`, `npm --prefix frontend/web run test:unit` (32/32), `real-process-lifecycle-tests.mjs` (6/6), and live smoke `node frontend/web/scripts/run-live-usage-smoke.mjs` (`exit 0`, `Live usage smoke completed; owned resources cleaned.`, zero external requests, zero temp roots left, port 20127 free). All smoke changes remain unstaged/uncommitted on baseline `40222e6`.
+
+## Done: Usage Phase 4 — Request Details Filters and Pagination
+
+**Started:** 2026-12-13 | **Baseline:** Phase3 commit `c20fa38`
+**Goal:** Add authenticated metadata-only request-details filters and pagination while preserving defaults and recursive sanitization; add independent responsive UI controls.
+**Completed:** 2026-12-13 | T1/T2/T3 independently reviewed APPROVED. Committed as `40222e646d9911029cd034465abc95350868f018`.
+**Summary:** Added authenticated request-details filtering/pagination with strict UTC date bounds, complete safe provider/model options enumeration, independent accessible responsive controls, stale-response protection, and deterministic backend/frontend coverage. No migration/dependency/body storage or secret exposure added. Manual visual, keyboard, touch, and screen-reader review remain unrun; live authenticated integration and large-history performance remain untested.
+
+### Steps
+
+- [x] T1: Backend request-details filters and pagination (review APPROVED)
+- [x] T2: Authenticated provider/model enumeration endpoint (user-approved expansion; review APPROVED)
+- [x] T3: Frontend request-details controls, complete options, and state (review APPROVED)
+
+### Decisions
+
+- Details filters use only stored `provider`, `model`, `status`, `timestamp` metadata; no prompt/response body filtering or storage.
+- Details remain independent of the summary period selector; explicit date filters control details.
+- Phase4 changes were committed as `40222e646d9911029cd034465abc95350868f018`; subsequent live-smoke changes remain unstaged and uncommitted.
+
+
+## Done: Usage Phase 3 — Top-N Breakdown
+
+**Completed:** 2026-12-13 | **Started:** 2026-12-13 08:02 WIB
+**Summary:** Implemented authenticated top-N usage breakdown and responsive Usage UI; T1/T2 independently APPROVED, Rust default/fixture tests and frontend unit/fixture tests passed. Workspace clippy with denied warnings remains unsuccessful on pre-existing unrelated lint diagnostics; live backend and large-history performance not tested.
+
+## Done: Usage Phase 2
+
+**Completed:** 2026-12-13 06:56 WIB | **Started:** 2026-12-12 22:59 WIB
+**Goal:** Consistent UTC period filtering and paginated usage history.
+**Plan:** .grimoire/plans/20261212-01-usage-phase2.md
+
+### Steps
+
+- [x] T1: Backend periods and pagination (review APPROVED)
+- [x] T2: Dashboard controls and state (review APPROVED)
+
+### Decisions
+
+- User approved option A and continuation on existing branch with Phase 1 changes preserved; no commit.
+- User approved excluding future timestamps from limited periods, inclusive through captured state.clock now; all includes all records (2026-12-13).
+
+### Blockers
+
+- User approved rustfmt-only edits to exactly the three pre-existing formatter-drift files; no other formatting scope is allowed (2026-12-13).
+
+### Log
+
+- 2026-12-12 22:59 WIB: Recorded approved scope and baseline branch/HEAD; T1 delegated.
+- 2026-12-13 05:33 WIB: User approved limited-period upper bound and resumed implementation.
+- 2026-12-13 05:44 WIB: T1 implemented; formatter baseline drift identified.
+- 2026-12-13: T1 independent review APPROVED after test fixes; Rust default 146 and fixture 148 tests passed.
+- 2026-12-13: T2 tests/check/build passed; review requested race synchronization/overlap tests and mobile layout fix.
+- 2026-12-13: T2 fixes verified; frontend review APPROVED with 30 unit and 13 fixture browser tests.
+- 2026-12-13 06:56 WIB: Plan tasks completed; all changes remain unstaged per user instruction.
+
+## Done: Usage Phase 1 frontend parity
+
+**Completed:** 2026-12-12 22:16 WIB | **Started:** 2026-12-12
+**Summary:** Added daily usage display and estimated history costs; unit tests passed (27), and Svelte check passed without diagnostics. Full verification and browser integration remain for coordinator.
 
 Latest plan: .grimoire/plans/20261211-06-rust-feature-first-phase4.md (done; T1–T5 verified)
 

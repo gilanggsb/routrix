@@ -47,8 +47,9 @@ use crate::{
             settings_get_route, settings_patch_route,
         },
         usage::{
-            pricing_delete_route, pricing_get_route, pricing_patch_route, usage_get_route,
-            usage_history_route, usage_request_details_route, usage_stats_route,
+            pricing_delete_route, pricing_get_route, pricing_patch_route, usage_breakdown_route,
+            usage_get_route, usage_history_route, usage_request_details_options_route,
+            usage_request_details_route, usage_stats_route, usage_stream_route,
         },
     },
     keys::ExternalKeyProvider,
@@ -184,10 +185,16 @@ fn usage_combo_key_routes() -> Router<ProductionState> {
     Router::new()
         .route(routes::USAGE, get(usage_get_route))
         .route(routes::USAGE_STATS, get(usage_stats_route))
+        .route(routes::USAGE_STREAM, get(usage_stream_route))
         .route(routes::USAGE_HISTORY, get(usage_history_route))
+        .route(routes::USAGE_BREAKDOWN, get(usage_breakdown_route))
         .route(
             routes::USAGE_REQUEST_DETAILS,
             get(usage_request_details_route),
+        )
+        .route(
+            routes::USAGE_REQUEST_DETAILS_OPTIONS,
+            get(usage_request_details_options_route),
         )
         .route(routes::COMBOS, get(combos_get_route))
         .route(routes::COMBOS, post(combos_post_route))

@@ -22,7 +22,9 @@ async fn usage_recording_daily_rollup_and_detail_header_sanitization() {
             endpoint: Some("/v1/chat/completions".to_owned()),
             prompt_tokens: p_tok,
             completion_tokens: c_tok,
+            cached_tokens: 4,
             cost,
+            meta: None,
             detail_id: detail_id.to_owned(),
             status: 200,
             detail_data: json!({
@@ -53,9 +55,11 @@ async fn usage_recording_daily_rollup_and_detail_header_sanitization() {
     assert_eq!(summary.total_requests, 2);
     assert_eq!(summary.total_prompt_tokens, 30);
     assert_eq!(summary.total_completion_tokens, 20);
+    assert_eq!(summary.total_cached_tokens, 8);
     assert_eq!(summary.daily.len(), 1);
     assert_eq!(summary.daily[0].date_key, "2026-12-10");
     assert_eq!(summary.daily[0].data["requests"], 2);
+    assert_eq!(summary.daily[0].data["cachedTokens"], 8);
     assert_eq!(summary.daily[0].data["totalTokens"], 50);
 
     let raw_detail: String = sqlx::query_scalar("SELECT data FROM requestDetails WHERE id = 'd-1'")

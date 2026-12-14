@@ -152,7 +152,7 @@ pub(super) async fn verify_usage_and_legacy_ssrf(
             "unexpected requestDetails count for status {expected_status}"
         );
         if matches!(expected_status, 401 | 402 | 403) {
-            for row in matching {
+            for row in &matching {
                 assert_eq!(
                     row["data"]["provider"]["response"]["status"].as_i64(),
                     Some(expected_status)
@@ -168,10 +168,27 @@ pub(super) async fn verify_usage_and_legacy_ssrf(
                     );
                 }
             }
+            if expected_status == 401 {
+                let first_401_body = &matching[0]["data"]["provider"]["response"]["body"];
+                if !first_401_body.is_null() {
+                    assert_eq!(first_401_body["error"]["type"], "invalid_api_key");
+                    assert_eq!(first_401_body["error"]["api_key"], "[REDACTED]");
+                    assert_eq!(
+                        first_401_body["error"]["message"],
+                        "Incorrect API key provided: [REDACTED]"
+                    );
+                }
+            }
         }
     }
+    assert!(details.iter().any(|d| {
+        d["status"].as_i64() == Some(401)
+            && d["data"]["provider"]["response"]["body"]["error"]["type"] == "invalid_api_key"
+    }));
     let details_str = serde_json::to_string(details).unwrap();
     assert!(!details_str.contains("sk-live-wire"));
+    assert!(!details_str.contains("sk-upstream-leak-xyz"));
+    assert!(!details_str.contains("rl-secret-inline"));
     assert!(!details_str.contains("secret-cookie"));
     assert!(!details_str.contains("rl-secret-cookie"));
     assert!(!details_str.contains("cl-secret"));

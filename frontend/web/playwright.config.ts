@@ -6,7 +6,8 @@ export default defineConfig({
     'production-auth.spec.ts',
     'failure-safety.spec.ts',
     'dashboard-management.spec.ts',
-    'feature-logic.test.ts'
+    'feature-logic.test.ts',
+    'usage-ui.spec.ts'
   ],
   fullyParallel: false,
   workers: 1,

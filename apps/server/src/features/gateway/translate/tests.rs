@@ -213,3 +213,75 @@ fn format_label_recognizes_9router_compatible_provider_ids() {
         FormatLabel::OpenAiResponses
     );
 }
+
+#[test]
+fn extract_and_translate_preserves_cached_tokens_across_formats() {
+    assert_eq!(
+        extract_usage_tokens_with_cached(
+            FormatLabel::OpenAi,
+            &json!({ "usage": { "prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": { "cached_tokens": 40 } } })
+        ),
+        (100, 20, 40)
+    );
+    assert_eq!(
+        extract_usage_tokens_with_cached(
+            FormatLabel::Claude,
+            &json!({ "usage": { "input_tokens": 80, "output_tokens": 15, "cache_read_input_tokens": 25 } })
+        ),
+        (80, 15, 25)
+    );
+    assert_eq!(
+        extract_usage_tokens_with_cached(
+            FormatLabel::OpenAiResponses,
+            &json!({ "usage": { "input_tokens": 90, "output_tokens": 10, "input_tokens_details": { "cached_tokens": 30 } } })
+        ),
+        (90, 10, 30)
+    );
+
+    let claude_start = SseFrame {
+        event: Some("message_start".to_owned()),
+        data: json!({
+            "type": "message_start",
+            "message": { "id": "msg_c", "model": "claude-sonnet", "usage": { "input_tokens": 50, "cache_read_input_tokens": 20 } }
+        })
+        .to_string(),
+        id: None,
+        retry: None,
+    };
+    assert_eq!(
+        extract_sse_usage_tokens(
+            FormatLabel::Claude,
+            &serde_json::from_str(&claude_start.data).unwrap()
+        ),
+        (50, 0, 20)
+    );
+    let mut state = StreamTranslatorState::default();
+    let _ = translate_sse_event(
+        FormatLabel::Claude,
+        FormatLabel::OpenAi,
+        &claude_start,
+        &mut state,
+    );
+    let claude_delta = SseFrame {
+        event: Some("message_delta".to_owned()),
+        data: json!({
+            "type": "message_delta",
+            "delta": { "stop_reason": "end_turn" },
+            "usage": { "output_tokens": 12 }
+        })
+        .to_string(),
+        id: None,
+        retry: None,
+    };
+    let out = translate_sse_event(
+        FormatLabel::Claude,
+        FormatLabel::OpenAi,
+        &claude_delta,
+        &mut state,
+    );
+    let delta_json: Value = serde_json::from_str(&out[0].data).unwrap();
+    assert_eq!(
+        delta_json["usage"]["prompt_tokens_details"]["cached_tokens"],
+        20
+    );
+}

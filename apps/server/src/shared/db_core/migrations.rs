@@ -21,7 +21,7 @@ pub(crate) const DELETE_ALL_TABLES: &[&str] = &[
     "DELETE FROM settings",
 ];
 
-const SCHEMA_V2_STATEMENTS: &[&str] = &[
+const SCHEMA_V3_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL, authType TEXT NOT NULL, name TEXT NOT NULL, email TEXT, priority INTEGER NOT NULL DEFAULT 0, isActive INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
@@ -30,7 +30,7 @@ const SCHEMA_V2_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS apiKeys (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, machineId TEXT, isActive INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL, accessRestricted INTEGER NOT NULL DEFAULT 0, accessAllow TEXT)",
     "CREATE TABLE IF NOT EXISTS combos (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'fallback', models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key))",
-    "CREATE TABLE IF NOT EXISTS usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, apiKeyId TEXT, endpoint TEXT, promptTokens INTEGER NOT NULL DEFAULT 0, completionTokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0.0, meta TEXT)",
+    "CREATE TABLE IF NOT EXISTS usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, apiKeyId TEXT, endpoint TEXT, promptTokens INTEGER NOT NULL DEFAULT 0, completionTokens INTEGER NOT NULL DEFAULT 0, cachedTokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0.0, meta TEXT)",
     "CREATE TABLE IF NOT EXISTS usageDaily (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS apiKeyUsage (apiKeyId TEXT NOT NULL, period TEXT NOT NULL, tokens INTEGER NOT NULL CHECK (typeof(tokens) = 'integer'), PRIMARY KEY (apiKeyId, period))",
     "CREATE TABLE IF NOT EXISTS requestDetails (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT, status INTEGER NOT NULL, data TEXT NOT NULL)",
@@ -77,20 +77,11 @@ impl Database {
         }
 
         let mut tx = self.pool.begin().await?;
-        for &statement in SCHEMA_V2_STATEMENTS {
+        for &statement in SCHEMA_V3_STATEMENTS {
             sqlx::query(statement).execute(&mut *tx).await?;
         }
-        if current < 3 {
-            for statement in [
-                "ALTER TABLE apiKeys ADD COLUMN dailyTokenLimit INTEGER CHECK (dailyTokenLimit IS NULL OR (typeof(dailyTokenLimit) = 'integer' AND dailyTokenLimit BETWEEN 1 AND 9007199254740991))",
-                "ALTER TABLE apiKeys ADD COLUMN monthlyTokenLimit INTEGER CHECK (monthlyTokenLimit IS NULL OR (typeof(monthlyTokenLimit) = 'integer' AND monthlyTokenLimit BETWEEN 1 AND 9007199254740991))",
-                "ALTER TABLE apiKeys ADD COLUMN lifetimeTokenLimit INTEGER CHECK (lifetimeTokenLimit IS NULL OR (typeof(lifetimeTokenLimit) = 'integer' AND lifetimeTokenLimit BETWEEN 1 AND 9007199254740991))",
-                "ALTER TABLE apiKeys ADD COLUMN rpmLimit INTEGER CHECK (rpmLimit IS NULL OR (typeof(rpmLimit) = 'integer' AND rpmLimit BETWEEN 1 AND 9007199254740991))",
-                "ALTER TABLE apiKeys ADD COLUMN concurrentLimit INTEGER CHECK (concurrentLimit IS NULL OR (typeof(concurrentLimit) = 'integer' AND concurrentLimit BETWEEN 1 AND 9007199254740991))",
-            ] {
-                sqlx::query(statement).execute(&mut *tx).await?;
-            }
-        }
+        ensure_api_key_limit_columns(&mut tx).await?;
+        ensure_usage_history_cached_tokens(&mut tx).await?;
         if current < 4 {
             crate::features::usage::rebuild_api_key_usage(&mut tx).await?;
         }
@@ -107,4 +98,61 @@ impl Database {
         self.enforce_sidecar_modes()?;
         Ok(())
     }
+}
+
+async fn ensure_api_key_limit_columns(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> Result<(), DbError> {
+    use sqlx::Row;
+    let columns = sqlx::query("PRAGMA table_info(apiKeys)")
+        .fetch_all(&mut **tx)
+        .await?;
+    for (col, statement) in [
+        (
+            "dailyTokenLimit",
+            "ALTER TABLE apiKeys ADD COLUMN dailyTokenLimit INTEGER CHECK (dailyTokenLimit IS NULL OR (typeof(dailyTokenLimit) = 'integer' AND dailyTokenLimit BETWEEN 1 AND 9007199254740991))",
+        ),
+        (
+            "monthlyTokenLimit",
+            "ALTER TABLE apiKeys ADD COLUMN monthlyTokenLimit INTEGER CHECK (monthlyTokenLimit IS NULL OR (typeof(monthlyTokenLimit) = 'integer' AND monthlyTokenLimit BETWEEN 1 AND 9007199254740991))",
+        ),
+        (
+            "lifetimeTokenLimit",
+            "ALTER TABLE apiKeys ADD COLUMN lifetimeTokenLimit INTEGER CHECK (lifetimeTokenLimit IS NULL OR (typeof(lifetimeTokenLimit) = 'integer' AND lifetimeTokenLimit BETWEEN 1 AND 9007199254740991))",
+        ),
+        (
+            "rpmLimit",
+            "ALTER TABLE apiKeys ADD COLUMN rpmLimit INTEGER CHECK (rpmLimit IS NULL OR (typeof(rpmLimit) = 'integer' AND rpmLimit BETWEEN 1 AND 9007199254740991))",
+        ),
+        (
+            "concurrentLimit",
+            "ALTER TABLE apiKeys ADD COLUMN concurrentLimit INTEGER CHECK (concurrentLimit IS NULL OR (typeof(concurrentLimit) = 'integer' AND concurrentLimit BETWEEN 1 AND 9007199254740991))",
+        ),
+    ] {
+        if !columns
+            .iter()
+            .any(|row| row.get::<String, _>("name") == col)
+        {
+            sqlx::query(statement).execute(&mut **tx).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn ensure_usage_history_cached_tokens(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> Result<(), DbError> {
+    use sqlx::Row;
+    let columns = sqlx::query("PRAGMA table_info(usageHistory)")
+        .fetch_all(&mut **tx)
+        .await?;
+    let has_cached = columns
+        .iter()
+        .any(|row| row.get::<String, _>("name") == "cachedTokens");
+    if !has_cached {
+        sqlx::query("ALTER TABLE usageHistory ADD COLUMN cachedTokens INTEGER NOT NULL DEFAULT 0")
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }

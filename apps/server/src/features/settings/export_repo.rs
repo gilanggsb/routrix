@@ -214,7 +214,7 @@ async fn export_usage_history(
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
-        "SELECT id, timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cost, meta FROM usageHistory ORDER BY id",
+        "SELECT id, timestamp, provider, model, connectionId, apiKeyId, endpoint, promptTokens, completionTokens, cachedTokens, cost, meta FROM usageHistory ORDER BY id",
         |row| {
             Ok(json!({
                 "id": row.get::<i64, _>("id"),
@@ -226,6 +226,7 @@ async fn export_usage_history(
                 "endpoint": row.get::<Option<String>, _>("endpoint"),
                 "promptTokens": row.get::<i64, _>("promptTokens"),
                 "completionTokens": row.get::<i64, _>("completionTokens"),
+                "cachedTokens": row.get::<i64, _>("cachedTokens"),
                 "cost": row.get::<f64, _>("cost"),
                 "meta": row.get::<Option<String>, _>("meta"),
             }))

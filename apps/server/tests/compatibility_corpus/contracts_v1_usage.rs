@@ -155,7 +155,9 @@ pub(super) async fn verify_usage_deletes_and_logout(
         endpoint: Some("/v1/chat/completions".to_owned()),
         prompt_tokens: 10,
         completion_tokens: 4,
+        cached_tokens: 0,
         cost: 0.01,
+        meta: None,
         detail_id: "det-corpus-1".to_owned(),
         status: 200,
         detail_data: json!({

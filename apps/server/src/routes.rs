@@ -35,8 +35,11 @@ pub const PRICING: &str = "/api/pricing";
 
 pub const USAGE: &str = "/api/usage";
 pub const USAGE_STATS: &str = "/api/usage/stats";
+pub const USAGE_STREAM: &str = "/api/usage/stream";
 pub const USAGE_HISTORY: &str = "/api/usage/history";
+pub const USAGE_BREAKDOWN: &str = "/api/usage/breakdown";
 pub const USAGE_REQUEST_DETAILS: &str = "/api/usage/request-details";
+pub const USAGE_REQUEST_DETAILS_OPTIONS: &str = "/api/usage/request-details/options";
 
 pub const COMBOS: &str = "/api/combos";
 pub const COMBO_BY_ID: &str = "/api/combos/{id}";
