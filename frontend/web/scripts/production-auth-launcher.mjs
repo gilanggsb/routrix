@@ -58,6 +58,8 @@ export class ProductionAuthLauncher {
     this.dataDir = null;
     this.keyFile = null;
     this.keyProvisioned = false;
+    this.testPhase = null;
+    this.testFailure = null;
   }
 
   get signal() { return this.controller.signal; }
@@ -85,7 +87,7 @@ export class ProductionAuthLauncher {
     this.checkActive();
     const child = spawn(command, args, {
       cwd: options.cwd,
-      env: options.env,
+      env: options.env ?? (this.options.childEnvironment && this.options.childEnvironment(this.ownedRoot)),
       stdio: options.stdio ?? ['ignore', 'ignore', 'ignore'],
       detached: false
     });
@@ -147,6 +149,36 @@ export class ProductionAuthLauncher {
   async runCommand(command, args, options = {}) {
     this.checkActive();
     const child = this.spawnOwned(command, args, options);
+    let diagnostic = 'unclassified';
+    if (options.testDiagnostic) {
+      for (const stream of [child.stdout, child.stderr]) {
+        let buffer = '';
+        stream.setEncoding('utf8');
+        stream.on('data', (chunk) => {
+          buffer = (buffer + chunk).slice(-8192);
+          const matches = [...buffer.matchAll(/ROUTRIX_SMOKE_PHASE:(connect|unauth|login|csrf|export|import|api|dashboard|complete)\b/g)];
+          if (matches.length) this.testPhase = matches.at(-1)[1];
+          if (buffer.includes('ROUTRIX_SMOKE_FAILURE:response-headers-timeout')) this.testFailure = 'response-headers-timeout';
+        });
+      }
+    }
+    if (options.cargoDiagnostic && child.stderr) {
+      let firstLine = '';
+      let complete = false;
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => {
+        if (complete) return;
+        firstLine = (firstLine + chunk).slice(0, 4096);
+        const newline = firstLine.indexOf('\n');
+        if (newline === -1 && firstLine.length < 4096) return;
+        complete = true;
+        const diagnosticLine = newline === -1 ? firstLine : firstLine.slice(0, newline);
+        if (/no default toolchain configured|no default is configured|toolchain .* is not installed|rustc .* is not supported/i.test(diagnosticLine)) diagnostic = 'toolchain-unavailable';
+        else if (/no matching package named|failed to download|offline mode/i.test(diagnosticLine)) diagnostic = 'dependency-unavailable';
+        else if (/could not find `Cargo.toml`|manifest path .* does not exist/i.test(diagnosticLine)) diagnostic = 'manifest-unavailable';
+      });
+    }
+    let timedOut = false;
     let cancel;
     const abortPromise = new Promise((_, reject) => {
       cancel = () => reject(new LauncherAbortError());
@@ -155,14 +187,22 @@ export class ProductionAuthLauncher {
     });
     const exited = new Promise((resolve, reject) => {
       child.once('error', () => reject(new Error('owned command failed to start')));
-      child.once('exit', (code, signal) => {
+      child.once('close', (code, signal) => {
         if (code === 0 && signal === null) resolve();
-        else reject(new Error('owned command failed'));
+        else reject(new Error(code === null ? 'owned command terminated by signal' : `owned command exited ${code}${options.cargoDiagnostic ? ` (${diagnostic})` : ''}${options.testDiagnostic ? ` (phase ${this.testPhase ?? 'unknown'}${this.testFailure ? `; failure ${this.testFailure}` : ''})` : ''}`));
       });
     });
     try {
-      await deadline(Promise.race([exited, abortPromise]), this.options.commandTimeoutMs, () => this.abort());
+      await deadline(Promise.race([exited, abortPromise]), this.options.commandTimeoutMs, () => {
+        timedOut = true;
+        this.abort();
+      });
       this.checkActive();
+    } catch (error) {
+      if (timedOut && options.testDiagnostic) {
+        throw new Error(`owned test timed out (phase ${this.testPhase ?? 'unknown'}${this.testFailure ? `; failure ${this.testFailure}` : ''})`);
+      }
+      throw error;
     } finally {
       if (cancel) this.signal.removeEventListener('abort', cancel);
       await this.stopOwnedChild(child);
@@ -191,6 +231,8 @@ export class ProductionAuthLauncher {
     const parent = await realpath(this.options.tempParent ?? tmpdir());
     this.checkActive();
     this.ownedRoot = await realpath(await mkdtemp(join(parent, 'routrix-production-auth-')));
+    this.checkActive();
+    await this.options.prepareChildEnvironment?.(this.ownedRoot);
     this.checkActive();
   }
 
@@ -270,6 +312,7 @@ export class ProductionAuthLauncher {
     }
     const child = this.spawnOwned(this.options.serverBinary, args, {
       cwd: this.options.root,
+      env: this.options.childEnvironment?.(this.ownedRoot),
       stdio: ['ignore', 'pipe', 'ignore']
     });
     this.server = child;
@@ -309,6 +352,7 @@ export class ProductionAuthLauncher {
     const args = this.options.browserArgs(profileDirectory);
     const child = this.spawnOwned(this.options.browserBinary, args, {
       cwd: this.options.root,
+      env: this.options.childEnvironment?.(this.ownedRoot),
       stdio: ['ignore', 'ignore', 'pipe']
     });
     this.browser = child;
@@ -527,30 +571,50 @@ export class ProductionAuthLauncher {
     return actual;
   }
 
+  async stage(label, operation) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!this.options.safeDiagnostics) throw error;
+      const status = /^owned command exited (\d+)(?: \((toolchain-unavailable|dependency-unavailable|manifest-unavailable|unclassified)\))?$/.exec(error?.message ?? '');
+      const timeout = /^owned test timed out \(phase (connect|unauth|login|csrf|export|import|api|dashboard|complete|unknown)(?:; failure (response-headers-timeout))?\)$/.exec(error?.message ?? '');
+      const testExit = /^owned command exited (\d+) \(phase (connect|unauth|login|csrf|export|import|api|dashboard|complete|unknown)(?:; failure (response-headers-timeout))?\)$/.exec(error?.message ?? '');
+      const detail = testExit ? `exit ${testExit[1]}; phase ${testExit[2]}${testExit[3] ? `; failure ${testExit[3]}` : ''}` : timeout ? `timeout phase ${timeout[1]}${timeout[2] ? `; failure ${timeout[2]}` : ''}` : status ? `exit ${status[1]}${status[2] ? `; first-line category ${status[2]}` : ''}` : error?.message === 'canonical port unavailable' ? 'port unavailable' : 'failed';
+      throw new Error(`${label}: ${detail}`);
+    }
+  }
+
   async runMain() {
-    await this.requirePortFree();
-    await this.createOwnedRoot();
+    await this.stage('port preflight', () => this.requirePortFree());
+    await this.stage('temporary root', () => this.createOwnedRoot());
     const configPath = join(this.ownedRoot, 'auth.bin');
-    await this.runCommand(this.options.buildCommand, this.options.buildArgs, { cwd: this.options.web });
-    await this.runCommand(this.options.cargoCommand, this.options.cargoArgs, { cwd: this.options.root });
-    await this.verifyMissingConfig();
-    await this.provision(configPath);
-    await this.options.writeCredential(join(this.ownedRoot, 'credential.runtime'));
+    await this.stage('web build', () => this.runCommand(this.options.buildCommand, this.options.buildArgs, { cwd: this.options.web }));
+    await this.stage('cargo build', () => this.runCommand(this.options.cargoCommand, this.options.cargoArgs, {
+      cwd: this.options.root,
+      cargoDiagnostic: true,
+      stdio: ['ignore', 'ignore', 'pipe']
+    }));
+    await this.stage('missing config', () => this.verifyMissingConfig());
+    await this.stage('provision', () => this.provision(configPath));
+    await this.stage('runtime credential', () => this.options.writeCredential(join(this.ownedRoot, 'credential.runtime')));
     this.checkActive();
-    await this.options.writeOutputDirectory(join(this.ownedRoot, 'playwright-output'));
+    await this.stage('test output directory', () => this.options.writeOutputDirectory(join(this.ownedRoot, 'playwright-output')));
     this.checkActive();
-    await this.startServer(configPath);
-    await this.startControl(configPath);
-    await this.startWorkerMonitor();
+    await this.stage('server', () => this.startServer(configPath));
+    if (this.options.enableControl !== false) {
+      await this.stage('control', () => this.startControl(configPath));
+    }
+    await this.stage('worker monitor', () => this.startWorkerMonitor());
     if (this.options.browserBinary) {
-      await this.startBrowser(join(this.ownedRoot, 'browser-profile'));
+      await this.stage('browser', () => this.startBrowser(join(this.ownedRoot, 'browser-profile')));
     }
     this.checkActive();
-    await this.runCommand(this.options.testCommand, this.options.testArgs, {
+    await this.stage('test', () => this.runCommand(this.options.testCommand, this.options.testArgs, {
       cwd: this.options.web,
       env: this.options.testEnvironment(this.ownedRoot, this.cdpEndpoint),
-      stdio: ['ignore', 'inherit', 'inherit']
-    });
+      testDiagnostic: this.options.safeDiagnostics,
+      stdio: this.options.safeDiagnostics ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit']
+    }));
     this.checkActive();
   }
 
@@ -577,8 +641,17 @@ export class ProductionAuthLauncher {
       await capture(() => deadline(Promise.allSettled([...this.tasks]), this.options.stopTimeoutMs * 2));
       await capture(async () => {
         const directory = await this.validateOwnedRoot();
-        if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        if (directory) {
+          await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          try {
+            await lstat(directory);
+            throw new Error('owned temporary directory still exists');
+          } catch (error) {
+            if (error?.code !== 'ENOENT') throw error;
+          }
+        }
       });
+      if (this.children.size !== 0) errors.push(new Error('owned children remain'));
       if (errors.length > 0) throw errors[0];
     })();
     return this.cleaning;

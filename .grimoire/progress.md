@@ -3,26 +3,53 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261213-02-usage-request-details.md (done)
+Latest plan: .grimoire/plans/20261213-03-live-usage-smoke.md (done)
+
+## Done: Live authenticated usage smoke
+
+**Started:** 2026-12-13 | **Baseline:** Phase4 commit `40222e646d9911029cd034465abc95350868f018`
+**Goal:** Exercise the real dashboard and production-auth backend against isolated synthetic SQLite data with no provider traffic.
+**Completed:** 2026-12-14 | Independent review APPROVED. Smoke changes remain unstaged/uncommitted on baseline `40222e646d9911029cd034465abc95350868f018`.
+**Plan:** `.grimoire/plans/20261213-03-live-usage-smoke.md`
+**Summary:** Verified real authenticated dashboard → production-auth Rust backend integration against isolated synthetic SQLite data (`Live usage smoke completed; owned resources cleaned.`, zero external requests, zero temp roots remaining, port 20127 free). No API, schema, migration, or dependency changes. Non-blocking note: `frontend/web/playwright.config.ts` does not ignore `live-usage-smoke.spec.ts`, so default `npm run test:e2e` requires either skipping it or running `run-live-usage-smoke.mjs` directly.
+
+### Steps
+
+- [x] Prepare approved smoke plan and factual Phase4 tracking correction
+- [x] Implement and run isolated live smoke harness
+- [x] Independent review after implementation and coordinator checks (APPROVED)
+
+### Decisions
+
+- Temporary synthetic auth configuration is approved only under the task-owned private temp root; runtime values must never be printed, shell-read, logged, or committed.
+- Smoke changes remain unstaged and uncommitted.
+
+### Log
+
+- 2026-12-13: Verified clean baseline on `feat/usage-phase1-parity` at `40222e646d9911029cd034465abc95350868f018`.
+- 2026-12-13: Previous smoke failure was hidden by generic diagnostics; its precise failing stage and root cause were not established. Source inspection found inherited child environments and forwarded test output, preventing safe diagnosis; cleanup verification also needed strengthening. Added isolated child environments, redacted stage diagnostics and exact-root/owned-child cleanup checks. Current preflight reports canonical port 20127 unavailable; the unknown owner was not inspected or signaled. Node syntax checks passed and launcher fault injection passed 6/6. A focused launcher attempt stopped at port preflight with exit 1; production auth and SQLite were not exercised. Offline Cargo with a fresh isolated Cargo/Rustup home remained unverified and may require a task-owned toolchain/dependency cache. An attempted fault check under an empty environment also failed before harness execution because the approved temp parent was absent; no repository runtime was involved.
+- 2026-12-13: Applied one harness-only diagnostic fix: Cargo build now runs from the repository workspace root with `--workspace --release --offline --locked` and isolated `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, and minimal environment; stderr remains suppressed except for a redacted first-line category. Node syntax checks passed. The single isolated build attempt failed at `cargo build` with exit 1, category `toolchain-unavailable`; no smoke retry ran, and production auth/SQLite/dashboard were not exercised. Harness cleanup completed without a reported cleanup error.
+- 2026-12-14: Safe metadata showed installed Rust 1.92.0 toolchain and local Cargo registry cache; launcher syntax and fault checks passed 6/6. Added task-owned cache/toolchain preparation without reading user config or credentials. Added allowlisted test phase markers and response-header-timeout category capture without forwarding raw output. Final live attempt on preflight-free port 20127 failed before server startup at `cargo build`: sanitized exit 101, first-line category `unclassified`; therefore the prior `Timed out waiting for response headers` phase remains unconfirmed and no dashboard assertion evidence exists. Cleanup verification passed: owned temporary roots=0 and canonical port 20127 free. No product/backend changes made.
+- 2026-12-14: Sanitized Cargo diagnosis established the root cause: `rustc 1.92.0` fails MSRV for `sqlx@0.9.1` (`sqlx-core@0.9.1`, `sqlx-sqlite@0.9.1`, requires `rustc 1.94.0`). Updated harness only: `run-live-usage-smoke.mjs` uses installed `1.99.1-aarch64-apple-darwin`, sets `enableControl: false` (socket path under `tempParent` reached 109 bytes > macOS 104-byte `sun_path` limit; `control.sock` unused by smoke test), and raises cold release build timeout (`commandTimeoutMs: 600_000`, total `720_000`); `production-auth-launcher.mjs` classifies `rustc .* is not supported` as `toolchain-unavailable` and supports `enableControl !== false`; `live-usage-smoke.spec.ts` adds `declare const process` for `svelte-check`. Coordinator checks passed after final edits: `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run build`, `npm --prefix frontend/web run test:unit` (32/32), `real-process-lifecycle-tests.mjs` (6/6), and live smoke `node frontend/web/scripts/run-live-usage-smoke.mjs` (`exit 0`, `Live usage smoke completed; owned resources cleaned.`, zero external requests, zero temp roots left, port 20127 free). All smoke changes remain unstaged/uncommitted on baseline `40222e6`.
 
 ## Done: Usage Phase 4 — Request Details Filters and Pagination
 
 **Started:** 2026-12-13 | **Baseline:** Phase3 commit `c20fa38`
 **Goal:** Add authenticated metadata-only request-details filters and pagination while preserving defaults and recursive sanitization; add independent responsive UI controls.
-**Completed:** 2026-12-13 | T1/T2/T3 independently reviewed APPROVED. Phase4 remains unstaged/uncommitted per user instruction.
+**Completed:** 2026-12-13 | T1/T2/T3 independently reviewed APPROVED. Committed as `40222e646d9911029cd034465abc95350868f018`.
 **Summary:** Added authenticated request-details filtering/pagination with strict UTC date bounds, complete safe provider/model options enumeration, independent accessible responsive controls, stale-response protection, and deterministic backend/frontend coverage. No migration/dependency/body storage or secret exposure added. Manual visual, keyboard, touch, and screen-reader review remain unrun; live authenticated integration and large-history performance remain untested.
 
 ### Steps
 
 - [x] T1: Backend request-details filters and pagination (review APPROVED)
 - [x] T2: Authenticated provider/model enumeration endpoint (user-approved expansion; review APPROVED)
-- [ ] T3: Frontend request-details controls, complete options, and state
+- [x] T3: Frontend request-details controls, complete options, and state (review APPROVED)
 
 ### Decisions
 
 - Details filters use only stored `provider`, `model`, `status`, `timestamp` metadata; no prompt/response body filtering or storage.
 - Details remain independent of the summary period selector; explicit date filters control details.
-- Phase4 changes remain unstaged and uncommitted.
+- Phase4 changes were committed as `40222e646d9911029cd034465abc95350868f018`; subsequent live-smoke changes remain unstaged and uncommitted.
 
 
 ## Done: Usage Phase 3 — Top-N Breakdown
