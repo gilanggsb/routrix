@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::http::{HeaderMap, HeaderValue};
 use tokio::sync::Semaphore;
 
-use crate::features::auth::{AuthConfig, MAX_SECRET_BYTES};
+use crate::features::auth::{AuthConfig, LEGACY_SYNTHETIC_CLI_TOKEN, MAX_SECRET_BYTES};
 
 use super::{ApiError, Authenticated, CLI_TOKEN_HEADER, ProductionState, REAUTH_PASSWORD_HEADER};
 
@@ -64,6 +64,10 @@ pub(crate) async fn verify_reauth_credential(
         ReauthCredential::Password(bytes) | ReauthCredential::CliToken(bytes) => bytes,
     };
     if bytes.is_empty() || bytes.len() > MAX_SECRET_BYTES {
+        return Err(ApiError::Denied);
+    }
+    if matches!(&credential, ReauthCredential::CliToken(value) if value.as_slice() == LEGACY_SYNTHETIC_CLI_TOKEN.as_bytes())
+    {
         return Err(ApiError::Denied);
     }
     let permit = semaphore

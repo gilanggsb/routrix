@@ -5,6 +5,7 @@ AUTH_CONFIG ?= $(STATE_DIR)/auth.json
 KEY_FILE ?= $(STATE_DIR)/master.key
 DATA_DIR ?= $(STATE_DIR)/data
 PASSWORD_FILE ?= $(STATE_DIR)/password.txt
+CLI_TOKEN_FILE ?= $(STATE_DIR)/cli-token
 DEFAULT_DEV_PASSWORD ?= routrix-password
 
 .PHONY: help build build-web build-server provision reset-password run dev dev-backend dev-frontend \
@@ -28,7 +29,7 @@ provision: ## Provision local auth config and master key under $(STATE_DIR)
 	@chmod 700 "$(STATE_DIR)"
 	@if [ -f "$(AUTH_CONFIG)" ] && [ -f "$(KEY_FILE)" ]; then \
 		echo "Local auth config and master key already provisioned in $(STATE_DIR)."; \
-	elif [ -f "$(AUTH_CONFIG)" ] || [ -f "$(KEY_FILE)" ]; then \
+	elif [ -f "$(AUTH_CONFIG)" ] || [ -f "$(KEY_FILE)" ] || [ -f "$(CLI_TOKEN_FILE)" ]; then \
 		echo "Partial local state in $(STATE_DIR): remove or run 'make clean-local' before re-provisioning." >&2; \
 		exit 1; \
 	else \
@@ -40,11 +41,11 @@ provision: ## Provision local auth config and master key under $(STATE_DIR)
 			chmod 600 "$(PASSWORD_FILE)"; \
 			created_pw_file=1; \
 		fi; \
-		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)" --session-lifetime 900 || exit $$?; \
+		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)" --cli-token-file "$(CLI_TOKEN_FILE)" --session-lifetime 900 || exit $$?; \
 		if [ "$$created_pw_file" = 1 ]; then \
-			echo "Provisioned $(AUTH_CONFIG) and $(KEY_FILE) (default password: $(DEFAULT_DEV_PASSWORD))."; \
+			echo "Provisioned $(AUTH_CONFIG), $(KEY_FILE) and $(CLI_TOKEN_FILE) (default password: $(DEFAULT_DEV_PASSWORD))."; \
 		else \
-			echo "Provisioned $(AUTH_CONFIG) and $(KEY_FILE) (password from $(PASSWORD_FILE))."; \
+			echo "Provisioned $(AUTH_CONFIG), $(KEY_FILE) and $(CLI_TOKEN_FILE) (password from $(PASSWORD_FILE))."; \
 		fi; \
 	fi
 
