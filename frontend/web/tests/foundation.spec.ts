@@ -32,7 +32,11 @@ test('serves the production static frontend and deterministic 404s', async ({ pa
   await expect.poll(() => loadedStylesheets.size).toBeGreaterThan(0);
   await expect(page).toHaveTitle('Routrix');
   await expect(page.getByRole('heading', { name: 'Routrix' })).toBeVisible();
-  await expect(page.getByText('A minimal static frontend.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Get Started' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible();
+  await page.getByRole('button', { name: 'Combo Fallback' }).click();
+  await expect(page.getByRole('button', { name: 'Combo Fallback' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('img', { name: 'Routing diagram for Combo Fallback' })).toBeVisible();
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
   expect(failedRequests).toEqual([]);
