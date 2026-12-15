@@ -27,6 +27,9 @@ pub const MIN_PASSWORD_BYTES: usize = 8;
 pub const MAX_SECRET_BYTES: usize = 4096;
 pub const DEFAULT_PASSWORD: &str = "routrix-password";
 pub const LEGACY_DEV_PASSWORD: &str = "routrix-local-dev-password";
+/// CLI token that older provisioning tooling wrote into every auth config.
+/// It is public, so it is never accepted as a re-auth credential.
+pub const LEGACY_SYNTHETIC_CLI_TOKEN: &str = "routrix-owned-production-test-cli-token";
 
 pub(super) const SALT_LEN: usize = 16;
 pub(super) const VERIFIER_LEN: usize = 32;

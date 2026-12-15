@@ -95,3 +95,55 @@ async fn bounded_blocking_and_reauth_contracts() {
         .is_ok()
     );
 }
+
+#[tokio::test]
+async fn legacy_public_cli_token_is_never_accepted_for_reauth() {
+    use ring::rand::SystemRandom;
+
+    use crate::auth::{
+        AuthConfig, LEGACY_SYNTHETIC_CLI_TOKEN, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS,
+    };
+
+    // An auth config provisioned by older tooling still verifies the public
+    // token; the re-auth gate must refuse it anyway.
+    let path = super::helpers::temp_test_dir("legacy-cli-token");
+    AuthConfig::provision(
+        &path,
+        PASSWORD.as_bytes(),
+        LEGACY_SYNTHETIC_CLI_TOKEN.as_bytes(),
+        CookieTransport::LoopbackHttp,
+        "http://localhost:20127",
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &SystemRandom::new(),
+    )
+    .unwrap();
+    let raw_config = AuthConfig::load(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        raw_config
+            .verify_cli_token(LEGACY_SYNTHETIC_CLI_TOKEN.as_bytes())
+            .is_ok()
+    );
+
+    let config = Arc::new(raw_config);
+    let semaphore = Arc::new(Semaphore::new(1));
+    assert_eq!(
+        verify_reauth_credential(
+            config.clone(),
+            semaphore.clone(),
+            ReauthCredential::CliToken(LEGACY_SYNTHETIC_CLI_TOKEN.as_bytes().to_vec())
+        )
+        .await,
+        Err(ApiError::Denied)
+    );
+    assert!(
+        verify_reauth_credential(
+            config,
+            semaphore,
+            ReauthCredential::Password(PASSWORD.as_bytes().to_vec())
+        )
+        .await
+        .is_ok()
+    );
+}
