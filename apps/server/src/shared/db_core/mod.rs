@@ -178,6 +178,13 @@ impl Database {
         &self.backups_dir
     }
 
+    /// Runs a trivial query so a readiness probe can tell a live database from
+    /// a closed pool or an unreadable file.
+    pub async fn ping(&self) -> Result<(), DbError> {
+        sqlx::query("SELECT 1").execute(&self.pool).await?;
+        Ok(())
+    }
+
     pub async fn close(&self) {
         self.pool.close().await;
     }

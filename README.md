@@ -17,13 +17,18 @@ cd frontend/web
 npm run dev
 ```
 
-Build the static frontend and run the production Rust server on `127.0.0.1:20127`:
+Build the static frontend and run the production Rust server on `127.0.0.1:20127`
+(`make run` does the same and provisions local state under `.routrix/` first):
 
 ```sh
 cd frontend/web && npm run build
 cd ../..
-cargo run --release -p server
+cargo run --release -p server -- --auth-config .routrix/auth.json \
+  --data-dir .routrix/data --key-file .routrix/master.key
 ```
+
+Without `--auth-config` the server still starts, but warns that login and every API
+route answer `503`.
 
 Run validation and the production-server end-to-end test:
 
@@ -36,6 +41,69 @@ npm run check
 npm run build
 npm run test:e2e
 ```
+
+## Deploying on a server
+
+Defaults stay local-only: the server listens on `127.0.0.1:20127` and the dashboard
+accepts logins only from `http://127.0.0.1:20127`. For a server, terminate TLS in a
+reverse proxy (Caddy, nginx, …) and run routrix behind it.
+
+1. Build the frontend and a release binary:
+
+   ```sh
+   npm --prefix frontend/web run build
+   cargo build --release -p server --bin server --bin provision_test_auth
+   ```
+
+2. Copy `target/release/server` to the server, and copy `frontend/web/build/` next to
+   it as `web/` (the binary finds `web/` beside itself), or point `--static-dir` at it.
+
+3. Provision the auth config for the public HTTPS origin. Use your own password file;
+   without one the documented default password is used and must be changed at first
+   login.
+
+   ```sh
+   provision_test_auth /var/lib/routrix/auth.json /path/to/password.txt \
+     --key-file /var/lib/routrix/master.key \
+     --cli-token-file /var/lib/routrix/cli-token \
+     --origin https://routrix.example.com
+   ```
+
+   `--origin` takes `https://host[:port]` (cookies become `Secure`, for use behind a
+   TLS proxy) or a loopback `http://` origin; plain `http://` on a public host is
+   refused. `make provision ORIGIN=https://routrix.example.com` passes the same flag.
+   To move an existing install, provision a new auth config with the new origin and
+   keep the existing `master.key` and data directory.
+
+4. Start the server:
+
+   ```sh
+   server --auth-config /var/lib/routrix/auth.json \
+     --data-dir /var/lib/routrix/data --key-file /var/lib/routrix/master.key \
+     --bind 127.0.0.1:20127 --static-dir /opt/routrix/web
+   ```
+
+| Flag | Environment | Default | Purpose |
+| --- | --- | --- | --- |
+| `--bind IP:PORT` | `ROUTRIX_BIND` | `127.0.0.1:20127` | Listen address. Keep loopback when a proxy on the same host forwards to it; use `0.0.0.0:20127` or `[::]:20127` only when the proxy is elsewhere. |
+| `--static-dir DIR` | `ROUTRIX_STATIC_DIR` | build dir of the checkout, else `web/` next to the binary | Dashboard assets. A directory given here must contain `index.html`. |
+
+Flags win over environment variables. If the auth config, key file, database,
+migration, static directory or listen address is unusable, the server prints
+`routrix: startup failed: …` on stderr and exits with status 1 instead of serving
+`503`s. A warning is printed when it listens on a non-loopback address with a
+loopback-only origin.
+
+Login lockout counts failures per TCP peer, so behind a reverse proxy every client
+shares the proxy's address and one bucket.
+
+`GET /health` answers `200 ok` only when the auth config is loaded and, with
+`--data-dir`, the database answers a query; otherwise it answers `503 unavailable`.
+
+Inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,
+`/v1/responses`, `/v1/responses/compact`, their `/api/v1/*` aliases and the dashboard
+chat) accept JSON bodies up to 32 MiB, read only after the API key or session check;
+larger bodies get `413`. Management routes keep the 64 KiB limit.
 
 ## API Key Limits & Quotas
 

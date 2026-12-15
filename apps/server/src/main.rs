@@ -1,9 +1,15 @@
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{
+    ffi::OsString,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+};
 
 use axum::{Router, http::StatusCode, routing::get};
 use server::{
     api::{self, SystemClock},
-    auth::AuthConfig,
+    auth::{AuthConfig, CookieTransport},
     db::Database,
     keys::{ExternalKeyProvider, FileExternalKeyProvider},
     routes,
@@ -12,19 +18,75 @@ use server::{
 use tower_http::services::{ServeDir, ServeFile};
 
 pub const DEFAULT_ADDRESS: &str = "127.0.0.1:20127";
+/// Environment fallback for `--bind`.
+pub const BIND_ENV: &str = "ROUTRIX_BIND";
+/// Environment fallback for `--static-dir`.
+pub const STATIC_DIR_ENV: &str = "ROUTRIX_STATIC_DIR";
 
-fn frontend_directory() -> PathBuf {
+/// The SvelteKit build directory of the checkout this binary was compiled in.
+fn compiled_frontend_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/build")
 }
 
-fn with_static(api_router: Router) -> Router {
-    let frontend = frontend_directory();
-    let static_files = ServeDir::new(&frontend)
+fn has_index(directory: &Path) -> bool {
+    directory.join("index.html").is_file()
+}
+
+/// Dashboard assets when neither `--static-dir` nor `ROUTRIX_STATIC_DIR` is
+/// given: the checkout's build directory while it still exists (local
+/// `cargo run`), otherwise a `web/` directory next to the executable, which is
+/// where a copied release binary looks for its assets.
+fn default_frontend_directory() -> PathBuf {
+    let compiled = compiled_frontend_directory();
+    if has_index(&compiled) {
+        return compiled;
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|parent| parent.join("web")))
+        .filter(|candidate| has_index(candidate))
+        .unwrap_or(compiled)
+}
+
+/// What `/health` checks: an auth config is loaded and, with persistence, the
+/// database answers a query. The e2e fixture build passes `None` and always
+/// answers `ok`.
+#[derive(Clone)]
+struct Readiness {
+    configured: bool,
+    db: Option<Arc<Database>>,
+}
+
+impl Readiness {
+    async fn check(&self) -> (StatusCode, &'static str) {
+        if !self.configured {
+            return (StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+        }
+        if let Some(db) = &self.db
+            && db.ping().await.is_err()
+        {
+            return (StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+        }
+        (StatusCode::OK, "ok")
+    }
+}
+
+fn with_static(api_router: Router, frontend: &Path, readiness: Option<Readiness>) -> Router {
+    let static_files = ServeDir::new(frontend)
         .precompressed_br()
         .precompressed_gzip()
         .not_found_service(get(not_found));
 
-    let mut router = api_router.route(routes::HEALTH, get(health));
+    let health = get(move || {
+        let readiness = readiness.clone();
+        async move {
+            match readiness {
+                Some(readiness) => readiness.check().await,
+                None => (StatusCode::OK, "ok"),
+            }
+        }
+    });
+    let mut router = api_router.route(routes::HEALTH, health);
     for (route, rel_path) in routes::DASHBOARD_HTML_ROUTES {
         router = router.route_service(route, ServeFile::new(frontend.join(rel_path)));
     }
@@ -32,7 +94,18 @@ fn with_static(api_router: Router) -> Router {
 }
 
 pub fn app() -> Router {
-    with_static(default_api_router())
+    app_in(&default_frontend_directory())
+}
+
+fn app_in(frontend: &Path) -> Router {
+    #[cfg(feature = "e2e-fixture")]
+    let readiness = None;
+    #[cfg(not(feature = "e2e-fixture"))]
+    let readiness = Some(Readiness {
+        configured: false,
+        db: None,
+    });
+    with_static(default_api_router(), frontend, readiness)
 }
 
 pub fn app_with_config(config: Option<AuthConfig>) -> Router {
@@ -60,13 +133,37 @@ pub fn app_with_persistence_and_path(
     db: Option<Arc<Database>>,
     keys: Option<Arc<dyn ExternalKeyProvider>>,
 ) -> Router {
-    with_static(api::production_router_with_persistence_and_auth_path(
+    production_app(
+        &default_frontend_directory(),
         config,
         auth_config_path,
         db,
         keys,
-        Arc::new(SystemClock),
-    ))
+    )
+}
+
+fn production_app(
+    frontend: &Path,
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+) -> Router {
+    let readiness = Readiness {
+        configured: config.is_some(),
+        db: db.clone(),
+    };
+    with_static(
+        api::production_router_with_persistence_and_auth_path(
+            config,
+            auth_config_path,
+            db,
+            keys,
+            Arc::new(SystemClock),
+        ),
+        frontend,
+        Some(readiness),
+    )
 }
 
 fn default_api_router() -> Router {
@@ -80,89 +177,259 @@ fn default_api_router() -> Router {
     }
 }
 
+#[derive(Debug, Default)]
 struct ParsedArgs {
+    bind: Option<String>,
+    static_dir: Option<PathBuf>,
+    production: Option<ProductionArgs>,
+}
+
+#[derive(Debug)]
+struct ProductionArgs {
     auth_config: PathBuf,
     persistence: Option<(PathBuf, PathBuf)>,
 }
 
-fn parse_production_args(args: &[String]) -> Option<ParsedArgs> {
+const USAGE: &str = "usage: server [--auth-config PATH [--data-dir DIR --key-file PATH]] \
+                     [--bind IP:PORT] [--static-dir DIR]";
+
+fn set_once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(format!("{flag} given more than once"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
     let mut auth_config: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
     let mut key_file: Option<PathBuf> = None;
+    let mut bind: Option<String> = None;
+    let mut static_dir: Option<PathBuf> = None;
 
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
-        let value = args.get(index + 1)?;
+        if !matches!(
+            flag,
+            "--auth-config" | "--data-dir" | "--key-file" | "--bind" | "--static-dir"
+        ) {
+            return Err(format!("unknown argument {flag:?}\n{USAGE}"));
+        }
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
         match flag {
-            "--auth-config" if auth_config.is_none() => {
-                auth_config = Some(PathBuf::from(value));
-            }
-            "--data-dir" if data_dir.is_none() => {
-                data_dir = Some(PathBuf::from(value));
-            }
-            "--key-file" if key_file.is_none() => {
-                key_file = Some(PathBuf::from(value));
-            }
-            _ => return None,
+            "--auth-config" => set_once(&mut auth_config, flag, PathBuf::from(value))?,
+            "--data-dir" => set_once(&mut data_dir, flag, PathBuf::from(value))?,
+            "--key-file" => set_once(&mut key_file, flag, PathBuf::from(value))?,
+            "--bind" => set_once(&mut bind, flag, value.clone())?,
+            _ => set_once(&mut static_dir, flag, PathBuf::from(value))?,
         }
         index += 2;
     }
 
-    let auth_config = auth_config?;
     let persistence = match (data_dir, key_file) {
         (None, None) => None,
         (Some(data_dir), Some(key_file)) => Some((data_dir, key_file)),
-        _ => return None,
+        _ => return Err("--data-dir and --key-file must be given together".to_owned()),
     };
-    Some(ParsedArgs {
-        auth_config,
-        persistence,
+    let production = match (auth_config, persistence) {
+        (None, None) => None,
+        (None, Some(_)) => return Err("--data-dir and --key-file need --auth-config".to_owned()),
+        (Some(auth_config), persistence) => Some(ProductionArgs {
+            auth_config,
+            persistence,
+        }),
+    };
+    Ok(ParsedArgs {
+        bind,
+        static_dir,
+        production,
     })
 }
 
-async fn app_from_args(args: &[String]) -> Router {
-    if args.is_empty() {
-        return app();
+fn non_empty(value: Option<OsString>) -> Option<OsString> {
+    value.filter(|value| !value.is_empty())
+}
+
+/// `--bind`, then `ROUTRIX_BIND`, then the loopback default.
+fn resolve_bind(flag: Option<&str>, env: Option<OsString>) -> Result<SocketAddr, String> {
+    let raw = match (flag, non_empty(env)) {
+        (Some(flag), _) => flag.to_owned(),
+        (None, Some(env)) => env
+            .into_string()
+            .map_err(|_| format!("{BIND_ENV} is not valid UTF-8"))?,
+        (None, None) => DEFAULT_ADDRESS.to_owned(),
+    };
+    raw.parse().map_err(|_| {
+        format!(
+            "invalid bind address {raw:?}: expected IP:PORT such as 0.0.0.0:20127 or [::]:20127"
+        )
+    })
+}
+
+/// `--static-dir`, then `ROUTRIX_STATIC_DIR`, then [`default_frontend_directory`].
+/// A directory given explicitly must hold `index.html`.
+fn resolve_frontend_dir(flag: Option<PathBuf>, env: Option<OsString>) -> Result<PathBuf, String> {
+    let Some(directory) = flag.or_else(|| non_empty(env).map(PathBuf::from)) else {
+        return Ok(default_frontend_directory());
+    };
+    let directory = std::path::absolute(&directory).unwrap_or(directory);
+    if !has_index(&directory) {
+        return Err(format!(
+            "static dir {} has no index.html (build it with `npm --prefix frontend/web run build`)",
+            directory.display()
+        ));
     }
-    let Some(parsed) = parse_production_args(args) else {
-        // Any supplied but malformed production argument selects the fail-closed
-        // production runtime, even in an e2e-fixture build.
-        return app_with_config(None);
+    Ok(directory)
+}
+
+struct LoadedProduction {
+    auth_config: AuthConfig,
+    auth_config_path: PathBuf,
+    persistence: Option<(Arc<Database>, Arc<dyn ExternalKeyProvider>)>,
+}
+
+/// Loads every production input and names the first one that fails. Only
+/// paths and error kinds are reported, never secrets.
+async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, String> {
+    let auth_config_path = resolve_auth_config_path(args.auth_config.clone());
+    let auth_config = AuthConfig::load(&auth_config_path).map_err(|error| {
+        format!(
+            "cannot load auth config {}: {error}",
+            auth_config_path.display()
+        )
+    })?;
+    let Some((data_dir, key_file)) = &args.persistence else {
+        return Ok(LoadedProduction {
+            auth_config,
+            auth_config_path,
+            persistence: None,
+        });
     };
-    let auth_config_path = resolve_auth_config_path(parsed.auth_config);
-    let Ok(auth_config) = AuthConfig::load(&auth_config_path) else {
-        return app_with_config(None);
-    };
-    let Some((data_dir, key_file)) = parsed.persistence else {
-        return app_with_config_and_path(Some(auth_config), Some(auth_config_path));
-    };
-    let Ok(keys) = FileExternalKeyProvider::load(&key_file) else {
-        return app_with_config(None);
-    };
+    let keys = FileExternalKeyProvider::load(key_file)
+        .map_err(|error| format!("cannot load key file {}: {error}", key_file.display()))?;
     let keys: Arc<dyn ExternalKeyProvider> = Arc::new(keys);
-    let Ok(db) = Database::open(&data_dir).await else {
-        return app_with_config(None);
-    };
-    if db.migrate().await.is_err()
-        || db
-            .import_legacy_json_if_needed(keys.as_ref())
-            .await
-            .is_err()
-    {
+    let db = Database::open(data_dir)
+        .await
+        .map_err(|error| format!("cannot open database in {}: {error}", data_dir.display()))?;
+    if let Err(error) = db.migrate().await {
         db.close().await;
-        return app_with_config(None);
+        return Err(format!("database migration failed: {error}"));
     }
-    app_with_persistence_and_path(
-        Some(auth_config),
-        Some(auth_config_path),
-        Some(Arc::new(db)),
-        Some(keys),
+    if let Err(error) = db.import_legacy_json_if_needed(keys.as_ref()).await {
+        db.close().await;
+        return Err(format!("legacy data import failed: {error}"));
+    }
+    Ok(LoadedProduction {
+        auth_config,
+        auth_config_path,
+        persistence: Some((Arc::new(db), keys)),
+    })
+}
+
+fn loaded_app(frontend: &Path, loaded: LoadedProduction) -> Router {
+    let (db, keys) = match loaded.persistence {
+        Some((db, keys)) => (Some(db), Some(keys)),
+        None => (None, None),
+    };
+    production_app(
+        frontend,
+        Some(loaded.auth_config),
+        Some(loaded.auth_config_path),
+        db,
+        keys,
     )
 }
 
-async fn health() -> &'static str {
-    "ok"
+/// Test helper with the old fail-closed shape: any argument or startup problem
+/// yields a router whose API answers 503. The real binary exits instead.
+#[cfg(test)]
+async fn app_from_args(args: &[String]) -> Router {
+    let frontend = default_frontend_directory();
+    let Ok(parsed) = parse_args(args) else {
+        return app_with_config(None);
+    };
+    let Some(production) = &parsed.production else {
+        return app_in(&frontend);
+    };
+    match load_production(production).await {
+        Ok(loaded) => loaded_app(&frontend, loaded),
+        Err(_) => app_with_config(None),
+    }
+}
+
+/// Setups that start but will not work as the operator probably expects.
+fn startup_warnings(
+    address: SocketAddr,
+    frontend: &Path,
+    origin: Option<(CookieTransport, &str)>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if !has_index(frontend) {
+        warnings.push(format!(
+            "dashboard assets not found in {}; dashboard pages will answer 404. \
+             Pass --static-dir or set {STATIC_DIR_ENV}.",
+            frontend.display()
+        ));
+    }
+    match origin {
+        None if !cfg!(feature = "e2e-fixture") => warnings.push(
+            "no --auth-config given; login and every API route answer 503 until the server \
+             is started with a provisioned auth config."
+                .to_owned(),
+        ),
+        Some((CookieTransport::LoopbackHttp, origin)) if !address.ip().is_loopback() => warnings
+            .push(format!(
+                "listening on {address}, but the auth config only accepts dashboard logins from \
+                 {origin}. Provision it with --origin https://<your-host> and put a TLS \
+                 reverse proxy in front of routrix."
+            )),
+        _ => {}
+    }
+    warnings
+}
+
+async fn run(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(args)?;
+    let address = resolve_bind(parsed.bind.as_deref(), std::env::var_os(BIND_ENV))?;
+    let frontend =
+        resolve_frontend_dir(parsed.static_dir.clone(), std::env::var_os(STATIC_DIR_ENV))?;
+
+    let (app, warnings) = match &parsed.production {
+        None => (
+            app_in(&frontend),
+            startup_warnings(address, &frontend, None),
+        ),
+        Some(production) => {
+            let loaded = load_production(production).await?;
+            let warnings = startup_warnings(
+                address,
+                &frontend,
+                Some((
+                    loaded.auth_config.cookie_transport(),
+                    loaded.auth_config.canonical_origin(),
+                )),
+            );
+            (loaded_app(&frontend, loaded), warnings)
+        }
+    };
+    for warning in warnings {
+        eprintln!("routrix: warning: {warning}");
+    }
+
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .map_err(|error| format!("cannot listen on {address}: {error}"))?;
+    println!("Routrix listening on http://{address}");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .map_err(|error| format!("server stopped: {error}"))
 }
 
 async fn not_found() -> (StatusCode, &'static str) {
@@ -170,18 +437,15 @@ async fn not_found() -> (StatusCode, &'static str) {
 }
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let address: SocketAddr = DEFAULT_ADDRESS.parse().expect("valid server address");
-    let listener = tokio::net::TcpListener::bind(address).await?;
+async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let app = app_from_args(&args).await;
-
-    println!("Routrix listening on http://{address}");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
+    match run(&args).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("routrix: startup failed: {message}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]
