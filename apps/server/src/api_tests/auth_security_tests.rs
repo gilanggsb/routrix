@@ -240,3 +240,154 @@ async fn tampered_duplicate_and_wrong_key_sessions_are_denied_and_cleared() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert!(response.headers().get(SET_COOKIE).is_some());
 }
+
+fn forwarded_router(state: &crate::shared::http::ProductionState, peer: &str) -> axum::Router {
+    production_router_from_state(state.clone()).layer(axum::extract::connect_info::MockConnectInfo(
+        peer.parse::<SocketAddr>().unwrap(),
+    ))
+}
+
+async fn failed_login_from(router: &axum::Router, cf_ip: Option<&str>) -> StatusCode {
+    let mut request =
+        production_request(Method::POST, "/api/auth/login", r#"{"password":"invalid"}"#);
+    if let Some(ip) = cf_ip {
+        request
+            .headers_mut()
+            .insert("cf-connecting-ip", ip.parse().unwrap());
+    }
+    router.clone().oneshot(request).await.unwrap().status()
+}
+
+async fn lock_out(router: &axum::Router, cf_ip: Option<&str>) {
+    for _ in 0..LOGIN_FAILURE_THRESHOLD {
+        failed_login_from(router, cf_ip).await;
+    }
+}
+
+#[test]
+fn resolve_client_ip_trusts_header_only_with_flag_and_loopback_peer() {
+    use crate::shared::http::state::resolve_client_ip;
+    use axum::http::{HeaderMap, HeaderValue};
+    let header = |value: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-connecting-ip", HeaderValue::from_str(value).unwrap());
+        headers
+    };
+    let ip = |value: &str| value.parse::<std::net::IpAddr>().unwrap();
+    let client = header("203.0.113.7");
+    // Flag off: header ignored.
+    assert_eq!(
+        resolve_client_ip(false, ip("127.0.0.1"), &client),
+        ip("127.0.0.1")
+    );
+    // Flag on, non-loopback peer: header ignored.
+    assert_eq!(
+        resolve_client_ip(true, ip("198.51.100.1"), &client),
+        ip("198.51.100.1")
+    );
+    assert_eq!(
+        resolve_client_ip(true, ip("10.0.0.5"), &client),
+        ip("10.0.0.5")
+    );
+    // Flag on, loopback peer: header used.
+    for peer in ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1"] {
+        assert_eq!(
+            resolve_client_ip(true, ip(peer), &client),
+            ip("203.0.113.7")
+        );
+    }
+    assert_eq!(
+        resolve_client_ip(true, ip("127.0.0.1"), &header("2001:db8::1")),
+        ip("2001:db8::1")
+    );
+    // Invalid or missing header falls back to the peer.
+    for bad in ["not-an-ip", "203.0.113.7, 1.1.1.1", ""] {
+        assert_eq!(
+            resolve_client_ip(true, ip("127.0.0.1"), &header(bad)),
+            ip("127.0.0.1")
+        );
+    }
+    assert_eq!(
+        resolve_client_ip(true, ip("127.0.0.1"), &HeaderMap::new()),
+        ip("127.0.0.1")
+    );
+}
+
+#[tokio::test]
+async fn cf_connecting_ip_is_ignored_without_flag() {
+    let clock = Arc::new(ManualClock::new(6_000));
+    let state = production_state(Some(auth_config(CookieTransport::LoopbackHttp)), clock);
+    let router = forwarded_router(&state, "127.0.0.1:6000");
+    // Rotating the header must not dodge the lockout.
+    for attempt in 0..LOGIN_FAILURE_THRESHOLD {
+        failed_login_from(&router, Some(&format!("203.0.113.{attempt}"))).await;
+    }
+    assert_eq!(
+        failed_login_from(&router, Some("198.51.100.1")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn cf_connecting_ip_is_ignored_for_non_loopback_peer_even_with_flag() {
+    let clock = Arc::new(ManualClock::new(6_100));
+    let state = production_state(Some(auth_config(CookieTransport::LoopbackHttp)), clock)
+        .with_trust_cf_connecting_ip(true);
+    let router = forwarded_router(&state, "198.51.100.20:6100");
+    for attempt in 0..LOGIN_FAILURE_THRESHOLD {
+        failed_login_from(&router, Some(&format!("203.0.113.{attempt}"))).await;
+    }
+    assert_eq!(
+        failed_login_from(&router, Some("198.51.100.1")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn cf_connecting_ip_separates_lockout_per_forwarded_client() {
+    let clock = Arc::new(ManualClock::new(6_200));
+    let state = production_state(Some(auth_config(CookieTransport::LoopbackHttp)), clock)
+        .with_trust_cf_connecting_ip(true);
+    let router = forwarded_router(&state, "127.0.0.1:6200");
+    lock_out(&router, Some("203.0.113.1")).await;
+    assert_eq!(
+        failed_login_from(&router, Some("203.0.113.1")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // A different forwarded client is not locked, and can log in.
+    let mut request = production_request(
+        Method::POST,
+        "/api/auth/login",
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    );
+    request
+        .headers_mut()
+        .insert("cf-connecting-ip", "203.0.113.2".parse().unwrap());
+    assert_eq!(
+        router.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn invalid_cf_connecting_ip_falls_back_to_peer() {
+    let clock = Arc::new(ManualClock::new(6_300));
+    let state = production_state(Some(auth_config(CookieTransport::LoopbackHttp)), clock)
+        .with_trust_cf_connecting_ip(true);
+    let router = forwarded_router(&state, "127.0.0.1:6300");
+    lock_out(&router, Some("garbage")).await;
+    // The peer bucket is locked: missing header and another invalid one share it.
+    assert_eq!(
+        failed_login_from(&router, None).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        failed_login_from(&router, Some("also bad")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // A valid forwarded client is separate from the locked peer.
+    assert_eq!(
+        failed_login_from(&router, Some("203.0.113.50")).await,
+        StatusCode::UNAUTHORIZED
+    );
+}

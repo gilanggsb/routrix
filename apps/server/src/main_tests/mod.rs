@@ -12,6 +12,7 @@ use tower::ServiceExt;
 #[cfg(feature = "e2e-fixture")]
 mod fixture_precedence_tests;
 mod persistence_tests;
+mod security_headers_tests;
 mod startup_tests;
 
 pub(super) fn temp_root(name: &str) -> PathBuf {

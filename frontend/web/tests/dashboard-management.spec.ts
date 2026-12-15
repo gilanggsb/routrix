@@ -224,7 +224,9 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('button', { name: 'Add pattern' }).click();
   await page.getByRole('button', { name: 'Close modal' }).click();
   await expect(keyRow).toContainText('openai/*');
-  await expect(keyRow).toContainText('No limits');
+  // New keys get the default request limits (120 req/min, 10 parallel).
+  await expect(keyRow).toContainText('Speed: 120 req/min');
+  await expect(keyRow).toContainText('Parallel: 10 max');
 
   // Limits modal: cancel discards draft, invalid/server failure retains draft, save preserves access & persists reload.
   await keyRow.getByRole('button', { name: 'Limits for UI Key' }).click();

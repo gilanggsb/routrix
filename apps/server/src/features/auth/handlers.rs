@@ -127,17 +127,18 @@ pub(crate) async fn login_route(
         let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(&mut parts, &state)
             .await
             .map_err(|_| ApiError::Unavailable)?;
+        let client_ip = state.client_ip(peer.ip(), &parts.headers);
         let request = Request::from_parts(parts, body);
-        let peer_lock = state.peer_login_lock(peer.ip())?;
+        let peer_lock = state.peer_login_lock(client_ip)?;
         let peer_guard = peer_lock.lock().await;
         let result = async {
             let now = state.clock.now();
-            state.precheck_login(peer.ip(), now)?;
+            state.precheck_login(client_ip, now)?;
             let password = read_password_limited(request).await?;
             let verified_config = state.config()?;
             if let Err(error) = verify_password_bounded(&state, password).await {
                 if error == ApiError::Denied
-                    && state.record_login_failure(peer.ip(), state.clock.now())?
+                    && state.record_login_failure(client_ip, state.clock.now())?
                 {
                     return Err(ApiError::Limited);
                 }
@@ -150,9 +151,9 @@ pub(crate) async fn login_route(
                 return Err(ApiError::Denied);
             }
             let now = state.clock.now();
-            state.precheck_login(peer.ip(), now)?;
+            state.precheck_login(client_ip, now)?;
             let response = issue_session_pair(&state, &config, now, None)?;
-            state.clear_login_failures(peer.ip())?;
+            state.clear_login_failures(client_ip)?;
             Ok::<Response, ApiError>(response)
         }
         .await;
@@ -312,10 +313,11 @@ pub(crate) async fn change_password_route(
         let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(&mut parts, &state)
             .await
             .map_err(|_| ApiError::Unavailable)?;
+        let client_ip = state.client_ip(peer.ip(), &parts.headers);
         let request = Request::from_parts(parts, body);
         // Read before locking: a stalled body must not block logins or refreshes.
         let input = read_change_password_limited(request).await?;
-        let peer_lock = state.peer_login_lock(peer.ip())?;
+        let peer_lock = state.peer_login_lock(client_ip)?;
         let peer_guard = peer_lock.lock().await;
         let change_guard = state.password_change_lock.clone().lock_owned().await;
         let result = async {
@@ -330,17 +332,17 @@ pub(crate) async fn change_password_route(
                 return Err(ApiError::Denied);
             }
             let now = state.clock.now();
-            state.precheck_login(peer.ip(), now)?;
+            state.precheck_login(client_ip, now)?;
             if let Err(error) = verify_password_bounded(&state, input.current_password).await {
                 if error == ApiError::Denied
-                    && state.record_login_failure(peer.ip(), state.clock.now())?
+                    && state.record_login_failure(client_ip, state.clock.now())?
                 {
                     return Err(ApiError::Limited);
                 }
                 return Err(error);
             }
             let now = state.clock.now();
-            state.precheck_login(peer.ip(), now)?;
+            state.precheck_login(client_ip, now)?;
             // Spawned so that a client disconnect cannot leave the new password
             // on disk while the old config and sessions stay live in memory.
             let commit_state = state.clone();
@@ -354,7 +356,7 @@ pub(crate) async fn change_password_route(
             })
             .await
             .map_err(|_| ApiError::Unavailable)??;
-            state.clear_login_failures(peer.ip())?;
+            state.clear_login_failures(client_ip)?;
             Ok::<Response, ApiError>(response)
         }
         .await;

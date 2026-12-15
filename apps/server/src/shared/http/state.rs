@@ -72,6 +72,8 @@ pub(crate) struct ProductionState {
     pub(crate) peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     pub(crate) blocking: Arc<Semaphore>,
     pub(crate) live_usage: Arc<UsageLiveTracker>,
+    /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
+    pub(crate) trust_cf_connecting_ip: bool,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -94,6 +96,19 @@ impl ProductionState {
     pub(crate) fn with_auth_config_path(mut self, path: PathBuf) -> Self {
         self.auth_config_path = Some(resolve_auth_config_path(path));
         self
+    }
+
+    pub(crate) fn with_trust_cf_connecting_ip(mut self, trust: bool) -> Self {
+        self.trust_cf_connecting_ip = trust;
+        self
+    }
+
+    /// Per-client throttling key. The `CF-Connecting-IP` header counts only when
+    /// the operator opted in and the TCP peer is loopback (a local tunnel such
+    /// as cloudflared); otherwise the peer address is used and the header is
+    /// ignored. A missing or invalid header falls back to the peer.
+    pub(crate) fn client_ip(&self, peer: IpAddr, headers: &axum::http::HeaderMap) -> IpAddr {
+        resolve_client_ip(self.trust_cf_connecting_ip, peer, headers)
     }
 
     pub(crate) fn config(&self) -> Result<Arc<AuthConfig>, ApiError> {
@@ -194,6 +209,22 @@ impl ProductionState {
     }
 }
 
+pub(crate) fn resolve_client_ip(
+    trust_cf_connecting_ip: bool,
+    peer: IpAddr,
+    headers: &axum::http::HeaderMap,
+) -> IpAddr {
+    if !trust_cf_connecting_ip || !peer.to_canonical().is_loopback() {
+        return peer;
+    }
+    headers
+        .get("cf-connecting-ip")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
+        .unwrap_or(peer)
+}
+
 #[cfg(test)]
 pub(crate) fn production_state(
     config: Option<AuthConfig>,
@@ -261,5 +292,6 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
         live_usage: Arc::new(UsageLiveTracker::new()),
+        trust_cf_connecting_ip: false,
     }
 }

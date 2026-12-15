@@ -95,7 +95,7 @@ fn keys_provider_for_test() -> InMemoryKeyProvider {
 }
 
 #[tokio::test]
-async fn api_key_limit_metadata_defaults_to_unlimited_after_reopen() {
+async fn api_key_limit_metadata_defaults_apply_after_reopen() {
     let root = unique_dir("api-key-limit-defaults");
     let keys = InMemoryKeyProvider::single(1, [42u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
@@ -113,18 +113,29 @@ async fn api_key_limit_metadata_defaults_to_unlimited_after_reopen() {
     let db = Database::open(&root).await.unwrap();
     db.migrate().await.unwrap();
     let metadata = db.get_api_key_metadata("key-id").await.unwrap().unwrap();
-    for field in [
-        "dailyTokenLimit",
-        "monthlyTokenLimit",
-        "lifetimeTokenLimit",
-        "rpmLimit",
-        "concurrentLimit",
-    ] {
+    for field in ["dailyTokenLimit", "monthlyTokenLimit", "lifetimeTokenLimit"] {
         assert!(
             metadata.get(field).is_some_and(|value| value.is_null()),
             "missing {field}"
         );
     }
+    assert_eq!(metadata["rpmLimit"], 120);
+    assert_eq!(metadata["concurrentLimit"], 10);
+    // An explicit update to null still means unlimited.
+    let updated = db
+        .update_api_key_metadata(
+            "key-id",
+            None,
+            None,
+            None,
+            None,
+            [None, None, None, Some(None), Some(None)],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(updated["rpmLimit"].is_null());
+    assert!(updated["concurrentLimit"].is_null());
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }

@@ -38,7 +38,7 @@ use contracts_v1_usage::{verify_usage_deletes_and_logout, verify_v1_public_endpo
 use helpers::{parse_appendix_routes, test_auth_config, unique_dir};
 use manifest::{RouteDisposition, all_route_dispositions};
 
-const APPENDIX_MD: &str = include_str!("../../../audit/API_ROUTE_APPENDIX.md");
+const APPENDIX_MD: &str = include_str!("fixtures/API_ROUTE_APPENDIX.md");
 const MATRIX_MD: &str = include_str!("../../../.grimoire/evidence/P5-176-route-cutover-matrix.md");
 
 #[test]

@@ -99,12 +99,14 @@ Run validation and the production-server end-to-end test:
 
 ```sh
 cargo fmt --check
-cargo check --workspace
-cargo test --workspace
-cd frontend/web
-npm run check
-npm run build
-npm run test:e2e
+cargo test --workspace --offline --locked
+cargo test --workspace --features server/e2e-fixture --offline --locked
+npm --prefix frontend/web run check
+npm --prefix frontend/web run test:unit
+npm --prefix frontend/web run build
+npm --prefix frontend/web run test:e2e
+npm --prefix frontend/web run test:e2e:production-auth
+npm --prefix frontend/web run test:e2e:dashboard
 ```
 
 ## Deploying on a server
@@ -112,6 +114,12 @@ npm run test:e2e
 Defaults stay local-only: the server listens on `127.0.0.1:20127` and the dashboard
 accepts logins only from `http://127.0.0.1:20127`. For a server, terminate TLS in a
 reverse proxy (Caddy, nginx, …) and run routrix behind it.
+
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+`X-Frame-Options: DENY` and a same-origin `Content-Security-Policy` (with
+`frame-ancestors 'none'`). The CSP allows inline scripts and styles because the
+SvelteKit build embeds an inline bootstrap script. routrix does not set
+`Strict-Transport-Security`; set HSTS at the TLS edge (proxy or tunnel).
 
 1. Build the frontend and a release binary:
 
@@ -152,6 +160,7 @@ reverse proxy (Caddy, nginx, …) and run routrix behind it.
 | --- | --- | --- | --- |
 | `--bind IP:PORT` | `ROUTRIX_BIND` | `127.0.0.1:20127` | Listen address. Keep loopback when a proxy on the same host forwards to it; use `0.0.0.0:20127` or `[::]:20127` only when the proxy is elsewhere. |
 | `--static-dir DIR` | `ROUTRIX_STATIC_DIR` | build dir of the checkout, else `web/` next to the binary | Dashboard assets. A directory given here must contain `index.html`. |
+| `--trust-cf-connecting-ip` (no value) | `ROUTRIX_TRUST_CF_CONNECTING_IP=1` | off | Opt in to reading the client IP from the `CF-Connecting-IP` header for login lockout. Used only when the TCP peer is loopback (for example `cloudflared` on the same host); ignored for any other peer. Enable it only when the sole path to the listener is that local proxy. |
 
 Flags win over environment variables. If the auth config, key file, database,
 migration, static directory or listen address is unusable, the server prints
@@ -159,8 +168,13 @@ migration, static directory or listen address is unusable, the server prints
 `503`s. A warning is printed when it listens on a non-loopback address with a
 loopback-only origin.
 
-Login lockout counts failures per TCP peer, so behind a reverse proxy every client
-shares the proxy's address and one bucket.
+Login lockout counts failures per TCP peer by default, so behind a reverse proxy
+every client shares the proxy's address and one bucket. Behind `cloudflared` (or
+another local tunnel that sets `CF-Connecting-IP`), start with
+`--trust-cf-connecting-ip` to count per real client. The header is trusted only
+when the flag is on and the peer is loopback; a missing or invalid header falls
+back to the peer address. Do not enable it if the server is reachable from other
+hosts without going through that proxy.
 
 `GET /health` answers `200 ok` only when the auth config is loaded and, with
 `--data-dir`, the database answers a query; otherwise it answers `503 unavailable`.
@@ -172,7 +186,11 @@ larger bodies get `413`. Management routes keep the 64 KiB limit.
 
 ## API Key Limits & Quotas
 
-Admins can configure per-API-key limits (`dailyTokenLimit`, `monthlyTokenLimit`, `lifetimeTokenLimit`, `rpmLimit`, `concurrentLimit`) from `/dashboard/keys` or `PUT /api/keys/{id}` (all default to `null` / unlimited).
+Admins can configure per-API-key limits (`dailyTokenLimit`, `monthlyTokenLimit`, `lifetimeTokenLimit`, `rpmLimit`, `concurrentLimit`) from `/dashboard/keys` or `PUT /api/keys/{id}` .
+
+- **Defaults:** a new key gets `rpmLimit` = 120 requests per minute and `concurrentLimit` = 10 when you do not set them (`POST /api/keys` also accepts both fields). The token quotas (`dailyTokenLimit`, `monthlyTokenLimit`, `lifetimeTokenLimit`) default to `null` / unlimited. Upgrading to schema v5 fills these two defaults once on existing keys where the limit is `null`. Values you set are never changed.
+- **Unlimited on purpose:** set a limit to `null` (for example `PUT /api/keys/{id}` with `{"rpmLimit": null}`), or clear the field in the dashboard. A `null` limit stays unlimited.
+- **Counters are process-local:** RPM and concurrency counters live in memory and reset when the server restarts.
 
 - **Scope & excluded endpoints:** Limits apply to keyed inference requests across `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, model aliases, and keyed `/api/dashboard/chat/completions`. Unkeyed admin dashboard chat preserves existing behavior. Non-inference/utility endpoints (`/`, `/v1`, `/v1/models*`, `/v1beta/models`, `/v1/messages/count_tokens`, `/v1/web/fetch`, and `/api/*` management routes) are excluded.
 - **Rolling RPM & concurrency (single-process):** `rpmLimit` uses a rolling 60-second window and `concurrentLimit` holds a permit across upstream execution and downstream JSON/SSE body EOF or cancellation cleanup. The default `MemoryLimiter` runs in a single server process and resets runtime RPM/concurrency counters on restart.
