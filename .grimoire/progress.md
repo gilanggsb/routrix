@@ -3,7 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261213-01-api-key-limits.md (done)
+Latest plan: .grimoire/plans/20261215-01-default-password-change.md (in-progress)
+
+## Default password, forced change, reset
+
+**Started:** 2026-12-15 WIB
+**Goal:** Default `routrix-password` with forced change, Settings change form, terminal reset.
+**Plan:** `.grimoire/plans/20261215-01-default-password-change.md`
+**Next:** T2
 
 ## Done: Admin per-API-key limits
 
