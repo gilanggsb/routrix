@@ -202,7 +202,12 @@
 .rx-password-form {
   display: grid;
   gap: 1rem;
-  max-width: 34rem;
+}
+
+.rx-password-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
 }
 
 .rx-check {

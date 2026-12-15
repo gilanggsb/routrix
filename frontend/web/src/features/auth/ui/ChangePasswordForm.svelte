@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { KeyRound } from '@lucide/svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { submitPasswordChange } from '../logic/password';
 
@@ -38,49 +37,52 @@
 
 <form class="rx-password-form" onsubmit={handleSubmit}>
   <div class="rx-field">
-    <label for="password-current">Current password</label>
+    <label for="password-current">Current Password</label>
     <input
       id="password-current"
       name="currentPassword"
       type="password"
       autocomplete="current-password"
+      placeholder="Enter current password"
       bind:value={current}
       disabled={busy}
       required
     />
   </div>
-  <div class="rx-field">
-    <label for="password-new">New password</label>
-    <input
-      id="password-new"
-      name="newPassword"
-      type="password"
-      autocomplete="new-password"
-      bind:value={next}
-      disabled={busy}
-      required
-    />
-    <span class="rx-field-hint">8 to 4096 bytes. Do not use a default password.</span>
-  </div>
-  <div class="rx-field">
-    <label for="password-confirm">Confirm new password</label>
-    <input
-      id="password-confirm"
-      name="confirmPassword"
-      type="password"
-      autocomplete="new-password"
-      bind:value={confirm}
-      disabled={busy}
-      required
-    />
+  <div class="rx-password-pair">
+    <div class="rx-field">
+      <label for="password-new">New Password</label>
+      <input
+        id="password-new"
+        name="newPassword"
+        type="password"
+        autocomplete="new-password"
+        placeholder="Enter new password"
+        bind:value={next}
+        disabled={busy}
+        required
+      />
+    </div>
+    <div class="rx-field">
+      <label for="password-confirm">Confirm New Password</label>
+      <input
+        id="password-confirm"
+        name="confirmPassword"
+        type="password"
+        autocomplete="new-password"
+        placeholder="Confirm new password"
+        bind:value={confirm}
+        disabled={busy}
+        required
+      />
+    </div>
   </div>
 
   <StatusBanner {errorMsg} {notice} />
 
   <div class="rx-actions">
     <button class="rx-btn" type="submit" disabled={busy}>
-      <KeyRound size={15} />
-      <span>{busy ? 'Changing…' : 'Change password'}</span>
+      {busy ? 'Updating…' : 'Update Password'}
     </button>
   </div>
 </form>

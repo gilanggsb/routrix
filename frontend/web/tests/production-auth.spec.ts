@@ -289,9 +289,9 @@ test('a default password or gate response shows only the change form', async ({ 
   await expect(form).toBeVisible();
   expect(dataRequests).toEqual([]);
   await page.getByLabel('Current password').fill('placeholder-current');
-  await page.getByLabel('New password', { exact: true }).fill('placeholder-next');
+  await page.getByLabel('New Password', { exact: true }).fill('placeholder-next');
   await page.getByLabel('Confirm new password').fill('placeholder-other');
-  await page.getByRole('button', { name: 'Change password' }).click();
+  await page.getByRole('button', { name: 'Update Password' }).click();
   await expect(page.getByRole('alert')).toContainText('do not match');
   expect(posts).toEqual([]);
 
