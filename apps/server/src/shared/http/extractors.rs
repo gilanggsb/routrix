@@ -9,7 +9,7 @@ use crate::shared::{
     db_core::DbError, keys::KeyError, outbound::OutboundError, storage::StorageError,
 };
 
-use super::{ApiError, MAX_BODY_BYTES};
+use super::{ApiError, MAX_BODY_BYTES, MAX_GATEWAY_BODY_BYTES};
 
 pub(crate) fn require_json(headers: &HeaderMap) -> Result<(), ApiError> {
     let content_type = headers
@@ -39,6 +39,27 @@ pub(crate) async fn request_json_limited(
 
 pub(crate) async fn request_json(request: Request) -> Result<Value, ApiError> {
     request_json_limited(request, MAX_BODY_BYTES).await
+}
+
+/// Reads a gateway inference body up to [`MAX_GATEWAY_BODY_BYTES`]. A body over
+/// the limit answers `413` so clients can tell it apart from malformed JSON.
+pub(crate) async fn gateway_request_json(request: Request) -> Result<Value, ApiError> {
+    require_json(request.headers())?;
+    let bytes = gateway_body_bytes(request).await?;
+    serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidInput)
+}
+
+/// Collects a gateway inference body up to [`MAX_GATEWAY_BODY_BYTES`].
+pub(crate) async fn gateway_body_bytes(request: Request) -> Result<bytes::Bytes, ApiError> {
+    to_bytes(request.into_body(), MAX_GATEWAY_BODY_BYTES)
+        .await
+        .map_err(|error| {
+            if error.into_inner().is::<http_body_util::LengthLimitError>() {
+                ApiError::TooLarge
+            } else {
+                ApiError::InvalidInput
+            }
+        })
 }
 
 pub(crate) async fn optional_request_json(request: Request) -> Result<Option<Value>, ApiError> {
