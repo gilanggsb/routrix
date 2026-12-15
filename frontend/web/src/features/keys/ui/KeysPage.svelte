@@ -1,23 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { KeyRound, Plus } from '@lucide/svelte';
-  import type { ApiKeyMeta } from '../../../lib/api-client';
   import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
-  import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import {
-    buildKeyAccessCatalog,
-    createGeneratedKeyAction,
-    deleteKeyAction,
-    parseAllowList,
-    serializeAllowList,
-    toggleAllowEntry,
-    updateKeyLimitsAction,
-    updateKeyMetadataAction,
-    type KeyAccessGroup
-  } from '../logic/keys';
-  import { fetchKeyAccessCatalog, listApiKeys, type ApiKeyLimitsPayload } from '../services/keys-api';
+  import { parseAllowList } from '../logic/keys';
+  import { KeysState } from '../state/keys-state.svelte';
   import ApiEndpointCard from './ApiEndpointCard.svelte';
   import ApiKeyLimitsModal from './ApiKeyLimitsModal.svelte';
   import ApiKeyRow from './ApiKeyRow.svelte';
@@ -25,136 +13,15 @@
   import CreateKeyModal from './CreateKeyModal.svelte';
   import './KeysPage.css';
 
-  let apiKeys: ApiKeyMeta[] = $state([]);
-  let loading = $state(true);
-  let ui = $state(createActionState());
-
-  let showCreateModal = $state(false);
-  let createdPlaintextKey: string | null = $state(null);
-
-  let accessPickerKeyId: string | null = $state(null);
-  let accessCatalogGroups: KeyAccessGroup[] = $state([]);
-  let loadingCatalog = $state(false);
-  let limitsModalKeyId: string | null = $state(null);
-
-  let accessPickerKey = $derived(
-    accessPickerKeyId ? (apiKeys.find((k) => k.id === accessPickerKeyId) ?? null) : null
-  );
-  let limitsModalKey = $derived(
-    limitsModalKeyId ? (apiKeys.find((k) => k.id === limitsModalKeyId) ?? null) : null
-  );
-
-  async function loadKeys() {
-    loading = true;
-    const res = await listApiKeys();
-    loading = false;
-    apiKeys = res.apiKeys;
-    if (res.error) ui.errorMsg = res.error;
-  }
+  const state = new KeysState();
 
   onMount(() => {
-    void loadKeys();
+    void state.loadKeys();
   });
-
-  async function handleCreateKey(name: string): Promise<boolean> {
-    return createGeneratedKeyAction(ui, name, async (plaintextKey) => {
-      showCreateModal = false;
-      createdPlaintextKey = plaintextKey;
-      await loadKeys();
-    });
-  }
-
-  async function handleDelete(id: string) {
-    await deleteKeyAction(ui, id, async () => {
-      if (accessPickerKeyId === id) accessPickerKeyId = null;
-      if (limitsModalKeyId === id) limitsModalKeyId = null;
-      await loadKeys();
-    });
-  }
-
-  async function handleSaveLimits(
-    key: ApiKeyMeta,
-    payload: ApiKeyLimitsPayload
-  ): Promise<string | null> {
-    return updateKeyLimitsAction(ui, key, payload, async () => {
-      limitsModalKeyId = null;
-      await loadKeys();
-    });
-  }
-
-  async function handleToggleActive(key: ApiKeyMeta, nextActive: boolean) {
-    await updateKeyMetadataAction(ui, key, { isActive: nextActive }, loadKeys);
-  }
-
-  async function handleToggleRestrict(key: ApiKeyMeta, nextRestricted: boolean) {
-    await updateKeyMetadataAction(ui, key, { accessRestricted: nextRestricted }, loadKeys);
-  }
-
-  async function openAccessPicker(key: ApiKeyMeta) {
-    accessPickerKeyId = key.id;
-    loadingCatalog = true;
-    const catalog = await fetchKeyAccessCatalog();
-    loadingCatalog = false;
-    if (catalog.error) ui.errorMsg = catalog.error;
-    accessCatalogGroups = buildKeyAccessCatalog(catalog);
-  }
-
-  async function handleToggleAllowEntry(entry: string) {
-    if (!accessPickerKey) return;
-    const current = parseAllowList(accessPickerKey.accessAllow);
-    const next = toggleAllowEntry(current, entry);
-    await updateKeyMetadataAction(
-      ui,
-      accessPickerKey,
-      { accessRestricted: true, accessAllow: serializeAllowList(next) },
-      loadKeys
-    );
-  }
-
-  async function handleRemoveAllowEntry(key: ApiKeyMeta, entry: string) {
-    const current = parseAllowList(key.accessAllow);
-    const next = current.filter((item) => item.toLowerCase() !== entry.toLowerCase());
-    await updateKeyMetadataAction(
-      ui,
-      key,
-      { accessRestricted: true, accessAllow: serializeAllowList(next) },
-      loadKeys
-    );
-  }
-
-  async function handleSelectBatch(entries: string[]) {
-    if (!accessPickerKey) return;
-    const current = parseAllowList(accessPickerKey.accessAllow);
-    const next = [...current];
-    for (const entry of entries) {
-      if (!next.some((item) => item.toLowerCase() === entry.toLowerCase())) {
-        next.push(entry);
-      }
-    }
-    await updateKeyMetadataAction(
-      ui,
-      accessPickerKey,
-      { accessRestricted: true, accessAllow: serializeAllowList(next) },
-      loadKeys
-    );
-  }
-
-  async function handleDeselectBatch(entries: string[]) {
-    if (!accessPickerKey) return;
-    const removeSet = new Set(entries.map((e) => e.toLowerCase()));
-    const current = parseAllowList(accessPickerKey.accessAllow);
-    const next = current.filter((item) => !removeSet.has(item.toLowerCase()));
-    await updateKeyMetadataAction(
-      ui,
-      accessPickerKey,
-      { accessRestricted: true, accessAllow: serializeAllowList(next) },
-      loadKeys
-    );
-  }
 </script>
 
 <div class="keys-page">
-  <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
+  <StatusBanner errorMsg={state.ui.errorMsg} notice={state.ui.notice} />
 
   <ApiEndpointCard />
 
@@ -167,8 +34,8 @@
       <button
         type="button"
         class="rx-btn small"
-        disabled={ui.busy}
-        onclick={() => (showCreateModal = true)}
+        disabled={state.ui.busy}
+        onclick={() => (state.showCreateModal = true)}
       >
         <Plus size={15} />
         <span>Create Key</span>
@@ -186,9 +53,9 @@
       </div>
     </div>
 
-    {#if loading}
+    {#if state.loading}
       <p class="rx-muted">Loading API keys…</p>
-    {:else if apiKeys.length === 0}
+    {:else if state.apiKeys.length === 0}
       <div class="keys-empty-state">
         <div class="keys-empty-icon">
           <KeyRound size={26} />
@@ -198,8 +65,8 @@
         <button
           type="button"
           class="rx-btn small"
-          disabled={ui.busy}
-          onclick={() => (showCreateModal = true)}
+          disabled={state.ui.busy}
+          onclick={() => (state.showCreateModal = true)}
         >
           <Plus size={15} />
           <span>Create Key</span>
@@ -207,16 +74,16 @@
       </div>
     {:else}
       <div class="key-rows-list">
-        {#each apiKeys as item (item.id)}
+        {#each state.apiKeys as item (item.id)}
           <ApiKeyRow
             apiKey={item}
-            busy={ui.busy}
-            ontoggleActive={(k, next) => void handleToggleActive(k, next)}
-            ontoggleRestrict={(k, next) => void handleToggleRestrict(k, next)}
-            onopenAccessPicker={(k) => void openAccessPicker(k)}
-            onopenLimits={(k) => (limitsModalKeyId = k.id)}
-            onremoveAllowEntry={(k, entry) => void handleRemoveAllowEntry(k, entry)}
-            ondelete={(id) => void handleDelete(id)}
+            busy={state.ui.busy}
+            ontoggleActive={(k, next) => void state.toggleActive(k, next)}
+            ontoggleRestrict={(k, next) => void state.toggleRestrict(k, next)}
+            onopenAccessPicker={(k) => void state.openAccessPicker(k)}
+            onopenLimits={(k) => (state.limitsModalKeyId = k.id)}
+            onremoveAllowEntry={(k, entry) => void state.removeAllowEntry(k, entry)}
+            ondelete={(id) => void state.deleteKey(id)}
           />
         {/each}
       </div>
@@ -224,35 +91,35 @@
   </section>
 
   <CreateKeyModal
-    open={showCreateModal}
-    busy={ui.busy}
-    oncreate={handleCreateKey}
-    onclose={() => (showCreateModal = false)}
+    open={state.showCreateModal}
+    busy={state.ui.busy}
+    oncreate={state.createKey}
+    onclose={() => (state.showCreateModal = false)}
   />
 
   <CreatedKeyModal
-    plaintextKey={createdPlaintextKey}
-    onclose={() => (createdPlaintextKey = null)}
+    plaintextKey={state.createdPlaintextKey}
+    onclose={() => (state.createdPlaintextKey = null)}
   />
 
   <ModelPickerModal
-    open={accessPickerKey !== null}
-    title={accessPickerKey ? `Allowed for "${accessPickerKey.name}"` : 'Allowed models'}
-    groups={accessCatalogGroups}
-    selectedEntries={accessPickerKey ? parseAllowList(accessPickerKey.accessAllow) : []}
-    {loadingCatalog}
-    busy={ui.busy}
+    open={state.accessPickerKey !== null}
+    title={state.accessPickerKey ? `Allowed for "${state.accessPickerKey.name}"` : 'Allowed models'}
+    groups={state.accessCatalogGroups}
+    selectedEntries={state.accessPickerKey ? parseAllowList(state.accessPickerKey.accessAllow) : []}
+    loadingCatalog={state.loadingCatalog}
+    busy={state.ui.busy}
     customPatternPlaceholder="Add wildcard or custom pattern (e.g. openai/*)"
-    ontoggleEntry={(entry) => void handleToggleAllowEntry(entry)}
-    onselectBatch={(entries) => void handleSelectBatch(entries)}
-    ondeselectBatch={(entries) => void handleDeselectBatch(entries)}
-    onclose={() => (accessPickerKeyId = null)}
+    ontoggleEntry={(entry) => void state.toggleAllowEntry(entry)}
+    onselectBatch={(entries) => void state.selectBatch(entries)}
+    ondeselectBatch={(entries) => void state.deselectBatch(entries)}
+    onclose={() => (state.accessPickerKeyId = null)}
   />
 
   <ApiKeyLimitsModal
-    apiKey={limitsModalKey}
-    busy={ui.busy}
-    onsave={handleSaveLimits}
-    onclose={() => (limitsModalKeyId = null)}
+    apiKey={state.limitsModalKey}
+    busy={state.ui.busy}
+    onsave={state.saveLimits}
+    onclose={() => (state.limitsModalKeyId = null)}
   />
 </div>

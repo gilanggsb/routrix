@@ -1,0 +1,182 @@
+import type { ApiKeyMeta } from '../../../lib/api-client';
+import type { DashboardState } from '../../auth/logic/session';
+import type { SearchableSelectOption } from '../components/SearchableSelect.svelte';
+import {
+  buildChatCompletionRequest,
+  loadChatApiKeys,
+  loadChatModels,
+  selectableModelCategory,
+  sendGatewayChatAction,
+  type ChatCompletionMessage,
+  type ChatUsageSummary,
+  type SelectableModelOption
+} from '../logic/chat';
+import { dashboardSession } from './dashboard-session.svelte';
+
+export interface ChatPaneState {
+  turns: ChatCompletionMessage[];
+  streamingDraft: string;
+  failedPrompt: string;
+  errorMsg: string;
+  replyModel: string | null;
+  usage: ChatUsageSummary | null;
+}
+
+export function createPaneState(): ChatPaneState {
+  return {
+    turns: [],
+    streamingDraft: '',
+    failedPrompt: '',
+    errorMsg: '',
+    replyModel: null,
+    usage: null
+  };
+}
+
+/** Reactive state and dual-pane streaming orchestration for the Gateway Chat Playground. */
+export class ChatState {
+  sessionOverride = $state<DashboardState | null>(null);
+  apiKeys = $state<ApiKeyMeta[]>([]);
+  selectedApiKeyId = $state('');
+  modelOptions = $state<SelectableModelOption[]>([]);
+  modelInput = $state('');
+  compareMode = $state(false);
+  modelInputB = $state('');
+
+  showSystemPrompt = $state(false);
+  systemPrompt = $state('');
+  userPrompt = $state('');
+  streamEnabled = $state(true);
+  sending = $state(false);
+  pendingPrompt = $state('');
+
+  paneA = $state<ChatPaneState>(createPaneState());
+  paneB = $state<ChatPaneState>(createPaneState());
+
+  apiKeySelectOptions = $derived<SearchableSelectOption[]>([
+    { value: '', label: 'Dashboard Session', meta: 'Unrestricted' },
+    ...this.apiKeys.map((key) => ({
+      value: key.id,
+      label: key.name,
+      meta: key.accessRestricted ? 'Restricted' : 'Full Access'
+    }))
+  ]);
+
+  modelSelectOptions = $derived<SearchableSelectOption[]>(
+    this.modelOptions.map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+      meta: selectableModelCategory(opt)
+    }))
+  );
+
+  init = async (): Promise<void> => {
+    const [loadedModels, loadedKeys] = await Promise.all([loadChatModels(), loadChatApiKeys()]);
+    this.modelOptions = loadedModels.options;
+    this.apiKeys = loadedKeys;
+
+    if (loadedModels.options.length > 0 && !this.modelInput.trim()) {
+      this.modelInput = loadedModels.options[0].value;
+    }
+    if (loadedModels.options.length > 1 && !this.modelInputB.trim()) {
+      this.modelInputB = loadedModels.options[1].value;
+    } else if (loadedModels.options.length > 0 && !this.modelInputB.trim()) {
+      this.modelInputB = loadedModels.options[0].value;
+    }
+  };
+
+  clearConversation = (): void => {
+    this.paneA = createPaneState();
+    this.paneB = createPaneState();
+    this.pendingPrompt = '';
+  };
+
+  private async executePaneTurn(
+    pane: ChatPaneState,
+    targetModel: string,
+    promptText: string
+  ): Promise<'signed-out' | 'done'> {
+    const request = buildChatCompletionRequest(
+      targetModel,
+      promptText,
+      this.systemPrompt,
+      pane.turns,
+      this.streamEnabled,
+      this.selectedApiKeyId
+    );
+    if (!request) {
+      pane.errorMsg = 'Select a target model/combo/alias and enter a prompt message.';
+      return 'done';
+    }
+    try {
+      const outcome = await sendGatewayChatAction(request, (delta) => {
+        pane.streamingDraft = delta.content;
+        if (delta.model) pane.replyModel = delta.model;
+        if (delta.usage) pane.usage = delta.usage;
+      });
+      if (outcome.kind === 'signed-out') return 'signed-out';
+      if (outcome.kind === 'error') {
+        pane.streamingDraft = '';
+        pane.failedPrompt = promptText;
+        pane.errorMsg = `Gateway error (${outcome.status}): ${outcome.error}`;
+        return 'done';
+      }
+      pane.turns = [
+        ...pane.turns,
+        { role: 'user', content: promptText },
+        { role: 'assistant', content: outcome.content }
+      ];
+      pane.streamingDraft = '';
+      pane.replyModel = outcome.model ?? request.model;
+      pane.usage = outcome.usage;
+      return 'done';
+    } catch (error) {
+      pane.streamingDraft = '';
+      pane.failedPrompt = promptText;
+      pane.errorMsg =
+        error instanceof Error && error.message
+          ? `Gateway error: ${error.message}`
+          : 'Gateway request failed unexpectedly.';
+      return 'done';
+    }
+  }
+
+  sendMessage = async (): Promise<void> => {
+    this.paneA.errorMsg = '';
+    this.paneA.failedPrompt = '';
+    this.paneB.errorMsg = '';
+    this.paneB.failedPrompt = '';
+
+    const promptText = this.userPrompt.trim();
+    if (!this.modelInput.trim() || !promptText) {
+      this.paneA.errorMsg = 'Select a target model/combo/alias and enter a prompt message.';
+      return;
+    }
+    if (this.compareMode && !this.modelInputB.trim()) {
+      this.paneB.errorMsg = 'Select a comparison Model B.';
+      return;
+    }
+
+    this.sending = true;
+    this.pendingPrompt = promptText;
+    this.userPrompt = '';
+    this.paneA.streamingDraft = '';
+    this.paneB.streamingDraft = '';
+
+    try {
+      const results = await Promise.all([
+        this.executePaneTurn(this.paneA, this.modelInput, promptText),
+        this.compareMode
+          ? this.executePaneTurn(this.paneB, this.modelInputB, promptText)
+          : Promise.resolve('done')
+      ]);
+      if (results.includes('signed-out')) {
+        this.sessionOverride = 'signed-out';
+        dashboardSession.markSignedOut();
+      }
+    } finally {
+      this.pendingPrompt = '';
+      this.sending = false;
+    }
+  };
+}
