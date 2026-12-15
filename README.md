@@ -184,7 +184,11 @@ larger bodies get `413`. Management routes keep the 64 KiB limit.
 
 ## API Key Limits & Quotas
 
-Admins can configure per-API-key limits (`dailyTokenLimit`, `monthlyTokenLimit`, `lifetimeTokenLimit`, `rpmLimit`, `concurrentLimit`) from `/dashboard/keys` or `PUT /api/keys/{id}` (all default to `null` / unlimited).
+Admins can configure per-API-key limits (`dailyTokenLimit`, `monthlyTokenLimit`, `lifetimeTokenLimit`, `rpmLimit`, `concurrentLimit`) from `/dashboard/keys` or `PUT /api/keys/{id}` .
+
+- **Defaults:** a new key gets `rpmLimit` = 120 requests per minute and `concurrentLimit` = 10 when you do not set them (`POST /api/keys` also accepts both fields). The token quotas (`dailyTokenLimit`, `monthlyTokenLimit`, `lifetimeTokenLimit`) default to `null` / unlimited. Upgrading to schema v5 fills these two defaults once on existing keys where the limit is `null`. Values you set are never changed.
+- **Unlimited on purpose:** set a limit to `null` (for example `PUT /api/keys/{id}` with `{"rpmLimit": null}`), or clear the field in the dashboard. A `null` limit stays unlimited.
+- **Counters are process-local:** RPM and concurrency counters live in memory and reset when the server restarts.
 
 - **Scope & excluded endpoints:** Limits apply to keyed inference requests across `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, model aliases, and keyed `/api/dashboard/chat/completions`. Unkeyed admin dashboard chat preserves existing behavior. Non-inference/utility endpoints (`/`, `/v1`, `/v1/models*`, `/v1beta/models`, `/v1/messages/count_tokens`, `/v1/web/fetch`, and `/api/*` management routes) are excluded.
 - **Rolling RPM & concurrency (single-process):** `rpmLimit` uses a rolling 60-second window and `concurrentLimit` holds a permit across upstream execution and downstream JSON/SSE body EOF or cancellation cleanup. The default `MemoryLimiter` runs in a single server process and resets runtime RPM/concurrency counters on restart.

@@ -4,9 +4,9 @@ use serde_json::json;
 
 use crate::{
     db::{Database, DbError, SCHEMA_VERSION},
-    keys::InMemoryKeyProvider,
+    keys::{ExternalKeyProvider, InMemoryKeyProvider, seal_string},
     security::{create_new_private_file, create_private_dir},
-    shared::db_core::MigrationFailpoint,
+    shared::db_core::{DEFAULT_KEY_CONCURRENT_LIMIT, DEFAULT_KEY_RPM_LIMIT, MigrationFailpoint},
 };
 
 use super::unique_dir;
@@ -103,24 +103,26 @@ async fn populated_v2_api_key_and_usage_survive_upgrade_and_reopen() {
     ] {
         sqlx::query(statement).execute(&db.pool).await.unwrap();
     }
-    db.insert_api_key(&keys, "old-key", "fixture-value", "Old", "2026-01-01")
-        .await
-        .unwrap();
+    let sealed = seal_string(&keys.active_key().unwrap(), "fixture-value").unwrap();
+    sqlx::query(
+        "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES ('old-key', ?, 'Old', NULL, 1, '2026-01-01', 0, NULL)",
+    )
+    .bind(sealed)
+    .execute(&db.pool)
+    .await
+    .unwrap();
     db.migrate().await.unwrap();
     db.close().await;
     let db = Database::open(&root).await.unwrap();
     db.migrate().await.unwrap();
     let metadata = db.get_api_key_metadata("old-key").await.unwrap().unwrap();
     assert_eq!(metadata["name"], "Old");
-    for field in [
-        "dailyTokenLimit",
-        "monthlyTokenLimit",
-        "lifetimeTokenLimit",
-        "rpmLimit",
-        "concurrentLimit",
-    ] {
+    for field in ["dailyTokenLimit", "monthlyTokenLimit", "lifetimeTokenLimit"] {
         assert!(metadata.get(field).unwrap().is_null());
     }
+    // Pre-v5 key with NULL limits is backfilled with the defaults.
+    assert_eq!(metadata["rpmLimit"], DEFAULT_KEY_RPM_LIMIT);
+    assert_eq!(metadata["concurrentLimit"], DEFAULT_KEY_CONCURRENT_LIMIT);
     assert!(
         db.resolve_api_key_for_request(&keys, "fixture-value")
             .await
@@ -341,6 +343,63 @@ async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
     );
     assert_eq!(conn.data["region"], "us");
 
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn v5_migration_backfills_only_null_limits_and_runs_once() {
+    let root = unique_dir("v5-backfill");
+    let db = Database::open(&root).await.unwrap();
+    db.migrate().await.unwrap();
+    for (id, rpm, concurrent) in [
+        ("k-null", None, None),
+        ("k-set", Some(7i64), Some(3i64)),
+        ("k-mixed", Some(50), None),
+    ] {
+        sqlx::query(
+            "INSERT INTO apiKeys (id, key, name, createdAt, rpmLimit, concurrentLimit) VALUES (?, ?, ?, '2026-01-01', ?, ?)",
+        )
+        .bind(id)
+        .bind(format!("sealed-{id}"))
+        .bind(id)
+        .bind(rpm)
+        .bind(concurrent)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    // Pretend the database is still at v4.
+    sqlx::query("UPDATE _meta SET value = '4' WHERE key = 'schema_version'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.migrate().await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
+
+    let limits = |id: &'static str| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<i64>, Option<i64>)>(
+                "SELECT rpmLimit, concurrentLimit FROM apiKeys WHERE id = ?",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(limits("k-null").await, (Some(120), Some(10)));
+    assert_eq!(limits("k-set").await, (Some(7), Some(3)));
+    assert_eq!(limits("k-mixed").await, (Some(50), Some(10)));
+
+    // An explicit null set after the migration stays null on re-run.
+    sqlx::query("UPDATE apiKeys SET rpmLimit = NULL, concurrentLimit = NULL WHERE id = 'k-set'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.migrate().await.unwrap();
+    assert_eq!(limits("k-set").await, (None, None));
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }

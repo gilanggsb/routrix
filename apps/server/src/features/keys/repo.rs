@@ -4,7 +4,8 @@ use sqlx::Row;
 
 use crate::shared::{
     db_core::{
-        ApiKeyAccessRecord, ApiKeyInput, ApiKeyUsage, Database, DbError,
+        ApiKeyAccessRecord, ApiKeyInput, ApiKeyUsage, DEFAULT_KEY_CONCURRENT_LIMIT,
+        DEFAULT_KEY_RPM_LIMIT, Database, DbError,
         helpers::{bool_int, req_str},
     },
     keys::{ExternalKeyProvider, open_string, seal_string},
@@ -43,12 +44,14 @@ impl Database {
         let active_key = key_provider.active_key()?;
         let sealed = seal_string(&active_key, plaintext_key)?;
         sqlx::query(
-            "INSERT OR REPLACE INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES (?, ?, ?, NULL, 1, ?, 0, NULL)",
+            "INSERT OR REPLACE INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, NULL, 1, ?, 0, NULL, ?, ?)",
         )
         .bind(id)
         .bind(sealed)
         .bind(name)
         .bind(created_at)
+        .bind(DEFAULT_KEY_RPM_LIMIT)
+        .bind(DEFAULT_KEY_CONCURRENT_LIMIT)
         .execute(&self.pool)
         .await?;
         self.enforce_sidecar_modes()?;
@@ -217,7 +220,7 @@ impl Database {
         let active_key = key_provider.active_key()?;
         let sealed = seal_string(&active_key, &input.plaintext_key)?;
         sqlx::query(
-            "INSERT OR REPLACE INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&input.id)
         .bind(sealed)
@@ -227,6 +230,8 @@ impl Database {
         .bind(&input.created_at)
         .bind(if input.access_restricted { 1i64 } else { 0i64 })
         .bind(&input.access_allow)
+        .bind(DEFAULT_KEY_RPM_LIMIT)
+        .bind(DEFAULT_KEY_CONCURRENT_LIMIT)
         .execute(&self.pool)
         .await?;
         self.enforce_sidecar_modes()?;

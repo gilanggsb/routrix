@@ -138,6 +138,40 @@ async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_a
         StatusCode::CREATED
     );
 
+    let created = db.get_api_key_metadata("k-p5").await.unwrap().unwrap();
+    assert_eq!(created["rpmLimit"], 120);
+    assert_eq!(created["concurrentLimit"], 10);
+    for (id, body, rpm, concurrent) in [
+        (
+            "k-explicit",
+            r#"{"id":"k-explicit","name":"E","plaintextKey":"sk-e","rpmLimit":7,"concurrentLimit":3}"#,
+            json!(7),
+            json!(3),
+        ),
+        (
+            "k-unlimited",
+            r#"{"id":"k-unlimited","name":"U","plaintextKey":"sk-u","rpmLimit":null,"concurrentLimit":null}"#,
+            Value::Null,
+            Value::Null,
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(authed_request(
+                Method::POST,
+                "/api/keys",
+                &cookie,
+                &csrf,
+                body,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let metadata = db.get_api_key_metadata(id).await.unwrap().unwrap();
+        assert_eq!(metadata["rpmLimit"], rpm, "{id}");
+        assert_eq!(metadata["concurrentLimit"], concurrent, "{id}");
+    }
+
     let path = "/api/keys/k-p5";
     let initial = router.clone().oneshot(authed_request(Method::PUT, path, &cookie, &csrf, r#"{"name":"Policy Key","isActive":false,"accessRestricted":true,"accessAllow":["model-*"],"dailyTokenLimit":100,"monthlyTokenLimit":200,"lifetimeTokenLimit":300,"rpmLimit":4,"concurrentLimit":5}"#)).await.unwrap();
     assert_eq!(initial.status(), StatusCode::OK);

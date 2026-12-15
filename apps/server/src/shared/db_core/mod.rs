@@ -32,7 +32,11 @@ use crate::shared::{
     storage::StorageError,
 };
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
+/// Default per-key limits applied to new keys and backfilled onto existing
+/// keys with NULL limits by the v5 migration.
+pub const DEFAULT_KEY_RPM_LIMIT: i64 = 120;
+pub const DEFAULT_KEY_CONCURRENT_LIMIT: i64 = 10;
 pub const EXPORT_FORMAT_V1: &str = "routrix-encrypted-export-v1";
 pub(crate) const MAX_LEGACY_JSON_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_IMPORT_ROWS: usize = 50_000;

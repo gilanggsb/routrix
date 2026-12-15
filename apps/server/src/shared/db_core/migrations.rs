@@ -1,4 +1,6 @@
-use super::{Database, DbError, SCHEMA_VERSION};
+use super::{
+    DEFAULT_KEY_CONCURRENT_LIMIT, DEFAULT_KEY_RPM_LIMIT, Database, DbError, SCHEMA_VERSION,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MigrationFailpoint {
@@ -84,6 +86,15 @@ impl Database {
         ensure_usage_history_cached_tokens(&mut tx).await?;
         if current < 4 {
             crate::features::usage::rebuild_api_key_usage(&mut tx).await?;
+        }
+        if current > 0 && current < 5 {
+            sqlx::query(
+                "UPDATE apiKeys SET rpmLimit = COALESCE(rpmLimit, ?), concurrentLimit = COALESCE(concurrentLimit, ?) WHERE rpmLimit IS NULL OR concurrentLimit IS NULL",
+            )
+            .bind(DEFAULT_KEY_RPM_LIMIT)
+            .bind(DEFAULT_KEY_CONCURRENT_LIMIT)
+            .execute(&mut *tx)
+            .await?;
         }
         sqlx::query("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)")
             .bind(SCHEMA_VERSION.to_string())

@@ -48,9 +48,16 @@ pub(crate) async fn api_keys_post_route(
         let value = request_json(request).await?;
         let (_, timestamp) = format_epoch_utc(state.clock.now());
         let input = parse_api_key_post_input(&value, &timestamp)?;
+        let limits = parse_limits(value.as_object().ok_or(ApiError::InvalidInput)?)?;
         db.upsert_api_key(keys.as_ref(), &input)
             .await
             .map_err(map_db_error)?;
+        // Explicit limits (including null = unlimited) override the defaults.
+        if limits.iter().any(Option::is_some) {
+            db.update_api_key_metadata(&input.id, None, None, None, None, limits)
+                .await
+                .map_err(map_db_error)?;
+        }
         Ok::<Response, ApiError>(
             (
                 StatusCode::CREATED,
@@ -100,6 +107,28 @@ fn parse_api_key_post_input(value: &Value, timestamp: &str) -> Result<ApiKeyInpu
         access_restricted,
         access_allow,
     })
+}
+
+fn parse_limits(
+    obj: &serde_json::Map<String, Value>,
+) -> Result<[Option<Option<i64>>; 5], ApiError> {
+    let [daily, monthly, lifetime, rpm, concurrent] = [
+        "dailyTokenLimit",
+        "monthlyTokenLimit",
+        "lifetimeTokenLimit",
+        "rpmLimit",
+        "concurrentLimit",
+    ]
+    .map(|field| match obj.get(field) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(value) => value
+            .as_i64()
+            .filter(|v| (1..=9_007_199_254_740_991).contains(v))
+            .map(|v| Some(Some(v)))
+            .ok_or(ApiError::InvalidInput),
+    });
+    Ok([daily?, monthly?, lifetime?, rpm?, concurrent?])
 }
 
 fn parse_access_allow(value: Option<&Value>) -> Result<Option<String>, ApiError> {
@@ -162,24 +191,7 @@ pub(crate) async fn api_keys_put_id_route(
             None
         };
         let access_allow_ref = access_allow_owned.as_ref().map(|inner| inner.as_deref());
-        let limits = [
-            "dailyTokenLimit",
-            "monthlyTokenLimit",
-            "lifetimeTokenLimit",
-            "rpmLimit",
-            "concurrentLimit",
-        ]
-        .map(|field| match obj.get(field) {
-            None => Ok(None),
-            Some(Value::Null) => Ok(Some(None)),
-            Some(value) => value
-                .as_i64()
-                .filter(|v| (1..=9_007_199_254_740_991).contains(v))
-                .map(|v| Some(Some(v)))
-                .ok_or(ApiError::InvalidInput),
-        });
-        let [daily, monthly, lifetime, rpm, concurrent] = limits;
-        let limits = [daily?, monthly?, lifetime?, rpm?, concurrent?];
+        let limits = parse_limits(obj)?;
         let updated = db
             .update_api_key_metadata(
                 &id,
