@@ -1,5 +1,70 @@
 # Routrix
 
+A self-hosted, local gateway for AI/LLM APIs. Point your tools at one endpoint and
+manage upstream providers, API keys, routing and usage from a single dashboard.
+
+> **Status:** early (`0.1.0`). Expect rough edges and breaking changes.
+
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+
+## Features
+
+- **Multiple client formats:** OpenAI Chat Completions (`/v1/chat/completions`),
+  Anthropic Messages (`/v1/messages`) and OpenAI Responses (`/v1/responses`). Routrix
+  translates between them and the upstream format.
+- **Custom providers:** add OpenAI-compatible or Anthropic-compatible endpoints as
+  provider nodes.
+- **Model aliases and combos:** map a model name to another model, or to a combo
+  (fallback by default) of several models.
+- **API keys with limits:** per-key model allow-list, daily, monthly and lifetime
+  token quotas, requests per minute, and concurrency. See
+  [API Key Limits & Quotas](#api-key-limits--quotas).
+- **Usage tracking:** stats, history, breakdowns and a live request stream.
+- **Dashboard:** chat, providers, models, keys, proxy pools, usage and settings
+  (SvelteKit).
+- **Secure by default:** listens on loopback only, cookie sessions with CSRF
+  protection, secrets sealed with AES-256-GCM, master key kept outside the database,
+  encrypted database export.
+
+## Quick start
+
+Requirements:
+
+- Rust (edition 2024, so Rust 1.85 or newer) and `cargo`
+- Node.js 22.17 or newer, and `npm`
+- `make`
+
+```sh
+git clone <repo-url> routrix
+cd routrix
+(cd frontend/web && npm install)
+make run
+```
+
+`make run` builds the dashboard, creates local state under `.routrix/`, and starts the
+server on <http://127.0.0.1:20127>. Open `/dashboard` and sign in with the default
+password `routrix-password`. Routrix makes you change it first: until you do, data
+routes answer `403 password_change_required`.
+
+## Usage
+
+1. Open `/dashboard/providers` and add a provider with its base URL and credentials.
+2. Open `/dashboard/keys` and create an API key (`sk-...`).
+3. Call Routrix like you would call the upstream API:
+
+```sh
+curl http://127.0.0.1:20127/v1/chat/completions \
+  -H "Authorization: Bearer sk-..." \
+  -H "Content-Type: application/json" \
+  -d '{"model": "<model-alias-or-combo>", "messages": [{"role": "user", "content": "Hi"}]}'
+```
+
+Send the key as `Authorization: Bearer` or `x-api-key`, not both. Every `/v1/*`
+route also answers under `/api/v1/*`.
+
+Useful `make` targets: `run`, `dev` (backend plus Vite on `:5173`), `provision`,
+`reset-password` (restore the default password, keep data), `test`, `check`.
+
 ## Development
 
 Install frontend dependencies and browser support once:
@@ -113,3 +178,13 @@ Admins can configure per-API-key limits (`dailyTokenLimit`, `monthlyTokenLimit`,
 - **Rolling RPM & concurrency (single-process):** `rpmLimit` uses a rolling 60-second window and `concurrentLimit` holds a permit across upstream execution and downstream JSON/SSE body EOF or cancellation cleanup. The default `MemoryLimiter` runs in a single server process and resets runtime RPM/concurrency counters on restart.
 - **Future shared backend contract:** The `Limiter` / `Lease` abstraction in `apps/server/src/features/keys/limiter/` is backend-independent and assumes any future shared backend (e.g., Redis) implements atomic admission, lease expiry/TTL for crashed workers, and explicit async `release()` without awaiting inside `Drop`.
 - **UTC token quotas & soft-cap behavior:** Token quotas enforce committed reported `prompt + completion` tokens from SQLite (`apiKeyUsage`) using **UTC** calendar boundaries (`YYYY-MM-DD` daily, `YYYY-MM` monthly, `*` lifetime) and admission-time attribution. Quotas are **soft caps** checked before upstream dispatch: concurrent in-flight requests can overshoot, and missing or pruned `usageHistory` rows cannot substantiate historical lifetime totals. Usage persistence or quota-read failures surface explicit `503` errors (`usage_persistence_failed` / `quota_unavailable`) rather than silent bypass.
+
+## Contributing
+
+Issues and pull requests are welcome. Before you open a pull request, run the
+validation commands from [Development](#development) and keep the change focused.
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
+
+## License
+
+Routrix is licensed under the [Apache License 2.0](LICENSE).
