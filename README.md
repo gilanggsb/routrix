@@ -35,7 +35,7 @@ Requirements:
 - `make`
 
 ```sh
-git clone <repo-url> routrix
+git clone https://github.com/gilanggsb/routrix.git
 cd routrix
 (cd frontend/web && npm install)
 make run
@@ -184,6 +184,7 @@ Admins can configure per-API-key limits (`dailyTokenLimit`, `monthlyTokenLimit`,
 Issues and pull requests are welcome. Before you open a pull request, run the
 validation commands from [Development](#development) and keep the change focused.
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
+For security problems, see [SECURITY.md](SECURITY.md) and do not open a public issue.
 
 ## License
 
