@@ -1,15 +1,14 @@
 <script lang="ts">
   import { onMount, type Component, type Snippet } from 'svelte';
   import { page } from '$app/state';
-  import { endSession, requireSession, type DashboardState } from '../../auth/logic/session';
-  import { onPasswordChangeRequired } from '../../auth/services/auth-api';
+  import type { DashboardState } from '../../auth/logic/session';
   import ChangePasswordForm from '../../auth/ui/ChangePasswordForm.svelte';
   import {
     DASHBOARD_NAV_ITEMS,
     healthStatusText,
-    probeHealth,
     type NavIconKey
   } from '../logic/shell';
+  import { dashboardSession } from '../state/dashboard-session.svelte';
   import {
     Activity,
     Cpu,
@@ -41,28 +40,8 @@
   };
 
   let { title, subtitle, children }: Props = $props();
-  let sessionState: DashboardState = $state('checking');
-  let healthOk: boolean | null = $state(null);
-  let signingOut = $state(false);
-  let mustChangePassword = $derived.by(() => sessionState === 'password-change-required');
 
-  onMount(() => {
-    const unsubscribe = onPasswordChangeRequired(() => {
-      sessionState = 'password-change-required';
-    });
-    void (async () => {
-      sessionState = await requireSession();
-      healthOk = await probeHealth();
-    })();
-    return unsubscribe;
-  });
-
-  async function signOut() {
-    signingOut = true;
-    // The forced form stays up: 'submitting' would mount the data-loading children.
-    if (!mustChangePassword) sessionState = 'submitting';
-    sessionState = await endSession();
-  }
+  onMount(() => dashboardSession.mount());
 </script>
 
 <div class="rx-shell rx-dark-page">
@@ -71,12 +50,16 @@
       <p class="rx-eyebrow">Routrix Gateway</p>
       <strong>Core Control</strong>
       <div class="rx-health">
-        <span class="rx-dot" class:ok={healthOk === true} class:down={healthOk === false}></span>
-        <span>{healthStatusText(healthOk)}</span>
+        <span
+          class="rx-dot"
+          class:ok={dashboardSession.healthOk === true}
+          class:down={dashboardSession.healthOk === false}
+        ></span>
+        <span>{healthStatusText(dashboardSession.healthOk)}</span>
       </div>
     </div>
 
-    {#if !mustChangePassword}
+    {#if !dashboardSession.mustChangePassword}
       <nav class="rx-nav" aria-label="Dashboard navigation">
         {#each DASHBOARD_NAV_ITEMS as item}
           {@const Icon = NAV_ICONS[item.iconKey]}
@@ -94,7 +77,12 @@
     {/if}
 
     <div class="rx-sidebar-foot">
-      <button type="button" class="rx-btn secondary full" onclick={signOut} disabled={signingOut}>
+      <button
+        type="button"
+        class="rx-btn secondary full"
+        onclick={() => void dashboardSession.signOut()}
+        disabled={dashboardSession.signingOut}
+      >
         <LogOut size={15} />
         <span>Sign out</span>
       </button>
@@ -105,28 +93,30 @@
     <header class="rx-header">
       <div>
         <p class="rx-eyebrow">Production Management</p>
-        <h1>{mustChangePassword ? 'Change default password' : title}</h1>
+        <h1>{dashboardSession.mustChangePassword ? 'Change default password' : title}</h1>
         <p class="rx-subtitle">
-          {mustChangePassword ? 'Set a new password to continue to the dashboard.' : subtitle}
+          {dashboardSession.mustChangePassword
+            ? 'Set a new password to continue to the dashboard.'
+            : subtitle}
         </p>
       </div>
     </header>
 
-    {#if sessionState === 'checking'}
+    {#if dashboardSession.sessionState === 'checking'}
       <section class="rx-card" role="status" aria-live="polite">
         <p>Checking session…</p>
       </section>
-    {:else if mustChangePassword}
+    {:else if dashboardSession.mustChangePassword}
       <section class="rx-card" aria-labelledby="password-change-heading">
         <h2 id="password-change-heading">Change password</h2>
-        <ChangePasswordForm onchanged={() => (sessionState = 'authenticated')} />
+        <ChangePasswordForm onchanged={() => dashboardSession.markAuthenticated()} />
       </section>
-    {:else if sessionState === 'auth-unavailable'}
+    {:else if dashboardSession.sessionState === 'auth-unavailable'}
       <section class="rx-card rx-banner error" role="alert">
         <strong>Authentication unavailable.</strong> The local server is not configured.
       </section>
-    {:else if sessionState === 'authenticated' || sessionState === 'submitting'}
-      {@render children(sessionState)}
+    {:else if dashboardSession.sessionState === 'authenticated' || dashboardSession.sessionState === 'submitting'}
+      {@render children(dashboardSession.sessionState)}
     {/if}
   </main>
 </div>

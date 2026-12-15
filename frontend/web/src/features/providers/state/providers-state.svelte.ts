@@ -1,0 +1,219 @@
+import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
+import { createActionState } from '../../dashboard/logic/action-runner';
+import {
+  addProviderModelAction,
+  buildProviderCatalog,
+  deleteConnectionAction,
+  deleteNodeAction,
+  deleteProviderModelAction,
+  deleteSelectedConnectionsAction,
+  extractProviderModelRows,
+  importProviderModelsAction,
+  reorderConnectionsAction,
+  saveConnectionAction,
+  saveNodeAction,
+  testAllConnectionsAction,
+  testConnectionAction,
+  testNodeAction,
+  testProviderModelAction,
+  toggleConnectionActiveAction,
+  toggleProviderActiveAction,
+  type ProviderCardItem,
+  type ProviderModelRow
+} from '../logic/providers';
+import {
+  fetchProviderModelCatalog,
+  fetchProvidersAndNodes,
+  type ProviderConnectionPayload,
+  type ProviderNodePayload
+} from '../services/providers-api';
+
+/** Reactive state and orchestration for provider connections, custom nodes, and model aliases. */
+export class ProvidersState {
+  connections = $state<ProviderConnection[]>([]);
+  nodes = $state<ProviderNode[]>([]);
+  modelAliases = $state<Record<string, string>>({});
+  availableModels = $state<string[]>([]);
+  loading = $state(true);
+  ui = $state(createActionState());
+
+  showConnectionModal = $state(false);
+  editingConn = $state<ProviderConnection | null>(null);
+  connectionDefaultProvider = $state<string | undefined>(undefined);
+  connectionDefaultBaseUrl = $state<string | undefined>(undefined);
+
+  showNodeModal = $state(false);
+  editingNode = $state<ProviderNode | null>(null);
+  defaultNodeType = $state<'openai-compatible' | 'anthropic-compatible'>('openai-compatible');
+
+  catalog = $derived(buildProviderCatalog(this.connections, this.nodes));
+  allCards = $derived([...this.catalog.customCards, ...this.catalog.builtinCards]);
+  providerFormOptions = $derived(
+    this.allCards.map((card) => ({
+      id: card.id,
+      label: card.kind === 'custom' ? `${card.name} (${card.subtitle})` : card.name
+    }))
+  );
+
+  findCard(providerId: string | null): ProviderCardItem | null {
+    return providerId ? (this.allCards.find((card) => card.id === providerId) ?? null) : null;
+  }
+
+  modelRowsFor(card: ProviderCardItem): ProviderModelRow[] {
+    return extractProviderModelRows(card, this.modelAliases, this.availableModels);
+  }
+
+  loadAll = async (): Promise<void> => {
+    this.loading = true;
+    const [result, modelsResult] = await Promise.all([
+      fetchProvidersAndNodes(),
+      fetchProviderModelCatalog()
+    ]);
+    this.loading = false;
+    this.connections = result.connections;
+    this.nodes = result.nodes;
+    this.modelAliases = modelsResult.aliases;
+    this.availableModels = modelsResult.models;
+    if (result.error) this.ui.errorMsg = result.error;
+    else if (modelsResult.error) this.ui.errorMsg = modelsResult.error;
+  };
+
+  refreshModels = async (): Promise<void> => {
+    const modelsResult = await fetchProviderModelCatalog();
+    this.modelAliases = modelsResult.aliases;
+    this.availableModels = modelsResult.models;
+    if (modelsResult.error) this.ui.errorMsg = modelsResult.error;
+  };
+
+  openAddConnectionModal = (card?: ProviderCardItem | null): void => {
+    this.editingConn = null;
+    this.connectionDefaultProvider = card?.id;
+    this.connectionDefaultBaseUrl = card?.defaultBaseUrl;
+    this.showConnectionModal = true;
+  };
+
+  openEditConnectionModal = (conn: ProviderConnection): void => {
+    this.editingConn = conn;
+    this.connectionDefaultProvider = conn.provider;
+    this.connectionDefaultBaseUrl = undefined;
+    this.showConnectionModal = true;
+  };
+
+  closeConnectionModal = (): void => {
+    this.showConnectionModal = false;
+    this.editingConn = null;
+  };
+
+  openAddNodeModal = (nodeType: 'openai-compatible' | 'anthropic-compatible'): void => {
+    this.editingNode = null;
+    this.defaultNodeType = nodeType;
+    this.showNodeModal = true;
+  };
+
+  openEditNodeModal = (node: ProviderNode): void => {
+    this.editingNode = node;
+    this.defaultNodeType =
+      node.type === 'anthropic-compatible' ? 'anthropic-compatible' : 'openai-compatible';
+    this.showNodeModal = true;
+  };
+
+  closeNodeModal = (): void => {
+    this.showNodeModal = false;
+    this.editingNode = null;
+  };
+
+  saveConnection = async (payload: ProviderConnectionPayload): Promise<void> => {
+    await saveConnectionAction(this.ui, this.editingConn?.id ?? null, payload, async () => {
+      this.closeConnectionModal();
+      await this.loadAll();
+    });
+  };
+
+  deleteConnection = async (id: string, name?: string): Promise<void> => {
+    await deleteConnectionAction(
+      this.ui,
+      id,
+      async () => {
+        if (this.editingConn?.id === id) {
+          this.closeConnectionModal();
+        }
+        await this.loadAll();
+      },
+      name
+    );
+  };
+
+  deleteSelectedConnections = async (ids: string[]): Promise<void> => {
+    await deleteSelectedConnectionsAction(this.ui, ids, this.loadAll);
+  };
+
+  reorderConnection = async (
+    connections: ProviderConnection[],
+    id: string,
+    dir: 'up' | 'down'
+  ): Promise<void> => {
+    await reorderConnectionsAction(this.ui, connections, id, dir, this.loadAll);
+  };
+
+  testConnection = async (id: string, name?: string): Promise<void> => {
+    await testConnectionAction(this.ui, id, name);
+  };
+
+  testAllConnections = async (connections: ProviderConnection[]): Promise<void> => {
+    await testAllConnectionsAction(this.ui, connections);
+  };
+
+  toggleConnectionActive = async (conn: ProviderConnection, next: boolean): Promise<void> => {
+    await toggleConnectionActiveAction(this.ui, conn, next, this.loadAll);
+  };
+
+  toggleProviderActive = async (card: ProviderCardItem, next: boolean): Promise<void> => {
+    await toggleProviderActiveAction(this.ui, card.connections, next, this.loadAll);
+  };
+
+  saveNode = async (payload: ProviderNodePayload): Promise<void> => {
+    await saveNodeAction(this.ui, this.editingNode?.id ?? null, payload, async () => {
+      this.closeNodeModal();
+      await this.loadAll();
+    });
+  };
+
+  testNode = async (id: string, name?: string): Promise<void> => {
+    await testNodeAction(this.ui, id, name);
+  };
+
+  deleteNode = async (id: string, name?: string, onDeleted?: () => void): Promise<void> => {
+    await deleteNodeAction(
+      this.ui,
+      id,
+      async () => {
+        if (this.editingNode?.id === id) {
+          this.closeNodeModal();
+        }
+        await this.loadAll();
+        onDeleted?.();
+      },
+      name
+    );
+  };
+
+  addModel = (prefix: string, modelInput: string, rows: ProviderModelRow[]) => {
+    return addProviderModelAction(this.ui, prefix, modelInput, rows, this.refreshModels);
+  };
+
+  deleteModel = async (aliasKey: string): Promise<void> => {
+    await deleteProviderModelAction(this.ui, aliasKey, this.refreshModels);
+  };
+
+  importModels = async (
+    connId: string,
+    prefix: string,
+    rows: ProviderModelRow[]
+  ): Promise<void> => {
+    await importProviderModelsAction(this.ui, connId, prefix, rows, this.refreshModels);
+  };
+
+  testModel = (fullModel: string) => {
+    return testProviderModelAction(this.ui, fullModel);
+  };
+}
