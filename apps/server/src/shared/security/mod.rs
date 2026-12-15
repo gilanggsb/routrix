@@ -38,8 +38,8 @@ impl fmt::Display for SecurityError {
 impl std::error::Error for SecurityError {}
 
 pub use fs_private::{
-    create_new_private_file, create_private_dir, open_private_file_readonly, set_file_mode,
-    validate_private_path, verify_existing_private_file, write_private_file,
+    create_new_private_file, create_private_dir, open_private_file_readonly, replace_private_file,
+    set_file_mode, validate_private_path, verify_existing_private_file, write_private_file,
 };
 pub use redaction::{CliTokenVerifier, Redactor, SecretEnvelope, zeroize_bytes};
 pub use ssrf::{

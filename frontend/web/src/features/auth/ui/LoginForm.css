@@ -8,6 +8,11 @@
   font-weight: 700;
 }
 
+.login-form .login-hint {
+  font-size: 0.76rem;
+  color: var(--rx-text-muted);
+}
+
 .login-form input,
 .login-form button {
   min-height: 2.75rem;

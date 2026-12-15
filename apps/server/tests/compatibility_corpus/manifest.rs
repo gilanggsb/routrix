@@ -15,7 +15,7 @@ pub(super) enum RouteDisposition {
 }
 
 pub(super) fn all_route_dispositions() -> Vec<(&'static str, RouteDisposition, &'static str)> {
-    let mut all = Vec::with_capacity(176);
+    let mut all = Vec::with_capacity(177);
     all.extend_from_slice(manifest_auth_cli::ENTRIES);
     all.extend_from_slice(manifest_models_oauth::ENTRIES);
     all.extend_from_slice(manifest_providers_proxy::ENTRIES);

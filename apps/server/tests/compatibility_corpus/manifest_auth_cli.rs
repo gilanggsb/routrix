@@ -27,6 +27,11 @@ pub(super) const ENTRIES: &[(&str, RouteDisposition, &str)] = &[
         "OIDC enterprise SSO deferred outside MVP core",
     ),
     (
+        "/api/auth/password",
+        RouteDisposition::NativeVerified,
+        "Rust native session+CSRF+Origin password change with login limiter and session revocation (T3)",
+    ),
+    (
         "/api/auth/reset-password",
         RouteDisposition::IntentionalSecurityChange,
         "Removed unauthenticated/local-only password reset backdoor (T0.3/T0.9 fail-closed auth)",

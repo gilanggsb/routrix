@@ -16,8 +16,16 @@ pub(crate) async fn health_route() -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 
-pub(crate) async fn require_login_route() -> Response {
-    (StatusCode::OK, Json(json!({ "requireLogin": true }))).into_response()
+pub(crate) async fn require_login_route(State(state): State<ProductionState>) -> Response {
+    let default_password = state.is_default_password().unwrap_or(false);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "requireLogin": true,
+            "defaultPassword": default_password,
+        })),
+    )
+        .into_response()
 }
 
 pub(crate) async fn settings_get_route(

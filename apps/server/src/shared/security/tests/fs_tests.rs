@@ -4,7 +4,8 @@ use std::{fs, path::PathBuf};
 use std::os::unix;
 
 use super::super::{
-    SecurityError, create_new_private_file, create_private_dir, write_private_file,
+    SecurityError, create_new_private_file, create_private_dir, replace_private_file,
+    write_private_file,
 };
 
 fn unique_test_path(name: &str) -> PathBuf {
@@ -261,6 +262,132 @@ fn create_private_dir_rejects_symlinked_ancestor() {
         unix::fs::symlink(&real, &linked).map_err(|_| SecurityError::Io)?;
         assert!(create_private_dir(&linked.join("sub")).is_err());
         assert!(!linked.join("sub").exists());
+        Ok::<(), SecurityError>(())
+    })();
+    let _ = fs::remove_dir_all(&root);
+    result.unwrap();
+}
+
+#[test]
+fn replace_private_file_replaces_existing_atomically_with_0600_mode_and_no_leftover_temp() {
+    let root = unique_test_path("security-replace-atomic");
+    let file = root.join("secret.bin");
+    let result = (|| {
+        create_private_dir(&root)?;
+        write_private_file(&file, b"initial")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644))
+                .map_err(|_| SecurityError::Io)?;
+        }
+
+        replace_private_file(&file, b"updated")?;
+
+        assert_eq!(
+            fs::read(&file).map_err(|_| SecurityError::Io)?,
+            b"updated".to_vec()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&file)
+                    .map_err(|_| SecurityError::Io)?
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        let entries: Vec<_> = fs::read_dir(&root)
+            .map_err(|_| SecurityError::Io)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| SecurityError::Io)?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].file_name(), "secret.bin");
+        Ok::<(), SecurityError>(())
+    })();
+    let _ = fs::remove_dir_all(&root);
+    result.unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn replace_private_file_rejects_symlink_ancestor_directory_and_traversal() {
+    let root = unique_test_path("security-replace-rejections");
+    let real_dir = root.join("real");
+    let linked_dir = root.join("linked");
+    let real_file = real_dir.join("real.bin");
+    let link_file = real_dir.join("link.bin");
+    let existing_dir = real_dir.join("subdir");
+    let result = (|| {
+        create_private_dir(&real_dir)?;
+        create_private_dir(&existing_dir)?;
+        write_private_file(&real_file, b"keep-me")?;
+        unix::fs::symlink(&real_dir, &linked_dir).map_err(|_| SecurityError::Io)?;
+        unix::fs::symlink(&real_file, &link_file).map_err(|_| SecurityError::Io)?;
+
+        assert!(replace_private_file(&link_file, b"bad").is_err());
+        assert_eq!(
+            fs::read(&real_file).map_err(|_| SecurityError::Io)?,
+            b"keep-me".to_vec()
+        );
+
+        assert!(replace_private_file(&linked_dir.join("new.bin"), b"bad").is_err());
+        assert!(!real_dir.join("new.bin").exists());
+
+        assert!(
+            replace_private_file(&real_dir.join("..").join("real").join("new.bin"), b"bad")
+                .is_err()
+        );
+        assert!(!real_dir.join("new.bin").exists());
+
+        assert!(replace_private_file(&existing_dir, b"bad").is_err());
+        assert!(existing_dir.is_dir());
+
+        let entries: Vec<_> = fs::read_dir(&real_dir)
+            .map_err(|_| SecurityError::Io)?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(entries.is_empty());
+        Ok::<(), SecurityError>(())
+    })();
+    let _ = fs::remove_dir_all(&root);
+    result.unwrap();
+}
+
+#[test]
+fn replace_private_file_succeeds_when_post_rename_parent_sync_fails() {
+    let root = unique_test_path("security-replace-parent-sync-fail");
+    let file = root.join("secret.bin");
+    let result = (|| {
+        create_private_dir(&root)?;
+        write_private_file(&file, b"initial")?;
+
+        super::super::fs_private::replace_private_file_with_parent_sync(
+            &file,
+            b"committed",
+            |_| Err(SecurityError::Io),
+        )?;
+
+        assert_eq!(
+            fs::read(&file).map_err(|_| SecurityError::Io)?,
+            b"committed".to_vec()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&file)
+                    .map_err(|_| SecurityError::Io)?
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
         Ok::<(), SecurityError>(())
     })();
     let _ = fs::remove_dir_all(&root);

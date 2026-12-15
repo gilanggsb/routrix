@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { initialLoginState, submitLogin, type LoginState } from '../logic/login';
+  import { DEFAULT_PASSWORD } from '../logic/password';
+  import { fetchDefaultPassword } from '../services/auth-api';
   import './LoginForm.css';
 
   let password = $state('');
   let loginState: LoginState = $state('checking');
 
+  let showDefaultHint = $state(false);
+
   onMount(async () => {
+    void fetchDefaultPassword().then((isDefault) => (showDefaultHint = isDefault));
     loginState = await initialLoginState();
   });
 
@@ -30,6 +35,9 @@
       bind:value={password}
       required
     />
+    {#if showDefaultHint}
+      <span class="login-hint">default: <code>{DEFAULT_PASSWORD}</code></span>
+    {/if}
     <button type="submit" disabled={loginState === 'checking' || loginState === 'submitting'}>
       {loginState === 'submitting' ? 'Signing in…' : 'Sign in'}
     </button>

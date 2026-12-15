@@ -2,15 +2,17 @@ use std::{fmt, io::Read, num::NonZeroU32, path::Path};
 
 use ring::{hmac, pbkdf2, rand::SecureRandom};
 
-use crate::shared::security::{REDACTED, create_new_private_file, validate_private_path};
+use crate::shared::security::{
+    REDACTED, create_new_private_file, replace_private_file, validate_private_path,
+};
 
 use super::{
     AuthError, CookieTransport, DEFAULT_REFRESH_LIFETIME_SECS, MAX_SECRET_BYTES,
     MAX_SESSION_LIFETIME_SECS, RandomSource, RefreshCodec, SALT_LEN, SESSION_KEY_LEN, SessionCodec,
     VERIFIER_LEN,
     config_codec::{
-        CONFIG_FIXED_LEN, MAX_CONFIG_BYTES, open_config_file, validate_origin, validate_ranges,
-        validate_secret,
+        CONFIG_FIXED_LEN, MAX_CONFIG_BYTES, open_config_file, validate_new_password,
+        validate_origin, validate_ranges, validate_secret,
     },
 };
 
@@ -133,6 +135,53 @@ impl AuthConfig {
             session_key,
         };
         create_new_private_file(path, &config.encode()).map_err(|_| AuthError::Io)
+    }
+
+    /// Sets a new password on an existing auth config file, enforcing length,
+    /// non-reuse of the current password, and rejection of default passwords.
+    pub fn change_password(
+        path: &Path,
+        new_password: &[u8],
+        random: &dyn SecureRandom,
+    ) -> Result<Self, AuthError> {
+        Self::rewrite_password_with_random(path, new_password, true, random)
+    }
+
+    /// Resets the password on an existing auth config file (for CLI recovery),
+    /// enforcing length bounds while allowing default or current passwords.
+    pub fn reset_password(
+        path: &Path,
+        new_password: &[u8],
+        random: &dyn SecureRandom,
+    ) -> Result<Self, AuthError> {
+        Self::rewrite_password_with_random(path, new_password, false, random)
+    }
+
+    pub(super) fn rewrite_password_with_random<R: RandomSource + ?Sized>(
+        path: &Path,
+        new_password: &[u8],
+        enforce_change_rules: bool,
+        random: &R,
+    ) -> Result<Self, AuthError> {
+        validate_new_password(new_password, enforce_change_rules)?;
+        let existing = Self::load(path)?;
+        if enforce_change_rules {
+            match existing.verify_password(new_password) {
+                Ok(()) => return Err(AuthError::InvalidSecret),
+                Err(AuthError::AuthenticationFailed) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let mut password_salt = [0u8; SALT_LEN];
+        random.fill_bytes(&mut password_salt)?;
+        let iterations = NonZeroU32::new(existing.iterations).ok_or(AuthError::InvalidConfig)?;
+        let updated = Self {
+            password_salt,
+            password_verifier: derive_verifier(iterations, &password_salt, new_password),
+            ..existing
+        };
+        replace_private_file(path, &updated.encode()).map_err(|_| AuthError::Io)?;
+        Ok(updated)
     }
 
     pub fn cookie_transport(&self) -> CookieTransport {

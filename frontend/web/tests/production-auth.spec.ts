@@ -261,6 +261,55 @@ test('production same-origin session flow stays cookie-backed and redacts auth m
   expect(thirdPartyRequestSeen).toBe(false);
 });
 
+test('a default password or gate response shows only the change form', async ({ page }) => {
+  const posts: string[] = [];
+  const dataRequests: string[] = [];
+  let refreshRequests = 0;
+  page.on('request', (browserRequest) => {
+    const path = new URL(browserRequest.url()).pathname;
+    if (path === '/api/auth/password') posts.push(path);
+    if (path === '/api/auth/refresh') refreshRequests += 1;
+    if (path === '/api/providers' || path.startsWith('/api/usage')) dataRequests.push(path);
+  });
+  const hint = page.getByText('default: routrix-password');
+  const form = page.getByRole('heading', { name: 'Change password' });
+  const nav = page.getByRole('navigation', { name: 'Dashboard navigation' });
+
+  await page.route('**/api/settings/require-login', (route) =>
+    route.fulfill({ json: { requireLogin: true, defaultPassword: true } })
+  );
+  await page.goto('/dashboard/login');
+  await expect(hint).toBeVisible();
+  await safePasswordSubmit(page, password);
+  await expect(form).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeEnabled();
+
+  await page.goto('/dashboard/usage');
+  await expect(form).toBeVisible();
+  expect(dataRequests).toEqual([]);
+  await page.getByLabel('Current password').fill('placeholder-current');
+  await page.getByLabel('New Password', { exact: true }).fill('placeholder-next');
+  await page.getByLabel('Confirm new password').fill('placeholder-other');
+  await page.getByRole('button', { name: 'Update Password' }).click();
+  await expect(page.getByRole('alert')).toContainText('do not match');
+  expect(posts).toEqual([]);
+
+  await page.unroute('**/api/settings/require-login');
+  await page.route('**/api/providers', (route) =>
+    route.fulfill({ status: 403, json: { error: 'password_change_required' } })
+  );
+  refreshRequests = 0;
+  await page.goto('/dashboard/providers');
+  await expect(form).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard\/providers$/);
+  expect(refreshRequests).toBe(0);
+
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/login$/);
+  await expect(hint).toHaveCount(0);
+});
+
 test('login metadata, malformed bodies, and forwarding spoofing fail closed without changing policy', async () => {
   const loginBody = JSON.stringify({ password });
   const cases: RawHeader[][] = [

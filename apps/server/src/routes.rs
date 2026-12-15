@@ -9,6 +9,7 @@ pub const AUTH_SESSION: &str = "/api/auth/session";
 pub const AUTH_REFRESH: &str = "/api/auth/refresh";
 pub const AUTH_CSRF: &str = "/api/auth/csrf";
 pub const AUTH_LOGOUT: &str = "/api/auth/logout";
+pub const AUTH_PASSWORD: &str = "/api/auth/password";
 
 pub const DASHBOARD_CHAT_COMPLETIONS: &str = "/api/dashboard/chat/completions";
 

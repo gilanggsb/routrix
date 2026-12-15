@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { KeyRound } from '@lucide/svelte';
+  import ChangePasswordForm from '../../auth/ui/ChangePasswordForm.svelte';
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
@@ -81,6 +83,20 @@
     busy={ui.busy}
     onsave={handleSaveSettings}
   />
+  <section class="rx-card" aria-labelledby="settings-password-heading">
+    <div class="settings-card-header">
+      <div class="settings-card-title">
+        <KeyRound size={18} class="settings-card-icon" />
+        <div>
+          <h2 id="settings-password-heading">Change password</h2>
+          <p class="rx-muted settings-subtitle">
+            Replace the dashboard password. Other sessions are signed out.
+          </p>
+        </div>
+      </div>
+    </div>
+    <ChangePasswordForm />
+  </section>
   <DatabaseRecoveryCard
     busy={ui.busy}
     modalError={ui.errorMsg}

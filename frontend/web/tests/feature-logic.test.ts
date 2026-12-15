@@ -121,8 +121,16 @@ import {
 } from '../src/features/dashboard/logic/chat-pure.ts';
 import { API_ROUTES, APP_ROUTES, AUTH_HEADERS } from '../src/lib/routes.ts';
 import { apiRequest } from '../src/lib/api-client.ts';
-import { authenticatedMutation, getSession, refreshSession } from '../src/features/auth/services/auth-api.ts';
-import { submitChat } from '../src/features/auth/logic/session.ts';
+import {
+  authenticatedMutation,
+  changePassword,
+  fetchDefaultPassword,
+  getSession,
+  onPasswordChangeRequired,
+  refreshSession
+} from '../src/features/auth/services/auth-api.ts';
+import { requireSession, submitChat } from '../src/features/auth/logic/session.ts';
+import { submitPasswordChange, validatePasswordChange } from '../src/features/auth/logic/password.ts';
 import { sendGatewayChatAction } from '../src/features/dashboard/logic/chat.ts';
 
 describe('dashboard action runner and shell logic', () => {
@@ -1104,6 +1112,193 @@ describe('session-verified 401 redirect guards', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+});
+
+describe('default password and forced change', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const required = () => json({ error: 'password_change_required' }, 403);
+
+  async function withFetch(
+    handler: (url: string, init?: RequestInit) => Response,
+    run: (calls: string[]) => Promise<void>
+  ) {
+    const origFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(`${init?.method ?? 'GET'} ${url}`);
+      return handler(url, init);
+    }) as typeof fetch;
+    try {
+      await run(calls);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
+
+  it('reports the default password flag only when require-login says so', async () => {
+    await withFetch(() => json({ requireLogin: true, defaultPassword: true }), async () => {
+      assert.equal(await fetchDefaultPassword(), true);
+      assert.equal(await requireSession(), 'password-change-required');
+    });
+    await withFetch(() => json({ requireLogin: true, defaultPassword: false }), async () => {
+      assert.equal(await fetchDefaultPassword(), false);
+      assert.equal(await requireSession(), 'authenticated');
+    });
+    await withFetch(
+      (url) => (url === API_ROUTES.settingsRequireLogin ? json({}, 503) : json({})),
+      async () => {
+        assert.equal(await fetchDefaultPassword(), false);
+        assert.equal(await requireSession(), 'authenticated');
+      }
+    );
+  });
+
+  it('turns a 403 password_change_required into its own state without refresh or redirect', async () => {
+    const redirects: string[] = [];
+    let notified = 0;
+    const unsubscribe = onPasswordChangeRequired(() => (notified += 1));
+    const options = { redirect: (url: string) => redirects.push(url) };
+    try {
+      await withFetch(
+        (url) => (url === API_ROUTES.auth.csrf ? json({ csrfToken: 't' }) : required()),
+        async (calls) => {
+          const read = await apiRequest('/api/providers', options);
+          const write = await apiRequest('/api/providers', { ...options, method: 'POST', body: {} });
+          for (const result of [read, write]) {
+            assert.equal(result.ok, false);
+            assert.equal(result.status, 403);
+          }
+          assert.equal(notified, 2);
+          assert.deepEqual(calls, [
+            'GET /api/providers',
+            `GET ${API_ROUTES.auth.csrf}`,
+            'POST /api/providers'
+          ]);
+
+          assert.equal(await submitChat(options), 'password-change-required');
+          const chat = await sendGatewayChatAction(
+            { model: 'smart', messages: [{ role: 'user', content: 'hi' }], stream: false },
+            undefined,
+            options
+          );
+          assert.equal(chat.kind, 'error');
+          assert.equal(calls.some((call) => call.includes(API_ROUTES.auth.refresh)), false);
+        }
+      );
+
+      let reads = 0;
+      await withFetch(
+        (url) => {
+          if (url === API_ROUTES.auth.refresh) return json({});
+          reads += 1;
+          return reads === 1 ? json({}, 401) : required();
+        },
+        async () => {
+          assert.equal((await apiRequest('/api/providers', options)).status, 403);
+        }
+      );
+      assert.equal(notified, 5);
+
+      await withFetch(() => json({ error: 'model access denied' }, 403), async () => {
+        const other = await apiRequest('/api/providers', options);
+        assert.deepEqual(other, { ok: false, status: 403, error: 'model access denied' });
+      });
+      assert.equal(notified, 5);
+      assert.deepEqual(redirects, []);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('validates the new password by byte length and confirmation', async () => {
+    assert.equal(validatePasswordChange('old', 'long-enough', 'long-enough'), '');
+    assert.equal(validatePasswordChange('old', 'é'.repeat(4), 'é'.repeat(4)), '');
+    assert.equal(validatePasswordChange('old', 'x'.repeat(4096), 'x'.repeat(4096)), '');
+    assert.ok(/current/i.test(validatePasswordChange('', 'long-enough', 'long-enough')));
+    assert.ok(/8 to 4096/.test(validatePasswordChange('old', 'short', 'short')));
+    assert.ok(/8 to 4096/.test(validatePasswordChange('old', 'é'.repeat(2049), 'é'.repeat(2049))));
+    assert.ok(/match/i.test(validatePasswordChange('old', 'long-enough', 'long-enougH')));
+
+    let submitted = 0;
+    const change = async () => {
+      submitted += 1;
+      return { ok: true as const };
+    };
+    const blocked = await submitPasswordChange(
+      { current: 'old', next: 'long-enough', confirm: 'different' },
+      change
+    );
+    assert.equal(blocked.ok, false);
+    assert.equal(submitted, 0);
+    const sent = await submitPasswordChange(
+      { current: 'old', next: 'long-enough', confirm: 'long-enough' },
+      change
+    );
+    assert.deepEqual(sent, { ok: true });
+    assert.equal(submitted, 1);
+  });
+
+  it('posts the change once with a fresh CSRF token and refetches it afterwards', async () => {
+    let issued = 0;
+    const sent: Array<{ token: string; body: unknown }> = [];
+    await withFetch(
+      (url, init) => {
+        if (url === API_ROUTES.auth.csrf) return json({ csrfToken: `csrf-${(issued += 1)}` });
+        const headers = init?.headers as Record<string, string>;
+        sent.push({ token: headers[AUTH_HEADERS.csrfToken], body: JSON.parse(String(init?.body)) });
+        return json({});
+      },
+      async () => {
+        assert.deepEqual(await changePassword('old-password', 'new-password'), { ok: true });
+        await authenticatedMutation('/api/providers', 'POST', {});
+      }
+    );
+    assert.deepEqual(sent[0], {
+      token: 'csrf-1',
+      body: { currentPassword: 'old-password', newPassword: 'new-password' }
+    });
+    assert.equal(sent[1].token, 'csrf-2');
+  });
+
+  it('shows change errors without retrying the POST', async () => {
+    const redirects: string[] = [];
+    const redirect = (url: string) => redirects.push(url);
+    const cases: Array<[number, RegExp]> = [
+      [401, /current password is incorrect/i],
+      [429, /too many attempts/i],
+      [400, /rejected/i],
+      [413, /too large/i],
+      [503, /unavailable/i]
+    ];
+    for (const [status, message] of cases) {
+      await withFetch(
+        (url) => {
+          if (url === API_ROUTES.auth.csrf) return json({ csrfToken: 't' });
+          if (url === API_ROUTES.auth.session) return json({ authenticated: true });
+          return json({ error: 'nope' }, status);
+        },
+        async (calls) => {
+          const result = await changePassword('old-password', 'new-password', redirect);
+          assert.equal(result.ok, false);
+          assert.ok(message.test(result.ok ? '' : result.error));
+          assert.equal(calls.filter((call) => call === `POST ${API_ROUTES.auth.password}`).length, 1);
+          assert.equal(calls.some((call) => call.includes(API_ROUTES.auth.refresh)), false);
+        }
+      );
+    }
+    assert.deepEqual(redirects, []);
+
+    await withFetch(
+      (url) => (url === API_ROUTES.auth.csrf ? json({ csrfToken: 't' }) : json({}, 401)),
+      async () => {
+        const result = await changePassword('old-password', 'new-password', redirect);
+        assert.equal(result.ok, false);
+      }
+    );
+    assert.deepEqual(redirects, [APP_ROUTES.login]);
   });
 });
 

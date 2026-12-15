@@ -19,7 +19,8 @@ export const API_ROUTES = {
     login: '/api/auth/login',
     refresh: '/api/auth/refresh',
     csrf: '/api/auth/csrf',
-    logout: '/api/auth/logout'
+    logout: '/api/auth/logout',
+    password: '/api/auth/password'
   },
   dashboardChatCompletions: '/api/dashboard/chat/completions',
   providers: '/api/providers',
