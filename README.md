@@ -99,12 +99,14 @@ Run validation and the production-server end-to-end test:
 
 ```sh
 cargo fmt --check
-cargo check --workspace
-cargo test --workspace
-cd frontend/web
-npm run check
-npm run build
-npm run test:e2e
+cargo test --workspace --offline --locked
+cargo test --workspace --features server/e2e-fixture --offline --locked
+npm --prefix frontend/web run check
+npm --prefix frontend/web run test:unit
+npm --prefix frontend/web run build
+npm --prefix frontend/web run test:e2e
+npm --prefix frontend/web run test:e2e:production-auth
+npm --prefix frontend/web run test:e2e:dashboard
 ```
 
 ## Deploying on a server

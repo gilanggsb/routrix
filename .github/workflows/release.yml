@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.17
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - run: npm ci
+        working-directory: frontend/web
+      - run: npm run build
+        working-directory: frontend/web
+      - run: cargo build --release --locked
+      - name: Package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          name="routrix-${TAG}-linux-x86_64"
+          mkdir -p "dist/${name}"
+          cp target/release/server "dist/${name}/server"
+          cp -r frontend/web/build "dist/${name}/web"
+          tar -C dist -czf "${name}.tar.gz" "${name}"
+          sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            routrix-*.tar.gz
+            routrix-*.tar.gz.sha256
