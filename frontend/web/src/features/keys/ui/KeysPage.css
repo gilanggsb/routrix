@@ -1,6 +1,13 @@
 .keys-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 1.5rem;
+}
+
+.keys-page > *,
+.keys-page .rx-card {
+  min-width: 0;
 }
 
 .keys-page .keys-card-header {
@@ -324,4 +331,42 @@
   padding: 0.4rem 0.75rem;
   background: var(--rx-input-bg);
   color: #f5f9ff;
+}
+
+@media (max-width: 640px) {
+  .keys-page .endpoint-row {
+    gap: 0.45rem;
+  }
+
+  .keys-page .endpoint-pill {
+    min-width: auto;
+    padding: 0.35rem 0.55rem;
+  }
+
+  .keys-page .require-key-row {
+    align-items: flex-start;
+  }
+
+  .keys-page .key-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+
+  .keys-page .key-row-actions {
+    width: 100%;
+    padding-top: 0.5rem;
+    border-top: 1px solid rgba(41, 65, 95, 0.45);
+    justify-content: flex-start;
+  }
+
+  .keys-page .key-row-actions .rx-icon-btn.danger {
+    margin-left: auto;
+  }
+
+  .keys-page .key-row-actions .rx-btn.small,
+  .keys-page .key-row-actions .rx-icon-btn {
+    min-height: 2.5rem;
+    min-width: 2.5rem;
+  }
 }

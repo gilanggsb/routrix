@@ -285,6 +285,15 @@ test('a default password or gate response shows only the change form', async ({ 
   await expect(nav).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeEnabled();
 
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole('button', { name: 'Navigation menu' })).toHaveCount(0);
+  const mobileSignOut = page.locator('.rx-mobile-signout');
+  await expect(mobileSignOut).toBeVisible();
+  await expect(mobileSignOut).toBeEnabled();
+  const signOutBox = await mobileSignOut.boundingBox();
+  expect(signOutBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   await page.goto('/dashboard/usage');
   await expect(form).toBeVisible();
   expect(dataRequests).toEqual([]);

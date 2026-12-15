@@ -501,6 +501,52 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('tab', { name: /Model Alias/ }).click();
   await expect(page.locator('[data-alias-row="quick"]')).toContainText('Fast');
 
+  // Mobile shell (375x812): shows compact top bar and page content first, with accessible slide-over drawer.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/dashboard/settings');
+  const mobileBar = page.locator('.rx-mobile-bar');
+  const settingsHeading = page.getByRole('heading', { name: 'Settings & Backup', level: 1 });
+  const menuButton = page.getByRole('button', { name: 'Navigation menu' });
+  const nav = page.getByRole('navigation', { name: 'Dashboard navigation' });
+
+  await expect(mobileBar).toBeVisible();
+  await expect(settingsHeading).toBeVisible();
+  await expect(menuButton).toBeVisible();
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(nav).toBeHidden();
+
+  const mobileLayout = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    headingTop: document.querySelector('.rx-header h1')!.getBoundingClientRect().top,
+    menuBtn: document.querySelector('.rx-mobile-menu-btn')!.getBoundingClientRect()
+  }));
+  expect(mobileLayout.scrollWidth).toBeLessThanOrEqual(mobileLayout.viewport);
+  expect(mobileLayout.headingTop).toBeLessThan(220);
+  expect(mobileLayout.menuBtn.width).toBeGreaterThanOrEqual(44);
+  expect(mobileLayout.menuBtn.height).toBeGreaterThanOrEqual(44);
+
+  await menuButton.click();
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
+  await expect(nav).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close menu' })).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(nav).toBeHidden();
+  await expect(menuButton).toBeFocused();
+
+  await menuButton.click();
+  await nav.getByRole('link', { name: 'Usage' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/usage$/);
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(nav).toBeHidden();
+
+  // Desktop viewport (1440x900) keeps fixed sidebar and hides mobile bar.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(mobileBar).toBeHidden();
+  await expect(nav).toBeVisible();
+
   // Sign out cleanly returns to login.
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/dashboard\/login$/);

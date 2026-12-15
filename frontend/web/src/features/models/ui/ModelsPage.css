@@ -1,6 +1,13 @@
 .models-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 1.5rem;
+}
+
+.models-page > *,
+.models-page .rx-card {
+  min-width: 0;
 }
 
 /* Tabs */
@@ -345,4 +352,91 @@
 
 .models-page .alias-target-row input {
   flex: 1 1 14rem;
+}
+
+@media (max-width: 700px) {
+  .models-page .combos-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    justify-self: stretch;
+  }
+
+  .models-page .combos-tab-btn {
+    justify-content: center;
+    min-height: 2.6rem;
+    padding: 0.45rem 0.6rem;
+  }
+
+  .models-page .combos-header-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.85rem;
+  }
+
+  .models-page .combos-strategy-guide {
+    flex: none;
+  }
+
+  .models-page .combos-toolbar {
+    min-width: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  .models-page .combos-toolbar .rx-btn {
+    min-height: 2.5rem;
+    white-space: nowrap;
+  }
+
+  .models-page .combo-row-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+    padding: 0.9rem;
+  }
+
+  .models-page .combo-row-left {
+    flex: none;
+    width: 100%;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
+
+  .models-page .combo-row-left input[type='checkbox'] {
+    margin-top: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .models-page .combo-model-chip {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .models-page .combo-row-right {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid rgba(41, 65, 95, 0.5);
+  }
+
+  .models-page .combo-strategy-select {
+    flex: 1 1 8rem;
+    min-width: 0;
+    min-height: 2.5rem;
+  }
+
+  .models-page .combo-row-actions {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .models-page .combo-row-actions .rx-icon-btn {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
 }
