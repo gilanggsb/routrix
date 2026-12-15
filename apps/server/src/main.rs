@@ -22,6 +22,8 @@ pub const DEFAULT_ADDRESS: &str = "127.0.0.1:20127";
 pub const BIND_ENV: &str = "ROUTRIX_BIND";
 /// Environment fallback for `--static-dir`.
 pub const STATIC_DIR_ENV: &str = "ROUTRIX_STATIC_DIR";
+/// Environment fallback for `--trust-cf-connecting-ip` (`1` or `true`).
+pub const TRUST_CF_IP_ENV: &str = "ROUTRIX_TRUST_CF_CONNECTING_IP";
 
 /// The SvelteKit build directory of the checkout this binary was compiled in.
 fn compiled_frontend_directory() -> PathBuf {
@@ -186,6 +188,7 @@ pub fn app_with_persistence_and_path(
         auth_config_path,
         db,
         keys,
+        false,
     )
 }
 
@@ -195,18 +198,20 @@ fn production_app(
     auth_config_path: Option<PathBuf>,
     db: Option<Arc<Database>>,
     keys: Option<Arc<dyn ExternalKeyProvider>>,
+    trust_cf_connecting_ip: bool,
 ) -> Router {
     let readiness = Readiness {
         configured: config.is_some(),
         db: db.clone(),
     };
     with_static(
-        api::production_router_with_persistence_and_auth_path(
+        api::production_router_with_trusted_proxy(
             config,
             auth_config_path,
             db,
             keys,
             Arc::new(SystemClock),
+            trust_cf_connecting_ip,
         ),
         frontend,
         Some(readiness),
@@ -228,6 +233,7 @@ fn default_api_router() -> Router {
 struct ParsedArgs {
     bind: Option<String>,
     static_dir: Option<PathBuf>,
+    trust_cf_connecting_ip: bool,
     production: Option<ProductionArgs>,
 }
 
@@ -238,7 +244,7 @@ struct ProductionArgs {
 }
 
 const USAGE: &str = "usage: server [--auth-config PATH [--data-dir DIR --key-file PATH]] \
-                     [--bind IP:PORT] [--static-dir DIR]";
+                     [--bind IP:PORT] [--static-dir DIR] [--trust-cf-connecting-ip]";
 
 fn set_once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), String> {
     if slot.is_some() {
@@ -254,10 +260,19 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
     let mut key_file: Option<PathBuf> = None;
     let mut bind: Option<String> = None;
     let mut static_dir: Option<PathBuf> = None;
+    let mut trust_cf_connecting_ip = false;
 
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
+        if flag == "--trust-cf-connecting-ip" {
+            if trust_cf_connecting_ip {
+                return Err(format!("{flag} given more than once"));
+            }
+            trust_cf_connecting_ip = true;
+            index += 1;
+            continue;
+        }
         if !matches!(
             flag,
             "--auth-config" | "--data-dir" | "--key-file" | "--bind" | "--static-dir"
@@ -293,6 +308,7 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
     Ok(ParsedArgs {
         bind,
         static_dir,
+        trust_cf_connecting_ip,
         production,
     })
 }
@@ -315,6 +331,13 @@ fn resolve_bind(flag: Option<&str>, env: Option<OsString>) -> Result<SocketAddr,
             "invalid bind address {raw:?}: expected IP:PORT such as 0.0.0.0:20127 or [::]:20127"
         )
     })
+}
+
+/// `--trust-cf-connecting-ip`, then `ROUTRIX_TRUST_CF_CONNECTING_IP` (`1` or `true`).
+fn resolve_trust_cf_ip(flag: bool, env: Option<OsString>) -> bool {
+    flag || non_empty(env)
+        .and_then(|value| value.into_string().ok())
+        .is_some_and(|value| matches!(value.trim(), "1" | "true" | "TRUE" | "True"))
 }
 
 /// `--static-dir`, then `ROUTRIX_STATIC_DIR`, then [`default_frontend_directory`].
@@ -377,7 +400,7 @@ async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, Stri
     })
 }
 
-fn loaded_app(frontend: &Path, loaded: LoadedProduction) -> Router {
+fn loaded_app(frontend: &Path, loaded: LoadedProduction, trust_cf_connecting_ip: bool) -> Router {
     let (db, keys) = match loaded.persistence {
         Some((db, keys)) => (Some(db), Some(keys)),
         None => (None, None),
@@ -388,6 +411,7 @@ fn loaded_app(frontend: &Path, loaded: LoadedProduction) -> Router {
         Some(loaded.auth_config_path),
         db,
         keys,
+        trust_cf_connecting_ip,
     )
 }
 
@@ -403,7 +427,7 @@ async fn app_from_args(args: &[String]) -> Router {
         return app_in(&frontend);
     };
     match load_production(production).await {
-        Ok(loaded) => loaded_app(&frontend, loaded),
+        Ok(loaded) => loaded_app(&frontend, loaded, parsed.trust_cf_connecting_ip),
         Err(_) => app_with_config(None),
     }
 }
@@ -444,6 +468,10 @@ async fn run(args: &[String]) -> Result<(), String> {
     let address = resolve_bind(parsed.bind.as_deref(), std::env::var_os(BIND_ENV))?;
     let frontend =
         resolve_frontend_dir(parsed.static_dir.clone(), std::env::var_os(STATIC_DIR_ENV))?;
+    let trust_cf_ip = resolve_trust_cf_ip(
+        parsed.trust_cf_connecting_ip,
+        std::env::var_os(TRUST_CF_IP_ENV),
+    );
 
     let (app, warnings) = match &parsed.production {
         None => (
@@ -460,7 +488,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                     loaded.auth_config.canonical_origin(),
                 )),
             );
-            (loaded_app(&frontend, loaded), warnings)
+            (loaded_app(&frontend, loaded, trust_cf_ip), warnings)
         }
     };
     for warning in warnings {

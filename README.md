@@ -158,6 +158,7 @@ SvelteKit build embeds an inline bootstrap script. routrix does not set
 | --- | --- | --- | --- |
 | `--bind IP:PORT` | `ROUTRIX_BIND` | `127.0.0.1:20127` | Listen address. Keep loopback when a proxy on the same host forwards to it; use `0.0.0.0:20127` or `[::]:20127` only when the proxy is elsewhere. |
 | `--static-dir DIR` | `ROUTRIX_STATIC_DIR` | build dir of the checkout, else `web/` next to the binary | Dashboard assets. A directory given here must contain `index.html`. |
+| `--trust-cf-connecting-ip` (no value) | `ROUTRIX_TRUST_CF_CONNECTING_IP=1` | off | Opt in to reading the client IP from the `CF-Connecting-IP` header for login lockout. Used only when the TCP peer is loopback (for example `cloudflared` on the same host); ignored for any other peer. Enable it only when the sole path to the listener is that local proxy. |
 
 Flags win over environment variables. If the auth config, key file, database,
 migration, static directory or listen address is unusable, the server prints
@@ -165,8 +166,13 @@ migration, static directory or listen address is unusable, the server prints
 `503`s. A warning is printed when it listens on a non-loopback address with a
 loopback-only origin.
 
-Login lockout counts failures per TCP peer, so behind a reverse proxy every client
-shares the proxy's address and one bucket.
+Login lockout counts failures per TCP peer by default, so behind a reverse proxy
+every client shares the proxy's address and one bucket. Behind `cloudflared` (or
+another local tunnel that sets `CF-Connecting-IP`), start with
+`--trust-cf-connecting-ip` to count per real client. The header is trusted only
+when the flag is on and the peer is loopback; a missing or invalid header falls
+back to the peer address. Do not enable it if the server is reachable from other
+hosts without going through that proxy.
 
 `GET /health` answers `200 ok` only when the auth config is loaded and, with
 `--data-dir`, the database answers a query; otherwise it answers `503 unavailable`.

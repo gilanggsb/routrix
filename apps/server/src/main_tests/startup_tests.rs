@@ -52,6 +52,27 @@ fn parse_args_accepts_server_flags_without_auth_config() {
 }
 
 #[test]
+fn trust_cf_connecting_ip_flag_and_env_are_opt_in() {
+    assert!(!parse_args(&strings(&[])).unwrap().trust_cf_connecting_ip);
+    let parsed = parse_args(&strings(&["--trust-cf-connecting-ip", "--bind", "[::1]:1"])).unwrap();
+    assert!(parsed.trust_cf_connecting_ip);
+    assert_eq!(parsed.bind.as_deref(), Some("[::1]:1"));
+    assert!(
+        parse_args(&strings(&[
+            "--trust-cf-connecting-ip",
+            "--trust-cf-connecting-ip"
+        ]))
+        .is_err()
+    );
+    assert!(!resolve_trust_cf_ip(false, None));
+    assert!(!resolve_trust_cf_ip(false, Some(OsString::from("0"))));
+    assert!(!resolve_trust_cf_ip(false, Some(OsString::new())));
+    assert!(resolve_trust_cf_ip(false, Some(OsString::from("1"))));
+    assert!(resolve_trust_cf_ip(false, Some(OsString::from("true"))));
+    assert!(resolve_trust_cf_ip(true, None));
+}
+
+#[test]
 fn parse_args_reads_production_flags_in_any_order() {
     let parsed = parse_args(&strings(&[
         "--key-file",
@@ -242,7 +263,7 @@ async fn health_checks_the_database() {
     .await
     .unwrap();
     let db = loaded.persistence.as_ref().unwrap().0.clone();
-    let router = loaded_app(&root, loaded);
+    let router = loaded_app(&root, loaded, false);
 
     assert_eq!(health_status(router.clone()).await, StatusCode::OK);
     db.close().await;
@@ -277,7 +298,7 @@ async fn https_origin_config_loads_for_a_public_bind() {
         .all(|warning| !warning.contains("--origin")),
     );
     assert_eq!(
-        health_status(loaded_app(&root, loaded)).await,
+        health_status(loaded_app(&root, loaded, false)).await,
         StatusCode::OK
     );
     let _ = fs::remove_dir_all(&root);

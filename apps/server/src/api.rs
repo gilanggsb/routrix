@@ -240,7 +240,21 @@ pub fn production_router_with_persistence_and_auth_path(
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     clock: Arc<dyn Clock>,
 ) -> Router {
-    let mut state = production_state_with_persistence(config, db, keys, clock);
+    production_router_with_trusted_proxy(config, auth_config_path, db, keys, clock, false)
+}
+
+/// Like [`production_router_with_persistence_and_auth_path`], with the opt-in
+/// to read the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
+pub fn production_router_with_trusted_proxy(
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    trust_cf_connecting_ip: bool,
+) -> Router {
+    let mut state = production_state_with_persistence(config, db, keys, clock)
+        .with_trust_cf_connecting_ip(trust_cf_connecting_ip);
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);
     }
