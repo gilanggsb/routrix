@@ -9,7 +9,8 @@ use server::{
 
 const SYNTHETIC_PASSWORD: &[u8] = b"routrix-owned-production-test-password";
 const CLI_TOKEN_BYTES: usize = 32;
-const ORIGIN: &str = "http://127.0.0.1:20127";
+/// Origin used when `--origin` is not given: the local loopback server.
+const DEFAULT_ORIGIN: &str = "http://127.0.0.1:20127";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -17,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut key_file: Option<PathBuf> = None;
     let mut cli_token_file: Option<PathBuf> = None;
     let mut session_lifetime_secs: Option<u64> = None;
+    let mut origin: Option<String> = None;
 
     while let Some(arg) = args.next() {
         if arg == "--key-file" {
@@ -37,6 +39,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(PathBuf::from)
                     .ok_or("missing --cli-token-file path")?,
             );
+        } else if arg == "--origin" {
+            if origin.is_some() {
+                return Err("duplicate --origin".into());
+            }
+            let raw = args.next().ok_or("missing --origin value")?;
+            origin = Some(raw.into_string().map_err(|_| "invalid --origin value")?);
         } else if arg == "--session-lifetime" {
             if session_lifetime_secs.is_some() {
                 return Err("duplicate --session-lifetime".into());
@@ -59,6 +67,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("unexpected argument".into());
     }
 
+    let (transport, origin) = dashboard_origin(origin.as_deref().unwrap_or(DEFAULT_ORIGIN))?;
+
     let rng = SystemRandom::new();
     let mut password = match input_path {
         Some(input) => fs::read(input).map_err(|_| "credential input unavailable")?,
@@ -75,8 +85,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &path,
         &password,
         cli_token.as_bytes(),
-        CookieTransport::LoopbackHttp,
-        ORIGIN,
+        transport,
+        &origin,
         MIN_PBKDF2_ITERATIONS,
         session_lifetime_secs.unwrap_or(MIN_SESSION_LIFETIME_SECS),
         &rng,
@@ -97,6 +107,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         key_bytes.fill(0);
     }
     Ok(())
+}
+
+/// Normalizes the dashboard origin and picks the cookie transport for it:
+/// `https://` origins get `Secure` cookies for a server behind a TLS proxy,
+/// and `http://` is allowed only for a loopback host.
+fn dashboard_origin(raw: &str) -> Result<(CookieTransport, String), String> {
+    const HINT: &str =
+        "use https://<your-host> for a server, or an http:// loopback origin for local use";
+    let parsed = url::Url::parse(raw.trim()).map_err(|_| format!("invalid --origin {raw:?}"))?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.path() != "/"
+    {
+        return Err(format!(
+            "--origin must be scheme, host and optional port only, got {raw:?}"
+        ));
+    }
+    let transport = match parsed.scheme() {
+        "https" => CookieTransport::Https,
+        "http" => {
+            let loopback = match parsed.host() {
+                Some(url::Host::Ipv4(address)) => address.is_loopback(),
+                Some(url::Host::Ipv6(address)) => address.is_loopback(),
+                Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+                None => false,
+            };
+            if !loopback {
+                return Err(format!(
+                    "--origin {raw:?} is plain http on a public host; {HINT}"
+                ));
+            }
+            CookieTransport::LoopbackHttp
+        }
+        _ => {
+            return Err(format!(
+                "--origin {raw:?} has an unsupported scheme; {HINT}"
+            ));
+        }
+    };
+    Ok((transport, parsed.origin().ascii_serialization()))
 }
 
 /// Hex-encoded random CLI token from the system CSPRNG.
@@ -132,5 +184,74 @@ mod tests {
         assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_ne!(first, second);
         assert_ne!(first, LEGACY_SYNTHETIC_CLI_TOKEN);
+    }
+
+    #[test]
+    fn default_origin_stays_loopback_http() {
+        assert_eq!(
+            dashboard_origin(DEFAULT_ORIGIN).unwrap(),
+            (CookieTransport::LoopbackHttp, DEFAULT_ORIGIN.to_owned())
+        );
+    }
+
+    #[test]
+    fn https_origin_selects_secure_cookies_and_is_normalized() {
+        assert_eq!(
+            dashboard_origin("https://Routrix.Example.com/").unwrap(),
+            (
+                CookieTransport::Https,
+                "https://routrix.example.com".to_owned()
+            )
+        );
+        assert_eq!(
+            dashboard_origin("https://gw.example.com:8443").unwrap(),
+            (
+                CookieTransport::Https,
+                "https://gw.example.com:8443".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn unsafe_or_malformed_origins_are_rejected() {
+        for origin in [
+            "http://routrix.example.com",
+            "http://10.0.0.5:20127",
+            "ftp://routrix.example.com",
+            "https://routrix.example.com/dashboard",
+            "https://user@routrix.example.com",
+            "https://routrix.example.com/?x=1",
+            "not a url",
+        ] {
+            assert!(
+                dashboard_origin(origin).is_err(),
+                "{origin} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn provisioned_https_origin_round_trips_through_auth_config() {
+        let dir =
+            std::env::temp_dir().join(format!("routrix-provision-origin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auth.json");
+        let (transport, origin) = dashboard_origin("https://routrix.example.com").unwrap();
+        AuthConfig::provision(
+            &path,
+            b"server-password-0001",
+            b"server-cli-token-0001",
+            transport,
+            &origin,
+            MIN_PBKDF2_ITERATIONS,
+            MIN_SESSION_LIFETIME_SECS,
+            &SystemRandom::new(),
+        )
+        .unwrap();
+        let loaded = AuthConfig::load(&path).unwrap();
+        assert_eq!(loaded.cookie_transport(), CookieTransport::Https);
+        assert_eq!(loaded.canonical_origin(), "https://routrix.example.com");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

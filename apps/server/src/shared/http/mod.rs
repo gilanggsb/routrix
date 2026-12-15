@@ -23,8 +23,9 @@ pub(crate) use clock::{
     format_epoch_utc, seconds_until_next_utc_day, seconds_until_next_utc_month,
 };
 pub(crate) use extractors::{
-    headers_to_json, map_db_error, map_outbound_error, opt_json_non_empty_str,
-    optional_request_json, req_json_str, request_json, request_json_limited, require_json,
+    gateway_body_bytes, gateway_request_json, headers_to_json, map_db_error, map_outbound_error,
+    opt_json_non_empty_str, optional_request_json, req_json_str, request_json,
+    request_json_limited, require_json,
 };
 pub(crate) use guards::{
     authenticate_production, authenticate_production_allowing_default, authenticate_v1_api_key,
@@ -56,6 +57,12 @@ pub const DASHBOARD_AUTH_HEADER: &str = "x-routrix-dashboard-auth";
 pub const CLI_TOKEN_HEADER: &str = "x-routrix-cli-token";
 pub const REAUTH_PASSWORD_HEADER: &str = "x-routrix-reauth-password";
 pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
+/// Body limit for inference routes (`/v1/*` chat, messages, responses and the
+/// dashboard chat). Coding agents such as Claude Code or Codex resend the whole
+/// conversation, tool schemas and pasted images on every turn, so these bodies
+/// are routinely far above the 64 KB management limit. The body is read only
+/// after the API key or dashboard session has been checked.
+pub const MAX_GATEWAY_BODY_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
 pub const PBKDF2_MAX_CONCURRENCY: usize = 8;

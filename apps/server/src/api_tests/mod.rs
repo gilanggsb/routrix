@@ -11,6 +11,7 @@ mod compatibility_crud_tests;
 mod database_routes_tests;
 mod fixture_alias_tests;
 mod gateway_admission_tests;
+mod gateway_body_limit_tests;
 mod gateway_fallback_checks;
 mod gateway_fallback_tests;
 mod gateway_quota_tests;

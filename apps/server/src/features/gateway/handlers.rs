@@ -2,7 +2,6 @@
 
 use axum::{
     Json,
-    body::to_bytes,
     extract::{Request, State},
     http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
@@ -13,8 +12,9 @@ use crate::{
     outbound::OutboundRequest,
     routes,
     shared::http::{
-        ApiError, MAX_BODY_BYTES, ProductionState, authenticate_v1_api_key, authorize_mutation,
-        map_db_error, map_outbound_error, req_json_str, request_json, require_json,
+        ApiError, ProductionState, authenticate_v1_api_key, authorize_mutation, gateway_body_bytes,
+        gateway_request_json, map_db_error, map_outbound_error, req_json_str, request_json,
+        require_json,
     },
 };
 
@@ -32,7 +32,7 @@ pub(crate) async fn production_chat_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    let mut value = match request_json(request).await {
+    let mut value = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -130,7 +130,7 @@ async fn v1_dispatch_route(
         Ok(tuple) => tuple,
         Err(error) => return error.into_response(),
     };
-    let body = match request_json(request).await {
+    let body = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -176,8 +176,9 @@ pub(crate) async fn v1_messages_count_tokens_route(
     if let Err(error) = require_json(request.headers()) {
         return error.into_response();
     }
-    let Ok(bytes) = to_bytes(request.into_body(), MAX_BODY_BYTES).await else {
-        return ApiError::InvalidInput.into_response();
+    let bytes = match gateway_body_bytes(request).await {
+        Ok(bytes) => bytes,
+        Err(error) => return error.into_response(),
     };
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
         return ApiError::InvalidInput.into_response();
@@ -205,7 +206,7 @@ pub(crate) async fn v1_responses_compact_route(
         Ok(tuple) => tuple,
         Err(error) => return error.into_response(),
     };
-    let mut body = match request_json(request).await {
+    let mut body = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };

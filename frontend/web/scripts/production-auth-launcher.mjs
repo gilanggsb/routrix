@@ -550,14 +550,19 @@ export class ProductionAuthLauncher {
   }
 
   async verifyMissingConfig() {
-    await this.startServer(join(this.ownedRoot, 'missing-auth.bin'));
+    // A missing auth config must stop the server with a non-zero exit before it
+    // listens, instead of serving 503s behind a healthy-looking /health.
+    await this.requirePortFree();
     try {
-      this.checkActive();
-      const response = await fetch(this.options.sessionURL, { signal: AbortSignal.timeout(1000) });
-      if (response.status !== 503) throw new Error('missing config did not fail closed');
-    } finally {
-      await this.stopServer();
+      await this.runCommand(this.options.serverBinary, ['--auth-config', join(this.ownedRoot, 'missing-auth.bin')], {
+        cwd: this.options.root,
+        env: this.options.childEnvironment?.(this.ownedRoot)
+      });
+    } catch (error) {
+      if (/^owned command exited [1-9]\d*$/.test(error?.message ?? '')) return;
+      throw error;
     }
+    throw new Error('missing config did not fail closed');
   }
 
   async validateOwnedRoot() {

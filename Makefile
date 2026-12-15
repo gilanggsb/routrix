@@ -7,6 +7,9 @@ DATA_DIR ?= $(STATE_DIR)/data
 PASSWORD_FILE ?= $(STATE_DIR)/password.txt
 CLI_TOKEN_FILE ?= $(STATE_DIR)/cli-token
 DEFAULT_DEV_PASSWORD ?= routrix-password
+# Dashboard origin baked into the auth config. Use https://<your-host> for a
+# server behind a TLS reverse proxy; http:// is accepted only for loopback.
+ORIGIN ?= http://127.0.0.1:20127
 
 .PHONY: help build build-web build-server provision reset-password run dev dev-backend dev-frontend \
 	check test-rust test-unit test-e2e test test-all clean-local
@@ -41,7 +44,7 @@ provision: ## Provision local auth config and master key under $(STATE_DIR)
 			chmod 600 "$(PASSWORD_FILE)"; \
 			created_pw_file=1; \
 		fi; \
-		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)" --cli-token-file "$(CLI_TOKEN_FILE)" --session-lifetime 900 || exit $$?; \
+		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)" --cli-token-file "$(CLI_TOKEN_FILE)" --origin "$(ORIGIN)" --session-lifetime 900 || exit $$?; \
 		if [ "$$created_pw_file" = 1 ]; then \
 			echo "Provisioned $(AUTH_CONFIG), $(KEY_FILE) and $(CLI_TOKEN_FILE) (default password: $(DEFAULT_DEV_PASSWORD))."; \
 		else \
