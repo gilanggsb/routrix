@@ -1,9 +1,12 @@
 use std::fs;
 
+use ring::rand::SystemRandom;
+
 use super::{
     super::{
-        AuthConfig, CookieTransport, MAX_ORIGIN_BYTES, MAX_PBKDF2_ITERATIONS, MAX_SECRET_BYTES,
-        MAX_SESSION_LIFETIME_SECS, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS,
+        AuthConfig, AuthError, CookieTransport, DEFAULT_PASSWORD, LEGACY_DEV_PASSWORD,
+        MAX_ORIGIN_BYTES, MAX_PBKDF2_ITERATIONS, MAX_SECRET_BYTES, MAX_SESSION_LIFETIME_SECS,
+        MIN_PASSWORD_BYTES, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS, RandomSource,
         config_codec::{MAX_CONFIG_BYTES, validate_origin},
     },
     DeterministicRandom, default_origin, provisioned, test_path,
@@ -259,5 +262,299 @@ fn provisioning_rejects_existing_destination_without_changing_it() {
         .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), b"existing-marker");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn change_password_updates_salt_and_verifier_preserves_other_fields_and_0600_mode() {
+    let path = test_path("change-password-ok");
+    let rng = SystemRandom::new();
+    AuthConfig::provision(
+        &path,
+        DEFAULT_PASSWORD.as_bytes(),
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+
+    let before = AuthConfig::load(&path).unwrap();
+    let issued_session = before.session_codec().issue(1_700_000_000).unwrap();
+    let issued_refresh = before
+        .refresh_codec()
+        .issue_new_family(1_700_000_000)
+        .unwrap();
+
+    let updated = AuthConfig::change_password(&path, b"brand-new-secret-1", &rng).unwrap();
+    assert!(
+        updated
+            .verify_password(DEFAULT_PASSWORD.as_bytes())
+            .is_err()
+    );
+    assert!(updated.verify_password(b"brand-new-secret-1").is_ok());
+
+    let reloaded = AuthConfig::load(&path).unwrap();
+    assert!(
+        reloaded
+            .verify_password(DEFAULT_PASSWORD.as_bytes())
+            .is_err()
+    );
+    assert!(reloaded.verify_password(b"brand-new-secret-1").is_ok());
+    assert!(reloaded.verify_cli_token(b"synthetic cli token").is_ok());
+    assert_eq!(reloaded.cookie_transport(), before.cookie_transport());
+    assert_eq!(
+        reloaded.session_lifetime_secs(),
+        before.session_lifetime_secs()
+    );
+    assert_eq!(reloaded.canonical_origin(), before.canonical_origin());
+    assert_eq!(reloaded.iterations, before.iterations);
+    assert_eq!(reloaded.cli_salt, before.cli_salt);
+    assert_eq!(reloaded.cli_verifier, before.cli_verifier);
+    assert_eq!(reloaded.session_key, before.session_key);
+    assert_ne!(reloaded.password_salt, before.password_salt);
+    assert_ne!(reloaded.password_verifier, before.password_verifier);
+    assert!(
+        reloaded
+            .session_codec()
+            .verify(&issued_session, 1_700_000_010)
+            .is_ok()
+    );
+    assert!(
+        reloaded
+            .refresh_codec()
+            .verify(&issued_refresh, 1_700_000_010)
+            .is_ok()
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let raw = fs::read(&path).unwrap();
+    assert!(
+        !raw.windows(b"brand-new-secret-1".len())
+            .any(|w| w == b"brand-new-secret-1")
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn change_password_rejects_invalid_and_default_passwords_leaving_file_unchanged() {
+    let path = test_path("change-password-invalid");
+    let rng = SystemRandom::new();
+    let current = b"initial-secret-123";
+    AuthConfig::provision(
+        &path,
+        current,
+        b"synthetic cli token",
+        CookieTransport::LoopbackHttp,
+        default_origin(CookieTransport::LoopbackHttp),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+    let original_bytes = fs::read(&path).unwrap();
+
+    let too_short = [b'a'; MIN_PASSWORD_BYTES - 1];
+    let too_long = vec![b'b'; MAX_SECRET_BYTES + 1];
+    for bad in [
+        &[][..],
+        &too_short[..],
+        &too_long[..],
+        &current[..],
+        DEFAULT_PASSWORD.as_bytes(),
+        LEGACY_DEV_PASSWORD.as_bytes(),
+    ] {
+        assert_eq!(
+            AuthConfig::change_password(&path, bad, &rng).unwrap_err(),
+            AuthError::InvalidSecret
+        );
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+    }
+
+    let min_valid = [b'm'; MIN_PASSWORD_BYTES];
+    let updated = AuthConfig::change_password(&path, &min_valid, &rng).unwrap();
+    assert!(updated.verify_password(&min_valid).is_ok());
+
+    let max_valid = vec![b'z'; MAX_SECRET_BYTES];
+    let updated = AuthConfig::change_password(&path, &max_valid, &rng).unwrap();
+    assert!(updated.verify_password(&max_valid).is_ok());
+
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn change_password_rejects_missing_corrupt_symlink_and_bad_mode_files() {
+    let rng = SystemRandom::new();
+    let missing = test_path("change-password-missing");
+    assert!(AuthConfig::change_password(&missing, b"valid-new-password", &rng).is_err());
+    assert!(!missing.exists());
+
+    let corrupt = test_path("change-password-corrupt");
+    fs::write(&corrupt, b"not-an-auth-config").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&corrupt, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(AuthConfig::change_password(&corrupt, b"valid-new-password", &rng).is_err());
+    assert_eq!(fs::read(&corrupt).unwrap(), b"not-an-auth-config");
+    fs::remove_file(corrupt).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let real = test_path("change-password-real");
+        AuthConfig::provision(
+            &real,
+            b"initial-secret-123",
+            b"synthetic cli token",
+            CookieTransport::LoopbackHttp,
+            default_origin(CookieTransport::LoopbackHttp),
+            MIN_PBKDF2_ITERATIONS,
+            MIN_SESSION_LIFETIME_SECS,
+            &rng,
+        )
+        .unwrap();
+        let original_bytes = fs::read(&real).unwrap();
+
+        let link = test_path("change-password-link");
+        symlink(&real, &link).unwrap();
+        assert!(AuthConfig::change_password(&link, b"valid-new-password", &rng).is_err());
+        assert_eq!(fs::read(&real).unwrap(), original_bytes);
+        fs::remove_file(link).unwrap();
+
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(AuthConfig::change_password(&real, b"valid-new-password", &rng).is_err());
+        assert_eq!(fs::read(&real).unwrap(), original_bytes);
+
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(AuthConfig::change_password(&real, b"valid-new-password", &rng).is_err());
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read(&real).unwrap(), original_bytes);
+        fs::remove_file(real).unwrap();
+    }
+}
+
+#[test]
+fn reset_password_sets_default_and_same_password_enforces_length_and_preserves_fields() {
+    let path = test_path("reset-password");
+    let rng = SystemRandom::new();
+    AuthConfig::provision(
+        &path,
+        b"initial-secret-123",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+    let before = AuthConfig::load(&path).unwrap();
+
+    let reset = AuthConfig::reset_password(&path, DEFAULT_PASSWORD.as_bytes(), &rng).unwrap();
+    assert!(reset.verify_password(b"initial-secret-123").is_err());
+    assert!(reset.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok());
+
+    let reloaded = AuthConfig::load(&path).unwrap();
+    assert!(
+        reloaded
+            .verify_password(DEFAULT_PASSWORD.as_bytes())
+            .is_ok()
+    );
+    assert!(reloaded.verify_cli_token(b"synthetic cli token").is_ok());
+    assert_eq!(reloaded.cookie_transport(), before.cookie_transport());
+    assert_eq!(reloaded.iterations, before.iterations);
+    assert_eq!(reloaded.cli_salt, before.cli_salt);
+    assert_eq!(reloaded.cli_verifier, before.cli_verifier);
+    assert_eq!(reloaded.session_key, before.session_key);
+    assert_eq!(reloaded.canonical_origin(), before.canonical_origin());
+    assert_eq!(
+        reloaded.session_lifetime_secs(),
+        before.session_lifetime_secs()
+    );
+    assert_ne!(reloaded.password_salt, before.password_salt);
+    assert_ne!(reloaded.password_verifier, before.password_verifier);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    // Resetting again to the same default password succeeds.
+    let reset_again = AuthConfig::reset_password(&path, DEFAULT_PASSWORD.as_bytes(), &rng).unwrap();
+    assert!(
+        reset_again
+            .verify_password(DEFAULT_PASSWORD.as_bytes())
+            .is_ok()
+    );
+
+    // Length bounds still enforced; file unchanged on failure.
+    let before_invalid = fs::read(&path).unwrap();
+    let too_short = [b'a'; MIN_PASSWORD_BYTES - 1];
+    let too_long = vec![b'b'; MAX_SECRET_BYTES + 1];
+    for bad in [&[][..], &too_short[..], &too_long[..]] {
+        assert_eq!(
+            AuthConfig::reset_password(&path, bad, &rng).unwrap_err(),
+            AuthError::InvalidSecret
+        );
+        assert_eq!(fs::read(&path).unwrap(), before_invalid);
+    }
+
+    fs::remove_file(path).unwrap();
+
+    let missing = test_path("reset-password-missing");
+    assert!(AuthConfig::reset_password(&missing, DEFAULT_PASSWORD.as_bytes(), &rng).is_err());
+    assert!(!missing.exists());
+}
+
+struct FailingRandom;
+
+impl RandomSource for FailingRandom {
+    fn fill_bytes(&self, _destination: &mut [u8]) -> Result<(), AuthError> {
+        Err(AuthError::RandomGenerationFailed)
+    }
+}
+
+#[test]
+fn change_password_leaves_file_unchanged_if_random_fails() {
+    let path = test_path("change-password-rng-fail");
+    let rng = SystemRandom::new();
+    AuthConfig::provision(
+        &path,
+        b"initial-secret-123",
+        b"synthetic cli token",
+        CookieTransport::LoopbackHttp,
+        default_origin(CookieTransport::LoopbackHttp),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+    let original_bytes = fs::read(&path).unwrap();
+
+    assert_eq!(
+        AuthConfig::rewrite_password_with_random(
+            &path,
+            b"valid-new-password",
+            true,
+            &FailingRandom
+        )
+        .unwrap_err(),
+        AuthError::RandomGenerationFailed
+    );
+    assert_eq!(fs::read(&path).unwrap(), original_bytes);
     fs::remove_file(path).unwrap();
 }

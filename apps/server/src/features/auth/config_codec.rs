@@ -4,10 +4,10 @@ use std::{
 };
 
 use super::{
-    AuthConfig, AuthError, CookieTransport, MAX_ORIGIN_BYTES, MAX_PBKDF2_ITERATIONS,
-    MAX_SECRET_BYTES, MAX_SESSION_LIFETIME_SECS, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS,
-    SALT_LEN, SESSION_KEY_LEN, VERIFIER_LEN, put, take_array, take_u8, take_u16, take_u32,
-    take_u64,
+    AuthConfig, AuthError, CookieTransport, DEFAULT_PASSWORD, LEGACY_DEV_PASSWORD,
+    MAX_ORIGIN_BYTES, MAX_PBKDF2_ITERATIONS, MAX_SECRET_BYTES, MAX_SESSION_LIFETIME_SECS,
+    MIN_PASSWORD_BYTES, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS, SALT_LEN,
+    SESSION_KEY_LEN, VERIFIER_LEN, put, take_array, take_u8, take_u16, take_u32, take_u64,
 };
 
 const CONFIG_MAGIC: &[u8; 8] = b"ROUAUTH1";
@@ -119,6 +119,21 @@ pub(super) fn open_config_file(path: &Path) -> Result<File, AuthError> {
 
 pub(super) fn validate_secret(secret: &[u8]) -> Result<(), AuthError> {
     if secret.is_empty() || secret.len() > MAX_SECRET_BYTES {
+        return Err(AuthError::InvalidSecret);
+    }
+    Ok(())
+}
+
+pub(super) fn validate_new_password(
+    password: &[u8],
+    reject_defaults: bool,
+) -> Result<(), AuthError> {
+    if !(MIN_PASSWORD_BYTES..=MAX_SECRET_BYTES).contains(&password.len()) {
+        return Err(AuthError::InvalidSecret);
+    }
+    if reject_defaults
+        && (password == DEFAULT_PASSWORD.as_bytes() || password == LEGACY_DEV_PASSWORD.as_bytes())
+    {
         return Err(AuthError::InvalidSecret);
     }
     Ok(())

@@ -23,7 +23,10 @@ pub const MAX_PBKDF2_ITERATIONS: u32 = 10_000_000;
 pub const MIN_SESSION_LIFETIME_SECS: u64 = 60;
 pub const DEFAULT_REFRESH_LIFETIME_SECS: u64 = 7 * 24 * 60 * 60;
 pub const MAX_SESSION_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
+pub const MIN_PASSWORD_BYTES: usize = 8;
 pub const MAX_SECRET_BYTES: usize = 4096;
+pub const DEFAULT_PASSWORD: &str = "routrix-password";
+pub const LEGACY_DEV_PASSWORD: &str = "routrix-local-dev-password";
 
 pub(super) const SALT_LEN: usize = 16;
 pub(super) const VERIFIER_LEN: usize = 32;

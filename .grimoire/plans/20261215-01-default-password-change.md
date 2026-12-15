@@ -34,7 +34,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: none: docs only
 - Verify: `ls DESIGN.md` -> file exists
 
-### [ ] T2. Auth core: rewrite password safely (CODER: agy)
+### [x] T2. Auth core: rewrite password safely (CODER: agy)
 
 - Waits on: none
 - Files: apps/server/src/features/auth/{config.rs,config_codec.rs}, apps/server/src/shared/security/fs_private.rs (edit)

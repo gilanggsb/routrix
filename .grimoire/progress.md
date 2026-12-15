@@ -10,7 +10,7 @@ Latest plan: .grimoire/plans/20261215-01-default-password-change.md (in-progress
 **Started:** 2026-12-15 WIB
 **Goal:** Default `routrix-password` with forced change, Settings change form, terminal reset.
 **Plan:** `.grimoire/plans/20261215-01-default-password-change.md`
-**Next:** T2
+**Next:** T3
 
 ## Done: Admin per-API-key limits
 

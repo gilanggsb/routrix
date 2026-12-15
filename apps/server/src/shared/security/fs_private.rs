@@ -2,9 +2,32 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use super::SecurityError;
+
+const TEMP_ATTEMPTS: u64 = 32;
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
+
+struct OwnedTemp {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl OwnedTemp {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for OwnedTemp {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
 
 pub fn create_private_dir(path: &Path) -> Result<(), SecurityError> {
     reject_symlink(path)?;
@@ -76,6 +99,106 @@ pub fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), SecurityEr
     set_file_mode(&file)?;
     file.write_all(contents).map_err(|_| SecurityError::Io)?;
     file.sync_all().map_err(|_| SecurityError::Io)
+}
+
+/// Atomically replaces `path` with `contents` using a `0600` temp file in the
+/// same directory, fsync, rename, and best-effort parent-directory sync, while
+/// rejecting symlinks and non-regular destinations.
+pub fn replace_private_file(path: &Path, contents: &[u8]) -> Result<(), SecurityError> {
+    replace_private_file_with_parent_sync(path, contents, sync_parent_directory)
+}
+
+pub(super) fn replace_private_file_with_parent_sync<F>(
+    path: &Path,
+    contents: &[u8],
+    sync_parent: F,
+) -> Result<(), SecurityError>
+where
+    F: FnOnce(&Path) -> Result<(), SecurityError>,
+{
+    validate_private_path(path)?;
+    if path.file_name().is_none() {
+        return Err(SecurityError::Io);
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or(SecurityError::Io)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(SecurityError::Io);
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(SecurityError::Io),
+    }
+    ensure_parent_dir(path)?;
+    let operation = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let (mut owned, mut file) = create_owned_temp(path, operation)?;
+    file.write_all(contents).map_err(|_| SecurityError::Io)?;
+    file.sync_all().map_err(|_| SecurityError::Io)?;
+    drop(file);
+    reject_symlink(path)?;
+    fs::rename(&owned.path, path).map_err(|_| SecurityError::Io)?;
+    owned.disarm();
+    // Rename has already committed the replacement on disk; a failing
+    // parent-directory sync must not report failure to callers, or they would
+    // keep stale in-memory state out of sync with the file on disk.
+    let _ = sync_parent(parent);
+    Ok(())
+}
+
+fn temp_path(destination: &Path, operation: u64, attempt: u64) -> PathBuf {
+    let base = destination
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    destination.with_file_name(format!(
+        ".{base}.routrix-tmp-{}-{operation}-{attempt}",
+        std::process::id()
+    ))
+}
+
+fn create_owned_temp(
+    destination: &Path,
+    operation: u64,
+) -> Result<(OwnedTemp, File), SecurityError> {
+    for attempt in 0..TEMP_ATTEMPTS {
+        let path = temp_path(destination, operation, attempt);
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        match options.open(&path) {
+            Ok(file) => {
+                let owned = OwnedTemp { path, armed: true };
+                set_file_mode(&file)?;
+                return Ok((owned, file));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(SecurityError::Io),
+        }
+    }
+    Err(SecurityError::Io)
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(parent: &Path) -> Result<(), SecurityError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| SecurityError::Io)
+}
+
+#[cfg(not(unix))]
+fn sync_parent_directory(_parent: &Path) -> Result<(), SecurityError> {
+    Ok(())
 }
 
 fn ensure_parent_dir(path: &Path) -> Result<(), SecurityError> {
