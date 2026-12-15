@@ -27,9 +27,9 @@ pub(crate) use extractors::{
     optional_request_json, req_json_str, request_json, request_json_limited, require_json,
 };
 pub(crate) use guards::{
-    authenticate_production, authenticate_v1_api_key, authorize_authenticated_mutation,
-    authorize_mutation, clear_all_cookies_on_denied, clear_both_auth_cookies,
-    clear_cookie_on_denied, cookie_headers, validate_origin,
+    authenticate_production, authenticate_production_allowing_default, authenticate_v1_api_key,
+    authorize_authenticated_mutation, authorize_mutation, clear_all_cookies_on_denied,
+    clear_both_auth_cookies, clear_cookie_on_denied, cookie_headers, validate_origin,
 };
 #[cfg(feature = "e2e-fixture")]
 pub use legacy_fixture::e2e_fixture_router;
@@ -46,6 +46,7 @@ pub(crate) use reauth::{verify_reauth_credential, verify_sensitive_reauth};
 pub(crate) use state::production_state;
 #[cfg(test)]
 pub(crate) use state::production_state_with_outbound_and_limiter;
+pub use state::resolve_auth_config_path;
 pub(crate) use state::{
     Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
     production_state_with_persistence,
@@ -76,6 +77,7 @@ pub enum ApiError {
     Unavailable,
     Denied,
     Forbidden,
+    PasswordChangeRequired,
     InvalidInput,
     TooLarge,
     Limited,
@@ -90,7 +92,7 @@ impl ApiError {
         match self {
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Denied => StatusCode::UNAUTHORIZED,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::PasswordChangeRequired => StatusCode::FORBIDDEN,
             Self::InvalidInput => StatusCode::BAD_REQUEST,
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Limited => StatusCode::TOO_MANY_REQUESTS,
@@ -108,6 +110,7 @@ impl IntoResponse for ApiError {
             Self::Unavailable => "dashboard auth unavailable",
             Self::Denied => "dashboard auth denied",
             Self::Forbidden => "model access denied",
+            Self::PasswordChangeRequired => "password_change_required",
             Self::InvalidInput => "invalid request",
             Self::TooLarge => "request too large",
             Self::Limited => "request limited",

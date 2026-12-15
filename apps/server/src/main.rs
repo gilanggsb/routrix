@@ -7,6 +7,7 @@ use server::{
     db::Database,
     keys::{ExternalKeyProvider, FileExternalKeyProvider},
     routes,
+    shared::http::resolve_auth_config_path,
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -35,7 +36,14 @@ pub fn app() -> Router {
 }
 
 pub fn app_with_config(config: Option<AuthConfig>) -> Router {
-    with_static(api::production_router(config, Arc::new(SystemClock)))
+    app_with_config_and_path(config, None)
+}
+
+pub fn app_with_config_and_path(
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+) -> Router {
+    app_with_persistence_and_path(config, auth_config_path, None, None)
 }
 
 pub fn app_with_persistence(
@@ -43,8 +51,18 @@ pub fn app_with_persistence(
     db: Option<Arc<Database>>,
     keys: Option<Arc<dyn ExternalKeyProvider>>,
 ) -> Router {
-    with_static(api::production_router_with_persistence(
+    app_with_persistence_and_path(config, None, db, keys)
+}
+
+pub fn app_with_persistence_and_path(
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+) -> Router {
+    with_static(api::production_router_with_persistence_and_auth_path(
         config,
+        auth_config_path,
         db,
         keys,
         Arc::new(SystemClock),
@@ -112,11 +130,12 @@ async fn app_from_args(args: &[String]) -> Router {
         // production runtime, even in an e2e-fixture build.
         return app_with_config(None);
     };
-    let Ok(auth_config) = AuthConfig::load(&parsed.auth_config) else {
+    let auth_config_path = resolve_auth_config_path(parsed.auth_config);
+    let Ok(auth_config) = AuthConfig::load(&auth_config_path) else {
         return app_with_config(None);
     };
     let Some((data_dir, key_file)) = parsed.persistence else {
-        return app_with_config(Some(auth_config));
+        return app_with_config_and_path(Some(auth_config), Some(auth_config_path));
     };
     let Ok(keys) = FileExternalKeyProvider::load(&key_file) else {
         return app_with_config(None);
@@ -134,7 +153,12 @@ async fn app_from_args(args: &[String]) -> Router {
         db.close().await;
         return app_with_config(None);
     }
-    app_with_persistence(Some(auth_config), Some(Arc::new(db)), Some(keys))
+    app_with_persistence_and_path(
+        Some(auth_config),
+        Some(auth_config_path),
+        Some(Arc::new(db)),
+        Some(keys),
+    )
 }
 
 async fn health() -> &'static str {

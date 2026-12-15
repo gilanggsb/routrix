@@ -46,7 +46,7 @@ pub(crate) fn cookie_headers(headers: &HeaderMap) -> Vec<&[u8]> {
         .collect()
 }
 
-pub(crate) fn authenticate_production(
+pub(crate) fn authenticate_production_allowing_default(
     state: &ProductionState,
     headers: &HeaderMap,
 ) -> Result<Authenticated, ApiError> {
@@ -65,6 +65,17 @@ pub(crate) fn authenticate_production(
         return Err(ApiError::Denied);
     }
     Ok(Authenticated { claims })
+}
+
+pub(crate) fn authenticate_production(
+    state: &ProductionState,
+    headers: &HeaderMap,
+) -> Result<Authenticated, ApiError> {
+    let authenticated = authenticate_production_allowing_default(state, headers)?;
+    if state.is_default_password()? {
+        return Err(ApiError::PasswordChangeRequired);
+    }
+    Ok(authenticated)
 }
 
 pub(crate) fn clear_both_auth_cookies(config: &AuthConfig, headers: &mut HeaderMap) {
@@ -88,8 +99,8 @@ pub(crate) fn clear_all_cookies_on_denied(
         .collect::<Vec<_>>()
         .is_empty()
     {
-        if let Some(config) = state.config.as_ref() {
-            clear_both_auth_cookies(config, response.headers_mut());
+        if let Some(config) = state.optional_config() {
+            clear_both_auth_cookies(&config, response.headers_mut());
         }
     }
     response
@@ -101,13 +112,14 @@ pub(crate) fn clear_cookie_on_denied(
     error: ApiError,
 ) -> Response {
     let mut response = error.into_response();
-    if !headers
-        .get_all(COOKIE)
-        .iter()
-        .collect::<Vec<_>>()
-        .is_empty()
+    if error != ApiError::PasswordChangeRequired
+        && !headers
+            .get_all(COOKIE)
+            .iter()
+            .collect::<Vec<_>>()
+            .is_empty()
     {
-        if let Some(config) = state.config.as_ref() {
+        if let Some(config) = state.optional_config() {
             if let Ok(value) = HeaderValue::from_str(&config.clear_session_cookie()) {
                 response.headers_mut().append(SET_COOKIE, value);
             }

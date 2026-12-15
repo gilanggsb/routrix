@@ -1,14 +1,15 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::IpAddr,
-    sync::{Arc, Mutex, Weak},
+    path::PathBuf,
+    sync::{Arc, Mutex, RwLock, Weak},
 };
 
 use tokio::sync::Semaphore;
 
 use crate::{
     features::{
-        auth::{AuthConfig, SessionClaims},
+        auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
     },
     shared::{
@@ -33,6 +34,9 @@ pub(crate) struct RefreshEntry {
 pub(crate) struct RefreshState {
     pub(crate) active_refresh: HashMap<[u8; 16], RefreshEntry>,
     pub(crate) session_families: HashMap<[u8; 16], [u8; 16]>,
+    /// Families revoked by a password change. A late refresh from one of them
+    /// must not clear the cookies that the change just issued.
+    pub(crate) superseded_families: HashSet<[u8; 16]>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,9 +50,16 @@ pub(crate) struct Authenticated {
     pub(crate) claims: SessionClaims,
 }
 
+pub(crate) struct AuthRuntimeConfig {
+    pub(crate) config: Option<Arc<AuthConfig>>,
+    pub(crate) default_password: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct ProductionState {
-    pub(crate) config: Option<Arc<AuthConfig>>,
+    pub(crate) auth: Arc<RwLock<AuthRuntimeConfig>>,
+    pub(crate) auth_config_path: Option<PathBuf>,
+    pub(crate) password_change_lock: Arc<tokio::sync::Mutex<()>>,
     pub(crate) db: Option<Arc<Database>>,
     pub(crate) keys: Option<Arc<dyn ExternalKeyProvider>>,
     pub(crate) outbound: Arc<OutboundClient>,
@@ -63,9 +74,56 @@ pub(crate) struct ProductionState {
     pub(crate) live_usage: Arc<UsageLiveTracker>,
 }
 
+/// Resolves a bare relative auth config filename against the current working
+/// directory because atomic private-file replacement requires a parent path.
+pub fn resolve_auth_config_path(path: PathBuf) -> PathBuf {
+    if path.is_relative()
+        && path.file_name().is_some()
+        && path
+            .parent()
+            .is_none_or(|parent| parent.as_os_str().is_empty())
+    {
+        if let Ok(cwd) = std::env::current_dir() {
+            return cwd.join(path);
+        }
+    }
+    path
+}
+
 impl ProductionState {
+    pub(crate) fn with_auth_config_path(mut self, path: PathBuf) -> Self {
+        self.auth_config_path = Some(resolve_auth_config_path(path));
+        self
+    }
+
     pub(crate) fn config(&self) -> Result<Arc<AuthConfig>, ApiError> {
-        self.config.clone().ok_or(ApiError::Unavailable)
+        self.optional_config().ok_or(ApiError::Unavailable)
+    }
+
+    pub(crate) fn optional_config(&self) -> Option<Arc<AuthConfig>> {
+        self.auth.read().ok().and_then(|guard| guard.config.clone())
+    }
+
+    pub(crate) fn is_default_password(&self) -> Result<bool, ApiError> {
+        self.auth
+            .read()
+            .map(|guard| guard.default_password)
+            .map_err(|_| ApiError::Unavailable)
+    }
+
+    pub(crate) fn swap_auth_config(
+        &self,
+        config: AuthConfig,
+        default_password: bool,
+    ) -> Result<(), ApiError> {
+        let mut guard = self.auth.write().map_err(|_| ApiError::Unavailable)?;
+        guard.config = Some(Arc::new(config));
+        guard.default_password = default_password;
+        Ok(())
+    }
+
+    pub(crate) fn auth_config_path(&self) -> Result<PathBuf, ApiError> {
+        self.auth_config_path.clone().ok_or(ApiError::Unavailable)
     }
 
     pub(crate) fn persistence(
@@ -181,8 +239,16 @@ pub(crate) fn production_state_with_outbound_and_limiter(
     clock: Arc<dyn Clock>,
     key_limiter: Arc<dyn Limiter>,
 ) -> ProductionState {
+    let default_password = config
+        .as_ref()
+        .is_some_and(|cfg| cfg.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok());
     ProductionState {
-        config: config.map(Arc::new),
+        auth: Arc::new(RwLock::new(AuthRuntimeConfig {
+            config: config.map(Arc::new),
+            default_password,
+        })),
+        auth_config_path: None,
+        password_change_lock: Arc::new(tokio::sync::Mutex::new(())),
         db,
         keys,
         outbound,

@@ -43,7 +43,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: missing or unreadable file: error, nothing written. Invalid new password: error, file unchanged.
 - Verify: `cargo test -p server --offline --locked` -> pass
 
-### [ ] T3. Change route and forced-change gate (CODER: agy)
+### [x] T3. Change route and forced-change gate (CODER: native, was agy)
 
 - Waits on: T2
 - Files: apps/server/src/{api.rs,routes.rs,main.rs}, shared/http/{state.rs,guards.rs}, features/auth/{handlers.rs,password_body.rs}, features/settings/handlers.rs, audit/API_ROUTE_APPENDIX.md, apps/server/tests/compatibility_corpus.rs and compatibility_corpus/{manifest_auth_cli.rs,contracts_core.rs}, api_tests (edit)

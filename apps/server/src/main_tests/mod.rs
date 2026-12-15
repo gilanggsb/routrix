@@ -25,6 +25,24 @@ pub(super) fn temp_root(name: &str) -> PathBuf {
 }
 
 #[test]
+fn bare_relative_auth_config_path_resolves_against_current_directory() {
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(
+        server::shared::http::resolve_auth_config_path(PathBuf::from("auth.json")),
+        cwd.join("auth.json")
+    );
+    assert_eq!(
+        server::shared::http::resolve_auth_config_path(PathBuf::from("state/auth.json")),
+        PathBuf::from("state/auth.json")
+    );
+    let abs = cwd.join("auth.json");
+    assert_eq!(
+        server::shared::http::resolve_auth_config_path(abs.clone()),
+        abs
+    );
+}
+
+#[test]
 fn default_address_is_loopback_only() {
     let address: SocketAddr = DEFAULT_ADDRESS.parse().unwrap();
     assert!(address.ip().is_loopback());

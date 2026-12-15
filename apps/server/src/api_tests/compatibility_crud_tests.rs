@@ -93,6 +93,7 @@ async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_a
     let req_login_json: Value =
         serde_json::from_slice(&to_bytes(req_login.into_body(), 1024).await.unwrap()).unwrap();
     assert_eq!(req_login_json["requireLogin"], true);
+    assert_eq!(req_login_json["defaultPassword"], false);
 
     let cookie = cookie_from(&login(&router, PASSWORD).await);
     let csrf = csrf_for(&router, &cookie).await;

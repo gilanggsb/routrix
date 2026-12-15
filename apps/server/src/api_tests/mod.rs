@@ -2,6 +2,7 @@ pub(super) mod helpers;
 
 mod auth_csrf_pbkdf2_tests;
 mod auth_login_session_tests;
+mod auth_password_change_tests;
 mod auth_reauth_contracts_tests;
 mod auth_reauth_refresh_tests;
 mod auth_security_tests;

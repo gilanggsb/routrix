@@ -36,6 +36,7 @@ pub(super) async fn verify_health_and_removed_routes(router: &Router) {
     )
     .await;
     assert_eq!(req_login["requireLogin"], true);
+    assert_eq!(req_login["defaultPassword"], false);
 
     for removed in [
         "/api/auth/status",

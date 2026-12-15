@@ -42,11 +42,11 @@ const APPENDIX_MD: &str = include_str!("../../../audit/API_ROUTE_APPENDIX.md");
 const MATRIX_MD: &str = include_str!("../../../.grimoire/evidence/P5-176-route-cutover-matrix.md");
 
 #[test]
-fn compatibility_corpus_covers_all_176_routes_without_omissions() {
+fn compatibility_corpus_covers_all_177_routes_without_omissions() {
     let appendix = parse_appendix_routes(APPENDIX_MD);
-    assert_eq!(appendix.len(), 176, "expected 176 routes in appendix");
+    assert_eq!(appendix.len(), 177, "expected 177 routes in appendix");
     let appendix_set: BTreeSet<&str> = appendix.iter().map(String::as_str).collect();
-    assert_eq!(appendix_set.len(), 176, "appendix contains duplicate paths");
+    assert_eq!(appendix_set.len(), 177, "appendix contains duplicate paths");
 
     let mut manifest_map = BTreeMap::new();
     for (route, disposition, rationale) in all_route_dispositions() {
@@ -64,12 +64,12 @@ fn compatibility_corpus_covers_all_176_routes_without_omissions() {
     let extra: Vec<&&str> = manifest_set.difference(&appendix_set).collect();
     assert!(
         missing.is_empty() && extra.is_empty(),
-        "176-route corpus drift detected: missing={missing:?}, extra={extra:?}"
+        "177-route corpus drift detected: missing={missing:?}, extra={extra:?}"
     );
-    assert_eq!(manifest_map.len(), 176);
+    assert_eq!(manifest_map.len(), 177);
 
     let counts = count_dispositions(&manifest_map);
-    assert_eq!(counts, (35, 9, 132));
+    assert_eq!(counts, (36, 9, 132));
     verify_matrix_parity(&manifest_map);
 }
 
@@ -112,6 +112,10 @@ fn verify_matrix_parity(manifest_map: &BTreeMap<&'static str, (RouteDisposition,
         "matrix must cover all 176 historical routes"
     );
     for (route, (expected, _)) in manifest_map {
+        if *route == "/api/auth/password" {
+            assert_eq!(*expected, RouteDisposition::NativeVerified);
+            continue;
+        }
         assert_eq!(
             matrix_map.get(route),
             Some(expected),

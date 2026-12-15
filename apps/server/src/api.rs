@@ -5,7 +5,7 @@
 //! closed. No provider, network, environment, session, or re-auth behavior is
 //! implemented or claimed.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
 use axum::{
     Router,
@@ -16,7 +16,10 @@ use crate::{
     auth::AuthConfig,
     db::Database,
     features::{
-        auth::handlers::{csrf_route, login_route, logout_route, refresh_route, session_route},
+        auth::handlers::{
+            change_password_route, csrf_route, login_route, logout_route, refresh_route,
+            session_route,
+        },
         gateway::handlers::{
             production_chat_route, v1_chat_completions_route, v1_messages_count_tokens_route,
             v1_messages_route, v1_responses_compact_route, v1_responses_route, v1_root_route,
@@ -86,6 +89,7 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::AUTH_REFRESH, post(refresh_route))
         .route(routes::AUTH_CSRF, get(csrf_route))
         .route(routes::AUTH_LOGOUT, post(logout_route))
+        .route(routes::AUTH_PASSWORD, post(change_password_route))
         .route(
             routes::DASHBOARD_CHAT_COMPLETIONS,
             post(production_chat_route),
@@ -226,7 +230,21 @@ pub fn production_router_with_persistence(
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     clock: Arc<dyn Clock>,
 ) -> Router {
-    production_router_from_state(production_state_with_persistence(config, db, keys, clock))
+    production_router_with_persistence_and_auth_path(config, None, db, keys, clock)
+}
+
+pub fn production_router_with_persistence_and_auth_path(
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+) -> Router {
+    let mut state = production_state_with_persistence(config, db, keys, clock);
+    if let Some(path) = auth_config_path {
+        state = state.with_auth_config_path(path);
+    }
+    production_router_from_state(state)
 }
 
 pub fn production_router_with_outbound(
