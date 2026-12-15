@@ -113,6 +113,12 @@ Defaults stay local-only: the server listens on `127.0.0.1:20127` and the dashbo
 accepts logins only from `http://127.0.0.1:20127`. For a server, terminate TLS in a
 reverse proxy (Caddy, nginx, …) and run routrix behind it.
 
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+`X-Frame-Options: DENY` and a same-origin `Content-Security-Policy` (with
+`frame-ancestors 'none'`). The CSP allows inline scripts and styles because the
+SvelteKit build embeds an inline bootstrap script. routrix does not set
+`Strict-Transport-Security`; set HSTS at the TLS edge (proxy or tunnel).
+
 1. Build the frontend and a release binary:
 
    ```sh

@@ -90,7 +90,54 @@ fn with_static(api_router: Router, frontend: &Path, readiness: Option<Readiness>
     for (route, rel_path) in routes::DASHBOARD_HTML_ROUTES {
         router = router.route_service(route, ServeFile::new(frontend.join(rel_path)));
     }
-    router.fallback_service(static_files)
+    with_security_headers(router.fallback_service(static_files))
+}
+
+/// Content-Security-Policy for the dashboard and every other response.
+///
+/// The SvelteKit static build embeds a small inline bootstrap `<script>` in each
+/// HTML page. Its body carries a per-build `version` value, so a fixed hash
+/// would break on every rebuild; hashing at startup is not worth the
+/// complexity here. `script-src` therefore allows `'unsafe-inline'`. Risk is
+/// limited: no third-party origins are allowed, `object-src` is `'none'`, and
+/// the dashboard does not render untrusted HTML. `style-src` needs
+/// `'unsafe-inline'` for Svelte style attributes. Everything else is locked
+/// to same origin.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+    script-src 'self' 'unsafe-inline'; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; \
+    font-src 'self' data:; \
+    connect-src 'self'; \
+    object-src 'none'; \
+    base-uri 'self'; \
+    form-action 'self'; \
+    frame-ancestors 'none'";
+
+/// Adds baseline security headers to every response (static files, API,
+/// gateway, health, streaming). A header a handler already set is kept.
+/// HSTS is deliberately not set: the app speaks plain HTTP and the TLS edge
+/// owns it.
+fn with_security_headers(router: Router) -> Router {
+    router.layer(axum::middleware::map_response(
+        |mut response: axum::response::Response| async move {
+            let headers = response.headers_mut();
+            for (name, value) in [
+                ("x-content-type-options", "nosniff"),
+                ("referrer-policy", "no-referrer"),
+                ("x-frame-options", "DENY"),
+                ("content-security-policy", CONTENT_SECURITY_POLICY),
+            ] {
+                if !headers.contains_key(name) {
+                    headers.insert(
+                        axum::http::HeaderName::from_static(name),
+                        axum::http::HeaderValue::from_static(value),
+                    );
+                }
+            }
+            response
+        },
+    ))
 }
 
 pub fn app() -> Router {
