@@ -5,9 +5,9 @@ AUTH_CONFIG ?= $(STATE_DIR)/auth.json
 KEY_FILE ?= $(STATE_DIR)/master.key
 DATA_DIR ?= $(STATE_DIR)/data
 PASSWORD_FILE ?= $(STATE_DIR)/password.txt
-DEFAULT_DEV_PASSWORD ?= routrix-local-dev-password
+DEFAULT_DEV_PASSWORD ?= routrix-password
 
-.PHONY: help build build-web build-server provision run dev dev-backend dev-frontend \
+.PHONY: help build build-web build-server provision reset-password run dev dev-backend dev-frontend \
 	check test-rust test-unit test-e2e test test-all clean-local
 
 help: ## Show available Make targets
@@ -23,32 +23,42 @@ build-web: ## Build SvelteKit static bundle into frontend/web/build
 build-server: ## Compile Rust server binary
 	cargo build -p server
 
-provision: ## Provision local auth config, master key, and password file under $(STATE_DIR)
+provision: ## Provision local auth config and master key under $(STATE_DIR)
 	@mkdir -p "$(STATE_DIR)" "$(DATA_DIR)"
 	@chmod 700 "$(STATE_DIR)"
-	@if [ ! -f "$(PASSWORD_FILE)" ]; then \
-		printf '%s' "$(DEFAULT_DEV_PASSWORD)" > "$(PASSWORD_FILE)"; \
-		chmod 600 "$(PASSWORD_FILE)"; \
-		echo "Created default local password file at $(PASSWORD_FILE)"; \
-	fi
 	@if [ -f "$(AUTH_CONFIG)" ] && [ -f "$(KEY_FILE)" ]; then \
 		echo "Local auth config and master key already provisioned in $(STATE_DIR)."; \
 	elif [ -f "$(AUTH_CONFIG)" ] || [ -f "$(KEY_FILE)" ]; then \
 		echo "Partial local state in $(STATE_DIR): remove or run 'make clean-local' before re-provisioning." >&2; \
 		exit 1; \
 	else \
-		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)" --session-lifetime 900; \
-		echo "Provisioned $(AUTH_CONFIG) and $(KEY_FILE) (password in $(PASSWORD_FILE))."; \
+		created_pw_file=0; \
+		if [ ! -f "$(PASSWORD_FILE)" ]; then \
+			trap 'rm -f "$(PASSWORD_FILE)"' EXIT; \
+			trap 'exit 130' HUP INT TERM; \
+			printf '%s' "$(DEFAULT_DEV_PASSWORD)" > "$(PASSWORD_FILE)"; \
+			chmod 600 "$(PASSWORD_FILE)"; \
+			created_pw_file=1; \
+		fi; \
+		cargo run -p server --bin provision_test_auth -- "$(AUTH_CONFIG)" "$(PASSWORD_FILE)" --key-file "$(KEY_FILE)" --session-lifetime 900 || exit $$?; \
+		if [ "$$created_pw_file" = 1 ]; then \
+			echo "Provisioned $(AUTH_CONFIG) and $(KEY_FILE) (default password: $(DEFAULT_DEV_PASSWORD))."; \
+		else \
+			echo "Provisioned $(AUTH_CONFIG) and $(KEY_FILE) (password from $(PASSWORD_FILE))."; \
+		fi; \
 	fi
+
+reset-password: ## Reset local login password in $(AUTH_CONFIG) to the default password
+	@cargo run -p server --bin reset_password -- "$(AUTH_CONFIG)"
 
 run: build-web provision ## Build frontend and run Rust server serving UI + API on http://127.0.0.1:20127
 	@mkdir -p "$(DATA_DIR)"
-	@echo "Starting Routrix at http://127.0.0.1:20127 (login password in $(PASSWORD_FILE))"
+	@echo "Starting Routrix at http://127.0.0.1:20127 (default password on new install: $(DEFAULT_DEV_PASSWORD); reset with 'make reset-password')"
 	cargo run -p server -- --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)"
 
 dev-backend: provision ## Run Rust backend only on http://127.0.0.1:20127
 	@mkdir -p "$(DATA_DIR)"
-	@echo "Starting Routrix backend at http://127.0.0.1:20127 (login password in $(PASSWORD_FILE))"
+	@echo "Starting Routrix backend at http://127.0.0.1:20127 (default password on new install: $(DEFAULT_DEV_PASSWORD); reset with 'make reset-password')"
 	cargo run -p server -- --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)"
 
 dev-frontend: ## Run SvelteKit Vite HMR dev server on http://127.0.0.1:5173 (proxies API to :20127)
@@ -57,7 +67,7 @@ dev-frontend: ## Run SvelteKit Vite HMR dev server on http://127.0.0.1:5173 (pro
 dev: build-server provision ## Run Rust backend (:20127) and Vite HMR frontend (:5173) together
 	@mkdir -p "$(DATA_DIR)"
 	@echo "Starting Routrix backend (http://127.0.0.1:20127) and Vite HMR frontend (http://127.0.0.1:5173)..."
-	@echo "Login password file: $(PASSWORD_FILE)"
+	@echo "Default password on new install: $(DEFAULT_DEV_PASSWORD) (reset with 'make reset-password')"
 	@sh -c ' \
 		./target/debug/server --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)" & \
 		BACK_PID=$$!; \
