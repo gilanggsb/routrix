@@ -174,6 +174,10 @@ export async function apiRequest<T>(
       ? await authenticatedGet(path, options.extraHeaders)
       : await authenticatedMutation(path, method, options.body, options.extraHeaders);
 
+  if (raw.kind === 'password-change-required') {
+    return { ok: false, status: 403, error: 'Change the default password to continue.' };
+  }
+
   if (raw.kind !== 'response') {
     if (raw.kind === 'unavailable') {
       return { ok: false, status: 503, error: 'Server is unavailable.' };

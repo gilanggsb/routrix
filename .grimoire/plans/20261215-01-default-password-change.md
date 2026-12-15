@@ -65,7 +65,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: no `auth.json`: message "run make provision", exit 1. A user's own `password.txt` is used and kept.
 - Verify: run `make provision STATE_DIR=<same temp dir>` twice -> both succeed, no `password.txt` after either run
 
-### [ ] T5. UI: login hint, forced change, Settings card (CODER: native, was agy)
+### [x] T5. UI: login hint, forced change, Settings card (CODER: native, was agy)
 
 - Waits on: T1, T3
 - Files: frontend/web/src/features/auth/{ui/LoginForm.svelte,ui/ChangePasswordForm.svelte (new),services/auth-api.ts}, features/dashboard/components/DashboardShell.svelte, features/settings/{ui/SettingsPage.svelte,services/settings-api.ts}, unit tests

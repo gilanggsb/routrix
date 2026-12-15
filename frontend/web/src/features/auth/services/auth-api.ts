@@ -4,9 +4,40 @@ export type AuthResult = 'authenticated' | 'denied' | 'unavailable';
 
 export type MutationResult =
   | { kind: 'response'; response: Response }
-  | { kind: 'denied' | 'unavailable' };
+  | { kind: 'denied' | 'unavailable' | 'password-change-required' };
+
+export type ChangePasswordResult = { ok: true } | { ok: false; error: string };
 
 let refreshInFlight: Promise<AuthResult> | null = null;
+const passwordChangeListeners = new Set<() => void>();
+
+/** Subscribe to the server demanding a password change. Returns the unsubscribe function. */
+export function onPasswordChangeRequired(listener: () => void): () => void {
+  passwordChangeListeners.add(listener);
+  return () => {
+    passwordChangeListeners.delete(listener);
+  };
+}
+
+async function errorCode(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.clone().json();
+    if (typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string') {
+      return body.error;
+    }
+  } catch {
+    // Not a JSON error body.
+  }
+  return '';
+}
+
+async function toMutationResult(response: Response): Promise<MutationResult> {
+  if (response.status === 403 && (await errorCode(response)) === 'password_change_required') {
+    for (const listener of passwordChangeListeners) listener();
+    return { kind: 'password-change-required' };
+  }
+  return { kind: 'response', response };
+}
 
 async function authState(response: Response): Promise<AuthResult> {
   if (response.ok) return 'authenticated';
@@ -111,9 +142,9 @@ export async function authenticatedGet(
         headers: extraHeaders
       });
       if (retryResponse.status === 503) return { kind: 'unavailable' };
-      return { kind: 'response', response: retryResponse };
+      return await toMutationResult(retryResponse);
     }
-    return { kind: 'response', response };
+    return await toMutationResult(response);
   } catch {
     return { kind: 'unavailable' };
   }
@@ -156,10 +187,10 @@ export async function authenticatedMutation(
     if (response.status === 401 && (await refreshSession()) === 'authenticated') {
       const retryCsrf = await csrfToken();
       if (retryCsrf.status === 'ok') {
-        return { kind: 'response', response: await sendWithCsrf(retryCsrf.token) };
+        return await toMutationResult(await sendWithCsrf(retryCsrf.token));
       }
     }
-    return { kind: 'response', response };
+    return await toMutationResult(response);
   } catch {
     return { kind: 'unavailable' };
   }
@@ -189,7 +220,82 @@ export async function confirmSessionDenied(
 
 export async function logout(): Promise<AuthResult> {
   const result = await authenticatedMutation(API_ROUTES.auth.logout, 'POST');
+  // Logout is exempt from the password gate; treat that state as signed out.
+  if (result.kind === 'password-change-required') return 'denied';
   if (result.kind !== 'response') return result.kind;
   if (result.response.status === 503) return 'unavailable';
   return 'denied';
+}
+
+/** Whether the server still runs on the default password. False when it cannot be read. */
+export async function fetchDefaultPassword(): Promise<boolean> {
+  try {
+    const response = await fetch(API_ROUTES.settingsRequireLogin, {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    if (!response.ok) return false;
+    const body: unknown = await response.json();
+    return (
+      typeof body === 'object' &&
+      body !== null &&
+      'defaultPassword' in body &&
+      body.defaultPassword === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Change the dashboard password. The POST is never retried: a 401 also means a wrong
+ * current password, and a retry would count twice against the login limiter.
+ */
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+  redirect: (url: string) => void = defaultLoginRedirect
+): Promise<ChangePasswordResult> {
+  const expired = 'Session expired. Please sign in again.';
+  try {
+    let csrf = await csrfToken();
+    if (csrf.status === 'denied' && (await refreshSession()) === 'authenticated') {
+      csrf = await csrfToken();
+    }
+    if (csrf.status !== 'ok') {
+      if (csrf.status === 'denied' && (await confirmSessionDenied(getSession, redirect))) {
+        return { ok: false, error: expired };
+      }
+      return { ok: false, error: 'Server is unavailable.' };
+    }
+
+    const response = await fetch(API_ROUTES.auth.password, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { [AUTH_HEADERS.csrfToken]: csrf.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+    if (response.ok) return { ok: true };
+    switch (response.status) {
+      case 400:
+        return {
+          ok: false,
+          error:
+            'New password was rejected. Use 8 to 4096 bytes. Do not reuse the current or a default password.'
+        };
+      case 401:
+        if (await confirmSessionDenied(getSession, redirect)) return { ok: false, error: expired };
+        return { ok: false, error: 'Current password is incorrect.' };
+      case 413:
+        return { ok: false, error: 'Request is too large. Use shorter passwords.' };
+      case 429:
+        return { ok: false, error: 'Too many attempts. Wait a while, then try again.' };
+      case 503:
+        return { ok: false, error: 'Server is unavailable.' };
+      default:
+        return { ok: false, error: `Password change failed with status ${response.status}.` };
+    }
+  } catch {
+    return { ok: false, error: 'Server is unavailable.' };
+  }
 }

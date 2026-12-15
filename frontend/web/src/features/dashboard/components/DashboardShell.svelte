@@ -2,6 +2,8 @@
   import { onMount, type Component, type Snippet } from 'svelte';
   import { page } from '$app/state';
   import { endSession, requireSession, type DashboardState } from '../../auth/logic/session';
+  import { onPasswordChangeRequired } from '../../auth/services/auth-api';
+  import ChangePasswordForm from '../../auth/ui/ChangePasswordForm.svelte';
   import {
     DASHBOARD_NAV_ITEMS,
     healthStatusText,
@@ -41,14 +43,24 @@
   let { title, subtitle, children }: Props = $props();
   let sessionState: DashboardState = $state('checking');
   let healthOk: boolean | null = $state(null);
+  let signingOut = $state(false);
+  let mustChangePassword = $derived.by(() => sessionState === 'password-change-required');
 
-  onMount(async () => {
-    sessionState = await requireSession();
-    healthOk = await probeHealth();
+  onMount(() => {
+    const unsubscribe = onPasswordChangeRequired(() => {
+      sessionState = 'password-change-required';
+    });
+    void (async () => {
+      sessionState = await requireSession();
+      healthOk = await probeHealth();
+    })();
+    return unsubscribe;
   });
 
   async function signOut() {
-    sessionState = 'submitting';
+    signingOut = true;
+    // The forced form stays up: 'submitting' would mount the data-loading children.
+    if (!mustChangePassword) sessionState = 'submitting';
     sessionState = await endSession();
   }
 </script>
@@ -64,23 +76,25 @@
       </div>
     </div>
 
-    <nav class="rx-nav" aria-label="Dashboard navigation">
-      {#each DASHBOARD_NAV_ITEMS as item}
-        {@const Icon = NAV_ICONS[item.iconKey]}
-        <a
-          href={item.href}
-          class="rx-nav-link"
-          class:active={page.url.pathname === item.href}
-          aria-current={page.url.pathname === item.href ? 'page' : undefined}
-        >
-          <Icon size={16} />
-          <span>{item.label}</span>
-        </a>
-      {/each}
-    </nav>
+    {#if !mustChangePassword}
+      <nav class="rx-nav" aria-label="Dashboard navigation">
+        {#each DASHBOARD_NAV_ITEMS as item}
+          {@const Icon = NAV_ICONS[item.iconKey]}
+          <a
+            href={item.href}
+            class="rx-nav-link"
+            class:active={page.url.pathname === item.href}
+            aria-current={page.url.pathname === item.href ? 'page' : undefined}
+          >
+            <Icon size={16} />
+            <span>{item.label}</span>
+          </a>
+        {/each}
+      </nav>
+    {/if}
 
     <div class="rx-sidebar-foot">
-      <button type="button" class="rx-btn secondary full" onclick={signOut} disabled={sessionState === 'submitting'}>
+      <button type="button" class="rx-btn secondary full" onclick={signOut} disabled={signingOut}>
         <LogOut size={15} />
         <span>Sign out</span>
       </button>
@@ -91,14 +105,21 @@
     <header class="rx-header">
       <div>
         <p class="rx-eyebrow">Production Management</p>
-        <h1>{title}</h1>
-        <p class="rx-subtitle">{subtitle}</p>
+        <h1>{mustChangePassword ? 'Change default password' : title}</h1>
+        <p class="rx-subtitle">
+          {mustChangePassword ? 'Set a new password to continue to the dashboard.' : subtitle}
+        </p>
       </div>
     </header>
 
     {#if sessionState === 'checking'}
       <section class="rx-card" role="status" aria-live="polite">
         <p>Checking session…</p>
+      </section>
+    {:else if mustChangePassword}
+      <section class="rx-card" aria-labelledby="password-change-heading">
+        <h2 id="password-change-heading">Change password</h2>
+        <ChangePasswordForm onchanged={() => (sessionState = 'authenticated')} />
       </section>
     {:else if sessionState === 'auth-unavailable'}
       <section class="rx-card rx-banner error" role="alert">

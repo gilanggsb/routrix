@@ -199,6 +199,12 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+.rx-password-form {
+  display: grid;
+  gap: 1rem;
+  max-width: 34rem;
+}
+
 .rx-check {
   display: flex;
   align-items: center;
