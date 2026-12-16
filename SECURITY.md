@@ -19,7 +19,7 @@ You can expect a first answer within about 7 days.
 ## Scope notes
 
 - Routrix listens on `127.0.0.1` by default. Put it behind a TLS reverse proxy if you
-  expose it to a network. See "Deploying on a server" in the README.
+  expose it to a network. See [docs/deployment.md](docs/deployment.md).
 - Keep `master.key` and `auth.json` private. Back up `master.key` together with the
   database, because secrets cannot be read without it.
 - Change the default password at first login.

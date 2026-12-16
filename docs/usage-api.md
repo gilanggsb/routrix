@@ -1,4 +1,4 @@
-# Usage API periods and history
+# Usage API: periods and history
 
 `GET /api/usage` and `/api/usage/stats` accept `period=today|24h|7d|30d|60d|all` (default `all`). Limited periods end at the request's current clock time, inclusive. `today` begins at UTC midnight, `24h` is rolling, and day-count periods include today and the preceding UTC calendar days. Totals, daily rows and the most recent 100 history records use the same bounds. For `all`, daily rows are the latest 90 recorded rollup days.
 

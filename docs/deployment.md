@@ -1,0 +1,205 @@
+# Deploying on a server
+
+Routrix speaks plain HTTP and is meant to sit behind a TLS reverse proxy (Caddy,
+nginx, a Cloudflare tunnel, …) when anything other than the local machine uses it. By
+default it listens on `127.0.0.1:20127` and accepts dashboard logins only from
+`http://127.0.0.1:20127`.
+
+You can deploy it in two ways:
+
+- **Docker:** see [Running with Docker](docker.md). Provision with
+  `DOCKER_ORIGIN=https://your-host` and keep the publish address on `127.0.0.1` when
+  the proxy runs on the same host.
+- **Binary:** the rest of this page.
+
+## 1. Build
+
+```sh
+npm --prefix frontend/web ci
+npm --prefix frontend/web run build
+cargo build --release --locked -p server \
+  --bin server --bin provision_test_auth --bin reset_password
+```
+
+This gives `target/release/server`, the two admin tools next to it, and the dashboard
+in `frontend/web/build/`.
+
+Tagged releases on GitHub also ship `routrix-<tag>-linux-x86_64.tar.gz` with `server`
+and `web/`. That archive does not include `provision_test_auth` or `reset_password`, so
+build those from the same tag.
+
+## 2. Install
+
+Copy `server` (and the admin tools) to the server, and copy `frontend/web/build/` next
+to the binary as `web/`. The server looks for `web/` beside itself, or use
+`--static-dir`. For example:
+
+```
+/opt/routrix/server
+/opt/routrix/provision_test_auth
+/opt/routrix/reset_password
+/opt/routrix/web/index.html …
+```
+
+Create a state directory owned by the user that runs Routrix, with mode `0700`, for
+example `/var/lib/routrix`.
+
+## 3. Provision
+
+Write the initial password to a private file, then provision for the public HTTPS
+origin:
+
+```sh
+umask 077
+printf '%s' 'your-long-password' > /var/lib/routrix/password.txt
+/opt/routrix/provision_test_auth /var/lib/routrix/auth.json /var/lib/routrix/password.txt \
+  --key-file /var/lib/routrix/master.key \
+  --cli-token-file /var/lib/routrix/cli-token \
+  --origin https://routrix.example.com
+rm /var/lib/routrix/password.txt
+```
+
+Always pass a password file. Without one, the tool uses a fixed built-in password that
+is not the documented default, so the dashboard does not force you to change it. If
+you want the forced change at first login, put `routrix-password` in the file.
+
+| Option | Meaning |
+| --- | --- |
+| first argument | Path of the new `auth.json`. Must not exist yet. |
+| second argument | File with the dashboard password, read as is (a trailing newline is part of the password). Up to 4096 bytes; use at least 8, the minimum the dashboard enforces when you change it. `/dev/stdin` works. |
+| `--key-file PATH` | Create a new 32-byte master key and seal the session key with it. Must not exist yet. |
+| `--cli-token-file PATH` | Write a random CLI token here. Without it the token is generated and thrown away. |
+| `--origin ORIGIN` | Dashboard origin. Default `http://127.0.0.1:20127`. |
+| `--session-lifetime SECS` | Session cookie lifetime in seconds. Default and minimum 60. `make provision` uses 900. |
+
+`--origin` takes `https://host[:port]`, which gives `Secure`, `__Host-` cookies for use
+behind a TLS proxy, or an `http://` origin on a loopback host (`127.0.0.1`, `::1`,
+`localhost`). Plain `http://` on any other host is refused. The origin must be exactly
+what the browser shows: scheme, host and port, no path.
+
+`make provision ORIGIN=https://routrix.example.com` runs the same tool for a checkout's
+`.routrix/` directory.
+
+## 4. Start
+
+```sh
+/opt/routrix/server \
+  --auth-config /var/lib/routrix/auth.json \
+  --data-dir /var/lib/routrix/data \
+  --key-file /var/lib/routrix/master.key \
+  --bind 127.0.0.1:20127 \
+  --static-dir /opt/routrix/web
+```
+
+`--auth-config`, `--data-dir` and `--key-file` go together: the master key unseals the
+session key in `auth.json`, and the server refuses to start with only some of them.
+Started with none of them, it runs but warns that login and every API route answer
+`503`.
+
+### Server options
+
+| Flag | Environment | Default | Purpose |
+| --- | --- | --- | --- |
+| `--auth-config PATH` | | none | Auth config from step 3. |
+| `--data-dir DIR` | | none | Database directory. Created if missing; the database lives in `DIR/db/data.sqlite`. |
+| `--key-file PATH` | | none | Master key from step 3. |
+| `--bind IP:PORT` | `ROUTRIX_BIND` | `127.0.0.1:20127` | Listen address. Keep loopback when the proxy runs on the same host; use `0.0.0.0:20127` or `[::]:20127` only when it runs elsewhere. |
+| `--static-dir DIR` | `ROUTRIX_STATIC_DIR` | the checkout's `frontend/web/build/` if it exists, else `web/` next to the binary | Dashboard assets. A directory given here must contain `index.html`. |
+| `--trust-cf-connecting-ip` (no value) | `ROUTRIX_TRUST_CF_CONNECTING_IP=1` | off | Read the client IP for login lockout from `CF-Connecting-IP`. See [Login lockout behind a proxy](#login-lockout-behind-a-proxy). |
+
+Flags win over environment variables. If the auth config, key file, database,
+migration, static directory or listen address is unusable, the server prints
+`routrix: startup failed: …` on stderr and exits with status 1. It prints a warning,
+and keeps running, when the dashboard assets are missing or when it listens on a
+non-loopback address with a loopback-only origin.
+
+`auth.json` and `master.key` must be regular files with mode `0600` and no symlinks in
+their path.
+
+## 5. Reverse proxy
+
+The proxy terminates TLS and forwards to the listen address. A minimal Caddyfile:
+
+```
+routrix.example.com {
+    reverse_proxy 127.0.0.1:20127
+}
+```
+
+For nginx, also:
+
+- allow large bodies: inference routes take up to 32 MiB (`client_max_body_size 32m;`),
+- turn off buffering for streamed responses (`proxy_buffering off;`), since chat
+  completions and the live usage and console log pages use server-sent events,
+- forward the browser's `Origin` header unchanged (nginx does by default).
+
+Routrix does not set `Strict-Transport-Security`; set HSTS at the TLS edge.
+
+### Login lockout behind a proxy
+
+Five failed logins within 60 seconds lock out the client for 120 seconds. The client is
+the TCP peer, so behind a reverse proxy every client shares the proxy's address and
+one lockout bucket.
+
+Behind `cloudflared` (or another local tunnel that sets `CF-Connecting-IP`), start the
+server with `--trust-cf-connecting-ip` to count per real client. The header is used
+only when the flag is on and the TCP peer is loopback; a missing or invalid header
+falls back to the peer address. Do not enable it if the listener can be reached
+without going through that tunnel.
+
+## Operations
+
+### Health check
+
+`GET /health` answers `200 ok` only when the auth config is loaded and the database
+answers a query; otherwise `503 unavailable`. `GET /api/health` only shows that the
+process is up: it always answers `204`.
+
+### Request size limits
+
+Inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,
+`/v1/responses`, `/v1/responses/compact`, their `/api/v1/*` aliases and the dashboard
+chat) accept JSON bodies up to 32 MiB, read only after the API key or session check;
+larger bodies get `413`. Management routes keep a 64 KiB limit.
+
+### Security headers
+
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+`X-Frame-Options: DENY` and a same-origin `Content-Security-Policy` with
+`frame-ancestors 'none'`. The CSP does not allow `'unsafe-inline'`: the SvelteKit
+bootstrap scripts are allowed by SHA-256 hash, read from `csp-hashes.json`, which
+`npm run build` writes into the build directory. Always deploy a complete build
+directory; without that file the inline scripts are blocked and the dashboard does not
+start.
+
+### Backups
+
+Back up the data directory and `master.key` together; provider secrets in the database
+cannot be read without the key. **Settings → Database Backup & Restore** also exports an encrypted
+backup (passphrase of at least 12 characters). Export and import ask for the
+dashboard password again, or the CLI token (see [Auth flow](auth-flow.md)).
+
+### Moving to another origin
+
+The origin is part of `auth.json`. To change it, stop the server, move the old
+`auth.json` (and `cli-token`) aside, and provision a new one **without**
+`--key-file`, so the existing master key and database stay valid:
+
+```sh
+mv /var/lib/routrix/auth.json /var/lib/routrix/auth.json.old
+mv /var/lib/routrix/cli-token /var/lib/routrix/cli-token.old
+/opt/routrix/provision_test_auth /var/lib/routrix/auth.json /path/to/password.txt \
+  --cli-token-file /var/lib/routrix/cli-token --origin https://new-host.example.com
+```
+
+The new `auth.json` holds a raw session key until the server starts and seals it with
+the existing `master.key`.
+
+### Resetting the password
+
+```sh
+/opt/routrix/reset_password /var/lib/routrix/auth.json
+```
+
+This sets the password to `routrix-password` and keeps all other data. Restart the
+server; the next login has to choose a new password.
