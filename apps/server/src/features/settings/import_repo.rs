@@ -17,7 +17,7 @@ use crate::{
             DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
             helpers::{bool_int, gateway_key_hash, opt_str, req_str, require_array},
         },
-        keys::{ExternalKeyProvider, KeyMaterial, open_string, seal_string},
+        keys::{ExternalKeyProvider, KeyMaterial, open_string},
         storage::{open_sensitive_json_fields, seal_sensitive_json_fields},
     },
 };
@@ -29,7 +29,7 @@ struct ValidatedImport<'a> {
     connections: Vec<(&'a Map<String, Value>, Value)>,
     provider_nodes: &'a [Value],
     proxy_pools: Vec<(&'a Map<String, Value>, Value)>,
-    api_keys: Vec<(&'a Map<String, Value>, String, String)>,
+    api_keys: Vec<(&'a Map<String, Value>, String)>,
     combos: &'a [Value],
     kv: &'a [Value],
     usage_history: &'a [Value],
@@ -71,7 +71,7 @@ fn resolve_import_payload<'a>(
     if raw_object.contains_key("format") || raw_object.contains_key("schemaVersion") {
         let version = raw_object.get("schemaVersion").and_then(Value::as_i64);
         if raw_object.get("format").and_then(Value::as_str) != Some(EXPORT_FORMAT_V1)
-            || !matches!(version, Some(v) if v == SCHEMA_VERSION || v == 4 || v == 3 || v == 2)
+            || !matches!(version, Some(v) if v == SCHEMA_VERSION || (2..=6).contains(&v))
         {
             return Err(DbError::UnsupportedVersion);
         }
@@ -118,12 +118,7 @@ fn validate_import_bundle<'a>(
         &active_key,
         allow_legacy_plaintext,
     )?;
-    let api_keys = validate_api_key_rows(
-        raw_api_keys,
-        key_provider,
-        &active_key,
-        allow_legacy_plaintext,
-    )?;
+    let api_keys = validate_api_key_rows(raw_api_keys, key_provider, allow_legacy_plaintext)?;
 
     Ok(ValidatedImport {
         settings,
@@ -163,9 +158,8 @@ fn validate_json_secret_rows<'a>(
 fn validate_api_key_rows<'a>(
     items: &'a [Value],
     key_provider: &dyn ExternalKeyProvider,
-    active_key: &KeyMaterial,
     allow_legacy_plaintext: bool,
-) -> Result<Vec<(&'a Map<String, Value>, String, String)>, DbError> {
+) -> Result<Vec<(&'a Map<String, Value>, String)>, DbError> {
     let mut validated = Vec::with_capacity(items.len());
     for item in items {
         let row = item.as_object().ok_or(DbError::InvalidInput)?;
@@ -185,16 +179,25 @@ fn validate_api_key_rows<'a>(
                 _ => return Err(DbError::InvalidInput),
             }
         }
-        let stored_key = row
-            .get("key")
-            .and_then(Value::as_str)
-            .ok_or(DbError::InvalidInput)?;
-        if stored_key.trim().is_empty() {
-            return Err(DbError::InvalidInput);
-        }
-        let (plaintext, _) = open_string(key_provider, stored_key, allow_legacy_plaintext)?;
-        let resealed = seal_string(active_key, &plaintext)?;
-        validated.push((row, resealed, gateway_key_hash(&plaintext)));
+        let key_hash = if let Some(hash) = row.get("keyHash") {
+            let hash = hash.as_str().ok_or(DbError::InvalidInput)?;
+            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(DbError::InvalidInput);
+            }
+            hash.to_ascii_lowercase()
+        } else {
+            // Older exports carry the gateway key itself (sealed or plaintext).
+            let stored_key = row
+                .get("key")
+                .and_then(Value::as_str)
+                .ok_or(DbError::InvalidInput)?;
+            if stored_key.trim().is_empty() {
+                return Err(DbError::InvalidInput);
+            }
+            let (plaintext, _) = open_string(key_provider, stored_key, allow_legacy_plaintext)?;
+            gateway_key_hash(&plaintext)
+        };
+        validated.push((row, key_hash));
     }
     Ok(validated)
 }
@@ -292,12 +295,12 @@ async fn insert_validated_connections_and_keys(
         .execute(&mut **tx)
         .await?;
     }
-    for (row, sealed_key, key_hash) in &validated.api_keys {
+    for (row, key_hash) in &validated.api_keys {
         sqlx::query(
             "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(req_str(row, "id")?)
-        .bind(sealed_key)
+        .bind(key_hash)
         .bind(key_hash)
         .bind(req_str(row, "name")?)
         .bind(opt_str(row, "machineId")?)

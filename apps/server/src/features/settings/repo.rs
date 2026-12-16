@@ -8,7 +8,7 @@ use sqlx::{
 
 use crate::shared::{
     db_core::{Database, DbError, NEXT_STAGING_ID, SCHEMA_VERSION, sidecar_path},
-    keys::{ExternalKeyProvider, KeyMaterial, open_string, seal_string},
+    keys::{ExternalKeyProvider, KeyMaterial},
     security::{
         create_private_dir, open_private_file_readonly, validate_private_path,
         verify_existing_private_file,
@@ -84,22 +84,7 @@ impl Database {
         let mut tx = self.pool.begin().await?;
         let mut rotated = 0usize;
 
-        let api_rows = sqlx::query("SELECT id, key FROM apiKeys")
-            .fetch_all(&mut *tx)
-            .await?;
-        for row in api_rows {
-            let id: String = row.get("id");
-            let stored: String = row.get("key");
-            let (plaintext, _) = open_string(key_provider, &stored, allow_legacy_plaintext)?;
-            let reencrypted = seal_string(&target_key, &plaintext)?;
-            sqlx::query("UPDATE apiKeys SET key = ? WHERE id = ?")
-                .bind(reencrypted)
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            rotated += 1;
-        }
-
+        // Gateway keys are stored as hashes only, so there is nothing to re-seal.
         rotated += rotate_json_table(
             &mut tx,
             "SELECT id, data FROM providerConnections",

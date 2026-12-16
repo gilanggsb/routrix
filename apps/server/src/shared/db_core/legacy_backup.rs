@@ -90,18 +90,18 @@ pub(super) async fn insert_legacy_api_key(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &Value,
     key_provider: &dyn ExternalKeyProvider,
-    active_key: &KeyMaterial,
+    _active_key: &KeyMaterial,
 ) -> Result<(), DbError> {
     let obj = item.as_object().ok_or(DbError::InvalidInput)?;
     let raw_key = req_str(obj, "key")?;
     let (plaintext, _) = open_string(key_provider, raw_key, true)?;
-    let sealed_key = seal_string(active_key, &plaintext)?;
+    let key_hash = gateway_key_hash(&plaintext);
     sqlx::query(
         "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(req_str(obj, "id")?)
-    .bind(sealed_key)
-    .bind(gateway_key_hash(&plaintext))
+    .bind(&key_hash)
+    .bind(&key_hash)
     .bind(req_str(obj, "name")?)
     .bind(opt_str(obj, "machineId")?)
     .bind(bool_int(obj, "isActive", true))

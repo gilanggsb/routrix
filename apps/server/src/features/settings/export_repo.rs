@@ -6,7 +6,7 @@ use crate::shared::{
         Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION, helpers::fetch_json_rows,
         sanitize_request_details_json,
     },
-    keys::{ExternalKeyProvider, KeyMaterial, open_string, seal_string},
+    keys::{ExternalKeyProvider, KeyMaterial},
     storage::{open_sensitive_json_fields, project_settings_json, seal_sensitive_json_fields},
 };
 
@@ -20,7 +20,7 @@ impl Database {
 
         let settings = get_settings_projected_tx(&mut tx).await?;
         let connections = export_connections(&mut tx, key_provider, &active_key).await?;
-        let api_keys = export_api_keys(&mut tx, key_provider, &active_key).await?;
+        let api_keys = export_api_keys(&mut tx).await?;
         let provider_nodes = export_provider_nodes(&mut tx).await?;
         let proxy_pools = export_proxy_pools(&mut tx, key_provider, &active_key).await?;
         let combos = export_combos(&mut tx).await?;
@@ -90,19 +90,14 @@ async fn export_connections(
 
 async fn export_api_keys(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    key_provider: &dyn ExternalKeyProvider,
-    active_key: &KeyMaterial,
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
-        "SELECT id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY id",
+        "SELECT id, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY id",
         |row| {
-            let stored: String = row.get("key");
-            let (plaintext, _) = open_string(key_provider, &stored, true)?;
-            let sealed = seal_string(active_key, &plaintext)?;
             Ok(json!({
                 "id": row.get::<String, _>("id"),
-                "key": sealed,
+                "keyHash": row.get::<String, _>("keyHash"),
                 "name": row.get::<String, _>("name"),
                 "machineId": row.get::<Option<String>, _>("machineId"),
                 "isActive": row.get::<i64, _>("isActive") != 0,

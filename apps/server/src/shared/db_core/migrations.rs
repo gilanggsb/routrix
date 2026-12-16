@@ -65,7 +65,7 @@ impl Database {
     }
 
     /// `key_provider` opens sealed gateway keys once so the v6 migration can
-    /// backfill their SHA-256 `keyHash`.
+    /// backfill their SHA-256 `keyHash` and replace them with it (v7).
     pub async fn migrate(&self, key_provider: &dyn ExternalKeyProvider) -> Result<(), DbError> {
         self.migrate_inner(key_provider, MigrationFailpoint::None)
             .await
@@ -106,8 +106,13 @@ impl Database {
             .execute(&mut *tx)
             .await?;
         }
-        if current > 0 && current < 6 {
+        if current > 0 && current < 7 {
             backfill_api_key_hashes(&mut tx, key_provider).await?;
+            // v7: drop sealed/plaintext gateway keys. `key` stays (NOT NULL
+            // UNIQUE) but now holds the hash only.
+            sqlx::query("UPDATE apiKeys SET key = keyHash WHERE key != keyHash")
+                .execute(&mut *tx)
+                .await?;
         }
         sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash ON apiKeys(keyHash)")
             .execute(&mut *tx)

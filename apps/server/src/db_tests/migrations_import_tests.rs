@@ -345,14 +345,13 @@ async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert!(raw_api_key.starts_with("rtxe:v1:"));
+    assert!(!raw_api_key.starts_with("rtxe:v1:"));
     assert!(!raw_api_key.contains("synthetic-issued-api-key"));
-    assert_eq!(
-        db.get_api_key_decrypted(&keys, "key-1", false)
+    assert!(
+        db.resolve_api_key_for_request("synthetic-issued-api-key")
             .await
             .unwrap()
-            .as_deref(),
-        Some("synthetic-issued-api-key")
+            .is_some()
     );
 
     let conn = db
@@ -476,6 +475,47 @@ async fn v6_migration_backfills_key_hash_atomically_and_backs_up_first() {
             .await
             .unwrap()
             .is_none()
+    );
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn v7_migration_replaces_sealed_gateway_keys_with_hash_and_backs_up_first() {
+    let root = unique_dir("v7-key-hash-only");
+    let keys = InMemoryKeyProvider::single(1, [8u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+    let sealed = seal_string(&keys.active_key().unwrap(), "sealed-gateway-key-value").unwrap();
+    sqlx::query(
+        "INSERT INTO apiKeys (id, key, keyHash, name, createdAt) VALUES ('k', ?, ?, 'K', '2026-01-01')",
+    )
+    .bind(&sealed)
+    .bind(crate::shared::db_core::helpers::gateway_key_hash(
+        "sealed-gateway-key-value",
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE _meta SET value = '6' WHERE key = 'schema_version'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.migrate(&keys).await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
+    assert!(root.join("backups/pre-schema-v6.sqlite").exists());
+    let (raw, hash): (String, String) =
+        sqlx::query_as("SELECT key, keyHash FROM apiKeys WHERE id = 'k'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(raw, hash);
+    assert!(!raw.starts_with("rtxe:"));
+    assert!(
+        db.resolve_api_key_for_request("sealed-gateway-key-value")
+            .await
+            .unwrap()
+            .is_some()
     );
     db.close().await;
     let _ = fs::remove_dir_all(&root);

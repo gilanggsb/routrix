@@ -7,7 +7,7 @@ use crate::shared::{
         DEFAULT_KEY_RPM_LIMIT, Database, DbError,
         helpers::{bool_int, gateway_key_hash, req_str},
     },
-    keys::{ExternalKeyProvider, open_string, seal_string},
+    keys::ExternalKeyProvider,
 };
 
 fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
@@ -31,7 +31,7 @@ fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
 impl Database {
     pub async fn insert_api_key(
         &self,
-        key_provider: &dyn ExternalKeyProvider,
+        _key_provider: &dyn ExternalKeyProvider,
         id: &str,
         plaintext_key: &str,
         name: &str,
@@ -40,14 +40,14 @@ impl Database {
         if id.trim().is_empty() || plaintext_key.is_empty() || name.trim().is_empty() {
             return Err(DbError::InvalidInput);
         }
-        let active_key = key_provider.active_key()?;
-        let sealed = seal_string(&active_key, plaintext_key)?;
+        // The `key` column is NOT NULL UNIQUE; it holds the hash, never the key.
+        let key_hash = gateway_key_hash(plaintext_key);
         sqlx::query(
             "INSERT OR REPLACE INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, NULL, 1, ?, 0, NULL, ?, ?)",
         )
         .bind(id)
-        .bind(sealed)
-        .bind(gateway_key_hash(plaintext_key))
+        .bind(&key_hash)
+        .bind(&key_hash)
         .bind(name)
         .bind(created_at)
         .bind(DEFAULT_KEY_RPM_LIMIT)
@@ -56,23 +56,6 @@ impl Database {
         .await?;
         self.enforce_sidecar_modes()?;
         Ok(())
-    }
-
-    pub async fn get_api_key_decrypted(
-        &self,
-        key_provider: &dyn ExternalKeyProvider,
-        id: &str,
-        allow_legacy_plaintext: bool,
-    ) -> Result<Option<String>, DbError> {
-        let stored: Option<String> = sqlx::query_scalar("SELECT key FROM apiKeys WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
-        let Some(stored) = stored else {
-            return Ok(None);
-        };
-        let (plaintext, _) = open_string(key_provider, &stored, allow_legacy_plaintext)?;
-        Ok(Some(plaintext))
     }
 
     pub async fn list_api_key_metadata(&self) -> Result<Vec<Value>, DbError> {
@@ -208,7 +191,7 @@ impl Database {
 
     pub async fn upsert_api_key(
         &self,
-        key_provider: &dyn ExternalKeyProvider,
+        _key_provider: &dyn ExternalKeyProvider,
         input: &ApiKeyInput,
     ) -> Result<(), DbError> {
         if input.id.trim().is_empty()
@@ -217,14 +200,13 @@ impl Database {
         {
             return Err(DbError::InvalidInput);
         }
-        let active_key = key_provider.active_key()?;
-        let sealed = seal_string(&active_key, &input.plaintext_key)?;
+        let key_hash = gateway_key_hash(&input.plaintext_key);
         sqlx::query(
             "INSERT OR REPLACE INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&input.id)
-        .bind(sealed)
-        .bind(gateway_key_hash(&input.plaintext_key))
+        .bind(&key_hash)
+        .bind(&key_hash)
         .bind(&input.name)
         .bind(&input.machine_id)
         .bind(if input.is_active { 1i64 } else { 0i64 })

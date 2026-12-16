@@ -167,7 +167,7 @@ async fn database_routes_enforce_reauth_csrf_redaction_and_atomic_import() {
 
     // Tampered export fails atomically and leaves live DB unchanged.
     let mut tampered = exported.clone();
-    tampered["apiKeys"][0]["key"] = Value::String("rtxe:v1:00000001:deadbeef".to_owned());
+    tampered["apiKeys"][0]["keyHash"] = Value::String("deadbeef".to_owned());
     let mut tampered_req = authed_request(
         Method::POST,
         "/api/settings/database",
@@ -213,12 +213,11 @@ async fn database_routes_enforce_reauth_csrf_redaction_and_atomic_import() {
             .status(),
         StatusCode::BAD_REQUEST
     );
-    assert_eq!(
-        db.get_api_key_decrypted(keys.as_ref(), "k1", false)
+    assert!(
+        db.resolve_api_key_for_request("issued-secret-api-key")
             .await
             .unwrap()
-            .as_deref(),
-        Some("issued-secret-api-key")
+            .is_some()
     );
 
     // Valid POST import succeeds and preserves target mitmSudoConfigured.
