@@ -86,5 +86,11 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 - Acceptance: unit test label (id dengan prefix + UUID -> `Nama [6edf9186]`; id tanpa UUID -> fallback aman; nama kosong -> id); test: satu kandidat gagal -> tidak ada "trying next", tidak ada id penuh di message; dua kandidat, pertama gagal -> WARN "trying next"; test gateway/console_log/usage lolos.
 - CODER: native
 
+### T9: Log lebih ringkas dan mudah dibaca (nama node, chip meta)
+- Goal: (a) `LogEntry` dapat field `provider_name: Option<String>` (nama node); `provider` tetap id penuh untuk filter/tooltip. (b) Pesan dipendekkan, tidak mengulang meta: started `<alias> -> <node>/<model>`, done `200 · 1.5s` (+ `node/model`), fallback `402 <node>/<model>, mencoba berikutnya`. (c) UI: baris meta jadi chip (node name, model, status, durasi), id penuh hanya di tooltip `title`; Copy memakai format pendek tanpa id penuh.
+- Files: `shared/console_log.rs`, `features/gateway/executor.rs`, `features/gateway/streaming.rs`/`executor_io.rs` bila ikut menulis baris, `frontend/web/src/features/console-log/{services/console-log-api.ts,logic/console-log-view.ts,ui/ConsoleLogPage.svelte,ui/ConsoleLogPage.css}`, tes terkait.
+- Acceptance: LogEntry JSON memuat `provider_name`; tidak ada id penuh di message maupun di teks UI/hasil Copy; tooltip berisi id penuh; filter request_id/search tetap jalan; fallback bila nama kosong (tampil id pendek); test backend (console_log/gateway/usage) dan frontend (check, unit, build) lolos.
+- CODER: native
+
 ## Setelah semua task
 Full test sekali: cargo test, frontend check/build, e2e.
