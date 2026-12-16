@@ -30,7 +30,7 @@ manage upstream providers, API keys, routing and usage from a single dashboard.
 
 Requirements:
 
-- Rust (edition 2024, so Rust 1.85 or newer) and `cargo`
+- Rust (edition 2024, so Rust 1.94 or newer) and `cargo`
 - Node.js 22.17 or newer, and `npm`
 - `make`
 
