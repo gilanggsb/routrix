@@ -69,7 +69,7 @@ pub(super) async fn verify_settings_and_database_routes(
     )
     .unwrap();
     assert!(!export_text.contains("sk-upstream-secret-2"));
-    assert!(!export_text.contains("sk-corpus-secret-1"));
+    assert!(!export_text.contains("sk-corpus-secret-1-padded-for-min-length-32"));
     assert!(!export_text.contains("proxy-secret-updated"));
 
     let mut bad_import = session_json_req(

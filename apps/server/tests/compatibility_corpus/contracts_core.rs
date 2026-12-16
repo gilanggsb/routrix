@@ -195,7 +195,7 @@ pub(super) async fn verify_models_and_api_keys(
             json!({
                 "id": "k-corpus",
                 "name": "Corpus Key",
-                "plaintextKey": "sk-corpus-secret-1",
+                "plaintextKey": "sk-corpus-secret-1-padded-for-min-length-32",
                 "accessRestricted": true,
                 "accessAllow": ["openai/*", "fast"]
             }),
@@ -210,5 +210,5 @@ pub(super) async fn verify_models_and_api_keys(
             .to_vec(),
     )
     .unwrap();
-    assert!(!post_key_txt.contains("sk-corpus-secret-1"));
+    assert!(!post_key_txt.contains("sk-corpus-secret-1-padded-for-min-length-32"));
 }

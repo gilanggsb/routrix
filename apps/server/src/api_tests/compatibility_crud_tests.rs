@@ -131,12 +131,25 @@ async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_a
         "/api/keys",
         &cookie,
         &csrf,
-        r#"{"id":"k-p5","name":"Compat Key","plaintextKey":"sk-compat-key"}"#,
+        r#"{"id":"k-p5","name":"Compat Key","plaintextKey":"sk-compat-key-padded-for-min-length-32-chars"}"#,
     );
     assert_eq!(
         router.clone().oneshot(create_key).await.unwrap().status(),
         StatusCode::CREATED
     );
+
+    let short_key = authed_request(
+        Method::POST,
+        "/api/keys",
+        &cookie,
+        &csrf,
+        r#"{"id":"k-short","name":"Short","plaintextKey":"sk-too-short"}"#,
+    );
+    assert_eq!(
+        router.clone().oneshot(short_key).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(db.get_api_key_metadata("k-short").await.unwrap().is_none());
 
     let created = db.get_api_key_metadata("k-p5").await.unwrap().unwrap();
     assert_eq!(created["rpmLimit"], 120);
@@ -144,13 +157,13 @@ async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_a
     for (id, body, rpm, concurrent) in [
         (
             "k-explicit",
-            r#"{"id":"k-explicit","name":"E","plaintextKey":"sk-e","rpmLimit":7,"concurrentLimit":3}"#,
+            r#"{"id":"k-explicit","name":"E","plaintextKey":"sk-e-padded-for-min-length-32-chars","rpmLimit":7,"concurrentLimit":3}"#,
             json!(7),
             json!(3),
         ),
         (
             "k-unlimited",
-            r#"{"id":"k-unlimited","name":"U","plaintextKey":"sk-u","rpmLimit":null,"concurrentLimit":null}"#,
+            r#"{"id":"k-unlimited","name":"U","plaintextKey":"sk-u-padded-for-min-length-32-chars","rpmLimit":null,"concurrentLimit":null}"#,
             Value::Null,
             Value::Null,
         ),
@@ -280,7 +293,10 @@ async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_a
             Request::builder()
                 .method(Method::PUT)
                 .uri(path)
-                .header("authorization", "Bearer sk-compat-key")
+                .header(
+                    "authorization",
+                    "Bearer sk-compat-key-padded-for-min-length-32-chars",
+                )
                 .header("content-type", "application/json")
                 .body(Body::from(r#"{"rpmLimit":1}"#))
                 .unwrap(),
@@ -330,7 +346,7 @@ async fn compatibility_core_endpoints_enforce_t010_count_tokens_web_fetch_ssrf_a
             .to_vec(),
     )
     .unwrap();
-    assert!(!keys_body.contains("sk-compat-key"));
+    assert!(!keys_body.contains("sk-compat-key-padded-for-min-length-32-chars"));
 
     let create_provider_body = json!({
         "id": "prov-p5",

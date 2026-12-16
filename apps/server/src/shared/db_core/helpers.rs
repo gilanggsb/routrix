@@ -6,6 +6,17 @@ use crate::shared::security::validate_private_path;
 
 use super::{DbError, MAX_IMPORT_ROWS};
 
+/// Plain SHA-256 (lowercase hex) of a gateway key. Unkeyed on purpose so the
+/// hash stays valid across machines and master keys.
+pub(crate) fn gateway_key_hash(plaintext: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, plaintext.as_bytes());
+    let mut out = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
 pub(crate) fn require_array<'a>(
     object: &'a Map<String, Value>,
     key: &str,

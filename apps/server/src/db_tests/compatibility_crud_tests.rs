@@ -16,7 +16,8 @@ use super::unique_dir;
 async fn compatibility_crud_redaction_and_delete_roundtrip() {
     let root = unique_dir("p5-crud-roundtrip");
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     let keys = InMemoryKeyProvider::single(1, [0x44u8; 32]).unwrap();
 
     db.set_alias("fast", "openai/gpt-4o-mini").await.unwrap();

@@ -16,7 +16,7 @@ async fn import_database_supports_9router_db_json_and_prefix_routing() {
     let root = unique_dir("p12-import-9router");
     let keys = InMemoryKeyProvider::single(1, [19u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     let nine_router_doc = json!({
         "settings": {
@@ -152,7 +152,7 @@ async fn import_database_supports_9router_db_json_and_prefix_routing() {
     );
 
     let access = db
-        .resolve_api_key_for_request(&keys, "sk-legacy-client-key")
+        .resolve_api_key_for_request("sk-legacy-client-key")
         .await
         .unwrap()
         .unwrap();

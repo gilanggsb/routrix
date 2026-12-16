@@ -67,7 +67,8 @@ async fn setup_password_change_router(
     .unwrap();
     let config = AuthConfig::load(&auth_path).unwrap();
     let db = Arc::new(Database::open(&root).await.unwrap());
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     let keys: Arc<dyn ExternalKeyProvider> =
         Arc::new(InMemoryKeyProvider::single(1, [0x42u8; 32]).unwrap());
     let clock = Arc::new(ManualClock::new(clock_secs));

@@ -17,7 +17,7 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
     let root = unique_dir("rotation-export");
     let mut keys = InMemoryKeyProvider::single(1, [1u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     db.set_mitm_sudo_encrypted_for_test("iv:tag:secret")
         .await
@@ -73,7 +73,7 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
     .unwrap();
 
     let runtime = db
-        .resolve_api_key_for_request(&keys, "issued-key-1")
+        .resolve_api_key_for_request("issued-key-1")
         .await
         .unwrap()
         .unwrap();
@@ -148,7 +148,7 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
     // Import into fresh target leaves mitmSudoConfigured false.
     let fresh_root = unique_dir("rotation-fresh");
     let fresh_db = Database::open(&fresh_root).await.unwrap();
-    fresh_db.migrate().await.unwrap();
+    fresh_db.migrate(&keys).await.unwrap();
     fresh_db.import_database(&keys, &exported).await.unwrap();
     assert_eq!(
         fresh_db.get_settings_projected().await.unwrap()["mitmSudoConfigured"],
@@ -219,7 +219,7 @@ async fn encryption_rotation_export_import_and_mitm_projection() {
     );
     let restored_root = unique_dir("restored");
     let restored_db = Database::open(&restored_root).await.unwrap();
-    restored_db.migrate().await.unwrap();
+    restored_db.migrate(&keys).await.unwrap();
     restored_db
         .restore_live_from(&live_backup, &keys)
         .await
@@ -259,7 +259,8 @@ async fn loose_existing_db_file_and_loose_restore_source_fail_closed() {
 
     let clean_root = unique_dir("loose-restore");
     let db = Database::open(&clean_root).await.unwrap();
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     let keys = InMemoryKeyProvider::single(1, [4u8; 32]).unwrap();
     let backup = clean_root.join("backups/snapshot.sqlite");
     db.backup_live_to(&backup).await.unwrap();
@@ -286,7 +287,7 @@ async fn rtxe_prefixed_plaintext_secrets_and_spoofed_legacy_ciphertext_are_safe(
     let root = unique_dir("rtxe-prefix-safety");
     let keys = InMemoryKeyProvider::single(1, [12u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     db.upsert_provider_connection(
         &keys,
@@ -349,7 +350,7 @@ async fn rtxe_prefixed_plaintext_secrets_and_spoofed_legacy_ciphertext_are_safe(
     )
     .unwrap();
     let spoof_db = Database::open(&spoof_root).await.unwrap();
-    spoof_db.migrate().await.unwrap();
+    spoof_db.migrate(&keys).await.unwrap();
     assert!(spoof_db.import_legacy_json_if_needed(&keys).await.is_err());
 
     db.close().await;

@@ -32,7 +32,10 @@ pub(super) async fn verify_v1_public_endpoints(router: &Router) {
             .oneshot(
                 Request::builder()
                     .uri(uri)
-                    .header(header::AUTHORIZATION, "Bearer sk-corpus-secret-1")
+                    .header(
+                        header::AUTHORIZATION,
+                        "Bearer sk-corpus-secret-1-padded-for-min-length-32",
+                    )
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -48,7 +51,7 @@ pub(super) async fn verify_v1_public_endpoints(router: &Router) {
                 Request::builder()
                     .method(Method::POST)
                     .uri("/api/v1/messages/count_tokens")
-                    .header("x-api-key", "sk-corpus-secret-1")
+                    .header("x-api-key", "sk-corpus-secret-1-padded-for-min-length-32")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         r#"{"model":"fast","messages":[{"role":"user","content":"corpus"}]}"#,
@@ -73,7 +76,10 @@ pub(super) async fn verify_v1_public_endpoints(router: &Router) {
                 Request::builder()
                     .method(Method::POST)
                     .uri("/v1/web/fetch")
-                    .header(header::AUTHORIZATION, "Bearer sk-corpus-secret-1")
+                    .header(
+                        header::AUTHORIZATION,
+                        "Bearer sk-corpus-secret-1-padded-for-min-length-32",
+                    )
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(format!(r#"{{"url":"{blocked}"}}"#)))
                     .unwrap(),
@@ -113,7 +119,10 @@ pub(super) async fn verify_v1_public_endpoints(router: &Router) {
                 Request::builder()
                     .method(Method::POST)
                     .uri(endpoint)
-                    .header(header::AUTHORIZATION, "Bearer sk-corpus-secret-1")
+                    .header(
+                        header::AUTHORIZATION,
+                        "Bearer sk-corpus-secret-1-padded-for-min-length-32",
+                    )
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"model":"openai/gpt-4o"}"#))
                     .unwrap(),
@@ -128,7 +137,7 @@ pub(super) async fn verify_v1_public_endpoints(router: &Router) {
                 Request::builder()
                     .method(Method::POST)
                     .uri(endpoint)
-                    .header(header::AUTHORIZATION, "Bearer sk-corpus-secret-1")
+                    .header(header::AUTHORIZATION, "Bearer sk-corpus-secret-1-padded-for-min-length-32")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"model":"anthropic/claude-opus","messages":[{"role":"user","content":"x"}],"input":"x"}"#))
                     .unwrap(),
@@ -161,7 +170,7 @@ pub(super) async fn verify_usage_deletes_and_logout(
         detail_id: "det-corpus-1".to_owned(),
         status: 200,
         detail_data: json!({
-            "request": { "headers": { "authorization": "Bearer sk-corpus-secret-1" } }
+            "request": { "headers": { "authorization": "Bearer sk-corpus-secret-1-padded-for-min-length-32" } }
         }),
     })
     .await
@@ -193,7 +202,7 @@ pub(super) async fn verify_usage_deletes_and_logout(
         assert_eq!(ok.status(), StatusCode::OK);
         let text =
             String::from_utf8(to_bytes(ok.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
-        assert!(!text.contains("sk-corpus-secret-1"));
+        assert!(!text.contains("sk-corpus-secret-1-padded-for-min-length-32"));
     }
 
     let export_after = router
@@ -216,7 +225,7 @@ pub(super) async fn verify_usage_deletes_and_logout(
             .to_vec(),
     )
     .unwrap();
-    assert!(!export_after_txt.contains("sk-corpus-secret-1"));
+    assert!(!export_after_txt.contains("sk-corpus-secret-1-padded-for-min-length-32"));
     assert!(!export_after_txt.contains("proxy-secret-updated"));
     assert!(!export_after_txt.contains("sk-upstream-secret-2"));
 

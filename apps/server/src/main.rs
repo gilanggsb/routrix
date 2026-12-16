@@ -385,7 +385,7 @@ async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, Stri
     let db = Database::open(data_dir)
         .await
         .map_err(|error| format!("cannot open database in {}: {error}", data_dir.display()))?;
-    if let Err(error) = db.migrate().await {
+    if let Err(error) = db.migrate(keys.as_ref()).await {
         db.close().await;
         return Err(format!("database migration failed: {error}"));
     }

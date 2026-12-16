@@ -10,7 +10,7 @@ use crate::shared::{
 
 use super::{
     DbError,
-    helpers::{bool_int, opt_str, req_str},
+    helpers::{bool_int, gateway_key_hash, opt_str, req_str},
 };
 
 pub(super) fn sanitize_legacy_db_backup(
@@ -97,10 +97,11 @@ pub(super) async fn insert_legacy_api_key(
     let (plaintext, _) = open_string(key_provider, raw_key, true)?;
     let sealed_key = seal_string(active_key, &plaintext)?;
     sqlx::query(
-        "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(req_str(obj, "id")?)
     .bind(sealed_key)
+    .bind(gateway_key_hash(&plaintext))
     .bind(req_str(obj, "name")?)
     .bind(opt_str(obj, "machineId")?)
     .bind(bool_int(obj, "isActive", true))

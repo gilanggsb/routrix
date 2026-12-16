@@ -164,7 +164,7 @@ pub(crate) async fn authenticate_v1_api_key(
     let raw_key = extract_v1_api_key(headers)?;
     let (db, keys) = state.persistence()?;
     let record = db
-        .resolve_api_key_for_request(keys.as_ref(), raw_key)
+        .resolve_api_key_for_request(raw_key)
         .await
         .map_err(map_db_error)?
         .ok_or(ApiError::Denied)?;

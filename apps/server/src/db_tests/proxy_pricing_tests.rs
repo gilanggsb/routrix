@@ -14,7 +14,8 @@ use super::unique_dir;
 async fn rotate_encryption_key_reseals_imported_proxy_pools_across_key_retirement() {
     let root = unique_dir("p6-rotate-proxy-pool");
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
 
     let mut keys = InMemoryKeyProvider::single(1, [0x11u8; 32]).unwrap();
     db.upsert_proxy_pool(
@@ -55,7 +56,7 @@ async fn proxy_pool_writes_seal_at_rest_and_preserve_secrets_on_partial_update()
     let root = unique_dir("p9-proxy-pool-preserve");
     let keys = InMemoryKeyProvider::single(1, [0x33u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     db.upsert_proxy_pool(
         &keys,
@@ -112,7 +113,7 @@ async fn pricing_overrides_cost_calculation_and_candidate_proxy_resolution() {
     let root = unique_dir("p11-pricing-proxy");
     let keys = InMemoryKeyProvider::single(1, [0x55u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     // Built-in default pricing calculates exact per-1M token cost and longest prefix wins.
     let mini_cost = db

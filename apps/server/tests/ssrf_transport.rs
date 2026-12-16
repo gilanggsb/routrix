@@ -131,7 +131,7 @@ async fn db_save_boundaries_and_literal_guard_stay_unified() {
     let root = unique_dir("db-boundaries");
     let keys = InMemoryKeyProvider::single(1, [77u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     assert!(validate_url_literal("http://127.0.0.1/").is_err());
     assert!(validate_url_literal("https://public.example/v1").is_ok());

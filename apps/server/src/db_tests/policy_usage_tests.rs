@@ -19,7 +19,8 @@ async fn api_key_usage_isolated_and_durable() {
 
     let root = unique_dir("key-usage-durability");
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     for (key, tokens) in [("a", 11), ("b", 23), ("a", 7)] {
         db.record_usage_and_detail(&UsageRecordInput {
             timestamp: "2026-12-10T00:00:00Z".into(),
@@ -43,7 +44,7 @@ async fn api_key_usage_isolated_and_durable() {
     }
     db.close().await;
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     let a = db.read_api_key_usage("a", "2026-12-10").await.unwrap();
     let b = db.read_api_key_usage("b", "2026-12-10").await.unwrap();
     assert_eq!(
@@ -61,7 +62,7 @@ async fn api_key_usage_isolated_and_durable() {
     let bundle = bundle.unwrap();
     let root2 = unique_dir("key-usage-import-rebuild");
     let db2 = Database::open(&root2).await.unwrap();
-    db2.migrate().await.unwrap();
+    db2.migrate(&keys).await.unwrap();
     db2.import_database(&keys_provider_for_test(), &bundle)
         .await
         .unwrap();
@@ -99,7 +100,7 @@ async fn api_key_limit_metadata_defaults_apply_after_reopen() {
     let root = unique_dir("api-key-limit-defaults");
     let keys = InMemoryKeyProvider::single(1, [42u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     db.insert_api_key(
         &keys,
         "key-id",
@@ -111,7 +112,7 @@ async fn api_key_limit_metadata_defaults_apply_after_reopen() {
     .unwrap();
     db.close().await;
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     let metadata = db.get_api_key_metadata("key-id").await.unwrap().unwrap();
     for field in ["dailyTokenLimit", "monthlyTokenLimit", "lifetimeTokenLimit"] {
         assert!(
@@ -145,7 +146,7 @@ async fn save_boundaries_reject_unsafe_urls_in_nodes_pools_and_connections() {
     let root = unique_dir("ssrf-save-boundaries");
     let keys = InMemoryKeyProvider::single(1, [21u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     for bad_url in [
         "http://127.0.0.1/v1",
@@ -228,7 +229,7 @@ async fn api_key_verification_and_restricted_model_policy() {
     let root = unique_dir("api-key-policy");
     let keys = InMemoryKeyProvider::single(1, [51u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     db.upsert_api_key(
         &keys,
@@ -263,7 +264,7 @@ async fn api_key_verification_and_restricted_model_policy() {
     .unwrap();
 
     let rec = db
-        .resolve_api_key_for_request(&keys, "sk-restricted-123")
+        .resolve_api_key_for_request("sk-restricted-123")
         .await
         .unwrap()
         .unwrap();
@@ -273,13 +274,13 @@ async fn api_key_verification_and_restricted_model_policy() {
     assert!(!rec.allows_model("claude/claude-sonnet"));
 
     assert!(
-        db.resolve_api_key_for_request(&keys, "sk-disabled-999")
+        db.resolve_api_key_for_request("sk-disabled-999")
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        db.resolve_api_key_for_request(&keys, "sk-wrong")
+        db.resolve_api_key_for_request("sk-wrong")
             .await
             .unwrap()
             .is_none()
@@ -294,7 +295,7 @@ async fn combo_fallback_and_alias_resolution() {
     let root = unique_dir("combo-alias-resolve");
     let keys = InMemoryKeyProvider::single(1, [52u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     db.set_alias("smart-chat", "primary-combo").await.unwrap();
     db.upsert_combo(&ComboInput {

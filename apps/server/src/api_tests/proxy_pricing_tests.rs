@@ -216,7 +216,7 @@ async fn proxy_pool_probe_gateway_proxy_tunnel_and_pricing_metering_work_end_to_
                 "/api/keys",
                 &cookie,
                 &csrf,
-                r#"{"id":"key-claude-only","name":"Claude Only","plaintextKey":"sk-claude-only","isActive":true,"accessRestricted":true,"accessAllow":"[\"claude/*\"]"}"#,
+                r#"{"id":"key-claude-only","name":"Claude Only","plaintextKey":"sk-claude-only-padded-for-min-length-32-chars","isActive":true,"accessRestricted":true,"accessAllow":"[\"claude/*\"]"}"#,
             ))
             .await
             .unwrap()

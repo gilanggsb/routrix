@@ -15,7 +15,7 @@ use crate::{
     shared::{
         db_core::{
             DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
-            helpers::{bool_int, opt_str, req_str, require_array},
+            helpers::{bool_int, gateway_key_hash, opt_str, req_str, require_array},
         },
         keys::{ExternalKeyProvider, KeyMaterial, open_string, seal_string},
         storage::{open_sensitive_json_fields, seal_sensitive_json_fields},
@@ -29,7 +29,7 @@ struct ValidatedImport<'a> {
     connections: Vec<(&'a Map<String, Value>, Value)>,
     provider_nodes: &'a [Value],
     proxy_pools: Vec<(&'a Map<String, Value>, Value)>,
-    api_keys: Vec<(&'a Map<String, Value>, String)>,
+    api_keys: Vec<(&'a Map<String, Value>, String, String)>,
     combos: &'a [Value],
     kv: &'a [Value],
     usage_history: &'a [Value],
@@ -165,7 +165,7 @@ fn validate_api_key_rows<'a>(
     key_provider: &dyn ExternalKeyProvider,
     active_key: &KeyMaterial,
     allow_legacy_plaintext: bool,
-) -> Result<Vec<(&'a Map<String, Value>, String)>, DbError> {
+) -> Result<Vec<(&'a Map<String, Value>, String, String)>, DbError> {
     let mut validated = Vec::with_capacity(items.len());
     for item in items {
         let row = item.as_object().ok_or(DbError::InvalidInput)?;
@@ -194,7 +194,7 @@ fn validate_api_key_rows<'a>(
         }
         let (plaintext, _) = open_string(key_provider, stored_key, allow_legacy_plaintext)?;
         let resealed = seal_string(active_key, &plaintext)?;
-        validated.push((row, resealed));
+        validated.push((row, resealed, gateway_key_hash(&plaintext)));
     }
     Ok(validated)
 }
@@ -292,12 +292,13 @@ async fn insert_validated_connections_and_keys(
         .execute(&mut **tx)
         .await?;
     }
-    for (row, sealed_key) in &validated.api_keys {
+    for (row, sealed_key, key_hash) in &validated.api_keys {
         sqlx::query(
-            "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(req_str(row, "id")?)
         .bind(sealed_key)
+        .bind(key_hash)
         .bind(req_str(row, "name")?)
         .bind(opt_str(row, "machineId")?)
         .bind(bool_int(row, "isActive", true))

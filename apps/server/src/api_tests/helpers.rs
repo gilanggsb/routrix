@@ -244,9 +244,9 @@ pub(super) async fn setup_outbound_db_router_with_config(
 ) -> (PathBuf, Arc<Database>, Arc<dyn ExternalKeyProvider>, Router) {
     let root = temp_test_dir(dir_prefix);
     let db = Arc::new(Database::open(&root).await.unwrap());
-    db.migrate().await.unwrap();
     let keys: Arc<dyn ExternalKeyProvider> =
         Arc::new(InMemoryKeyProvider::single(1, [key_byte; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
     let resolver = Arc::new(StaticDnsResolver::new(
         hosts
             .into_iter()
@@ -287,9 +287,9 @@ pub(super) async fn setup_outbound_db_router_with_clock(
 ) {
     let root = temp_test_dir(dir_prefix);
     let db = Arc::new(Database::open(&root).await.unwrap());
-    db.migrate().await.unwrap();
     let keys: Arc<dyn ExternalKeyProvider> =
         Arc::new(InMemoryKeyProvider::single(1, [key_byte; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
     let resolver = Arc::new(StaticDnsResolver::new(
         hosts
             .into_iter()

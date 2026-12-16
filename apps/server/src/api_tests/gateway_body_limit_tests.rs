@@ -26,7 +26,8 @@ const API_KEY: &str = "sk-body-limit-key";
 async fn gateway_router(prefix: &str) -> Router {
     let root = temp_test_dir(prefix);
     let db = Arc::new(Database::open(&root).await.unwrap());
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     let keys = Arc::new(InMemoryKeyProvider::single(1, [17u8; 32]).unwrap());
     db.insert_api_key(
         keys.as_ref(),

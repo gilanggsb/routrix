@@ -252,7 +252,7 @@ async fn quota_enforces_daily_monthly_lifetime_rollovers_isolation_and_restart()
     drop(router);
     db.close().await;
     let db2 = Arc::new(Database::open(&root).await.unwrap());
-    db2.migrate().await.unwrap();
+    db2.migrate(keys.as_ref()).await.unwrap();
     let outbound2 = Arc::new(OutboundClient::for_test_loopback_ports(
         Arc::new(StaticDnsResolver::new(
             [(

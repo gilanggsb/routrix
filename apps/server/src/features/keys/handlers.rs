@@ -14,6 +14,10 @@ use crate::shared::{
     },
 };
 
+/// Gateway keys are only stored as a SHA-256 hash, so the key itself must carry
+/// enough entropy. The dashboard generates keys well above this length.
+const MIN_GATEWAY_KEY_CHARS: usize = 32;
+
 pub(crate) async fn api_keys_get_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
@@ -88,7 +92,7 @@ fn parse_api_key_post_input(value: &Value, timestamp: &str) -> Result<ApiKeyInpu
         .or_else(|| obj.get("key"))
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|v| !v.is_empty())
+        .filter(|v| v.chars().count() >= MIN_GATEWAY_KEY_CHARS)
         .ok_or(ApiError::InvalidInput)?
         .to_owned();
     let is_active = obj.get("isActive").and_then(Value::as_bool).unwrap_or(true);

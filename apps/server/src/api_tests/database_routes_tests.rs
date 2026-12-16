@@ -26,11 +26,11 @@ use super::helpers::{
 async fn database_routes_enforce_reauth_csrf_redaction_and_atomic_import() {
     let root = temp_test_dir("api-db");
     let db = Arc::new(Database::open(&root).await.unwrap());
-    db.migrate().await.unwrap();
+    let keys = Arc::new(InMemoryKeyProvider::single(1, [42u8; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
     db.set_mitm_sudo_encrypted_for_test("iv:tag:secret")
         .await
         .unwrap();
-    let keys = Arc::new(InMemoryKeyProvider::single(1, [42u8; 32]).unwrap());
     db.insert_api_key(
         keys.as_ref(),
         "k1",

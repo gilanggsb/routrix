@@ -1,6 +1,8 @@
 use super::{
     DEFAULT_KEY_CONCURRENT_LIMIT, DEFAULT_KEY_RPM_LIMIT, Database, DbError, SCHEMA_VERSION,
+    helpers::gateway_key_hash,
 };
+use crate::shared::keys::{ExternalKeyProvider, open_string};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MigrationFailpoint {
@@ -62,11 +64,18 @@ impl Database {
         }
     }
 
-    pub async fn migrate(&self) -> Result<(), DbError> {
-        self.migrate_inner(MigrationFailpoint::None).await
+    /// `key_provider` opens sealed gateway keys once so the v6 migration can
+    /// backfill their SHA-256 `keyHash`.
+    pub async fn migrate(&self, key_provider: &dyn ExternalKeyProvider) -> Result<(), DbError> {
+        self.migrate_inner(key_provider, MigrationFailpoint::None)
+            .await
     }
 
-    pub(crate) async fn migrate_inner(&self, failpoint: MigrationFailpoint) -> Result<(), DbError> {
+    pub(crate) async fn migrate_inner(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        failpoint: MigrationFailpoint,
+    ) -> Result<(), DbError> {
         let current = self.schema_version().await?;
         if current > SCHEMA_VERSION {
             return Err(DbError::UnsupportedVersion);
@@ -84,6 +93,7 @@ impl Database {
         }
         ensure_api_key_limit_columns(&mut tx).await?;
         ensure_usage_history_cached_tokens(&mut tx).await?;
+        ensure_api_key_hash_column(&mut tx).await?;
         if current < 4 {
             crate::features::usage::rebuild_api_key_usage(&mut tx).await?;
         }
@@ -96,6 +106,12 @@ impl Database {
             .execute(&mut *tx)
             .await?;
         }
+        if current > 0 && current < 6 {
+            backfill_api_key_hashes(&mut tx, key_provider).await?;
+        }
+        sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash ON apiKeys(keyHash)")
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)")
             .bind(SCHEMA_VERSION.to_string())
             .execute(&mut *tx)
@@ -146,6 +162,45 @@ async fn ensure_api_key_limit_columns(
         {
             sqlx::query(statement).execute(&mut **tx).await?;
         }
+    }
+    Ok(())
+}
+
+async fn ensure_api_key_hash_column(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> Result<(), DbError> {
+    use sqlx::Row;
+    let columns = sqlx::query("PRAGMA table_info(apiKeys)")
+        .fetch_all(&mut **tx)
+        .await?;
+    if !columns
+        .iter()
+        .any(|row| row.get::<String, _>("name") == "keyHash")
+    {
+        sqlx::query("ALTER TABLE apiKeys ADD COLUMN keyHash TEXT")
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn backfill_api_key_hashes(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+) -> Result<(), DbError> {
+    use sqlx::Row;
+    let rows = sqlx::query("SELECT id, key FROM apiKeys WHERE keyHash IS NULL")
+        .fetch_all(&mut **tx)
+        .await?;
+    for row in rows {
+        let id: String = row.get("id");
+        let stored: String = row.get("key");
+        let (plaintext, _) = open_string(key_provider, &stored, false)?;
+        sqlx::query("UPDATE apiKeys SET keyHash = ? WHERE id = ?")
+            .bind(gateway_key_hash(&plaintext))
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(())
 }
