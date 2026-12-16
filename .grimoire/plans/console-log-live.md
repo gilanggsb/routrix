@@ -92,5 +92,19 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 - Acceptance: LogEntry JSON memuat `provider_name`; tidak ada id penuh di message maupun di teks UI/hasil Copy; tooltip berisi id penuh; filter request_id/search tetap jalan; fallback bila nama kosong (tampil id pendek); test backend (console_log/gateway/usage) dan frontend (check, unit, build) lolos.
 - CODER: native
 
+### T10: Modal detail per baris log (approved)
+- Goal: tiap baris punya ikon kecil (Info) yang membuka modal detail. Klik chip `request_id` tetap = filter.
+- Isi modal:
+  1. Header: badge level, waktu lengkap, source.
+  2. Ringkasan: nama node + id penuh (tombol copy), model upstream, alias/combo, status, durasi.
+  3. Pesan lengkap tanpa dipotong + `detail` (teks error upstream, cause, alamat/timeout bila ada; sudah lewat scrubber, dibatasi ~4 KB).
+  4. Timeline: semua baris dengan `request_id` yang sama, urut waktu dengan offset relatif (+0ms, +949ms, ...), baris yang dipilih disorot.
+  5. Aksi: Copy detail (teks/JSON), Filter request ini.
+- Backend: `LogEntry.detail: Option<String>` (scrub + batasi panjang), diisi di titik gagal gateway dari error upstream yang sudah tersedia. TIDAK pernah berisi body prompt/respons, header, atau secret.
+- Frontend: tombol ikon per baris (aria-label "Detail"), komponen modal memakai `ModalDialog.svelte`, timeline dari entries di state (tanpa API baru).
+- Constraint: `detail` hanya di ring buffer memori (maks 500 baris x ~4 KB), TIDAK ditulis ke SQLite; tidak ada perubahan skema/penulisan usage DB.
+- Acceptance: modal terbuka/tutup (Esc, klik luar), fokus kembali ke ikon; detail error muncul penuh; timeline benar saat ada >1 baris per request; tidak ada id/secret yang bocor di detail; test backend dan frontend lolos.
+- CODER: native
+
 ## Setelah semua task
 Full test sekali: cargo test, frontend check/build, e2e.
