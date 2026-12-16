@@ -49,7 +49,8 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 - CODER: agy
 
 ### T2: Buffer ConsoleLog
-- Files: `shared/console_log.rs` (baru), `shared/mod.rs`, `executor_io.rs` (scrubber jadi `pub(crate)` saja).
+- Files: `shared/console_log.rs` (baru), `shared/mod.rs`, `shared/security/redaction.rs` (scrubber dipindah ke sini dari `executor_io.rs`; `executor_io.rs` memanggil versi baru, perilaku sama), `apps/server/Cargo.toml` (tambah `serde = { version = "1", features = ["derive"] }`).
+- Keputusan (user setuju): scrubber dipindah ke redaction.rs karena `executor_io` private; serde derive ditambah.
 - Acceptance: unit test batas buffer, clear, redaksi secret, urutan `seq`, subscribe menerima baris baru.
 - CODER: agy
 
