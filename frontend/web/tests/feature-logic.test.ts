@@ -104,6 +104,7 @@ import {
   buildExportSummary,
   buildSettingsPatch,
   detectImportBundleFormat,
+  isValidBackupPassphrase,
   extractSettingsFormValues,
   parseImportPayload,
   parseSettingsObject,
@@ -960,6 +961,48 @@ describe('9router legacy db.json detection and preview summary', () => {
     const invalid = summarizeImportCandidate('{"foo":"bar"}');
     assert.equal(invalid.valid, false);
     assert.equal(invalid.format, 'unknown');
+  });
+});
+
+describe('encrypted backup v2 helpers', () => {
+  it('requires 12 characters for the backup passphrase', () => {
+    assert.equal(isValidBackupPassphrase('short'), false);
+    assert.equal(isValidBackupPassphrase('exactly12chr'), true);
+    assert.equal(isValidBackupPassphrase('a long backup passphrase'), true);
+  });
+
+  it('detects v2 envelopes and reads counts from the clear-text summary', () => {
+    const envelope = {
+      format: 'routrix-encrypted-export-v2',
+      schemaVersion: 7,
+      summary: { providerConnections: 2, providerNodes: 1, proxyPools: 0, apiKeys: 3, combos: 4 },
+      ciphertext: 'AAAA'
+    };
+    assert.equal(detectImportBundleFormat(envelope), 'routrix-v2');
+    assert.equal(
+      detectImportBundleFormat({ format: 'routrix-encrypted-export-v2', schemaVersion: 7 }),
+      'unknown'
+    );
+    const preview = summarizeImportCandidate(JSON.stringify(envelope));
+    assert.equal(preview.valid, true);
+    assert.equal(preview.format, 'routrix-v2');
+    assert.deepEqual(preview.counts, {
+      connections: 2,
+      nodes: 1,
+      proxyPools: 0,
+      keys: 3,
+      combos: 4,
+      customModels: 0
+    });
+    assert.deepEqual(buildExportSummary(envelope), {
+      schemaVersion: 7,
+      format: 'routrix-encrypted-export-v2',
+      providerConnections: 2,
+      providerNodes: 1,
+      proxyPools: 0,
+      apiKeys: 3,
+      requestDetails: 0
+    });
   });
 });
 

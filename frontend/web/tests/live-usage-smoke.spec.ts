@@ -42,10 +42,26 @@ test('authenticated real dashboard reads isolated imported usage', async () => {
     const csrf = (await csrfResponse.json()).csrfToken;
     mark('export');
     const exportResponse = await page.request.get('/api/settings/database', {
-      headers: { 'x-routrix-reauth-password': password }
+      headers: {
+        'x-routrix-reauth-password': password,
+        'x-routrix-backup-passphrase': 'smoke test passphrase'
+      }
     });
     expect(exportResponse.status()).toBe(200);
-    const bundle = await exportResponse.json();
+    // The export is an encrypted v2 envelope, so build a plain bundle (no secrets) for the import.
+    const envelope = await exportResponse.json();
+    expect(envelope.format).toBe('routrix-encrypted-export-v2');
+    const bundle: Record<string, unknown> = {
+      format: 'routrix-encrypted-export-v1',
+      schemaVersion: envelope.schemaVersion,
+      settings: {},
+      providerConnections: [],
+      providerNodes: [],
+      proxyPools: [],
+      apiKeys: [],
+      combos: [],
+      kv: []
+    };
     const timestamp = '2025-01-02T12:00:00Z';
     bundle.usageHistory = [
       { timestamp, provider: 'alpha', model: 'model-a', promptTokens: 10, completionTokens: 5, cachedTokens: 4, cost: 0.25 },

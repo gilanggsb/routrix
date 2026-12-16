@@ -1,5 +1,6 @@
 export const DATABASE_EXPORT_FILENAME = 'routrix-database-export.json';
-export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_IMPORT_FILE_BYTES = 16 * 1024 * 1024;
+export const MIN_BACKUP_PASSPHRASE_LENGTH = 12;
 
 export type DefaultFallbackStrategy = 'fallback' | 'round-robin';
 
@@ -7,7 +8,7 @@ export interface SettingsFormValues {
   fallbackStrategy: DefaultFallbackStrategy;
 }
 
-export type ImportFormatKind = 'routrix-v1' | 'legacy-9router' | 'unknown';
+export type ImportFormatKind = 'routrix-v1' | 'routrix-v2' | 'legacy-9router' | 'unknown';
 
 export interface ImportPreviewSummary {
   valid: boolean;
@@ -96,8 +97,29 @@ export function parseImportPayload(
   }
 }
 
+/** Backup passphrases need at least 12 characters (the server enforces the same rule). */
+export function isValidBackupPassphrase(passphrase: string): boolean {
+  return Array.from(passphrase).length >= MIN_BACKUP_PASSPHRASE_LENGTH;
+}
+
 /** Summarize counts of key collections inside an exported database bundle. */
 export function buildExportSummary(data: Record<string, unknown>): Record<string, unknown> {
+  if (data.format === 'routrix-encrypted-export-v2') {
+    // The v2 envelope is encrypted. Item counts come from its clear-text summary.
+    const counts =
+      typeof data.summary === 'object' && data.summary !== null
+        ? (data.summary as Record<string, unknown>)
+        : {};
+    return {
+      schemaVersion: data.schemaVersion,
+      format: data.format,
+      providerConnections: Number(counts.providerConnections ?? 0),
+      providerNodes: Number(counts.providerNodes ?? 0),
+      proxyPools: Number(counts.proxyPools ?? 0),
+      apiKeys: Number(counts.apiKeys ?? 0),
+      requestDetails: Number(counts.requestDetails ?? 0)
+    };
+  }
   return {
     schemaVersion: data.schemaVersion,
     format: data.format,
@@ -129,12 +151,21 @@ export function detectImportBundleFormat(value: unknown): ImportFormatKind {
     return 'unknown';
   }
   const obj = value as Record<string, unknown>;
+  if (obj.format === 'routrix-encrypted-export-v2') {
+    return typeof obj.ciphertext === 'string' ? 'routrix-v2' : 'unknown';
+  }
   if ('format' in obj || 'schemaVersion' in obj) {
     return obj.format === 'routrix-encrypted-export-v1' && obj.schemaVersion === 2
       ? 'routrix-v1'
       : 'unknown';
   }
   return LEGACY_9ROUTER_KEYS.some((key) => key in obj) ? 'legacy-9router' : 'unknown';
+}
+
+/** Item count from an array (full bundle) or a plain number (v2 clear-text summary). */
+function countOf(value: unknown): number {
+  if (Array.isArray(value)) return value.length;
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 /** Summarize an import JSON string for live UI preview before submitting. */
@@ -153,21 +184,25 @@ export function summarizeImportCandidate(jsonText: string): ImportPreviewSummary
     return {
       valid: false,
       format: 'unknown',
-      error: 'Unrecognized JSON format. Expected Routrix export v1 or legacy 9router db.json.'
+      error: 'Unrecognized JSON format. Expected Routrix export v1/v2 or legacy 9router db.json.'
     };
   }
   const obj = parsed as Record<string, unknown>;
+  const source =
+    format === 'routrix-v2' && typeof obj.summary === 'object' && obj.summary !== null
+      ? (obj.summary as Record<string, unknown>)
+      : obj;
   return {
     valid: true,
     format,
     error: '',
     counts: {
-      connections: Array.isArray(obj.providerConnections) ? obj.providerConnections.length : 0,
-      nodes: Array.isArray(obj.providerNodes) ? obj.providerNodes.length : 0,
-      proxyPools: Array.isArray(obj.proxyPools) ? obj.proxyPools.length : 0,
-      keys: Array.isArray(obj.apiKeys) ? obj.apiKeys.length : 0,
-      combos: Array.isArray(obj.combos) ? obj.combos.length : 0,
-      customModels: Array.isArray(obj.customModels) ? obj.customModels.length : 0
+      connections: countOf(source.providerConnections),
+      nodes: countOf(source.providerNodes),
+      proxyPools: countOf(source.proxyPools),
+      keys: countOf(source.apiKeys),
+      combos: countOf(source.combos),
+      customModels: countOf(source.customModels)
     }
   };
 }

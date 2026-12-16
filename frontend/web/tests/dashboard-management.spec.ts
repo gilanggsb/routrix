@@ -380,10 +380,18 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   await page.getByRole('button', { name: 'Download Backup' }).click();
   await page.locator('#reauth-password').fill('wrong-password');
+  await page.locator('#backup-passphrase').fill('e2e backup passphrase');
   await page.getByRole('button', { name: 'Export Database' }).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
 
+  // A short passphrase is rejected before any request is sent.
   await page.locator('#reauth-password').fill(password);
+  await page.locator('#backup-passphrase').fill('short');
+  await page.getByRole('button', { name: 'Export Database' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('at least 12 characters');
+
+  await page.locator('#reauth-password').fill(password);
+  await page.locator('#backup-passphrase').fill('e2e backup passphrase');
   await page.getByRole('button', { name: 'Export Database' }).click();
   await expect(page.getByLabel('Export summary')).toContainText('1 API keys');
   await expect(page.getByLabel('Export summary')).toContainText('1 connections');
@@ -393,6 +401,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(exportedBundle).not.toContain(providerSecret);
   expect(exportedBundle).not.toContain(clientSecret);
   expect(exportedBundle).not.toContain(poolSecret);
+  expect(exportedBundle).toContain('routrix-encrypted-export-v2');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 
   // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.

@@ -66,10 +66,11 @@ use crate::{
 #[cfg(feature = "e2e-fixture")]
 pub use crate::shared::http::e2e_fixture_router;
 pub use crate::shared::http::{
-    AliasService, ApiError, CLI_TOKEN_HEADER, ChatCompletionsRequest, Clock, DASHBOARD_AUTH_HEADER,
-    DashboardAuthVerifier, LOGIN_FAILURE_THRESHOLD, LOGIN_FAILURE_WINDOW_SECS, LOGIN_LOCKOUT_SECS,
-    MAX_LOGIN_BODY_BYTES, ManualClock, PBKDF2_MAX_CONCURRENCY, REAUTH_PASSWORD_HEADER,
-    ReauthCredential, SystemClock, router, strict_reauth_credential,
+    AliasService, ApiError, BACKUP_PASSPHRASE_HEADER, CLI_TOKEN_HEADER, ChatCompletionsRequest,
+    Clock, DASHBOARD_AUTH_HEADER, DashboardAuthVerifier, LOGIN_FAILURE_THRESHOLD,
+    LOGIN_FAILURE_WINDOW_SECS, LOGIN_LOCKOUT_SECS, MAX_LOGIN_BODY_BYTES, ManualClock,
+    PBKDF2_MAX_CONCURRENCY, REAUTH_PASSWORD_HEADER, ReauthCredential, SystemClock, router,
+    strict_reauth_credential,
 };
 
 fn production_router_from_state(state: ProductionState) -> Router {

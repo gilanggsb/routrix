@@ -1,6 +1,7 @@
 //! Shared security primitives: redaction, AEAD secret envelopes, SSRF policy,
 //! and symlink-safe private filesystem helpers.
 
+mod bundle;
 mod fs_private;
 mod redaction;
 mod ssrf;
@@ -37,6 +38,10 @@ impl fmt::Display for SecurityError {
 
 impl std::error::Error for SecurityError {}
 
+pub use bundle::{
+    BUNDLE_FORMAT_V2, MAX_PASSPHRASE_BYTES, MIN_PASSPHRASE_CHARS, is_bundle_v2,
+    passphrase_is_acceptable, unwrap_bundle, wrap_bundle,
+};
 pub use fs_private::{
     create_new_private_file, create_private_dir, open_private_file_readonly, replace_private_file,
     set_file_mode, validate_private_path, verify_existing_private_file, write_private_file,

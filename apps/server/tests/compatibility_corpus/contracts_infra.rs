@@ -4,7 +4,10 @@ use axum::{
     http::{HeaderValue, Method, Request, StatusCode, header},
 };
 use serde_json::json;
-use server::{api::REAUTH_PASSWORD_HEADER, db::Database};
+use server::{
+    api::{BACKUP_PASSPHRASE_HEADER, REAUTH_PASSWORD_HEADER},
+    db::Database,
+};
 use tower::ServiceExt;
 
 use super::helpers::{PASSWORD, response_json, session_json_req};
@@ -55,6 +58,7 @@ pub(super) async fn verify_settings_and_database_routes(
                 .uri("/api/settings/database")
                 .header(header::COOKIE, cookie)
                 .header(REAUTH_PASSWORD_HEADER, PASSWORD)
+                .header(BACKUP_PASSPHRASE_HEADER, "corpus backup passphrase")
                 .body(Body::empty())
                 .unwrap(),
         )

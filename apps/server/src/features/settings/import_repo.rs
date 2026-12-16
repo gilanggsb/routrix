@@ -43,9 +43,29 @@ impl Database {
         key_provider: &dyn ExternalKeyProvider,
         payload: &Value,
     ) -> Result<(), DbError> {
+        self.import_payload(key_provider, payload, false).await
+    }
+
+    /// Imports the plaintext bundle produced by `export_database_portable`
+    /// after its passphrase envelope was opened (and so authenticated).
+    /// Secrets are re-sealed with this machine's master key.
+    pub async fn import_database_portable(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        payload: &Value,
+    ) -> Result<(), DbError> {
+        self.import_payload(key_provider, payload, true).await
+    }
+
+    async fn import_payload(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        payload: &Value,
+        trusted_plaintext: bool,
+    ) -> Result<(), DbError> {
         let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
-        let (normalized_payload, allow_legacy_plaintext) =
-            resolve_import_payload(payload, raw_object)?;
+        let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
+        let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
         let object = normalized_payload
             .as_object()
             .ok_or(DbError::InvalidInput)?;

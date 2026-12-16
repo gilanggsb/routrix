@@ -4,13 +4,82 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::shared::http::{
-    ApiError, MAX_DATABASE_IMPORT_BYTES, ProductionState, authenticate_production,
-    authorize_mutation, clear_cookie_on_denied, map_db_error, reauth_header_gate, request_json,
-    request_json_limited,
+use crate::shared::{
+    db_core::SCHEMA_VERSION,
+    http::{
+        ApiError, BACKUP_PASSPHRASE_HEADER, MAX_DATABASE_IMPORT_BYTES, ProductionState,
+        authenticate_production, authorize_mutation, clear_cookie_on_denied, map_db_error,
+        reauth_header_gate, request_json, request_json_limited,
+    },
+    security::{
+        MAX_PASSPHRASE_BYTES, SecurityError, is_bundle_v2, passphrase_is_acceptable, unwrap_bundle,
+        wrap_bundle,
+    },
 };
+
+/// Reads the backup passphrase header (URL-encoded UTF-8, exactly one value).
+fn backup_passphrase(headers: &HeaderMap) -> Result<String, ApiError> {
+    let mut values = headers.get_all(BACKUP_PASSPHRASE_HEADER).iter();
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return Err(ApiError::PassphraseRequired);
+    };
+    let bytes = value.as_bytes();
+    if bytes.len() > MAX_PASSPHRASE_BYTES * 3 {
+        return Err(ApiError::PassphraseRequired);
+    }
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let pair = bytes
+                .get(index + 1..index + 3)
+                .ok_or(ApiError::InvalidInput)?;
+            let hex = std::str::from_utf8(pair).map_err(|_| ApiError::InvalidInput)?;
+            decoded.push(u8::from_str_radix(hex, 16).map_err(|_| ApiError::InvalidInput)?);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    let passphrase = String::from_utf8(decoded).map_err(|_| ApiError::InvalidInput)?;
+    if !passphrase_is_acceptable(&passphrase) {
+        return Err(ApiError::PassphraseRequired);
+    }
+    Ok(passphrase)
+}
+
+/// A backup the import route would reject as too large is not a usable backup.
+fn ensure_restorable_size(envelope: &Value) -> Result<(), ApiError> {
+    let size = serde_json::to_vec(envelope)
+        .map_err(|_| ApiError::Internal)?
+        .len();
+    if size > MAX_DATABASE_IMPORT_BYTES {
+        return Err(ApiError::TooLarge);
+    }
+    Ok(())
+}
+
+fn bundle_summary(bundle: &Value) -> Value {
+    let mut summary = serde_json::Map::new();
+    for key in [
+        "providerConnections",
+        "providerNodes",
+        "proxyPools",
+        "apiKeys",
+        "combos",
+        "requestDetails",
+    ] {
+        let count = bundle
+            .get(key)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        summary.insert(key.to_owned(), json!(count));
+    }
+    Value::Object(summary)
+}
 
 pub(crate) async fn health_route() -> Response {
     StatusCode::NO_CONTENT.into_response()
@@ -82,10 +151,31 @@ pub(crate) async fn database_export_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.export_database(keys.as_ref()).await {
-        Ok(exported) => (StatusCode::OK, Json(exported)).into_response(),
-        Err(error) => map_db_error(error).into_response(),
+    let result = async {
+        let passphrase = backup_passphrase(&headers)?;
+        let bundle = db
+            .export_database_portable(keys.as_ref())
+            .await
+            .map_err(map_db_error)?;
+        let summary = bundle_summary(&bundle);
+        let permit = state
+            .blocking
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::Limited)?;
+        let envelope = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let plaintext = serde_json::to_vec(&bundle).map_err(|_| SecurityError::InvalidInput)?;
+            wrap_bundle(&passphrase, &plaintext, SCHEMA_VERSION, summary)
+        })
+        .await
+        .map_err(|_| ApiError::Unavailable)?
+        .map_err(|_| ApiError::Internal)?;
+        ensure_restorable_size(&envelope)?;
+        Ok::<Response, ApiError>((StatusCode::OK, Json(envelope)).into_response())
     }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
 }
 
 pub(crate) async fn database_import_route(
@@ -106,12 +196,50 @@ pub(crate) async fn database_import_route(
     };
     let result = async {
         let payload = request_json_limited(request, MAX_DATABASE_IMPORT_BYTES).await?;
-        db.import_database(keys.as_ref(), &payload)
+        if is_bundle_v2(&payload) {
+            // Open the envelope first: a wrong passphrase must fail before the DB is touched.
+            let passphrase = backup_passphrase(&headers)?;
+            let permit = state
+                .blocking
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| ApiError::Limited)?;
+            let plaintext = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                unwrap_bundle(&passphrase, &payload)
+            })
             .await
-            .map_err(map_db_error)?;
+            .map_err(|_| ApiError::Unavailable)?
+            .map_err(|error| match error {
+                SecurityError::InvalidInput => ApiError::InvalidInput,
+                _ => ApiError::PassphraseInvalid,
+            })?;
+            let inner: Value =
+                serde_json::from_slice(&plaintext).map_err(|_| ApiError::PassphraseInvalid)?;
+            db.import_database_portable(keys.as_ref(), &inner)
+                .await
+                .map_err(map_db_error)?;
+        } else {
+            db.import_database(keys.as_ref(), &payload)
+                .await
+                .map_err(map_db_error)?;
+        }
         state.live_usage.notify_update();
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({"imported": true}))).into_response())
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_refuses_envelopes_the_import_limit_would_reject() {
+        let fits = json!({"ciphertext": "a".repeat(MAX_DATABASE_IMPORT_BYTES - 64)});
+        assert!(ensure_restorable_size(&fits).is_ok());
+        let too_big = json!({"ciphertext": "a".repeat(MAX_DATABASE_IMPORT_BYTES)});
+        assert_eq!(ensure_restorable_size(&too_big), Err(ApiError::TooLarge));
+    }
 }

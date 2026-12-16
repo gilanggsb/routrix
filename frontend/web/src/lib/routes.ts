@@ -56,5 +56,6 @@ export const API_ROUTES = {
 export const AUTH_HEADERS = {
   csrfToken: 'x-csrf-token',
   reauthPassword: 'x-routrix-reauth-password',
+  backupPassphrase: 'x-routrix-backup-passphrase',
   dashboardAuth: 'x-routrix-dashboard-auth'
 } as const;

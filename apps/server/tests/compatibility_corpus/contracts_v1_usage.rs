@@ -5,7 +5,7 @@ use axum::{
 };
 use serde_json::json;
 use server::{
-    api::REAUTH_PASSWORD_HEADER,
+    api::{BACKUP_PASSPHRASE_HEADER, REAUTH_PASSWORD_HEADER},
     db::{Database, UsageRecordInput},
 };
 use tower::ServiceExt;
@@ -212,6 +212,7 @@ pub(super) async fn verify_usage_deletes_and_logout(
                 .uri("/api/settings/database")
                 .header(header::COOKIE, cookie)
                 .header(REAUTH_PASSWORD_HEADER, PASSWORD)
+                .header(BACKUP_PASSPHRASE_HEADER, "corpus backup passphrase")
                 .body(Body::empty())
                 .unwrap(),
         )
