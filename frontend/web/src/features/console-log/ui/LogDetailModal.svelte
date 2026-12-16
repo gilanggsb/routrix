@@ -44,75 +44,77 @@
 <ModalDialog open={entry !== null} title="Log detail" size="lg" {onclose}>
   {#if entry}
     <div class="cl-dm">
-      <div class="cl-dm-head">
-        <span class={`cl-level ${entry.level}`}>{entry.level}</span>
-        <time datetime={entry.ts}>{formatFullTime(entry.ts)}</time>
-        <span class="cl-source">{entry.source}</span>
+      <div class="cl-dm-scroll">
+        <div class="cl-dm-head">
+          <span class={`cl-level ${entry.level}`}>{entry.level}</span>
+          <time datetime={entry.ts}>{formatFullTime(entry.ts)}</time>
+          <span class="cl-source">{entry.source}</span>
+        </div>
+
+        <dl class="cl-dm-summary">
+          {#if node}
+            <dt>Node</dt>
+            <dd>{node}</dd>
+          {/if}
+          {#if entry.provider}
+            <dt>Node id</dt>
+            <dd class="cl-dm-id">
+              <code>{entry.provider}</code>
+              <button
+                type="button"
+                class="rx-icon-btn"
+                aria-label="Copy node id"
+                onclick={() => copy('id', entry.provider ?? '')}
+              >
+                {#if copiedKey === 'id'}
+                  <Check size={14} aria-hidden="true" />
+                {:else}
+                  <Copy size={14} aria-hidden="true" />
+                {/if}
+              </button>
+            </dd>
+          {/if}
+          {#if requestedModel}
+            <dt>Requested model</dt>
+            <dd>{requestedModel}</dd>
+          {/if}
+          {#if entry.model}
+            <dt>Model</dt>
+            <dd>{entry.model}</dd>
+          {/if}
+          {#if typeof entry.status === 'number'}
+            <dt>Status</dt>
+            <dd>{entry.status}</dd>
+          {/if}
+          {#if typeof entry.duration_ms === 'number'}
+            <dt>Duration</dt>
+            <dd>{formatDuration(entry.duration_ms)}</dd>
+          {/if}
+          {#if entry.request_id}
+            <dt>Request</dt>
+            <dd><code>{entry.request_id}</code></dd>
+          {/if}
+        </dl>
+
+        <h3 class="cl-dm-title">Message</h3>
+        <pre class="cl-dm-pre">{entry.message}</pre>
+
+        {#if entry.detail}
+          <h3 class="cl-dm-title">Detail</h3>
+          <pre class="cl-dm-pre cl-dm-detail">{entry.detail}</pre>
+        {/if}
+
+        <h3 class="cl-dm-title">Timeline</h3>
+        <ol class="cl-dm-timeline">
+          {#each timeline as item (item.seq)}
+            <li class:selected={item.selected} aria-current={item.selected ? 'true' : undefined}>
+              <span class="cl-dm-offset">{item.offset}</span>
+              <span class={`cl-level ${item.level}`}>{item.level}</span>
+              <span class="cl-dm-tmsg">{item.message}</span>
+            </li>
+          {/each}
+        </ol>
       </div>
-
-      <dl class="cl-dm-summary">
-        {#if node}
-          <dt>Node</dt>
-          <dd>{node}</dd>
-        {/if}
-        {#if entry.provider}
-          <dt>Node id</dt>
-          <dd class="cl-dm-id">
-            <code>{entry.provider}</code>
-            <button
-              type="button"
-              class="rx-icon-btn"
-              aria-label="Copy node id"
-              onclick={() => copy('id', entry.provider ?? '')}
-            >
-              {#if copiedKey === 'id'}
-                <Check size={14} aria-hidden="true" />
-              {:else}
-                <Copy size={14} aria-hidden="true" />
-              {/if}
-            </button>
-          </dd>
-        {/if}
-        {#if requestedModel}
-          <dt>Model diminta</dt>
-          <dd>{requestedModel}</dd>
-        {/if}
-        {#if entry.model}
-          <dt>Model</dt>
-          <dd>{entry.model}</dd>
-        {/if}
-        {#if typeof entry.status === 'number'}
-          <dt>Status</dt>
-          <dd>{entry.status}</dd>
-        {/if}
-        {#if typeof entry.duration_ms === 'number'}
-          <dt>Duration</dt>
-          <dd>{formatDuration(entry.duration_ms)}</dd>
-        {/if}
-        {#if entry.request_id}
-          <dt>Request</dt>
-          <dd><code>{entry.request_id}</code></dd>
-        {/if}
-      </dl>
-
-      <h3 class="cl-dm-title">Message</h3>
-      <pre class="cl-dm-pre">{entry.message}</pre>
-
-      {#if entry.detail}
-        <h3 class="cl-dm-title">Detail</h3>
-        <pre class="cl-dm-pre cl-dm-detail">{entry.detail}</pre>
-      {/if}
-
-      <h3 class="cl-dm-title">Timeline</h3>
-      <ol class="cl-dm-timeline">
-        {#each timeline as item (item.seq)}
-          <li class:selected={item.selected} aria-current={item.selected ? 'true' : undefined}>
-            <span class="cl-dm-offset">{item.offset}</span>
-            <span class={`cl-level ${item.level}`}>{item.level}</span>
-            <span class="cl-dm-tmsg">{item.message}</span>
-          </li>
-        {/each}
-      </ol>
 
       <div class="cl-dm-actions">
         <button
