@@ -80,5 +80,11 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 - Acceptance: test stream: client tutup setelah `[DONE]` -> tidak ada ERROR dan usage tidak 499; client tutup sebelum `[DONE]` -> WARN + 499; log "started" memuat nama node; nama kosong fallback ke id; test gateway lain lolos.
 - CODER: native
 
+### T8: Rapikan label provider dan level "trying next" (dari log user)
+- Goal: (a) label provider pakai 8 karakter pertama UUID (setelah prefix `openai-compatible-chat-` atau prefix `<jenis>-` lain sebelum UUID), bukan 8 karakter pertama id; hapus id penuh dari teks pesan (tetap di field terstruktur `provider`). (b) "error ...: trying next" jadi WARN hanya bila masih ada kandidat berikutnya; bila tidak ada kandidat berikutnya, jangan tulis "trying next" (langsung ERROR "all candidates failed").
+- Files: `features/gateway/streaming.rs`, `features/gateway/executor.rs`, `features/gateway/executor_io.rs` (bila ikut menyebut provider), tempat fungsi label dari T7.
+- Acceptance: unit test label (id dengan prefix + UUID -> `Nama [6edf9186]`; id tanpa UUID -> fallback aman; nama kosong -> id); test: satu kandidat gagal -> tidak ada "trying next", tidak ada id penuh di message; dua kandidat, pertama gagal -> WARN "trying next"; test gateway/console_log/usage lolos.
+- CODER: native
+
 ## Setelah semua task
 Full test sekali: cargo test, frontend check/build, e2e.
