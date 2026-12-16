@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::{
     features::{
         models::insert_combo_row,
-        providers::{insert_provider_node_row, validate_outbound_urls_in_json},
+        providers::{insert_provider_node_row_with_data, validate_outbound_urls_in_json},
         proxy_pools::insert_proxy_pool_row_with_data,
         usage::{
             insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row,
@@ -15,9 +15,9 @@ use crate::{
     shared::{
         db_core::{
             DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
-            helpers::{bool_int, opt_str, req_str, require_array},
+            helpers::{bool_int, gateway_key_hash, opt_str, req_str, require_array},
         },
-        keys::{ExternalKeyProvider, KeyMaterial, open_string, seal_string},
+        keys::{ExternalKeyProvider, KeyMaterial, open_string},
         storage::{open_sensitive_json_fields, seal_sensitive_json_fields},
     },
 };
@@ -27,7 +27,7 @@ use super::legacy_9router::{is_legacy_9router_payload, normalize_9router_import_
 struct ValidatedImport<'a> {
     settings: &'a Map<String, Value>,
     connections: Vec<(&'a Map<String, Value>, Value)>,
-    provider_nodes: &'a [Value],
+    provider_nodes: Vec<(&'a Map<String, Value>, Value)>,
     proxy_pools: Vec<(&'a Map<String, Value>, Value)>,
     api_keys: Vec<(&'a Map<String, Value>, String)>,
     combos: &'a [Value],
@@ -43,9 +43,29 @@ impl Database {
         key_provider: &dyn ExternalKeyProvider,
         payload: &Value,
     ) -> Result<(), DbError> {
+        self.import_payload(key_provider, payload, false).await
+    }
+
+    /// Imports the plaintext bundle produced by `export_database_portable`
+    /// after its passphrase envelope was opened (and so authenticated).
+    /// Secrets are re-sealed with this machine's master key.
+    pub async fn import_database_portable(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        payload: &Value,
+    ) -> Result<(), DbError> {
+        self.import_payload(key_provider, payload, true).await
+    }
+
+    async fn import_payload(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        payload: &Value,
+        trusted_plaintext: bool,
+    ) -> Result<(), DbError> {
         let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
-        let (normalized_payload, allow_legacy_plaintext) =
-            resolve_import_payload(payload, raw_object)?;
+        let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
+        let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
         let object = normalized_payload
             .as_object()
             .ok_or(DbError::InvalidInput)?;
@@ -71,7 +91,7 @@ fn resolve_import_payload<'a>(
     if raw_object.contains_key("format") || raw_object.contains_key("schemaVersion") {
         let version = raw_object.get("schemaVersion").and_then(Value::as_i64);
         if raw_object.get("format").and_then(Value::as_str) != Some(EXPORT_FORMAT_V1)
-            || !matches!(version, Some(v) if v == SCHEMA_VERSION || v == 4 || v == 3 || v == 2)
+            || !matches!(version, Some(v) if v == SCHEMA_VERSION || (2..=6).contains(&v))
         {
             return Err(DbError::UnsupportedVersion);
         }
@@ -107,10 +127,14 @@ fn validate_import_bundle<'a>(
         &active_key,
         allow_legacy_plaintext,
     )?;
+    let mut sealed_nodes = Vec::with_capacity(provider_nodes.len());
     for item in provider_nodes {
         let obj = item.as_object().ok_or(DbError::InvalidInput)?;
-        let data = obj.get("data").ok_or(DbError::InvalidInput)?;
-        validate_outbound_urls_in_json(data, true)?;
+        let mut data = obj.get("data").cloned().ok_or(DbError::InvalidInput)?;
+        validate_outbound_urls_in_json(&data, true)?;
+        let _ = open_sensitive_json_fields(&mut data, key_provider, allow_legacy_plaintext)?;
+        seal_sensitive_json_fields(&mut data, &active_key)?;
+        sealed_nodes.push((obj, data));
     }
     let proxy_pools = validate_json_secret_rows(
         raw_proxy_pools,
@@ -118,17 +142,12 @@ fn validate_import_bundle<'a>(
         &active_key,
         allow_legacy_plaintext,
     )?;
-    let api_keys = validate_api_key_rows(
-        raw_api_keys,
-        key_provider,
-        &active_key,
-        allow_legacy_plaintext,
-    )?;
+    let api_keys = validate_api_key_rows(raw_api_keys, key_provider, allow_legacy_plaintext)?;
 
     Ok(ValidatedImport {
         settings,
         connections,
-        provider_nodes,
+        provider_nodes: sealed_nodes,
         proxy_pools,
         api_keys,
         combos: require_array(object, "combos")?,
@@ -163,7 +182,6 @@ fn validate_json_secret_rows<'a>(
 fn validate_api_key_rows<'a>(
     items: &'a [Value],
     key_provider: &dyn ExternalKeyProvider,
-    active_key: &KeyMaterial,
     allow_legacy_plaintext: bool,
 ) -> Result<Vec<(&'a Map<String, Value>, String)>, DbError> {
     let mut validated = Vec::with_capacity(items.len());
@@ -185,16 +203,25 @@ fn validate_api_key_rows<'a>(
                 _ => return Err(DbError::InvalidInput),
             }
         }
-        let stored_key = row
-            .get("key")
-            .and_then(Value::as_str)
-            .ok_or(DbError::InvalidInput)?;
-        if stored_key.trim().is_empty() {
-            return Err(DbError::InvalidInput);
-        }
-        let (plaintext, _) = open_string(key_provider, stored_key, allow_legacy_plaintext)?;
-        let resealed = seal_string(active_key, &plaintext)?;
-        validated.push((row, resealed));
+        let key_hash = if let Some(hash) = row.get("keyHash") {
+            let hash = hash.as_str().ok_or(DbError::InvalidInput)?;
+            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(DbError::InvalidInput);
+            }
+            hash.to_ascii_lowercase()
+        } else {
+            // Older exports carry the gateway key itself (sealed or plaintext).
+            let stored_key = row
+                .get("key")
+                .and_then(Value::as_str)
+                .ok_or(DbError::InvalidInput)?;
+            if stored_key.trim().is_empty() {
+                return Err(DbError::InvalidInput);
+            }
+            let (plaintext, _) = open_string(key_provider, stored_key, allow_legacy_plaintext)?;
+            gateway_key_hash(&plaintext)
+        };
+        validated.push((row, key_hash));
     }
     Ok(validated)
 }
@@ -239,8 +266,8 @@ async fn insert_validated_entities(
     validated: &ValidatedImport<'_>,
 ) -> Result<(), DbError> {
     insert_validated_connections_and_keys(tx, validated).await?;
-    for item in validated.provider_nodes {
-        insert_provider_node_row(tx, item).await?;
+    for (obj, sealed_data) in &validated.provider_nodes {
+        insert_provider_node_row_with_data(tx, obj, sealed_data).await?;
     }
     for (obj, sealed_data) in &validated.proxy_pools {
         insert_proxy_pool_row_with_data(tx, obj, sealed_data).await?;
@@ -292,12 +319,13 @@ async fn insert_validated_connections_and_keys(
         .execute(&mut **tx)
         .await?;
     }
-    for (row, sealed_key) in &validated.api_keys {
+    for (row, key_hash) in &validated.api_keys {
         sqlx::query(
-            "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(req_str(row, "id")?)
-        .bind(sealed_key)
+        .bind(key_hash)
+        .bind(key_hash)
         .bind(req_str(row, "name")?)
         .bind(opt_str(row, "machineId")?)
         .bind(bool_int(row, "isActive", true))

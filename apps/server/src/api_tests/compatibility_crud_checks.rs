@@ -32,7 +32,10 @@ pub(super) async fn verify_v1_compat_endpoints(router: &Router, port: u16) {
             Request::builder()
                 .method(Method::POST)
                 .uri("/v1/messages/count_tokens")
-                .header(AUTHORIZATION, "Bearer sk-compat-key")
+                .header(
+                    AUTHORIZATION,
+                    "Bearer sk-compat-key-padded-for-min-length-32-chars",
+                )
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from("{invalid"))
                 .unwrap(),
@@ -50,7 +53,7 @@ pub(super) async fn verify_v1_compat_endpoints(router: &Router, port: u16) {
             Request::builder()
                 .method(Method::POST)
                 .uri("/api/v1/messages/count_tokens")
-                .header("x-api-key", "sk-compat-key")
+                .header("x-api-key", "sk-compat-key-padded-for-min-length-32-chars")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(raw_payload))
                 .unwrap(),
@@ -68,7 +71,10 @@ pub(super) async fn verify_v1_compat_endpoints(router: &Router, port: u16) {
             Request::builder()
                 .method(Method::POST)
                 .uri("/v1/web/fetch")
-                .header(AUTHORIZATION, "Bearer sk-compat-key")
+                .header(
+                    AUTHORIZATION,
+                    "Bearer sk-compat-key-padded-for-min-length-32-chars",
+                )
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     r#"{"url":"http://169.254.169.254/latest/meta-data"}"#,
@@ -85,7 +91,10 @@ pub(super) async fn verify_v1_compat_endpoints(router: &Router, port: u16) {
             Request::builder()
                 .method(Method::POST)
                 .uri("/api/v1/web/fetch")
-                .header(AUTHORIZATION, "Bearer sk-compat-key")
+                .header(
+                    AUTHORIZATION,
+                    "Bearer sk-compat-key-padded-for-min-length-32-chars",
+                )
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(format!(
                     r#"{{"url":"http://public.example.test:{port}/doc"}}"#
@@ -105,7 +114,10 @@ pub(super) async fn verify_v1_compat_endpoints(router: &Router, port: u16) {
             Request::builder()
                 .method(Method::POST)
                 .uri("/v1/responses/compact")
-                .header(AUTHORIZATION, "Bearer sk-compat-key")
+                .header(
+                    AUTHORIZATION,
+                    "Bearer sk-compat-key-padded-for-min-length-32-chars",
+                )
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     r#"{"model":"openai-responses/gpt-4o","input":"hi"}"#,
@@ -128,7 +140,10 @@ pub(super) async fn verify_v1_compat_endpoints(router: &Router, port: u16) {
             .oneshot(
                 Request::builder()
                     .uri(uri)
-                    .header(AUTHORIZATION, "Bearer sk-compat-key")
+                    .header(
+                        AUTHORIZATION,
+                        "Bearer sk-compat-key-padded-for-min-length-32-chars",
+                    )
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -163,7 +178,7 @@ pub(super) async fn verify_proxy_pools_and_crud(
             .to_vec(),
     )
     .unwrap();
-    assert!(!details_text.contains("sk-compat-key"));
+    assert!(!details_text.contains("sk-compat-key-padded-for-min-length-32-chars"));
 
     let ssrf_pool = authed_request(
         Method::POST,

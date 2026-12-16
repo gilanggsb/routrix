@@ -96,7 +96,7 @@ fn config_rejects_malformed_truncated_trailing_unknown_and_out_of_range() {
     bad_magic[0] ^= 1;
     cases.push(bad_magic);
     let mut bad_version = valid.clone();
-    bad_version[8] = 2;
+    bad_version[8] = 3;
     cases.push(bad_version);
     let mut bad_mode = valid.clone();
     bad_mode[9] = 9;
@@ -314,8 +314,7 @@ fn change_password_updates_salt_and_verifier_preserves_other_fields_and_0600_mod
     assert_eq!(reloaded.cli_salt, before.cli_salt);
     assert_eq!(reloaded.cli_verifier, before.cli_verifier);
     assert_eq!(reloaded.session_key, before.session_key);
-    assert_ne!(reloaded.password_salt, before.password_salt);
-    assert_ne!(reloaded.password_verifier, before.password_verifier);
+    assert!(reloaded.password != before.password);
     assert!(
         reloaded
             .session_codec()
@@ -482,8 +481,7 @@ fn reset_password_sets_default_and_same_password_enforces_length_and_preserves_f
         reloaded.session_lifetime_secs(),
         before.session_lifetime_secs()
     );
-    assert_ne!(reloaded.password_salt, before.password_salt);
-    assert_ne!(reloaded.password_verifier, before.password_verifier);
+    assert!(reloaded.password != before.password);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -557,4 +555,196 @@ fn change_password_leaves_file_unchanged_if_random_fails() {
     );
     assert_eq!(fs::read(&path).unwrap(), original_bytes);
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn legacy_v1_pbkdf2_config_loads_verifies_and_upgrades_to_argon2_v2() {
+    let path = test_path("legacy-v1-upgrade");
+    let rng = SystemRandom::new();
+    AuthConfig::provision_legacy_pbkdf2_for_test(
+        &path,
+        b"legacy password",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&path).unwrap()[8], 1);
+
+    let legacy = AuthConfig::load(&path).unwrap();
+    assert!(legacy.password_needs_upgrade());
+    assert!(legacy.verify_password(b"legacy password").is_ok());
+    assert!(legacy.verify_password(b"wrong password").is_err());
+
+    assert!(AuthConfig::upgrade_password_hash(&path, b"wrong password", &rng).is_err());
+    assert_eq!(fs::read(&path).unwrap()[8], 1);
+
+    let upgraded = AuthConfig::upgrade_password_hash(&path, b"legacy password", &rng).unwrap();
+    assert!(!upgraded.password_needs_upgrade());
+    assert_eq!(fs::read(&path).unwrap()[8], 2);
+    let reloaded = AuthConfig::load(&path).unwrap();
+    assert!(reloaded.verify_password(b"legacy password").is_ok());
+    assert!(reloaded.verify_password(b"wrong password").is_err());
+    assert!(reloaded.verify_cli_token(b"synthetic cli token").is_ok());
+    assert_eq!(reloaded.session_key, legacy.session_key);
+    assert_eq!(reloaded.canonical_origin(), legacy.canonical_origin());
+    let on_disk = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+    assert!(on_disk.contains("$argon2id$v=19$m=19456,t=2,p=1$"));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn argon2_config_rejects_malformed_or_out_of_bounds_hashes() {
+    let config = provisioned(CookieTransport::Https);
+    let valid = config.encode_for_test();
+    assert_eq!(valid[8], 2);
+    assert!(AuthConfig::parse(&valid).is_ok());
+    let phc = match &config.password {
+        super::super::PasswordCredential::Argon2id(phc) => phc.clone(),
+        _ => panic!("expected argon2id"),
+    };
+    for replacement in [
+        phc.replace("m=19456", "m=999999999"),
+        phc.replace("t=2", "t=99"),
+        phc.replace("p=1", "p=64"),
+        phc.replace("argon2id", "argon2i"),
+        phc.replace("v=19", "v=16"),
+    ] {
+        let mut bytes = valid.clone();
+        let start = bytes
+            .windows(phc.len())
+            .position(|window| window == phc.as_bytes())
+            .unwrap();
+        bytes.splice(start - 2..start + phc.len(), {
+            let mut field = (replacement.len() as u16).to_be_bytes().to_vec();
+            field.extend_from_slice(replacement.as_bytes());
+            field
+        });
+        assert!(AuthConfig::parse(&bytes).is_err(), "accepted {replacement}");
+    }
+}
+
+fn sealed_fixture(
+    name: &str,
+) -> (
+    std::path::PathBuf,
+    AuthConfig,
+    crate::shared::keys::InMemoryKeyProvider,
+) {
+    use crate::shared::keys::InMemoryKeyProvider;
+    let path = test_path(name);
+    let rng = SystemRandom::new();
+    AuthConfig::provision(
+        &path,
+        b"initial-secret-123",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+    let raw = AuthConfig::load(&path).unwrap();
+    let keys = InMemoryKeyProvider::single(1, [5u8; 32]).unwrap();
+    (path, raw, keys)
+}
+
+fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+#[test]
+fn load_with_keys_seals_a_raw_session_key_and_keeps_it_stable() {
+    let (path, raw, keys) = sealed_fixture("seal-raw-session-key");
+    assert!(contains_subslice(
+        &fs::read(&path).unwrap(),
+        &raw.session_key
+    ));
+
+    let sealed = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(sealed.session_key, raw.session_key);
+    assert!(sealed.verify_password(b"initial-secret-123").is_ok());
+    let bytes = fs::read(&path).unwrap();
+    assert!(!contains_subslice(&bytes, &raw.session_key));
+    assert!(contains_subslice(&bytes, b"rtxe:v1:00000001:"));
+
+    // Plain load refuses a sealed file; load_with_keys opens it again unchanged.
+    assert!(AuthConfig::load(&path).is_err());
+    let again = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(again.session_key, raw.session_key);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    // A different master key cannot open it.
+    let wrong = crate::shared::keys::InMemoryKeyProvider::single(1, [6u8; 32]).unwrap();
+    assert!(AuthConfig::load_with_keys(&path, &wrong).is_err());
+}
+
+#[test]
+fn sealed_session_key_survives_password_rewrite_as_an_opaque_blob() {
+    let (path, raw, keys) = sealed_fixture("seal-opaque-rewrite");
+    AuthConfig::load_with_keys(&path, &keys).unwrap();
+    let before = fs::read(&path).unwrap();
+    let rng = SystemRandom::new();
+
+    AuthConfig::reset_password(&path, DEFAULT_PASSWORD.as_bytes(), &rng).unwrap();
+    AuthConfig::change_password(&path, b"another-new-secret-1", &rng).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_ne!(bytes, before);
+    assert!(!contains_subslice(&bytes, &raw.session_key));
+    let reloaded = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(reloaded.session_key, raw.session_key);
+    assert!(reloaded.verify_password(b"another-new-secret-1").is_ok());
+    assert!(reloaded.verify_cli_token(b"synthetic cli token").is_ok());
+}
+
+#[test]
+fn load_with_keys_reseals_after_master_key_rotation() {
+    let (path, raw, mut keys) = sealed_fixture("seal-rotation");
+    AuthConfig::load_with_keys(&path, &keys).unwrap();
+    keys.add_version(2, [8u8; 32], true).unwrap();
+
+    let rotated = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(rotated.session_key, raw.session_key);
+    assert!(contains_subslice(
+        &fs::read(&path).unwrap(),
+        b"rtxe:v1:00000002:"
+    ));
+    // Only the new key is needed afterwards.
+    let only_new = crate::shared::keys::InMemoryKeyProvider::single(2, [8u8; 32]).unwrap();
+    assert_eq!(
+        AuthConfig::load_with_keys(&path, &only_new)
+            .unwrap()
+            .session_key,
+        raw.session_key
+    );
+}
+
+#[test]
+fn sealed_legacy_pbkdf2_password_file_roundtrips() {
+    use crate::shared::keys::InMemoryKeyProvider;
+    let path = test_path("seal-legacy-pbkdf2");
+    AuthConfig::provision_legacy_pbkdf2_for_test(
+        &path,
+        b"legacy password",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &SystemRandom::new(),
+    )
+    .unwrap();
+    let keys = InMemoryKeyProvider::single(1, [5u8; 32]).unwrap();
+    let sealed = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert!(sealed.password_needs_upgrade());
+    let reloaded = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert!(reloaded.password_needs_upgrade());
+    assert!(reloaded.verify_password(b"legacy password").is_ok());
+    assert_eq!(reloaded.session_key, sealed.session_key);
 }

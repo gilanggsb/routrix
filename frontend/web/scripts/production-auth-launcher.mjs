@@ -594,6 +594,9 @@ export class ProductionAuthLauncher {
     await this.stage('temporary root', () => this.createOwnedRoot());
     const configPath = join(this.ownedRoot, 'auth.bin');
     await this.stage('web build', () => this.runCommand(this.options.buildCommand, this.options.buildArgs, { cwd: this.options.web }));
+    if (this.options.postBuildCommand) {
+      await this.stage('web build', () => this.runCommand(this.options.postBuildCommand, this.options.postBuildArgs ?? [], { cwd: this.options.web }));
+    }
     await this.stage('cargo build', () => this.runCommand(this.options.cargoCommand, this.options.cargoArgs, {
       cwd: this.options.root,
       cargoDiagnostic: true,

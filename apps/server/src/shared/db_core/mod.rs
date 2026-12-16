@@ -32,7 +32,7 @@ use crate::shared::{
     storage::StorageError,
 };
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 7;
 /// Default per-key limits applied to new keys and backfilled onto existing
 /// keys with NULL limits by the v5 migration.
 pub const DEFAULT_KEY_RPM_LIMIT: i64 = 120;

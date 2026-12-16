@@ -40,16 +40,20 @@ export class SettingsState {
     return saveSettingsFormAction(this.ui, values, this.loadSettings, advancedJsonText);
   };
 
-  exportDatabase = async (pwd: string): Promise<boolean> => {
-    const exported = await exportDatabaseAction(this.ui, pwd);
+  exportDatabase = async (pwd: string, passphrase: string): Promise<boolean> => {
+    const exported = await exportDatabaseAction(this.ui, pwd, passphrase);
     if (!exported) return false;
     this.exportSummary = exported.summary;
     this.exportedJsonText = exported.jsonText;
     return true;
   };
 
-  importDatabase = async (pwd: string, jsonText: string): Promise<boolean> => {
-    return importDatabaseAction(this.ui, pwd, jsonText, this.loadSettings);
+  importDatabase = async (
+    pwd: string,
+    jsonText: string,
+    passphrase: string
+  ): Promise<boolean> => {
+    return importDatabaseAction(this.ui, pwd, jsonText, passphrase, this.loadSettings);
   };
 
   loadFile = async (file: File): Promise<boolean> => {

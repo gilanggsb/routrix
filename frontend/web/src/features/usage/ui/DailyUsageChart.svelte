@@ -203,7 +203,7 @@
       {#if activePoint}
         <div
           class="daily-chart-tooltip"
-          style={`left: ${Math.min(82, Math.max(12, (activePoint.x / CHART_WIDTH) * 100))}%`}
+          style:left="{Math.min(82, Math.max(12, (activePoint.x / CHART_WIDTH) * 100))}%"
           role="status"
         >
           <div class="daily-tooltip-date rx-mono">{activePoint.dateKey}</div>

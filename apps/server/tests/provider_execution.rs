@@ -55,7 +55,10 @@ async fn public_v1_auth_restrictions_ssrf_and_management_routes_fail_closed() {
             Request::builder()
                 .method(Method::POST)
                 .uri("/api/dashboard/chat/completions")
-                .header(header::AUTHORIZATION, "Bearer sk-p4-restricted")
+                .header(
+                    header::AUTHORIZATION,
+                    "Bearer sk-p4-restricted-padded-for-min-length-32",
+                )
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(r#"{"requireLogin":true,"modelAlias":"fast"}"#))
                 .unwrap(),
@@ -92,7 +95,10 @@ async fn public_v1_auth_restrictions_ssrf_and_management_routes_fail_closed() {
             Request::builder()
                 .method(Method::POST)
                 .uri("/v1/chat/completions")
-                .header(header::AUTHORIZATION, "Bearer sk-p4-restricted")
+                .header(
+                    header::AUTHORIZATION,
+                    "Bearer sk-p4-restricted-padded-for-min-length-32",
+                )
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     serde_json::to_vec(&json!({
@@ -115,7 +121,10 @@ async fn public_v1_auth_restrictions_ssrf_and_management_routes_fail_closed() {
             Request::builder()
                 .method(Method::POST)
                 .uri("/v1/chat/completions")
-                .header(header::AUTHORIZATION, "Bearer sk-p4-restricted")
+                .header(
+                    header::AUTHORIZATION,
+                    "Bearer sk-p4-restricted-padded-for-min-length-32",
+                )
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     serde_json::to_vec(&json!({

@@ -26,6 +26,8 @@ const launcher = new ProductionAuthLauncher({
   browserArgs: buildChromiumArgs,
   buildCommand: join(web, 'node_modules', '.bin', 'vite'),
   buildArgs: ['build'],
+  postBuildCommand: process.execPath,
+  postBuildArgs: [join(web, 'scripts', 'write-csp-hashes.mjs')],
   cargoCommand: 'cargo',
   cargoArgs: ['build', '--release', '--offline', '--locked', '--bin', 'server', '--bin', 'provision_test_auth'],
   testCommand: process.execPath,

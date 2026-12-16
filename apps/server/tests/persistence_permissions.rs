@@ -46,8 +46,8 @@ mod unix_umask_tests {
         FileExternalKeyProvider::provision(&key_path, &[33u8; 32], 1).unwrap();
         let data_dir = root.join("data");
         let db = Database::open(&data_dir).await.unwrap();
-        db.migrate().await.unwrap();
         let keys = InMemoryKeyProvider::single(1, [33u8; 32]).unwrap();
+        db.migrate(&keys).await.unwrap();
         db.insert_api_key(&keys, "k1", "secret-val", "n1", "2026-12-09T00:00:00Z")
             .await
             .unwrap();

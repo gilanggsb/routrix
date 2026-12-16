@@ -131,20 +131,23 @@ async fn db_save_boundaries_and_literal_guard_stay_unified() {
     let root = unique_dir("db-boundaries");
     let keys = InMemoryKeyProvider::single(1, [77u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     assert!(validate_url_literal("http://127.0.0.1/").is_err());
     assert!(validate_url_literal("https://public.example/v1").is_ok());
 
     assert_eq!(
-        db.upsert_provider_node(&ProviderNodeInput {
-            id: "n1".to_owned(),
-            node_type: "openai".to_owned(),
-            name: "Local".to_owned(),
-            data: json!({ "baseUrl": "http://127.0.0.1/v1" }),
-            created_at: "2026-12-09T00:00:00Z".to_owned(),
-            updated_at: "2026-12-09T00:00:00Z".to_owned(),
-        })
+        db.upsert_provider_node(
+            &keys,
+            &ProviderNodeInput {
+                id: "n1".to_owned(),
+                node_type: "openai".to_owned(),
+                name: "Local".to_owned(),
+                data: json!({ "baseUrl": "http://127.0.0.1/v1" }),
+                created_at: "2026-12-09T00:00:00Z".to_owned(),
+                updated_at: "2026-12-09T00:00:00Z".to_owned(),
+            }
+        )
         .await
         .unwrap_err(),
         DbError::InvalidInput

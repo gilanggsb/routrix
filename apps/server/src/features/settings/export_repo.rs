@@ -6,23 +6,43 @@ use crate::shared::{
         Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION, helpers::fetch_json_rows,
         sanitize_request_details_json,
     },
-    keys::{ExternalKeyProvider, KeyMaterial, open_string, seal_string},
+    keys::{ExternalKeyProvider, KeyMaterial},
     storage::{open_sensitive_json_fields, project_settings_json, seal_sensitive_json_fields},
 };
 
 impl Database {
+    /// Bundle with secrets sealed by this machine's master key (used for local snapshots).
     pub async fn export_database(
         &self,
         key_provider: &dyn ExternalKeyProvider,
+    ) -> Result<Value, DbError> {
+        self.export_bundle(key_provider, false).await
+    }
+
+    /// Bundle with secrets in plaintext, meant to be wrapped by a passphrase
+    /// envelope before it leaves the process. Import it with
+    /// `import_database_portable`.
+    pub async fn export_database_portable(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+    ) -> Result<Value, DbError> {
+        self.export_bundle(key_provider, true).await
+    }
+
+    async fn export_bundle(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        portable: bool,
     ) -> Result<Value, DbError> {
         let active_key = key_provider.active_key()?;
         let mut tx = self.pool.begin().await?;
 
         let settings = get_settings_projected_tx(&mut tx).await?;
-        let connections = export_connections(&mut tx, key_provider, &active_key).await?;
-        let api_keys = export_api_keys(&mut tx, key_provider, &active_key).await?;
-        let provider_nodes = export_provider_nodes(&mut tx).await?;
-        let proxy_pools = export_proxy_pools(&mut tx, key_provider, &active_key).await?;
+        let connections = export_connections(&mut tx, key_provider, &active_key, portable).await?;
+        let api_keys = export_api_keys(&mut tx).await?;
+        let provider_nodes =
+            export_provider_nodes(&mut tx, key_provider, &active_key, portable).await?;
+        let proxy_pools = export_proxy_pools(&mut tx, key_provider, &active_key, portable).await?;
         let combos = export_combos(&mut tx).await?;
         let kv = export_kv(&mut tx).await?;
         let usage_history = export_usage_history(&mut tx).await?;
@@ -61,6 +81,7 @@ async fn export_connections(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key_provider: &dyn ExternalKeyProvider,
     active_key: &KeyMaterial,
+    portable: bool,
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
@@ -70,7 +91,9 @@ async fn export_connections(
             let mut data: Value =
                 serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
             let _ = open_sensitive_json_fields(&mut data, key_provider, true)?;
-            seal_sensitive_json_fields(&mut data, active_key)?;
+            if !portable {
+                seal_sensitive_json_fields(&mut data, active_key)?;
+            }
             Ok(json!({
                 "id": row.get::<String, _>("id"),
                 "provider": row.get::<String, _>("provider"),
@@ -90,19 +113,14 @@ async fn export_connections(
 
 async fn export_api_keys(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    key_provider: &dyn ExternalKeyProvider,
-    active_key: &KeyMaterial,
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
-        "SELECT id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY id",
+        "SELECT id, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY id",
         |row| {
-            let stored: String = row.get("key");
-            let (plaintext, _) = open_string(key_provider, &stored, true)?;
-            let sealed = seal_string(active_key, &plaintext)?;
             Ok(json!({
                 "id": row.get::<String, _>("id"),
-                "key": sealed,
+                "keyHash": row.get::<String, _>("keyHash"),
                 "name": row.get::<String, _>("name"),
                 "machineId": row.get::<Option<String>, _>("machineId"),
                 "isActive": row.get::<i64, _>("isActive") != 0,
@@ -123,14 +141,21 @@ async fn export_api_keys(
 
 async fn export_provider_nodes(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+    active_key: &KeyMaterial,
+    portable: bool,
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
         "SELECT id, type, name, data, createdAt, updatedAt FROM providerNodes ORDER BY id",
         |row| {
             let data_str: String = row.get("data");
-            let data: Value =
+            let mut data: Value =
                 serde_json::from_str(&data_str).map_err(|_| DbError::UnsupportedVersion)?;
+            let _ = open_sensitive_json_fields(&mut data, key_provider, true)?;
+            if !portable {
+                seal_sensitive_json_fields(&mut data, active_key)?;
+            }
             Ok(json!({
                 "id": row.get::<String, _>("id"),
                 "type": row.get::<String, _>("type"),
@@ -148,6 +173,7 @@ async fn export_proxy_pools(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key_provider: &dyn ExternalKeyProvider,
     active_key: &KeyMaterial,
+    portable: bool,
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
@@ -157,7 +183,9 @@ async fn export_proxy_pools(
             let mut data: Value =
                 serde_json::from_str(&data_str).map_err(|_| DbError::UnsupportedVersion)?;
             let _ = open_sensitive_json_fields(&mut data, key_provider, true)?;
-            seal_sensitive_json_fields(&mut data, active_key)?;
+            if !portable {
+                seal_sensitive_json_fields(&mut data, active_key)?;
+            }
             Ok(json!({
                 "id": row.get::<String, _>("id"),
                 "isActive": row.get::<i64, _>("isActive") != 0,

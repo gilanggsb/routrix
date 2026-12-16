@@ -16,8 +16,8 @@
     exportedJsonText: string;
     importJsonText: string;
     onclearfeedback: () => void;
-    onexport: (password: string) => Promise<boolean>;
-    onimport: (password: string, jsonText: string) => Promise<boolean>;
+    onexport: (password: string, passphrase: string) => Promise<boolean>;
+    onimport: (password: string, jsonText: string, passphrase: string) => Promise<boolean>;
     onloadfile: (file: File) => Promise<boolean>;
   }
 
@@ -36,6 +36,8 @@
 
   let activeModal: 'export' | 'import' | null = $state(null);
   let reauthPassword = $state('');
+  // Held only while a modal is open. Cleared on submit, close, and open.
+  let backupPassphrase = $state('');
   let loadedFileName = $state('');
   let showRawExport = $state(false);
   let preview = $derived(summarizeImportCandidate(importJsonText));
@@ -43,6 +45,7 @@
   function openExportModal() {
     onclearfeedback();
     reauthPassword = '';
+    backupPassphrase = '';
     showRawExport = false;
     activeModal = 'export';
   }
@@ -50,6 +53,7 @@
   function openImportModal() {
     onclearfeedback();
     reauthPassword = '';
+    backupPassphrase = '';
     activeModal = 'import';
   }
 
@@ -57,13 +61,16 @@
     if (busy) return;
     activeModal = null;
     reauthPassword = '';
+    backupPassphrase = '';
   }
 
   async function handleExportSubmit(event: SubmitEvent) {
     event.preventDefault();
     const pwd = reauthPassword;
+    const passphrase = backupPassphrase;
     reauthPassword = '';
-    await onexport(pwd);
+    backupPassphrase = '';
+    await onexport(pwd, passphrase);
   }
 
   async function handleFileChange(event: Event) {
@@ -78,8 +85,10 @@
   async function handleImportSubmit(event: SubmitEvent) {
     event.preventDefault();
     const pwd = reauthPassword;
+    const passphrase = backupPassphrase;
     reauthPassword = '';
-    const ok = await onimport(pwd, importJsonText);
+    backupPassphrase = '';
+    const ok = await onimport(pwd, importJsonText, passphrase);
     if (ok) {
       activeModal = null;
       loadedFileName = '';
@@ -129,7 +138,9 @@
     <StatusBanner errorMsg={modalError} notice={modalNotice} />
 
     <p class="rx-muted settings-modal-hint">
-      Confirm your dashboard password to generate a sealed backup bundle. API keys and secrets remain encrypted/redacted.
+      Confirm your dashboard password and choose a backup passphrase (at least 12 characters).
+      The whole backup, including provider keys, is encrypted with it. Without the passphrase the
+      backup cannot be restored, so store it safely.
     </p>
 
     <div class="rx-field">
@@ -143,6 +154,21 @@
         autocomplete="current-password"
         placeholder="Enter dashboard password"
         bind:value={reauthPassword}
+        disabled={busy}
+      />
+    </div>
+
+    <div class="rx-field">
+      <label for="backup-passphrase">
+        <KeyRound size={13} class="inline-label-icon" />
+        <span>Backup Passphrase</span>
+      </label>
+      <input
+        id="backup-passphrase"
+        type="password"
+        autocomplete="new-password"
+        placeholder="At least 12 characters"
+        bind:value={backupPassphrase}
         disabled={busy}
       />
     </div>
@@ -235,7 +261,7 @@
       <textarea
         id="db-import-json"
         class="settings-modal-textarea compact"
-        placeholder="Paste Routrix export v1 or legacy 9router db.json here..."
+        placeholder="Paste Routrix export v1/v2 or legacy 9router db.json here..."
         bind:value={importJsonText}
         disabled={busy}
       ></textarea>
@@ -245,7 +271,11 @@
       <div class="import-preview-meta" aria-label="Import candidate summary">
         {#if preview.valid && preview.counts}
           <span class="rx-badge ok">
-            {preview.format === 'legacy-9router' ? 'Legacy 9router db.json' : 'Routrix Export v1'}
+            {preview.format === 'legacy-9router'
+              ? 'Legacy 9router db.json'
+              : preview.format === 'routrix-v2'
+                ? 'Routrix Export v2 (encrypted)'
+                : 'Routrix Export v1'}
           </span>
           <span class="rx-muted">
             {preview.counts.connections} connections · {preview.counts.nodes} nodes · {preview.counts.keys} keys · {preview.counts.combos} combos · {preview.counts.customModels} models
@@ -270,6 +300,23 @@
         disabled={busy}
       />
     </div>
+
+    {#if preview.valid && preview.format === 'routrix-v2'}
+      <div class="rx-field">
+        <label for="backup-passphrase">
+          <KeyRound size={13} class="inline-label-icon" />
+          <span>Backup Passphrase</span>
+        </label>
+        <input
+          id="backup-passphrase"
+          type="password"
+          autocomplete="off"
+          placeholder="Passphrase used when this backup was created"
+          bind:value={backupPassphrase}
+          disabled={busy}
+        />
+      </div>
+    {/if}
 
     <div class="rx-actions rx-modal-actions">
       <button class="rx-btn secondary" type="button" disabled={busy} onclick={closeModal}>

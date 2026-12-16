@@ -92,52 +92,137 @@ fn with_static(api_router: Router, frontend: &Path, readiness: Option<Readiness>
     for (route, rel_path) in routes::DASHBOARD_HTML_ROUTES {
         router = router.route_service(route, ServeFile::new(frontend.join(rel_path)));
     }
-    with_security_headers(router.fallback_service(static_files))
+    let csp = content_security_policy(&load_csp_hashes(frontend));
+    with_security_headers_and_csp(router.fallback_service(static_files), &csp)
+}
+
+/// File written by `frontend/web/scripts/write-csp-hashes.mjs` into the build
+/// directory: the SHA-256 hashes the CSP needs.
+const CSP_HASHES_FILE: &str = "csp-hashes.json";
+
+/// Hashes produced by the frontend build.
+#[derive(Default)]
+struct CspHashes {
+    /// Inline `<script>` bodies. The SvelteKit static build embeds a small
+    /// bootstrap script in each HTML page whose body carries a per-build
+    /// `version`, so these are computed at build time, never hardcoded.
+    script_hashes: Vec<String>,
+    /// Fixed `style` attribute of SvelteKit's own `#svelte-announcer`.
+    style_attr_hashes: Vec<String>,
+}
+
+fn is_sha256_source(hash: &str) -> bool {
+    hash.strip_prefix("sha256-").is_some_and(|b64| {
+        !b64.is_empty()
+            && b64
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
+    })
+}
+
+/// Reads the hashes the frontend build produced. A missing or malformed file
+/// yields no hashes: inline scripts are then blocked rather than allowed.
+/// Entries that are not plain `sha256-` base64 values are dropped.
+fn load_csp_hashes(frontend: &Path) -> CspHashes {
+    let Some(document) = std::fs::read_to_string(frontend.join(CSP_HASHES_FILE))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+    else {
+        return CspHashes::default();
+    };
+    let read = |key: &str| -> Vec<String> {
+        document
+            .get(key)
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str())
+                    .filter(|hash| is_sha256_source(hash))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    CspHashes {
+        script_hashes: read("scriptHashes"),
+        style_attr_hashes: read("styleAttrHashes"),
+    }
+}
+
+fn hash_sources(hashes: &[String]) -> String {
+    hashes.iter().map(|hash| format!(" '{hash}'")).collect()
 }
 
 /// Content-Security-Policy for the dashboard and every other response.
 ///
-/// The SvelteKit static build embeds a small inline bootstrap `<script>` in each
-/// HTML page. Its body carries a per-build `version` value, so a fixed hash
-/// would break on every rebuild; hashing at startup is not worth the
-/// complexity here. `script-src` therefore allows `'unsafe-inline'`. Risk is
-/// limited: no third-party origins are allowed, `object-src` is `'none'`, and
-/// the dashboard does not render untrusted HTML. `style-src` needs
-/// `'unsafe-inline'` for Svelte style attributes. Everything else is locked
-/// to same origin.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
-    script-src 'self' 'unsafe-inline'; \
-    style-src 'self' 'unsafe-inline'; \
-    img-src 'self' data: blob:; \
-    font-src 'self' data:; \
-    connect-src 'self'; \
-    object-src 'none'; \
-    base-uri 'self'; \
-    form-action 'self'; \
-    frame-ancestors 'none'";
+/// Neither `script-src` nor `style-src` allows `'unsafe-inline'`. Inline
+/// scripts are allowed only by build-time hash; the frontend sets dynamic
+/// styles through the CSSOM. The one exception is SvelteKit's own
+/// `#svelte-announcer` style attribute, allowed by exact hash through
+/// `style-src-attr` with `'unsafe-hashes'`. No third-party origins are
+/// allowed and everything else is locked to same origin.
+fn content_security_policy(hashes: &CspHashes) -> String {
+    let script_hashes = hash_sources(&hashes.script_hashes);
+    let style_attr = if hashes.style_attr_hashes.is_empty() {
+        "style-src-attr 'none'; ".to_string()
+    } else {
+        format!(
+            "style-src-attr 'unsafe-hashes'{}; ",
+            hash_sources(&hashes.style_attr_hashes)
+        )
+    };
+    format!(
+        "default-src 'self'; \
+        script-src 'self'{script_hashes}; \
+        style-src 'self'; \
+        {style_attr}\
+        img-src 'self' data: blob:; \
+        font-src 'self' data:; \
+        connect-src 'self'; \
+        object-src 'none'; \
+        base-uri 'self'; \
+        form-action 'self'; \
+        frame-ancestors 'none'"
+    )
+}
 
 /// Adds baseline security headers to every response (static files, API,
 /// gateway, health, streaming). A header a handler already set is kept.
 /// HSTS is deliberately not set: the app speaks plain HTTP and the TLS edge
 /// owns it.
+#[cfg(test)]
 fn with_security_headers(router: Router) -> Router {
+    with_security_headers_and_csp(router, &content_security_policy(&CspHashes::default()))
+}
+
+fn with_security_headers_and_csp(router: Router, csp: &str) -> Router {
+    let csp = axum::http::HeaderValue::from_str(csp).expect("CSP is valid header text");
     router.layer(axum::middleware::map_response(
-        |mut response: axum::response::Response| async move {
-            let headers = response.headers_mut();
-            for (name, value) in [
-                ("x-content-type-options", "nosniff"),
-                ("referrer-policy", "no-referrer"),
-                ("x-frame-options", "DENY"),
-                ("content-security-policy", CONTENT_SECURITY_POLICY),
-            ] {
-                if !headers.contains_key(name) {
+        move |mut response: axum::response::Response| {
+            let csp = csp.clone();
+            async move {
+                let headers = response.headers_mut();
+                for (name, value) in [
+                    ("x-content-type-options", "nosniff"),
+                    ("referrer-policy", "no-referrer"),
+                    ("x-frame-options", "DENY"),
+                ] {
+                    if !headers.contains_key(name) {
+                        headers.insert(
+                            axum::http::HeaderName::from_static(name),
+                            axum::http::HeaderValue::from_static(value),
+                        );
+                    }
+                }
+                if !headers.contains_key("content-security-policy") {
                     headers.insert(
-                        axum::http::HeaderName::from_static(name),
-                        axum::http::HeaderValue::from_static(value),
+                        axum::http::HeaderName::from_static("content-security-policy"),
+                        csp,
                     );
                 }
+                response
             }
-            response
         },
     ))
 }
@@ -243,7 +328,7 @@ struct ProductionArgs {
     persistence: Option<(PathBuf, PathBuf)>,
 }
 
-const USAGE: &str = "usage: server [--auth-config PATH [--data-dir DIR --key-file PATH]] \
+const USAGE: &str = "usage: server [--auth-config PATH --data-dir DIR --key-file PATH] \
                      [--bind IP:PORT] [--static-dir DIR] [--trust-cf-connecting-ip]";
 
 fn set_once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), String> {
@@ -300,6 +385,12 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
     let production = match (auth_config, persistence) {
         (None, None) => None,
         (None, Some(_)) => return Err("--data-dir and --key-file need --auth-config".to_owned()),
+        (Some(_), None) => {
+            return Err(format!(
+                "--auth-config needs --data-dir and --key-file: the master key file is \
+                 required to unseal the session key\n{USAGE}"
+            ));
+        }
         (Some(auth_config), persistence) => Some(ProductionArgs {
             auth_config,
             persistence,
@@ -366,26 +457,28 @@ struct LoadedProduction {
 /// paths and error kinds are reported, never secrets.
 async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, String> {
     let auth_config_path = resolve_auth_config_path(args.auth_config.clone());
-    let auth_config = AuthConfig::load(&auth_config_path).map_err(|error| {
-        format!(
-            "cannot load auth config {}: {error}",
-            auth_config_path.display()
-        )
-    })?;
     let Some((data_dir, key_file)) = &args.persistence else {
-        return Ok(LoadedProduction {
-            auth_config,
-            auth_config_path,
-            persistence: None,
-        });
+        return Err(
+            "a master key file is required (--key-file with --data-dir); \
+                    starting without one is not supported"
+                .to_owned(),
+        );
     };
+    // The master key loads first: it unseals the session key in the auth config.
     let keys = FileExternalKeyProvider::load(key_file)
         .map_err(|error| format!("cannot load key file {}: {error}", key_file.display()))?;
     let keys: Arc<dyn ExternalKeyProvider> = Arc::new(keys);
+    let auth_config =
+        AuthConfig::load_with_keys(&auth_config_path, keys.as_ref()).map_err(|error| {
+            format!(
+                "cannot load auth config {} with the key file: {error}",
+                auth_config_path.display()
+            )
+        })?;
     let db = Database::open(data_dir)
         .await
         .map_err(|error| format!("cannot open database in {}: {error}", data_dir.display()))?;
-    if let Err(error) = db.migrate().await {
+    if let Err(error) = db.migrate(keys.as_ref()).await {
         db.close().await;
         return Err(format!("database migration failed: {error}"));
     }

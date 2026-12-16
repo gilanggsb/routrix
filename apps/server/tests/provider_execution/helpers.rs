@@ -68,8 +68,8 @@ pub(super) async fn build_provider_test_harness(
 ) -> (Arc<Database>, Arc<InMemoryKeyProvider>, Router) {
     let config = test_auth_config(root);
     let db = Arc::new(Database::open(root).await.unwrap());
-    db.migrate().await.unwrap();
     let keys = Arc::new(InMemoryKeyProvider::single(1, [66u8; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
 
     let resolver = Arc::new(StaticDnsResolver::new(vec![
         (
@@ -155,7 +155,7 @@ pub(super) async fn login_and_provision_restricted_key(router: &Router) -> (Stri
                     serde_json::to_vec(&json!({
                         "id": "k-restricted",
                         "name": "Restricted",
-                        "plaintextKey": "sk-p4-restricted",
+                        "plaintextKey": "sk-p4-restricted-padded-for-min-length-32",
                         "accessRestricted": true,
                         "accessAllow": ["allowed-*"]
                     }))
@@ -167,7 +167,10 @@ pub(super) async fn login_and_provision_restricted_key(router: &Router) -> (Stri
         .unwrap();
     assert_eq!(create_key.status(), StatusCode::CREATED);
     let create_body = to_bytes(create_key.into_body(), 1024 * 64).await.unwrap();
-    assert!(!String::from_utf8_lossy(&create_body).contains("sk-p4-restricted"));
+    assert!(
+        !String::from_utf8_lossy(&create_body)
+            .contains("sk-p4-restricted-padded-for-min-length-32")
+    );
 
     let list_keys = router
         .clone()
@@ -182,7 +185,10 @@ pub(super) async fn login_and_provision_restricted_key(router: &Router) -> (Stri
         .unwrap();
     assert_eq!(list_keys.status(), StatusCode::OK);
     let list_keys_bytes = to_bytes(list_keys.into_body(), 1024 * 64).await.unwrap();
-    assert!(!String::from_utf8_lossy(&list_keys_bytes).contains("sk-p4-restricted"));
+    assert!(
+        !String::from_utf8_lossy(&list_keys_bytes)
+            .contains("sk-p4-restricted-padded-for-min-length-32")
+    );
 
     (cookie, csrf)
 }

@@ -42,24 +42,37 @@ export async function patchSettings(
   });
 }
 
+/** Header value for the backup passphrase: URL-encoded so any Unicode passphrase is header-safe. */
+function passphraseHeaders(passphrase: string): Record<string, string> {
+  return passphrase ? { [AUTH_HEADERS.backupPassphrase]: encodeURIComponent(passphrase) } : {};
+}
+
 export async function exportDatabaseSnapshot(
-  reauthPassword: string
+  reauthPassword: string,
+  backupPassphrase: string
 ): Promise<ApiCallResult<Record<string, unknown>>> {
   return apiRequest<Record<string, unknown>>(API_ROUTES.settingsDatabase, {
     method: 'GET',
-    extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
+    extraHeaders: {
+      [AUTH_HEADERS.reauthPassword]: reauthPassword,
+      ...passphraseHeaders(backupPassphrase)
+    },
     allowReauthDenied: true
   });
 }
 
 export async function importDatabaseSnapshot(
   reauthPassword: string,
-  payload: unknown
+  payload: unknown,
+  backupPassphrase: string
 ): Promise<ApiCallResult<{ imported?: boolean }>> {
   return apiRequest<{ imported?: boolean }>(API_ROUTES.settingsDatabase, {
     method: 'POST',
     body: payload,
-    extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
+    extraHeaders: {
+      [AUTH_HEADERS.reauthPassword]: reauthPassword,
+      ...passphraseHeaders(backupPassphrase)
+    },
     allowReauthDenied: true
   });
 }

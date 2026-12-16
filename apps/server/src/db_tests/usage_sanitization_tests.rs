@@ -9,7 +9,8 @@ use crate::db::{Database, UsageRecordInput};
 async fn usage_recording_daily_rollup_and_detail_header_sanitization() {
     let root = unique_dir("usage-sanitization");
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
 
     for (detail_id, p_tok, c_tok, cost) in [("d-1", 10, 5, 0.01), ("d-2", 20, 15, 0.02)] {
         db.record_usage_and_detail(&UsageRecordInput {

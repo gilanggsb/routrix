@@ -18,7 +18,7 @@ use super::{
     AuthConfig, CsrfToken,
     password_body::{
         change_password_bounded, read_change_password_limited, read_password_limited,
-        verify_password_bounded,
+        upgrade_password_hash_best_effort, verify_password_bounded,
     },
 };
 
@@ -136,6 +136,9 @@ pub(crate) async fn login_route(
             state.precheck_login(client_ip, now)?;
             let password = read_password_limited(request).await?;
             let verified_config = state.config()?;
+            let password_for_upgrade = verified_config
+                .password_needs_upgrade()
+                .then(|| password.clone());
             if let Err(error) = verify_password_bounded(&state, password).await {
                 if error == ApiError::Denied
                     && state.record_login_failure(client_ip, state.clock.now())?
@@ -149,6 +152,9 @@ pub(crate) async fn login_route(
             let _change_guard = state.password_change_lock.lock().await;
             if !Arc::ptr_eq(&verified_config, &state.config()?) {
                 return Err(ApiError::Denied);
+            }
+            if let Some(password) = password_for_upgrade {
+                upgrade_password_hash_best_effort(&state, password).await;
             }
             let now = state.clock.now();
             state.precheck_login(client_ip, now)?;

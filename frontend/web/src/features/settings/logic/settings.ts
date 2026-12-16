@@ -7,7 +7,10 @@ import {
 import {
   buildExportSummary,
   buildSettingsPatch,
+  detectImportBundleFormat,
+  isValidBackupPassphrase,
   MAX_IMPORT_FILE_BYTES,
+  MIN_BACKUP_PASSPHRASE_LENGTH,
   parseImportPayload,
   parseSettingsObject,
   summarizeImportCandidate,
@@ -55,18 +58,24 @@ export async function saveSettingsAction(
   return result.ok;
 }
 
-/** Export the sealed database bundle after checking re-authentication password presence. */
+/** Export the passphrase-encrypted database bundle after checking password and passphrase. */
 export async function exportDatabaseAction(
   ui: ActionState,
-  password: string
+  password: string,
+  passphrase: string
 ): Promise<{ summary: Record<string, unknown>; jsonText: string } | null> {
   if (!password) {
     ui.errorMsg = 'Re-authentication password is required for database export.';
     ui.notice = '';
     return null;
   }
-  const result = await runApiAction(ui, () => exportDatabaseSnapshot(password), {
-    successNotice: 'Exported sealed database bundle after password re-authentication.'
+  if (!isValidBackupPassphrase(passphrase)) {
+    ui.errorMsg = `Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters.`;
+    ui.notice = '';
+    return null;
+  }
+  const result = await runApiAction(ui, () => exportDatabaseSnapshot(password, passphrase), {
+    successNotice: 'Exported passphrase-encrypted database bundle. Keep the passphrase safe.'
   });
   if (!result.ok || !result.data) return null;
   return {
@@ -80,6 +89,7 @@ export async function importDatabaseAction(
   ui: ActionState,
   password: string,
   jsonText: string,
+  passphrase: string,
   onSuccess: () => Promise<void>
 ): Promise<boolean> {
   if (!password) {
@@ -93,7 +103,12 @@ export async function importDatabaseAction(
     ui.notice = '';
     return false;
   }
-  const result = await runApiAction(ui, () => importDatabaseSnapshot(password, parsed.value), {
+  if (detectImportBundleFormat(parsed.value) === 'routrix-v2' && !isValidBackupPassphrase(passphrase)) {
+    ui.errorMsg = `Backup passphrase of at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters is required for this backup.`;
+    ui.notice = '';
+    return false;
+  }
+  const result = await runApiAction(ui, () => importDatabaseSnapshot(password, parsed.value, passphrase), {
     successNotice: 'Imported encrypted database snapshot atomically.',
     onSuccess
   });
@@ -105,7 +120,7 @@ export async function loadImportJsonFile(ui: ActionState, file: File): Promise<s
   ui.errorMsg = '';
   ui.notice = '';
   if (file.size > MAX_IMPORT_FILE_BYTES) {
-    ui.errorMsg = 'Selected JSON file exceeds the 2 MiB import limit.';
+    ui.errorMsg = 'Selected JSON file exceeds the 16 MiB import limit.';
     return null;
   }
   const text = await file.text();
@@ -114,7 +129,12 @@ export async function loadImportJsonFile(ui: ActionState, file: File): Promise<s
     ui.errorMsg = summary.error || 'Selected file does not contain a valid database JSON object.';
     return null;
   }
-  const label = summary.format === 'legacy-9router' ? 'legacy 9router db.json' : 'Routrix export v1';
+  const label =
+    summary.format === 'legacy-9router'
+      ? 'legacy 9router db.json'
+      : summary.format === 'routrix-v2'
+        ? 'Routrix export v2'
+        : 'Routrix export v1';
   ui.notice = `Loaded "${file.name}" (${label}). Enter dashboard password to import.`;
   return text;
 }

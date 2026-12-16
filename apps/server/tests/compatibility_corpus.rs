@@ -129,9 +129,9 @@ async fn compatibility_corpus_enforces_all_native_contracts() {
     let root = unique_dir("contracts");
     fs::create_dir_all(&root).unwrap();
     let db = Arc::new(Database::open(&root).await.unwrap());
-    db.migrate().await.unwrap();
     let keys: Arc<dyn ExternalKeyProvider> =
         Arc::new(InMemoryKeyProvider::single(1, [0x51u8; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
     let config = test_auth_config(&root);
     let clock = Arc::new(ManualClock::new(1_765_340_000));
     let dns = Arc::new(StaticDnsResolver::new(vec![(

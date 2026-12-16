@@ -100,6 +100,7 @@ fn parse_args_rejects_malformed_input_with_a_reason() {
         (vec!["--bind"], "needs a value"),
         (vec!["--bind", "a", "--bind", "b"], "more than once"),
         (vec!["--auth-config", "a", "--data-dir", "d"], "together"),
+        (vec!["--auth-config", "a"], "key file is required"),
         (
             vec!["--data-dir", "d", "--key-file", "k"],
             "need --auth-config",
@@ -204,9 +205,11 @@ fn startup_warns_when_exposed_with_a_loopback_origin() {
 #[tokio::test]
 async fn load_production_names_the_input_that_failed() {
     let root = temp_root("load-errors");
+    let key_file = root.join("external.key");
+    FileExternalKeyProvider::provision(&key_file, &[9u8; 32], 1).unwrap();
     let missing = ProductionArgs {
         auth_config: root.join("missing-auth.bin"),
-        persistence: None,
+        persistence: Some((root.join("data"), key_file)),
     };
     let error = load_production(&missing).await.err().unwrap();
     assert!(error.contains("cannot load auth config"), "{error}");
@@ -223,6 +226,13 @@ async fn load_production_names_the_input_that_failed() {
     };
     let error = load_production(&bad_key).await.err().unwrap();
     assert!(error.contains("cannot load key file"), "{error}");
+
+    let no_key = ProductionArgs {
+        auth_config: bad_key.auth_config.clone(),
+        persistence: None,
+    };
+    let error = load_production(&no_key).await.err().unwrap();
+    assert!(error.contains("master key file is required"), "{error}");
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -275,9 +285,11 @@ async fn health_checks_the_database() {
 async fn https_origin_config_loads_for_a_public_bind() {
     let root = temp_root("https-origin");
     let auth_config = provision_auth(&root, "https://routrix.example.com", CookieTransport::Https);
+    let key_file = root.join("external.key");
+    FileExternalKeyProvider::provision(&key_file, &[9u8; 32], 1).unwrap();
     let loaded = load_production(&ProductionArgs {
         auth_config,
-        persistence: None,
+        persistence: Some((root.join("data"), key_file)),
     })
     .await
     .unwrap();

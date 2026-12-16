@@ -163,14 +163,41 @@ pub(super) async fn change_password_bounded(
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::Limited)?;
+    let live = state.config()?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         AuthConfig::change_password(&auth_path, &new_password, &SystemRandom::new())
     })
     .await
     .map_err(|_| ApiError::Unavailable)?
+    .map(|updated| updated.with_session_key_from(&live))
     .map_err(|error| match error {
         AuthError::InvalidSecret => ApiError::InvalidInput,
         _ => ApiError::Unavailable,
     })
+}
+
+/// After a successful login with a legacy PBKDF2 password, rewrites the auth
+/// file with an Argon2id hash and swaps the live config. Failures are ignored:
+/// the login already succeeded and the next login retries the upgrade.
+pub(super) async fn upgrade_password_hash_best_effort(state: &ProductionState, password: Vec<u8>) {
+    let Ok(auth_path) = state.auth_config_path() else {
+        return;
+    };
+    let Ok(permit) = state.blocking.clone().try_acquire_owned() else {
+        return;
+    };
+    let Ok(live) = state.config() else {
+        return;
+    };
+    let upgraded = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        AuthConfig::upgrade_password_hash(&auth_path, &password, &SystemRandom::new())
+    })
+    .await;
+    if let Ok(Ok(config)) = upgraded {
+        let config = config.with_session_key_from(&live);
+        let default_password = state.is_default_password().unwrap_or(false);
+        let _ = state.swap_auth_config(config, default_password);
+    }
 }

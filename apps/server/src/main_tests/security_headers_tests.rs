@@ -17,6 +17,17 @@ fn assert_security_headers(response: &axum::response::Response) {
         assert!(csp.contains(directive), "missing {directive} in {csp}");
     }
     assert!(!headers.contains_key("strict-transport-security"));
+    for directive in ["script-src", "style-src"] {
+        let value = csp
+            .split(';')
+            .map(str::trim)
+            .find(|part| part.starts_with(directive))
+            .unwrap_or_else(|| panic!("missing {directive} in {csp}"));
+        assert!(
+            !value.contains("'unsafe-inline'"),
+            "{directive} allows unsafe-inline: {value}"
+        );
+    }
 }
 
 async fn get_response(router: Router, uri: &str) -> axum::response::Response {
@@ -86,4 +97,28 @@ async fn existing_headers_are_not_overridden() {
     let response = get_response(router, "/x").await;
     assert_eq!(response.headers()[header::X_FRAME_OPTIONS], "SAMEORIGIN");
     assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+}
+
+#[tokio::test]
+async fn csp_script_src_uses_build_hashes_from_frontend_dir() {
+    let dir = frontend_fixture("sec-hashes");
+    fs::write(
+        dir.join("csp-hashes.json"),
+        r#"{"scriptHashes": ["sha256-abc+/=", "sha256-bad value", "nope"],
+            "styleAttrHashes": ["sha256-def+/="]}"#,
+    )
+    .unwrap();
+    let response = get_response(app_in(&dir), "/index.html").await;
+    assert_security_headers(&response);
+    let csp = response.headers()["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("script-src 'self' 'sha256-abc+/=';"), "{csp}");
+    assert!(!csp.contains("bad value") && !csp.contains("nope"), "{csp}");
+    assert!(
+        csp.contains("style-src-attr 'unsafe-hashes' 'sha256-def+/=';"),
+        "{csp}"
+    );
+    assert!(csp.contains("style-src 'self';"), "{csp}");
+    let _ = fs::remove_dir_all(dir);
 }

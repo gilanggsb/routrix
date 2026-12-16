@@ -1,4 +1,3 @@
-use ring::hmac;
 use serde_json::{Value, json};
 use sqlx::Row;
 
@@ -6,9 +5,9 @@ use crate::shared::{
     db_core::{
         ApiKeyAccessRecord, ApiKeyInput, ApiKeyUsage, DEFAULT_KEY_CONCURRENT_LIMIT,
         DEFAULT_KEY_RPM_LIMIT, Database, DbError,
-        helpers::{bool_int, req_str},
+        helpers::{bool_int, gateway_key_hash, req_str},
     },
-    keys::{ExternalKeyProvider, open_string, seal_string},
+    keys::ExternalKeyProvider,
 };
 
 fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
@@ -32,7 +31,7 @@ fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
 impl Database {
     pub async fn insert_api_key(
         &self,
-        key_provider: &dyn ExternalKeyProvider,
+        _key_provider: &dyn ExternalKeyProvider,
         id: &str,
         plaintext_key: &str,
         name: &str,
@@ -41,13 +40,14 @@ impl Database {
         if id.trim().is_empty() || plaintext_key.is_empty() || name.trim().is_empty() {
             return Err(DbError::InvalidInput);
         }
-        let active_key = key_provider.active_key()?;
-        let sealed = seal_string(&active_key, plaintext_key)?;
+        // The `key` column is NOT NULL UNIQUE; it holds the hash, never the key.
+        let key_hash = gateway_key_hash(plaintext_key);
         sqlx::query(
-            "INSERT OR REPLACE INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, NULL, 1, ?, 0, NULL, ?, ?)",
+            "INSERT OR REPLACE INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, NULL, 1, ?, 0, NULL, ?, ?)",
         )
         .bind(id)
-        .bind(sealed)
+        .bind(&key_hash)
+        .bind(&key_hash)
         .bind(name)
         .bind(created_at)
         .bind(DEFAULT_KEY_RPM_LIMIT)
@@ -56,23 +56,6 @@ impl Database {
         .await?;
         self.enforce_sidecar_modes()?;
         Ok(())
-    }
-
-    pub async fn get_api_key_decrypted(
-        &self,
-        key_provider: &dyn ExternalKeyProvider,
-        id: &str,
-        allow_legacy_plaintext: bool,
-    ) -> Result<Option<String>, DbError> {
-        let stored: Option<String> = sqlx::query_scalar("SELECT key FROM apiKeys WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
-        let Some(stored) = stored else {
-            return Ok(None);
-        };
-        let (plaintext, _) = open_string(key_provider, &stored, allow_legacy_plaintext)?;
-        Ok(Some(plaintext))
     }
 
     pub async fn list_api_key_metadata(&self) -> Result<Vec<Value>, DbError> {
@@ -208,7 +191,7 @@ impl Database {
 
     pub async fn upsert_api_key(
         &self,
-        key_provider: &dyn ExternalKeyProvider,
+        _key_provider: &dyn ExternalKeyProvider,
         input: &ApiKeyInput,
     ) -> Result<(), DbError> {
         if input.id.trim().is_empty()
@@ -217,13 +200,13 @@ impl Database {
         {
             return Err(DbError::InvalidInput);
         }
-        let active_key = key_provider.active_key()?;
-        let sealed = seal_string(&active_key, &input.plaintext_key)?;
+        let key_hash = gateway_key_hash(&input.plaintext_key);
         sqlx::query(
-            "INSERT OR REPLACE INTO apiKeys (id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&input.id)
-        .bind(sealed)
+        .bind(&key_hash)
+        .bind(&key_hash)
         .bind(&input.name)
         .bind(&input.machine_id)
         .bind(if input.is_active { 1i64 } else { 0i64 })
@@ -267,44 +250,42 @@ impl Database {
 
     pub async fn resolve_api_key_for_request(
         &self,
-        key_provider: &dyn ExternalKeyProvider,
         raw_key: &str,
     ) -> Result<Option<ApiKeyAccessRecord>, DbError> {
         if raw_key.is_empty() {
             return Ok(None);
         }
-        let rows = sqlx::query(
-            "SELECT id, key, name, isActive, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE isActive = 1 ORDER BY createdAt, id",
+        let candidate = gateway_key_hash(raw_key);
+        let row = sqlx::query(
+            "SELECT id, keyHash, name, isActive, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE keyHash = ? AND isActive = 1",
         )
-        .fetch_all(&self.pool)
+        .bind(&candidate)
+        .fetch_optional(&self.pool)
         .await?;
-
-        let cmp_key = hmac::Key::new(hmac::HMAC_SHA256, b"routrix-api-key-verify-v1");
-        let candidate_tag = hmac::sign(&cmp_key, raw_key.as_bytes());
-        let mut matched: Option<ApiKeyAccessRecord> = None;
-
-        for row in rows {
-            let stored: String = row.get("key");
-            let (plaintext, _) = open_string(key_provider, &stored, false)?;
-            if hmac::verify(&cmp_key, plaintext.as_bytes(), candidate_tag.as_ref()).is_ok()
-                && matched.is_none()
-            {
-                matched = Some(ApiKeyAccessRecord {
-                    id: row.get("id"),
-                    name: row.get("name"),
-                    is_active: row.get::<i64, _>("isActive") != 0,
-                    access_restricted: row.get::<i64, _>("accessRestricted") != 0,
-                    access_allow: row.get("accessAllow"),
-                    daily_token_limit: row.get("dailyTokenLimit"),
-                    monthly_token_limit: row.get("monthlyTokenLimit"),
-                    lifetime_token_limit: row.get("lifetimeTokenLimit"),
-                    rpm_limit: row.get("rpmLimit"),
-                    concurrent_limit: row.get("concurrentLimit"),
-                });
-            }
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let stored: String = row.get("keyHash");
+        if !constant_time_eq(stored.as_bytes(), candidate.as_bytes()) {
+            return Ok(None);
         }
-        Ok(matched)
+        Ok(Some(ApiKeyAccessRecord {
+            id: row.get("id"),
+            name: row.get("name"),
+            is_active: row.get::<i64, _>("isActive") != 0,
+            access_restricted: row.get::<i64, _>("accessRestricted") != 0,
+            access_allow: row.get("accessAllow"),
+            daily_token_limit: row.get("dailyTokenLimit"),
+            monthly_token_limit: row.get("monthlyTokenLimit"),
+            lifetime_token_limit: row.get("lifetimeTokenLimit"),
+            rpm_limit: row.get("rpmLimit"),
+            concurrent_limit: row.get("concurrentLimit"),
+        }))
     }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn api_key_usage_json(usage: ApiKeyUsage) -> Value {

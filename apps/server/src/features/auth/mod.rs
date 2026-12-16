@@ -5,6 +5,7 @@ mod config;
 mod config_codec;
 mod cookies;
 pub(crate) mod handlers;
+mod password;
 mod password_body;
 mod refresh;
 mod session;
@@ -15,11 +16,22 @@ use std::fmt;
 
 use ring::rand::SecureRandom;
 
+use password::PasswordCredential;
+
 pub const MAX_COOKIE_HEADER_COUNT: usize = 64;
 pub const MAX_COOKIE_HEADER_BYTES: usize = 4096;
 pub const MAX_ORIGIN_BYTES: usize = 256;
 pub const MIN_PBKDF2_ITERATIONS: u32 = 100_000;
 pub const MAX_PBKDF2_ITERATIONS: u32 = 10_000_000;
+/// Argon2id cost for new password hashes (OWASP minimum profile: 19 MiB, t=2, p=1).
+pub(super) const ARGON2_M_COST_KIB: u32 = 19 * 1024;
+pub(super) const ARGON2_T_COST: u32 = 2;
+pub(super) const ARGON2_P_COST: u32 = 1;
+/// Upper bounds accepted from a config file.
+pub(super) const ARGON2_MAX_M_COST_KIB: u32 = 256 * 1024;
+pub(super) const ARGON2_MAX_T_COST: u32 = 10;
+pub(super) const ARGON2_MAX_P_COST: u32 = 4;
+pub(super) const MAX_PHC_BYTES: usize = 256;
 pub const MIN_SESSION_LIFETIME_SECS: u64 = 60;
 pub const DEFAULT_REFRESH_LIFETIME_SECS: u64 = 7 * 24 * 60 * 60;
 pub const MAX_SESSION_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;

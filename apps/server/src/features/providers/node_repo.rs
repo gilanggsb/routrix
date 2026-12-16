@@ -1,14 +1,22 @@
 use serde_json::Value;
 use sqlx::Row;
 
-use crate::shared::db_core::{
-    Database, DbError, ProviderNodeInput, ProviderNodeRecord, helpers::req_str,
+use crate::shared::{
+    db_core::{Database, DbError, ProviderNodeInput, ProviderNodeRecord, helpers::req_str},
+    keys::ExternalKeyProvider,
+    storage::seal_preserving_sensitive_json_fields,
 };
 
 use super::repo::validate_outbound_urls_in_json;
 
 impl Database {
-    pub async fn upsert_provider_node(&self, input: &ProviderNodeInput) -> Result<(), DbError> {
+    /// Stores a node. Sensitive fields in `data` are sealed with the active
+    /// master key; omitted or `"[REDACTED]"` ones keep the stored value.
+    pub async fn upsert_provider_node(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        input: &ProviderNodeInput,
+    ) -> Result<(), DbError> {
         if input.id.trim().is_empty()
             || input.node_type.trim().is_empty()
             || input.name.trim().is_empty()
@@ -17,7 +25,18 @@ impl Database {
             return Err(DbError::InvalidInput);
         }
         validate_outbound_urls_in_json(&input.data, true)?;
-        let encoded_data = serde_json::to_string(&input.data).map_err(|_| DbError::InvalidInput)?;
+        let existing_raw: Option<String> =
+            sqlx::query_scalar("SELECT data FROM providerNodes WHERE id = ?")
+                .bind(&input.id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let existing = existing_raw
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok());
+        let active_key = key_provider.active_key()?;
+        let mut data = input.data.clone();
+        seal_preserving_sensitive_json_fields(existing.as_ref(), &mut data, &active_key)?;
+        let encoded_data = serde_json::to_string(&data).map_err(|_| DbError::InvalidInput)?;
         sqlx::query(
             "INSERT OR REPLACE INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
         )
@@ -99,12 +118,23 @@ fn provider_node_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ProviderNodeR
     })
 }
 
+/// Inserts a node row as given (legacy migration path: secrets stay as they
+/// are and get sealed the next time the node is rewritten).
 pub(crate) async fn insert_provider_node_row(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &Value,
 ) -> Result<(), DbError> {
     let obj = item.as_object().ok_or(DbError::InvalidInput)?;
     let data_val = obj.get("data").ok_or(DbError::InvalidInput)?;
+    insert_provider_node_row_with_data(tx, obj, data_val).await
+}
+
+/// Inserts a node row using `data_val` (already sealed) instead of `obj["data"]`.
+pub(crate) async fn insert_provider_node_row_with_data(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    obj: &serde_json::Map<String, Value>,
+    data_val: &Value,
+) -> Result<(), DbError> {
     validate_outbound_urls_in_json(data_val, true)?;
     let data = serde_json::to_string(data_val).map_err(|_| DbError::InvalidInput)?;
     sqlx::query(

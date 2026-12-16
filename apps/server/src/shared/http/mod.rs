@@ -56,6 +56,8 @@ pub(crate) use state::{
 pub const DASHBOARD_AUTH_HEADER: &str = "x-routrix-dashboard-auth";
 pub const CLI_TOKEN_HEADER: &str = "x-routrix-cli-token";
 pub const REAUTH_PASSWORD_HEADER: &str = "x-routrix-reauth-password";
+/// Backup passphrase for database export/import v2. The value is URL-encoded UTF-8.
+pub const BACKUP_PASSPHRASE_HEADER: &str = "x-routrix-backup-passphrase";
 pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 /// Body limit for inference routes (`/v1/*` chat, messages, responses and the
 /// dashboard chat). Coding agents such as Claude Code or Codex resend the whole
@@ -63,9 +65,13 @@ pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 /// are routinely far above the 64 KB management limit. The body is read only
 /// after the API key or dashboard session has been checked.
 pub const MAX_GATEWAY_BODY_BYTES: usize = 32 * 1024 * 1024;
-pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 2 * 1024 * 1024;
+/// Large enough for a base64 v2 backup envelope (about 4/3 of the bundle) of a
+/// realistic database. Export refuses to produce a backup above this size.
+pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
-pub const PBKDF2_MAX_CONCURRENCY: usize = 8;
+/// Concurrent password hash jobs. Each Argon2id hash uses about 19 MiB, so this
+/// caps hashing memory near 76 MiB.
+pub const PBKDF2_MAX_CONCURRENCY: usize = 4;
 pub const LOGIN_FAILURE_THRESHOLD: u32 = 5;
 pub const LOGIN_FAILURE_WINDOW_SECS: u64 = 60;
 pub const LOGIN_LOCKOUT_SECS: u64 = 120;
@@ -86,6 +92,8 @@ pub enum ApiError {
     Forbidden,
     PasswordChangeRequired,
     InvalidInput,
+    PassphraseRequired,
+    PassphraseInvalid,
     TooLarge,
     Limited,
     NotFound,
@@ -100,7 +108,9 @@ impl ApiError {
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Denied => StatusCode::UNAUTHORIZED,
             Self::Forbidden | Self::PasswordChangeRequired => StatusCode::FORBIDDEN,
-            Self::InvalidInput => StatusCode::BAD_REQUEST,
+            Self::InvalidInput | Self::PassphraseRequired | Self::PassphraseInvalid => {
+                StatusCode::BAD_REQUEST
+            }
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Limited => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
@@ -119,6 +129,8 @@ impl IntoResponse for ApiError {
             Self::Forbidden => "model access denied",
             Self::PasswordChangeRequired => "password_change_required",
             Self::InvalidInput => "invalid request",
+            Self::PassphraseRequired => "backup passphrase of at least 12 characters is required",
+            Self::PassphraseInvalid => "backup passphrase is wrong or the backup is damaged",
             Self::TooLarge => "request too large",
             Self::Limited => "request limited",
             Self::NotFound => "alias not found",

@@ -105,6 +105,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rng.fill(&mut key_bytes).map_err(|_| "csprng failed")?;
         FileExternalKeyProvider::provision(&kf, &key_bytes, 1)?;
         key_bytes.fill(0);
+        // Seal the session key in auth.json with the new master key right away.
+        let keys = FileExternalKeyProvider::load(&kf)?;
+        AuthConfig::load_with_keys(&path, &keys)?;
     }
     Ok(())
 }
@@ -232,8 +235,11 @@ mod tests {
 
     #[test]
     fn provisioned_https_origin_round_trips_through_auth_config() {
-        let dir =
-            std::env::temp_dir().join(format!("routrix-provision-origin-{}", std::process::id()));
+        // Canonicalize: private-path checks reject symlinked ancestors, and the
+        // macOS temp dir (/var/folders) is a symlink to /private/var.
+        let dir = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-provision-origin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("auth.json");

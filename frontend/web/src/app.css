@@ -28,3 +28,8 @@ body:has(.rx-dark-page) {
     var(--rx-bg);
   font-family: ui-sans-serif, system-ui, sans-serif;
 }
+
+/* Wrapper from app.html; a class because CSP forbids inline style attributes. */
+.rx-app-root {
+  display: contents;
+}

@@ -15,7 +15,8 @@ use super::unique_dir;
 async fn fresh_open_migrate_creates_restrictive_modes_and_v2_tables() {
     let root = unique_dir("fresh");
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
 
     #[cfg(unix)]
@@ -75,15 +76,16 @@ async fn migration_rolls_back_and_creates_pre_schema_backup_from_v1() {
         .await
         .unwrap();
 
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
     assert!(
-        db.migrate_inner(MigrationFailpoint::BeforeCommit)
+        db.migrate_inner(&keys, MigrationFailpoint::BeforeCommit)
             .await
             .is_err()
     );
     assert_eq!(db.schema_version().await.unwrap(), 1);
     assert!(root.join("backups/pre-schema-v1.sqlite").exists());
 
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
     db.close().await;
     let _ = fs::remove_dir_all(&root);
@@ -111,10 +113,10 @@ async fn populated_v2_api_key_and_usage_survive_upgrade_and_reopen() {
     .execute(&db.pool)
     .await
     .unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     db.close().await;
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     let metadata = db.get_api_key_metadata("old-key").await.unwrap().unwrap();
     assert_eq!(metadata["name"], "Old");
     for field in ["dailyTokenLimit", "monthlyTokenLimit", "lifetimeTokenLimit"] {
@@ -124,11 +126,28 @@ async fn populated_v2_api_key_and_usage_survive_upgrade_and_reopen() {
     assert_eq!(metadata["rpmLimit"], DEFAULT_KEY_RPM_LIMIT);
     assert_eq!(metadata["concurrentLimit"], DEFAULT_KEY_CONCURRENT_LIMIT);
     assert!(
-        db.resolve_api_key_for_request(&keys, "fixture-value")
+        db.resolve_api_key_for_request("fixture-value")
             .await
             .unwrap()
             .is_some()
     );
+    assert!(
+        db.resolve_api_key_for_request("fixture-valuf")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(root.join("backups/pre-schema-v2.sqlite").exists());
+    let stored_hash: String =
+        sqlx::query_scalar("SELECT keyHash FROM apiKeys WHERE id = 'old-key'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored_hash,
+        crate::shared::db_core::helpers::gateway_key_hash("fixture-value")
+    );
+    assert_eq!(stored_hash.len(), 64);
     let usage: (i64, i64) = sqlx::query_as(
         "SELECT promptTokens, completionTokens FROM usageHistory WHERE apiKeyId = 'old-key'",
     )
@@ -176,11 +195,12 @@ async fn migration_upgrades_v2_to_v4_with_cached_tokens_and_v2_import_compat() {
         .await
         .unwrap();
 
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
     assert!(root.join("backups/pre-schema-v2.sqlite").exists());
     // Idempotent re-run on current schema.
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
 
     let summary = db.query_usage_summary().await.unwrap();
@@ -231,7 +251,11 @@ async fn unsupported_future_schema_fails_closed() {
         .execute(&db.pool)
         .await
         .unwrap();
-    assert_eq!(db.migrate().await.unwrap_err(), DbError::UnsupportedVersion);
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    assert_eq!(
+        db.migrate(&keys).await.unwrap_err(),
+        DbError::UnsupportedVersion
+    );
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }
@@ -273,7 +297,7 @@ async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
 
     let keys = InMemoryKeyProvider::single(1, [5u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
 
     // Count mismatch rolls back completely without writing marker or legacy backup.
     assert!(
@@ -321,14 +345,13 @@ async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert!(raw_api_key.starts_with("rtxe:v1:"));
+    assert!(!raw_api_key.starts_with("rtxe:v1:"));
     assert!(!raw_api_key.contains("synthetic-issued-api-key"));
-    assert_eq!(
-        db.get_api_key_decrypted(&keys, "key-1", false)
+    assert!(
+        db.resolve_api_key_for_request("synthetic-issued-api-key")
             .await
             .unwrap()
-            .as_deref(),
-        Some("synthetic-issued-api-key")
+            .is_some()
     );
 
     let conn = db
@@ -351,7 +374,8 @@ async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
 async fn v5_migration_backfills_only_null_limits_and_runs_once() {
     let root = unique_dir("v5-backfill");
     let db = Database::open(&root).await.unwrap();
-    db.migrate().await.unwrap();
+    let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
     for (id, rpm, concurrent) in [
         ("k-null", None, None),
         ("k-set", Some(7i64), Some(3i64)),
@@ -361,7 +385,7 @@ async fn v5_migration_backfills_only_null_limits_and_runs_once() {
             "INSERT INTO apiKeys (id, key, name, createdAt, rpmLimit, concurrentLimit) VALUES (?, ?, ?, '2026-01-01', ?, ?)",
         )
         .bind(id)
-        .bind(format!("sealed-{id}"))
+        .bind(seal_string(&keys.active_key().unwrap(), &format!("sealed-{id}")).unwrap())
         .bind(id)
         .bind(rpm)
         .bind(concurrent)
@@ -374,7 +398,7 @@ async fn v5_migration_backfills_only_null_limits_and_runs_once() {
         .execute(&db.pool)
         .await
         .unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
 
     let limits = |id: &'static str| {
@@ -398,8 +422,101 @@ async fn v5_migration_backfills_only_null_limits_and_runs_once() {
         .execute(&db.pool)
         .await
         .unwrap();
-    db.migrate().await.unwrap();
+    db.migrate(&keys).await.unwrap();
     assert_eq!(limits("k-set").await, (None, None));
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn v6_migration_backfills_key_hash_atomically_and_backs_up_first() {
+    let root = unique_dir("v6-key-hash");
+    let keys = InMemoryKeyProvider::single(1, [8u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+    let sealed = seal_string(&keys.active_key().unwrap(), "legacy-gateway-key-value").unwrap();
+    sqlx::query("INSERT INTO apiKeys (id, key, name, createdAt) VALUES ('legacy', ?, 'Legacy', '2026-01-01')")
+        .bind(sealed)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // A row that cannot be opened must abort the whole migration.
+    sqlx::query("INSERT INTO apiKeys (id, key, name, createdAt) VALUES ('broken', 'not-sealed', 'Broken', '2026-01-01')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE _meta SET value = '5' WHERE key = 'schema_version'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(db.migrate(&keys).await.is_err());
+    assert_eq!(db.schema_version().await.unwrap(), 5);
+    assert!(root.join("backups/pre-schema-v5.sqlite").exists());
+    let hashed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM apiKeys WHERE keyHash IS NOT NULL")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(hashed, 0);
+
+    sqlx::query("DELETE FROM apiKeys WHERE id = 'broken'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.migrate(&keys).await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
+    assert!(
+        db.resolve_api_key_for_request("legacy-gateway-key-value")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        db.resolve_api_key_for_request("legacy-gateway-key-valuf")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn v7_migration_replaces_sealed_gateway_keys_with_hash_and_backs_up_first() {
+    let root = unique_dir("v7-key-hash-only");
+    let keys = InMemoryKeyProvider::single(1, [8u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+    let sealed = seal_string(&keys.active_key().unwrap(), "sealed-gateway-key-value").unwrap();
+    sqlx::query(
+        "INSERT INTO apiKeys (id, key, keyHash, name, createdAt) VALUES ('k', ?, ?, 'K', '2026-01-01')",
+    )
+    .bind(&sealed)
+    .bind(crate::shared::db_core::helpers::gateway_key_hash(
+        "sealed-gateway-key-value",
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE _meta SET value = '6' WHERE key = 'schema_version'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.migrate(&keys).await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
+    assert!(root.join("backups/pre-schema-v6.sqlite").exists());
+    let (raw, hash): (String, String) =
+        sqlx::query_as("SELECT key, keyHash FROM apiKeys WHERE id = 'k'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(raw, hash);
+    assert!(!raw.starts_with("rtxe:"));
+    assert!(
+        db.resolve_api_key_for_request("sealed-gateway-key-value")
+            .await
+            .unwrap()
+            .is_some()
+    );
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }

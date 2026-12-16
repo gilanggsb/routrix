@@ -13,6 +13,7 @@ use crate::shared::{
         clear_cookie_on_denied, format_epoch_utc, map_db_error, map_outbound_error, req_json_str,
         request_json,
     },
+    keys::ExternalKeyProvider,
     storage::redact_sensitive_json_fields,
 };
 
@@ -34,6 +35,7 @@ fn provider_node_json(record: ProviderNodeRecord) -> Value {
 async fn upsert_provider_node_request(
     state: &ProductionState,
     db: &Database,
+    key_provider: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
     value: Value,
 ) -> Result<Value, ApiError> {
@@ -68,14 +70,17 @@ async fn upsert_provider_node_request(
     validate_outbound_data_urls(&state.outbound, &data).await?;
 
     let (_, now) = format_epoch_utc(state.clock.now());
-    db.upsert_provider_node(&ProviderNodeInput {
-        id: id.clone(),
-        node_type,
-        name,
-        data,
-        created_at: existing_created_at.unwrap_or_else(|| now.clone()),
-        updated_at: now,
-    })
+    db.upsert_provider_node(
+        key_provider,
+        &ProviderNodeInput {
+            id: id.clone(),
+            node_type,
+            name,
+            data,
+            created_at: existing_created_at.unwrap_or_else(|| now.clone()),
+            updated_at: now,
+        },
+    )
     .await
     .map_err(map_db_error)?;
     let saved = db
@@ -114,13 +119,13 @@ pub(crate) async fn provider_nodes_post_route(
     if let Err(error) = authorize_mutation(&state, &headers) {
         return error.into_response();
     }
-    let (db, _) = match state.persistence() {
+    let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let node = upsert_provider_node_request(&state, &db, None, value).await?;
+        let node = upsert_provider_node_request(&state, &db, keys.as_ref(), None, value).await?;
         Ok::<Response, ApiError>(
             (StatusCode::CREATED, Json(json!({ "node": node }))).into_response(),
         )
@@ -138,13 +143,14 @@ pub(crate) async fn provider_nodes_put_id_route(
     if let Err(error) = authorize_mutation(&state, &headers) {
         return error.into_response();
     }
-    let (db, _) = match state.persistence() {
+    let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let node = upsert_provider_node_request(&state, &db, Some(&id), value).await?;
+        let node =
+            upsert_provider_node_request(&state, &db, keys.as_ref(), Some(&id), value).await?;
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({ "node": node }))).into_response())
     }
     .await;

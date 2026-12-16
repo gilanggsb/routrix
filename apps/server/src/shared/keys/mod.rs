@@ -135,6 +135,34 @@ pub fn open_string(
     Ok((plaintext, false))
 }
 
+/// Seals raw bytes by hex-encoding them first, so callers keep one string API.
+pub fn seal_bytes(key: &KeyMaterial, plaintext: &[u8]) -> Result<String, KeyError> {
+    seal_string(key, &hex_encode(plaintext))
+}
+
+/// Opens a value made by [`seal_bytes`]. Plaintext values are rejected. Also
+/// returns the key version the value was sealed with.
+pub fn open_bytes(
+    provider: &dyn ExternalKeyProvider,
+    stored: &str,
+) -> Result<(Vec<u8>, u32), KeyError> {
+    let version = sealed_key_version(stored)?;
+    let (hex, _) = open_string(provider, stored, false)?;
+    Ok((hex_decode(&hex)?, version))
+}
+
+/// Key version named in a sealed value, without opening it.
+pub fn sealed_key_version(stored: &str) -> Result<u32, KeyError> {
+    let rest = stored
+        .strip_prefix(CIPHERTEXT_PREFIX)
+        .ok_or(KeyError::UnsupportedFormat)?;
+    let (version_hex, _) = rest.split_once(':').ok_or(KeyError::UnsupportedFormat)?;
+    if version_hex.len() != 8 {
+        return Err(KeyError::UnsupportedFormat);
+    }
+    u32::from_str_radix(version_hex, 16).map_err(|_| KeyError::UnsupportedFormat)
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);

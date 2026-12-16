@@ -41,6 +41,7 @@ const launcher = new ProductionAuthLauncher({
   provisionBinary: join(root, 'target/release/provision_test_auth'),
   browserBinary: chromium.executablePath(), browserArgs: buildChromiumArgs,
   buildCommand: join(web, 'node_modules/.bin/vite'), buildArgs: ['build'],
+  postBuildCommand: process.execPath, postBuildArgs: [join(web, 'scripts/write-csp-hashes.mjs')],
   cargoCommand: 'cargo', cargoArgs: ['build', '--release', '--offline', '--locked', '--workspace', '--bin', 'server', '--bin', 'provision_test_auth'], cargoDiagnostic: true,
   testCommand: process.execPath,
   testArgs: [join(web, 'node_modules/@playwright/test/cli.js'), 'test', '--config', 'playwright.live-usage.config.ts'],
