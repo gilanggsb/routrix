@@ -94,3 +94,75 @@ export function formatEntryLine(entry: LogEntry): string {
 export function formatEntriesText(entries: ReadonlyArray<LogEntry>): string {
   return entries.map(formatEntryLine).join('\n');
 }
+
+export interface TimelineItem {
+  seq: number;
+  /** Offset from the first entry of the request, e.g. `+0ms`, `+949ms`, `+1.5s`. */
+  offset: string;
+  level: LogEntry['level'];
+  message: string;
+  selected: boolean;
+}
+
+/** Offset label from a millisecond delta. Negative or invalid values show as `+0ms`. */
+export function formatOffset(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  return `+${formatDuration(safe)}`;
+}
+
+/**
+ * Entries that share the selected entry's request_id, sorted by seq, with the
+ * offset from the first one. An entry without request_id yields only itself.
+ */
+export function buildTimeline(
+  entries: ReadonlyArray<LogEntry>,
+  selected: LogEntry
+): TimelineItem[] {
+  const related = selected.request_id
+    ? entries.filter((e) => e.request_id === selected.request_id)
+    : [selected];
+  const sorted = [...related].sort((a, b) => a.seq - b.seq);
+  if (sorted.length === 0) sorted.push(selected);
+  const base = Date.parse(sorted[0].ts);
+  return sorted.map((e) => {
+    const at = Date.parse(e.ts);
+    const delta = Number.isNaN(base) || Number.isNaN(at) ? 0 : at - base;
+    return {
+      seq: e.seq,
+      offset: formatOffset(delta),
+      level: e.level,
+      message: e.message,
+      selected: e.seq === selected.seq
+    };
+  });
+}
+
+/** Full local date and time for the modal header. */
+export function formatFullTime(ts: string): string {
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return ts || '--';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const ms = String(date.getMilliseconds()).padStart(3, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${formatLogTime(ts)}.${ms}`;
+}
+
+/** Concise plain text of one entry for the Copy detail action. */
+export function formatDetailText(entry: LogEntry): string {
+  const lines = [
+    `${entry.level.toUpperCase()} ${entry.source} ${entry.ts}`.trim(),
+    entry.message
+  ];
+  const fields: Array<[string, string | number | null | undefined]> = [
+    ['request_id', entry.request_id],
+    ['node', nodeLabel(entry)],
+    ['provider', entry.provider],
+    ['model', entry.model],
+    ['status', entry.status],
+    ['duration', typeof entry.duration_ms === 'number' ? formatDuration(entry.duration_ms) : null]
+  ];
+  for (const [key, value] of fields) {
+    if (value !== null && value !== undefined && value !== '') lines.push(`${key}: ${value}`);
+  }
+  if (entry.detail) lines.push('', 'detail:', entry.detail);
+  return lines.join('\n');
+}

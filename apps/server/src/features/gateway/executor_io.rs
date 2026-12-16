@@ -88,10 +88,15 @@ pub(super) async fn record_client_error_detail(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
     byte_stream: OutboundByteStream,
-) {
+) -> Option<String> {
     let status = byte_stream.status;
     let resp_headers_json = headers_to_json(&byte_stream.headers);
     let body_preview = collect_error_body_preview(byte_stream, MAX_ERROR_BODY_PREVIEW_BYTES).await;
+    // Preview is already scrubbed by `collect_error_body_preview`.
+    let body_text = body_preview.as_ref().map(|body| match body {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    });
     let mut provider_response = json!({
         "headers": resp_headers_json,
         "status": status.as_u16()
@@ -139,6 +144,7 @@ pub(super) async fn record_client_error_detail(
         );
     }
     ctx.state.live_usage.notify_update();
+    body_text
 }
 
 async fn collect_error_body_preview(
@@ -243,6 +249,7 @@ pub(super) async fn finish_successful_candidate(
             guard.finish_error();
             console_log().push(
                 LogEntry::error("gateway", "invalid upstream response")
+                    .detail("upstream response body could not be decoded")
                     .request_id(ctx.request_id.clone())
                     .provider(candidate.provider.clone())
                     .provider_name(candidate.provider_display_name())

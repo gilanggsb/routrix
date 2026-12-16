@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowDown, Check, Copy, Pause, Play, Trash2, X } from '@lucide/svelte';
+  import { ArrowDown, Check, Copy, Info, Pause, Play, Trash2, X } from '@lucide/svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
@@ -10,6 +10,8 @@
     isScrolledToBottom
   } from '../logic/console-log-view';
   import { ConsoleLogState, LEVEL_FILTER_OPTIONS } from '../state/console-log-state.svelte';
+  import LogDetailModal from './LogDetailModal.svelte';
+  import type { LogEntry } from '../logic/console-log.ts';
   import './ConsoleLogPage.css';
 
   const log = new ConsoleLogState();
@@ -83,6 +85,28 @@
     copyTimer = setTimeout(() => {
       copied = false;
     }, 1500);
+  }
+
+  let detailEntry: LogEntry | null = $state(null);
+  let detailTrigger: HTMLElement | null = null;
+
+  function openDetail(entry: LogEntry, event: MouseEvent) {
+    detailTrigger = event.currentTarget as HTMLElement;
+    detailEntry = entry;
+  }
+
+  async function closeDetail() {
+    detailEntry = null;
+    const trigger = detailTrigger;
+    detailTrigger = null;
+    await tick();
+    if (trigger?.isConnected) trigger.focus();
+  }
+
+  async function filterFromDetail(id: string) {
+    detailEntry = null;
+    detailTrigger = null;
+    log.requestId = id;
   }
 
   function filterByRequest(id: string) {
@@ -231,6 +255,15 @@
                 {/each}
               </span>
             {/if}
+            <button
+              type="button"
+              class="cl-info"
+              title="Detail"
+              aria-label="Detail"
+              onclick={(event) => openDetail(entry, event)}
+            >
+              <Info size={14} aria-hidden="true" />
+            </button>
             {#if entry.request_id}
               {@const rid = entry.request_id}
               <button
@@ -263,3 +296,10 @@
     {/if}
   </div>
 </section>
+
+<LogDetailModal
+  entry={detailEntry}
+  entries={log.entries}
+  onclose={closeDetail}
+  onfilter={filterFromDetail}
+/>

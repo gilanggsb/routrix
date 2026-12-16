@@ -13,6 +13,7 @@ export interface LogEntry {
   model?: string | null;
   status?: number | null;
   duration_ms?: number | null;
+  detail?: string | null;
 }
 
 export const CONSOLE_LOG_CLIENT_CAP = 500;
@@ -114,7 +115,8 @@ export function parseLogEntry(value: unknown): LogEntry | null {
     provider_name: typeof v.provider_name === 'string' ? v.provider_name : null,
     model: typeof v.model === 'string' ? v.model : null,
     status: typeof v.status === 'number' ? v.status : null,
-    duration_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null
+    duration_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
+    detail: typeof v.detail === 'string' && v.detail ? v.detail : null
   };
 }
 

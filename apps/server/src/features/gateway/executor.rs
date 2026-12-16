@@ -46,7 +46,7 @@ pub(super) struct ExecutionContext<'a> {
 }
 
 enum AttemptControl {
-    RetryNext(Option<StatusCode>),
+    RetryNext(Option<StatusCode>, Option<String>),
     Respond(Response),
     Ready(OutboundByteStream, ActiveRequestGuard),
 }
@@ -199,9 +199,9 @@ async fn run_candidate_loop(
         )
         .await
         {
-            AttemptControl::RetryNext(status) => {
+            AttemptControl::RetryNext(status, detail) => {
                 let has_next = index + 1 < total;
-                log_retry(ctx, &candidate, status, has_next);
+                log_retry(ctx, &candidate, status, has_next, detail);
                 continue;
             }
             AttemptControl::Respond(resp) => return resp,
@@ -293,9 +293,9 @@ async fn dispatch_candidate(
             guard.finish_error();
             return AttemptControl::Respond(ApiError::InvalidInput.into_response());
         }
-        Err(_) => {
+        Err(error) => {
             guard.finish_error();
-            return retry_next(None);
+            return retry_next(None, Some(error.to_string()));
         }
     };
 
@@ -327,24 +327,40 @@ async fn classify_upstream_status(
         *saw_rate_limit = true;
         guard.finish_error();
         byte_stream.finish_cleanup().await;
-        return retry_next(Some(status));
+        return retry_next(
+            Some(status),
+            Some(format!("upstream returned HTTP {status}")),
+        );
     }
     if status.is_server_error() {
         guard.finish_error();
         byte_stream.finish_cleanup().await;
-        return retry_next(Some(status));
+        return retry_next(
+            Some(status),
+            Some(format!("upstream returned HTTP {status}")),
+        );
     }
     if status.is_client_error() {
         *last_upstream_rejection = Some(status);
-        record_client_error_detail(ctx, candidate, byte_stream).await;
+        let body_detail = record_client_error_detail(ctx, candidate, byte_stream).await;
+        let detail = match body_detail {
+            Some(body) => format!("upstream returned HTTP {status}: {body}"),
+            None => format!("upstream returned HTTP {status}"),
+        };
         guard.finish_error();
         if matches!(
             status,
             StatusCode::UNAUTHORIZED | StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN
         ) {
-            return retry_next(Some(status));
+            return retry_next(Some(status), Some(detail));
         }
-        log_attempt_error(ctx, candidate, Some(status), "upstream request rejected");
+        log_attempt_error(
+            ctx,
+            candidate,
+            Some(status),
+            "upstream request rejected",
+            detail,
+        );
         return AttemptControl::Respond(
             (status, Json(json!({"error": "upstream request rejected"}))).into_response(),
         );
@@ -352,7 +368,10 @@ async fn classify_upstream_status(
     if !status.is_success() {
         guard.finish_error();
         byte_stream.finish_cleanup().await;
-        return retry_next(Some(status));
+        return retry_next(
+            Some(status),
+            Some(format!("upstream returned HTTP {status}")),
+        );
     }
     AttemptControl::Ready(byte_stream, guard)
 }
@@ -388,9 +407,11 @@ fn log_attempt_error(
     candidate: &ExecutionCandidate,
     status: Option<StatusCode>,
     message: &str,
+    detail: String,
 ) {
     console_log().push(
         attempt_entry(LogLevel::Error, candidate, status, message)
+            .detail(detail)
             .request_id(ctx.request_id.clone())
             .duration_ms(elapsed_ms(ctx.started)),
     );
@@ -402,12 +423,16 @@ fn log_retry(
     candidate: &ExecutionCandidate,
     status: Option<StatusCode>,
     has_next: bool,
+    detail: Option<String>,
 ) {
-    let entry = if has_next {
+    let mut entry = if has_next {
         attempt_entry(LogLevel::Warn, candidate, status, "mencoba berikutnya")
     } else {
         attempt_entry(LogLevel::Error, candidate, status, "")
     };
+    if let Some(detail) = detail {
+        entry = entry.detail(detail);
+    }
     console_log().push(
         entry
             .request_id(ctx.request_id.clone())
@@ -416,8 +441,8 @@ fn log_retry(
 }
 
 /// Fallback point: the loop logs the attempt, then moves on to the next candidate.
-fn retry_next(status: Option<StatusCode>) -> AttemptControl {
-    AttemptControl::RetryNext(status)
+fn retry_next(status: Option<StatusCode>, detail: Option<String>) -> AttemptControl {
+    AttemptControl::RetryNext(status, detail)
 }
 
 fn exhausted_candidates_response(

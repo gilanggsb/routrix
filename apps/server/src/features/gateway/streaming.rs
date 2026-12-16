@@ -150,7 +150,9 @@ pub(super) fn stream_gateway_response(
                 .stream_error_status
                 .and_then(|s| u16::try_from(s).ok())
             {
-                Some(status) => entry.status(status),
+                Some(status) => entry
+                    .status(status)
+                    .detail(format!("upstream stream error with HTTP {status}")),
                 None => entry,
             }
         };

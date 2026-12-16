@@ -49,6 +49,8 @@ pub struct LogEntry {
     pub model: Option<String>,
     pub status: Option<u16>,
     pub duration_ms: Option<u64>,
+    /// Scrubbed upstream error or cause text; kept only in the in-memory buffer.
+    pub detail: Option<String>,
 }
 
 impl LogEntry {
@@ -66,6 +68,7 @@ impl LogEntry {
             model: None,
             status: None,
             duration_ms: None,
+            detail: None,
         }
     }
 
@@ -109,6 +112,22 @@ impl LogEntry {
     pub fn duration_ms(mut self, duration_ms: u64) -> Self {
         self.duration_ms = Some(duration_ms);
         self
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}
+
+/// Max characters kept in `LogEntry::detail`.
+pub const DETAIL_MAX_CHARS: usize = 4096;
+const DETAIL_TRUNCATED_MARKER: &str = "…[dipotong]";
+
+fn truncate_detail(text: &str) -> String {
+    match text.char_indices().nth(DETAIL_MAX_CHARS) {
+        Some((idx, _)) => format!("{}{DETAIL_TRUNCATED_MARKER}", &text[..idx]),
+        None => text.to_owned(),
     }
 }
 
@@ -161,6 +180,11 @@ impl ConsoleLog {
     /// stores the entry in the ring buffer, and broadcasts it to subscribers.
     pub fn push(&self, mut entry: LogEntry) -> LogEntry {
         entry.message = scrub_inline_error_secrets(&entry.message);
+        entry.detail = entry
+            .detail
+            .take()
+            .map(|d| truncate_detail(&scrub_inline_error_secrets(&d)))
+            .filter(|d| !d.is_empty());
         if entry.ts.is_empty() {
             entry.ts = format_epoch_utc(SystemClock.now()).1;
         }
@@ -315,6 +339,30 @@ mod tests {
         assert_eq!(e1.level, LogLevel::Info);
         assert_eq!(e1.provider.as_deref(), Some("openai"));
         assert_eq!(e1.model.as_deref(), Some("gpt-4o"));
+    }
+
+    #[test]
+    fn detail_is_scrubbed_truncated_and_serialized() {
+        let log = ConsoleLog::new();
+        let api_key = "sk-test-secret-api-key-123456";
+        let stored = log.push(LogEntry::error("gateway", "failed").detail(format!(
+            "upstream said: Authorization: Bearer {api_key} bad"
+        )));
+        let detail = stored.detail.as_deref().unwrap();
+        assert!(!detail.contains(api_key));
+        assert!(detail.contains("[REDACTED]"));
+        let json: Value = serde_json::to_value(&stored).unwrap();
+        assert_eq!(json["detail"], detail);
+
+        let none = log.info("gateway", "ok");
+        let json: Value = serde_json::to_value(&none).unwrap();
+        assert!(json["detail"].is_null());
+
+        let long = "é".repeat(5000);
+        let stored = log.push(LogEntry::error("gateway", "long").detail(long));
+        let detail = stored.detail.unwrap();
+        assert!(detail.ends_with("…[dipotong]"));
+        assert_eq!(detail.chars().count(), 4096 + "…[dipotong]".chars().count());
     }
 
     #[test]

@@ -20,6 +20,9 @@ function row(seq: number, extra: Partial<LogEntry> = {}): LogEntry {
 }
 
 import {
+  buildTimeline,
+  formatDetailText,
+  formatOffset,
   entryMetaChips,
   formatDuration,
   nodeLabel,
@@ -151,5 +154,64 @@ describe('console log view helpers', () => {
     assert.equal(filterEntries([e], { ...f, search: 'ontoken' }).length, 1);
     assert.equal(filterEntries([e], { ...f, search: 'deepseek' }).length, 1);
     assert.equal(filterEntries([e], { ...f, search: 'zzz' }).length, 0);
+  });
+});
+
+describe('detail modal logic', () => {
+  it('parses detail and treats missing detail as null', () => {
+    const [withDetail] = extractLogEntries([{ seq: 1, level: 'error', message: 'x', detail: 'boom' }]);
+    assert.equal(withDetail.detail, 'boom');
+    const [without] = extractLogEntries([{ seq: 2, level: 'info', message: 'x' }]);
+    assert.equal(without.detail, null);
+  });
+
+  it('formats offsets', () => {
+    assert.equal(formatOffset(0), '+0ms');
+    assert.equal(formatOffset(949), '+949ms');
+    assert.equal(formatOffset(1500), '+1.5s');
+    assert.equal(formatOffset(-5), '+0ms');
+  });
+
+  it('builds a timeline by request_id sorted by seq with offsets', () => {
+    const a = row(3, { request_id: 'r1', ts: '2026-01-01T00:00:00.000Z' });
+    const b = row(5, { request_id: 'r1', ts: '2026-01-01T00:00:00.949Z' });
+    const other = row(4, { request_id: 'r2' });
+    const items = buildTimeline([b, other, a], b);
+    assert.deepEqual(
+      items.map((i) => [i.seq, i.offset, i.selected]),
+      [
+        [3, '+0ms', false],
+        [5, '+949ms', true]
+      ]
+    );
+  });
+
+  it('timeline for an entry without request_id is just itself', () => {
+    const e = row(7);
+    const items = buildTimeline([e, row(8)], e);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].offset, '+0ms');
+    assert.equal(items[0].selected, true);
+  });
+
+  it('copy text includes detail only when present', () => {
+    const e = row(1, {
+      level: 'error',
+      request_id: 'r1',
+      provider: 'openai-0b7e1f2a-1111-2222-3333-444444444444',
+      provider_name: 'Main',
+      status: 502,
+      duration_ms: 949,
+      detail: 'connect refused'
+    });
+    const text = formatDetailText(e);
+    assert.ok(/^ERROR gateway /.test(text));
+    assert.ok(/request_id: r1/.test(text));
+    assert.ok(/node: Main/.test(text));
+    assert.ok(/status: 502/.test(text));
+    assert.ok(/duration: 949ms/.test(text));
+    assert.ok(/detail:\nconnect refused$/.test(text));
+    assert.ok(!/detail:/.test(formatDetailText(row(2))));
+    assert.ok(!/request_id/.test(formatDetailText(row(2))));
   });
 });
