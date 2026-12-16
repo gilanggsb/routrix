@@ -20,6 +20,9 @@ use crate::{
             change_password_route, csrf_route, login_route, logout_route, refresh_route,
             session_route,
         },
+        console_log::{
+            console_logs_clear_route, console_logs_get_route, console_logs_stream_route,
+        },
         gateway::handlers::{
             production_chat_route, v1_chat_completions_route, v1_messages_count_tokens_route,
             v1_messages_route, v1_responses_compact_route, v1_responses_route, v1_root_route,
@@ -191,6 +194,11 @@ fn usage_combo_key_routes() -> Router<ProductionState> {
         .route(routes::USAGE, get(usage_get_route))
         .route(routes::USAGE_STATS, get(usage_stats_route))
         .route(routes::USAGE_STREAM, get(usage_stream_route))
+        .route(
+            routes::CONSOLE_LOGS,
+            get(console_logs_get_route).delete(console_logs_clear_route),
+        )
+        .route(routes::CONSOLE_LOGS_STREAM, get(console_logs_stream_route))
         .route(routes::USAGE_HISTORY, get(usage_history_route))
         .route(routes::USAGE_BREAKDOWN, get(usage_breakdown_route))
         .route(

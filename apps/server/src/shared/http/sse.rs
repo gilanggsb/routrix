@@ -37,7 +37,6 @@ impl SseEvent {
     }
 
     /// Creates a named SSE event (`event: <name>\ndata: <payload>\n\n`).
-    #[allow(dead_code)]
     pub(crate) fn named(event: &'static str, data: impl Into<String>) -> Self {
         Self {
             event: Some(event),

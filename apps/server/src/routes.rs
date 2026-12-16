@@ -42,6 +42,9 @@ pub const USAGE_BREAKDOWN: &str = "/api/usage/breakdown";
 pub const USAGE_REQUEST_DETAILS: &str = "/api/usage/request-details";
 pub const USAGE_REQUEST_DETAILS_OPTIONS: &str = "/api/usage/request-details/options";
 
+pub const CONSOLE_LOGS: &str = "/api/console-logs";
+pub const CONSOLE_LOGS_STREAM: &str = "/api/console-logs/stream";
+
 pub const COMBOS: &str = "/api/combos";
 pub const COMBO_BY_ID: &str = "/api/combos/{id}";
 
@@ -92,6 +95,7 @@ pub const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
     ("/dashboard/models", "dashboard/models.html"),
     ("/dashboard/proxy-pools", "dashboard/proxy-pools.html"),
     ("/dashboard/usage", "dashboard/usage.html"),
+    ("/dashboard/console-log", "dashboard/console-log.html"),
     ("/dashboard/settings", "dashboard/settings.html"),
 ];
 
