@@ -20,7 +20,10 @@ DOCKERFILE ?= Dockerfile
 DOCKER_IMAGE ?= routrix:local
 DOCKER_BUILD_FLAGS ?=
 DOCKER_CONTAINER ?= routrix
-DOCKER_VOLUME ?= routrix-data
+# Host folder bind-mounted at /data (auth.json, master.key, db/). The image runs
+# as uid 65532, so create it first: mkdir -p routrix-data && sudo chown
+# 65532:65532 routrix-data. A plain name (e.g. routrix-data) uses a named volume.
+DOCKER_VOLUME ?= $(CURDIR)/routrix-data
 DOCKER_PUBLISH_IP ?= 127.0.0.1
 DOCKER_PUBLISH_PORT ?= 20127
 DOCKER_ORIGIN ?= http://$(DOCKER_PUBLISH_IP):$(DOCKER_PUBLISH_PORT)
@@ -174,4 +177,7 @@ docker-reset-password: ## Reset the dashboard password in volume $(DOCKER_VOLUME
 
 docker-clean: ## Remove container $(DOCKER_CONTAINER) and DELETE volume $(DOCKER_VOLUME) with all its data
 	-$(DOCKER) rm -f "$(DOCKER_CONTAINER)"
-	-$(DOCKER) volume rm "$(DOCKER_VOLUME)"
+	@case "$(DOCKER_VOLUME)" in \
+		/*) echo "Bind mount $(DOCKER_VOLUME) kept: delete it by hand to drop the data." ;; \
+		*) $(DOCKER) volume rm "$(DOCKER_VOLUME)" || true ;; \
+	esac

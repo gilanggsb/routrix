@@ -11,3 +11,6 @@ frontend/web/playwright-report/
 # Local tooling
 .DS_Store
 /.routrix/
+
+# Docker data (auth.json, master.key, db)
+/routrix-data/

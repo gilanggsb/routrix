@@ -18,7 +18,7 @@ asks for a new password first (see [Auth flow](auth-flow.md)).
 
 1. `docker-build`: `docker build -t routrix:local .`
 2. `docker-provision`: on the first run, creates `auth.json`, `master.key` and
-   `cli-token` inside the Docker volume `routrix-data`. Later runs see the files and
+   `cli-token` inside the host folder `./routrix-data`. Later runs see the files and
    change nothing.
 3. Removes any old `routrix` container and starts a new one in the background with
    `--restart unless-stopped`, publishing `127.0.0.1:20127` and mounting the volume
@@ -49,7 +49,7 @@ Variables (pass them on the command line, for example
 | `DOCKER_IMAGE` | `routrix:local` | Image tag |
 | `DOCKER_BUILD_FLAGS` | empty | Extra `docker build` flags, for example `--no-cache` or `--build-arg` |
 | `DOCKER_CONTAINER` | `routrix` | Container name |
-| `DOCKER_VOLUME` | `routrix-data` | Named volume mounted at `/data` |
+| `DOCKER_VOLUME` | `$(CURDIR)/routrix-data` | Host folder (bind mount) at `/data`; owner must be uid 65532. A plain name uses a named volume |
 | `DOCKER_PUBLISH_IP` | `127.0.0.1` | Host address to publish on |
 | `DOCKER_PUBLISH_PORT` | `20127` | Host port to publish on |
 | `DOCKER_ORIGIN` | `http://$(DOCKER_PUBLISH_IP):$(DOCKER_PUBLISH_PORT)` | Dashboard origin written into `auth.json` at provisioning |
@@ -138,9 +138,9 @@ for example `busybox`), then provision a new auth config with the existing key:
 
 ```sh
 make docker-stop
-docker run --rm -v routrix-data:/data busybox \
+docker run --rm -v "$PWD/routrix-data":/data busybox \
   sh -c 'mv /data/auth.json /data/auth.json.old && mv /data/cli-token /data/cli-token.old'
-printf '%s' 'your-long-password' | docker run --rm -i -v routrix-data:/data \
+printf '%s' 'your-long-password' | docker run --rm -i -v "$PWD/routrix-data":/data \
   --entrypoint /app/provision_test_auth routrix:local \
   /data/auth.json /dev/stdin --cli-token-file /data/cli-token \
   --origin https://routrix.example.com --session-lifetime 900
@@ -160,7 +160,7 @@ The same steps with plain `docker` commands:
 docker build -t routrix:local .
 
 # Provision (first time only). The password comes from stdin.
-printf '%s' 'routrix-password' | docker run --rm -i -v routrix-data:/data \
+printf '%s' 'routrix-password' | docker run --rm -i -v "$PWD/routrix-data":/data \
   --entrypoint /app/provision_test_auth routrix:local \
   /data/auth.json /dev/stdin --key-file /data/master.key \
   --cli-token-file /data/cli-token --origin http://127.0.0.1:20127 \
@@ -168,7 +168,7 @@ printf '%s' 'routrix-password' | docker run --rm -i -v routrix-data:/data \
 
 # Run
 docker run -d --name routrix --restart unless-stopped \
-  -p 127.0.0.1:20127:20127 -v routrix-data:/data routrix:local
+  -p 127.0.0.1:20127:20127 -v "$PWD/routrix-data":/data routrix:local
 ```
 
 The image's default command is
@@ -180,7 +180,7 @@ argument or environment variable here.
 Reset the password in the volume with:
 
 ```sh
-docker run --rm -v routrix-data:/data --entrypoint /app/reset_password \
+docker run --rm -v "$PWD/routrix-data":/data --entrypoint /app/reset_password \
   routrix:local /data/auth.json
 docker restart routrix
 ```

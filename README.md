@@ -39,11 +39,12 @@ Requirements: Docker and `make`.
 ```sh
 git clone https://github.com/gilanggsb/routrix.git
 cd routrix
+mkdir -p routrix-data && sudo chown 65532:65532 routrix-data
 make docker-run
 ```
 
 `make docker-run` builds the image, provisions the auth config and master key in the
-Docker volume `routrix-data` (first run only), and starts the container `routrix` in
+host folder `./routrix-data` (first run only), and starts the container `routrix` in
 the background. Follow the logs with `make docker-logs` and stop it with
 `make docker-stop`. See [Running with Docker](docs/docker.md) for ports, origins and
 the other targets.
@@ -109,7 +110,7 @@ Run `make` or `make help` for the full list.
 | `make test` | Rust tests, frontend unit tests and the Playwright suites |
 | `make clean-local` | Delete `.routrix/` (all local data) |
 | `make docker-build` | Build the Docker image `routrix:local` |
-| `make docker-provision` | Provision the Docker volume `routrix-data` |
+| `make docker-provision` | Provision the host folder `./routrix-data` |
 | `make docker-run` | Build, provision and (re)start the `routrix` container |
 | `make docker-logs` | Follow the container logs |
 | `make docker-stop` | Stop and remove the container, keep the volume |
