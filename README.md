@@ -92,8 +92,9 @@ cargo run --release -p server -- --auth-config .routrix/auth.json \
   --data-dir .routrix/data --key-file .routrix/master.key
 ```
 
-Without `--auth-config` the server still starts, but warns that login and every API
-route answer `503`.
+`--auth-config` requires `--key-file`: the session key in `auth.json` is sealed with the
+master key. Without `--auth-config` the server still starts, but warns that login and
+every API route answer `503`.
 
 Run validation and the production-server end-to-end test:
 
