@@ -131,6 +131,13 @@ docker-build: ## Build the Docker image $(DOCKER_IMAGE)
 	$(DOCKER) build -f "$(DOCKERFILE)" $(DOCKER_BUILD_FLAGS) -t "$(DOCKER_IMAGE)" .
 
 docker-provision: docker-build ## Provision auth config and master key in Docker volume $(DOCKER_VOLUME)
+	@case "$(DOCKER_VOLUME)" in /*) \
+		mkdir -p "$(DOCKER_VOLUME)" 2>/dev/null || [ -d "$(DOCKER_VOLUME)" ] || { \
+			echo "Cannot create $(DOCKER_VOLUME). Run: sudo mkdir -p '$(DOCKER_VOLUME)' && sudo chown 65532:65532 '$(DOCKER_VOLUME)'" >&2; exit 1; }; \
+		if [ "$$(uname -s)" = Linux ] && [ "$$(stat -c %u "$(DOCKER_VOLUME)")" != 65532 ]; then \
+			echo "$(DOCKER_VOLUME) must be owned by uid 65532 (the container user). Run: sudo chown 65532:65532 '$(DOCKER_VOLUME)'" >&2; exit 1; \
+		fi ;; \
+	esac
 	@cid=$$($(DOCKER) create -v "$(DOCKER_VOLUME):/data" "$(DOCKER_IMAGE)") || exit $$?; \
 	found=""; \
 	for name in auth.json master.key cli-token; do \
