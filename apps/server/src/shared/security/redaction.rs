@@ -1,4 +1,5 @@
 use ring::{aead, rand::SecureRandom};
+use serde_json::Value;
 
 use super::{REDACTED, SecurityError};
 
@@ -159,4 +160,61 @@ pub fn zeroize_bytes(bytes: &mut [u8]) {
         }
     }
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Recursively scrubs inline bearer tokens and `sk-*` API keys from JSON string values.
+pub fn scrub_inline_secrets_in_value(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = scrub_inline_error_secrets(text),
+        Value::Array(items) => items.iter_mut().for_each(scrub_inline_secrets_in_value),
+        Value::Object(map) => {
+            for inner in map.values_mut() {
+                scrub_inline_secrets_in_value(inner);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Scrubs inline bearer tokens and `sk-*` API keys from a plain-text message or error body.
+pub fn scrub_inline_error_secrets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].len() >= 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
+            out.push_str(&text[i..i + 7]);
+            i += 7;
+            let token_start = i;
+            while i < bytes.len()
+                && !bytes[i].is_ascii_whitespace()
+                && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}')
+            {
+                i += 1;
+            }
+            if i > token_start {
+                out.push_str(REDACTED);
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"sk-") && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let mut j = i + 3;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
+            {
+                j += 1;
+            }
+            if j - (i + 3) >= 6 {
+                out.push_str(REDACTED);
+                i = j;
+                continue;
+            }
+        }
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }

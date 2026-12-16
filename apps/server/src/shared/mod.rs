@@ -1,3 +1,4 @@
+pub mod console_log;
 pub mod db_core;
 pub mod http;
 pub mod keys;
