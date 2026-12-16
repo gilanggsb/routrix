@@ -65,7 +65,9 @@ pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_GATEWAY_BODY_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
-pub const PBKDF2_MAX_CONCURRENCY: usize = 8;
+/// Concurrent password hash jobs. Each Argon2id hash uses about 19 MiB, so this
+/// caps hashing memory near 76 MiB.
+pub const PBKDF2_MAX_CONCURRENCY: usize = 4;
 pub const LOGIN_FAILURE_THRESHOLD: u32 = 5;
 pub const LOGIN_FAILURE_WINDOW_SECS: u64 = 60;
 pub const LOGIN_LOCKOUT_SECS: u64 = 120;

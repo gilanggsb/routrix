@@ -174,3 +174,24 @@ pub(super) async fn change_password_bounded(
         _ => ApiError::Unavailable,
     })
 }
+
+/// After a successful login with a legacy PBKDF2 password, rewrites the auth
+/// file with an Argon2id hash and swaps the live config. Failures are ignored:
+/// the login already succeeded and the next login retries the upgrade.
+pub(super) async fn upgrade_password_hash_best_effort(state: &ProductionState, password: Vec<u8>) {
+    let Ok(auth_path) = state.auth_config_path() else {
+        return;
+    };
+    let Ok(permit) = state.blocking.clone().try_acquire_owned() else {
+        return;
+    };
+    let upgraded = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        AuthConfig::upgrade_password_hash(&auth_path, &password, &SystemRandom::new())
+    })
+    .await;
+    if let Ok(Ok(config)) = upgraded {
+        let default_password = state.is_default_password().unwrap_or(false);
+        let _ = state.swap_auth_config(config, default_password);
+    }
+}

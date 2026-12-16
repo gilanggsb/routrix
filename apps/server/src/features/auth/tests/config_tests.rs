@@ -96,7 +96,7 @@ fn config_rejects_malformed_truncated_trailing_unknown_and_out_of_range() {
     bad_magic[0] ^= 1;
     cases.push(bad_magic);
     let mut bad_version = valid.clone();
-    bad_version[8] = 2;
+    bad_version[8] = 3;
     cases.push(bad_version);
     let mut bad_mode = valid.clone();
     bad_mode[9] = 9;
@@ -314,8 +314,7 @@ fn change_password_updates_salt_and_verifier_preserves_other_fields_and_0600_mod
     assert_eq!(reloaded.cli_salt, before.cli_salt);
     assert_eq!(reloaded.cli_verifier, before.cli_verifier);
     assert_eq!(reloaded.session_key, before.session_key);
-    assert_ne!(reloaded.password_salt, before.password_salt);
-    assert_ne!(reloaded.password_verifier, before.password_verifier);
+    assert!(reloaded.password != before.password);
     assert!(
         reloaded
             .session_codec()
@@ -482,8 +481,7 @@ fn reset_password_sets_default_and_same_password_enforces_length_and_preserves_f
         reloaded.session_lifetime_secs(),
         before.session_lifetime_secs()
     );
-    assert_ne!(reloaded.password_salt, before.password_salt);
-    assert_ne!(reloaded.password_verifier, before.password_verifier);
+    assert!(reloaded.password != before.password);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -557,4 +555,74 @@ fn change_password_leaves_file_unchanged_if_random_fails() {
     );
     assert_eq!(fs::read(&path).unwrap(), original_bytes);
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn legacy_v1_pbkdf2_config_loads_verifies_and_upgrades_to_argon2_v2() {
+    let path = test_path("legacy-v1-upgrade");
+    let rng = SystemRandom::new();
+    AuthConfig::provision_legacy_pbkdf2_for_test(
+        &path,
+        b"legacy password",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&path).unwrap()[8], 1);
+
+    let legacy = AuthConfig::load(&path).unwrap();
+    assert!(legacy.password_needs_upgrade());
+    assert!(legacy.verify_password(b"legacy password").is_ok());
+    assert!(legacy.verify_password(b"wrong password").is_err());
+
+    assert!(AuthConfig::upgrade_password_hash(&path, b"wrong password", &rng).is_err());
+    assert_eq!(fs::read(&path).unwrap()[8], 1);
+
+    let upgraded = AuthConfig::upgrade_password_hash(&path, b"legacy password", &rng).unwrap();
+    assert!(!upgraded.password_needs_upgrade());
+    assert_eq!(fs::read(&path).unwrap()[8], 2);
+    let reloaded = AuthConfig::load(&path).unwrap();
+    assert!(reloaded.verify_password(b"legacy password").is_ok());
+    assert!(reloaded.verify_password(b"wrong password").is_err());
+    assert!(reloaded.verify_cli_token(b"synthetic cli token").is_ok());
+    assert_eq!(reloaded.session_key, legacy.session_key);
+    assert_eq!(reloaded.canonical_origin(), legacy.canonical_origin());
+    let on_disk = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+    assert!(on_disk.contains("$argon2id$v=19$m=19456,t=2,p=1$"));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn argon2_config_rejects_malformed_or_out_of_bounds_hashes() {
+    let config = provisioned(CookieTransport::Https);
+    let valid = config.encode_for_test();
+    assert_eq!(valid[8], 2);
+    assert!(AuthConfig::parse(&valid).is_ok());
+    let phc = match &config.password {
+        super::super::PasswordCredential::Argon2id(phc) => phc.clone(),
+        _ => panic!("expected argon2id"),
+    };
+    for replacement in [
+        phc.replace("m=19456", "m=999999999"),
+        phc.replace("t=2", "t=99"),
+        phc.replace("p=1", "p=64"),
+        phc.replace("argon2id", "argon2i"),
+        phc.replace("v=19", "v=16"),
+    ] {
+        let mut bytes = valid.clone();
+        let start = bytes
+            .windows(phc.len())
+            .position(|window| window == phc.as_bytes())
+            .unwrap();
+        bytes.splice(start - 2..start + phc.len(), {
+            let mut field = (replacement.len() as u16).to_be_bytes().to_vec();
+            field.extend_from_slice(replacement.as_bytes());
+            field
+        });
+        assert!(AuthConfig::parse(&bytes).is_err(), "accepted {replacement}");
+    }
 }

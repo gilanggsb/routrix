@@ -772,3 +772,54 @@ async fn stalled_password_change_body_does_not_block_login_or_refresh() {
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn login_with_legacy_pbkdf2_config_rewrites_it_as_argon2_v2() {
+    let password = "legacy-strong-password";
+    let (root, auth_path, db, _clock, router, state) =
+        setup_password_change_router("pw-upgrade", password, 25_000, "127.0.0.1:4106").await;
+    fs::remove_file(&auth_path).unwrap();
+    AuthConfig::provision_legacy_pbkdf2_for_test(
+        &auth_path,
+        password.as_bytes(),
+        CLI_TOKEN.as_bytes(),
+        CookieTransport::LoopbackHttp,
+        ORIGIN_VALUE,
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &SystemRandom::new(),
+    )
+    .unwrap();
+    state
+        .swap_auth_config(AuthConfig::load(&auth_path).unwrap(), false)
+        .unwrap();
+    assert_eq!(fs::read(&auth_path).unwrap()[8], 1);
+
+    assert_eq!(
+        login(&router, "wrong-password-here").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(fs::read(&auth_path).unwrap()[8], 1);
+    assert!(state.config().unwrap().password_needs_upgrade());
+
+    assert_eq!(login(&router, password).await.status(), StatusCode::OK);
+    assert_eq!(fs::read(&auth_path).unwrap()[8], 2);
+    let live = state.config().unwrap();
+    assert!(!live.password_needs_upgrade());
+    assert!(live.verify_cli_token(CLI_TOKEN.as_bytes()).is_ok());
+    assert!(
+        AuthConfig::load(&auth_path)
+            .unwrap()
+            .verify_password(password.as_bytes())
+            .is_ok()
+    );
+
+    assert_eq!(login(&router, password).await.status(), StatusCode::OK);
+    assert_eq!(
+        login(&router, "wrong-password-here").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}

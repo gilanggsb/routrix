@@ -8,10 +8,10 @@ use crate::shared::security::{
 
 use super::{
     AuthError, CookieTransport, DEFAULT_REFRESH_LIFETIME_SECS, MAX_SECRET_BYTES,
-    MAX_SESSION_LIFETIME_SECS, RandomSource, RefreshCodec, SALT_LEN, SESSION_KEY_LEN, SessionCodec,
-    VERIFIER_LEN,
+    MAX_SESSION_LIFETIME_SECS, PasswordCredential, RandomSource, RefreshCodec, SALT_LEN,
+    SESSION_KEY_LEN, SessionCodec, VERIFIER_LEN,
     config_codec::{
-        CONFIG_FIXED_LEN, MAX_CONFIG_BYTES, open_config_file, validate_new_password,
+        MAX_CONFIG_BYTES, MIN_CONFIG_BYTES, open_config_file, validate_new_password,
         validate_origin, validate_ranges, validate_secret,
     },
 };
@@ -24,8 +24,7 @@ pub struct AuthConfig {
     pub(super) iterations: u32,
     pub(super) session_lifetime_secs: u64,
     pub(super) canonical_origin: String,
-    pub(super) password_salt: [u8; SALT_LEN],
-    pub(super) password_verifier: [u8; VERIFIER_LEN],
+    pub(super) password: PasswordCredential,
     pub(super) cli_salt: [u8; SALT_LEN],
     pub(super) cli_verifier: [u8; VERIFIER_LEN],
     pub(super) session_key: [u8; SESSION_KEY_LEN],
@@ -39,8 +38,7 @@ impl fmt::Debug for AuthConfig {
             .field("iterations", &self.iterations)
             .field("session_lifetime_secs", &self.session_lifetime_secs)
             .field("canonical_origin", &REDACTED)
-            .field("password_salt", &REDACTED)
-            .field("password_verifier", &REDACTED)
+            .field("password", &REDACTED)
             .field("cli_salt", &REDACTED)
             .field("cli_verifier", &REDACTED)
             .field("session_key", &REDACTED)
@@ -49,14 +47,16 @@ impl fmt::Debug for AuthConfig {
 }
 
 impl AuthConfig {
-    /// Exact version-1 binary format (`ROUAUTH1`, version, cookie mode, PBKDF2
-    /// iterations, session lifetime, origin, salts/verifiers, session HMAC key).
+    /// Binary format (`ROUAUTH1`, version, cookie mode, PBKDF2 iterations for the
+    /// CLI token, session lifetime, origin, password credential, CLI salt and
+    /// verifier, session HMAC key). Version 1 stores the password as PBKDF2
+    /// salt and verifier; version 2 stores an Argon2id PHC string.
     pub fn load(path: &Path) -> Result<Self, AuthError> {
         validate_private_path(path).map_err(|_| AuthError::Io)?;
         let mut file = open_config_file(path)?;
         let metadata = file.metadata().map_err(|_| AuthError::Io)?;
         if !metadata.is_file()
-            || metadata.len() < CONFIG_FIXED_LEN as u64
+            || metadata.len() < MIN_CONFIG_BYTES as u64
             || metadata.len() > MAX_CONFIG_BYTES as u64
         {
             return Err(AuthError::InvalidConfig);
@@ -115,10 +115,8 @@ impl AuthConfig {
         validate_ranges(iterations, session_lifetime_secs)?;
         validate_origin(transport, canonical_origin)?;
 
-        let mut password_salt = [0u8; SALT_LEN];
         let mut cli_salt = [0u8; SALT_LEN];
         let mut session_key = [0u8; SESSION_KEY_LEN];
-        random.fill_bytes(&mut password_salt)?;
         random.fill_bytes(&mut cli_salt)?;
         random.fill_bytes(&mut session_key)?;
 
@@ -128,8 +126,45 @@ impl AuthConfig {
             iterations: nz.get(),
             session_lifetime_secs,
             canonical_origin: canonical_origin.to_owned(),
-            password_salt,
-            password_verifier: derive_verifier(nz, &password_salt, password),
+            password: PasswordCredential::new_argon2id(password, random)?,
+            cli_salt,
+            cli_verifier: derive_verifier(nz, &cli_salt, cli_token),
+            session_key,
+        };
+        create_new_private_file(path, &config.encode()).map_err(|_| AuthError::Io)
+    }
+
+    /// Writes a legacy version-1 (PBKDF2 password) file, as older releases did.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn provision_legacy_pbkdf2_for_test(
+        path: &Path,
+        password: &[u8],
+        cli_token: &[u8],
+        transport: CookieTransport,
+        canonical_origin: &str,
+        iterations: u32,
+        session_lifetime_secs: u64,
+        random: &dyn SecureRandom,
+    ) -> Result<(), AuthError> {
+        validate_ranges(iterations, session_lifetime_secs)?;
+        validate_origin(transport, canonical_origin)?;
+        let mut password_salt = [0u8; SALT_LEN];
+        let mut cli_salt = [0u8; SALT_LEN];
+        let mut session_key = [0u8; SESSION_KEY_LEN];
+        random.fill_bytes(&mut password_salt)?;
+        random.fill_bytes(&mut cli_salt)?;
+        random.fill_bytes(&mut session_key)?;
+        let nz = NonZeroU32::new(iterations).ok_or(AuthError::InvalidConfig)?;
+        let config = Self {
+            transport,
+            iterations,
+            session_lifetime_secs,
+            canonical_origin: canonical_origin.to_owned(),
+            password: PasswordCredential::Pbkdf2 {
+                salt: password_salt,
+                verifier: derive_verifier(nz, &password_salt, password),
+            },
             cli_salt,
             cli_verifier: derive_verifier(nz, &cli_salt, cli_token),
             session_key,
@@ -172,12 +207,34 @@ impl AuthConfig {
                 Err(error) => return Err(error),
             }
         }
-        let mut password_salt = [0u8; SALT_LEN];
-        random.fill_bytes(&mut password_salt)?;
-        let iterations = NonZeroU32::new(existing.iterations).ok_or(AuthError::InvalidConfig)?;
         let updated = Self {
-            password_salt,
-            password_verifier: derive_verifier(iterations, &password_salt, new_password),
+            password: PasswordCredential::new_argon2id(new_password, random)?,
+            ..existing
+        };
+        replace_private_file(path, &updated.encode()).map_err(|_| AuthError::Io)?;
+        Ok(updated)
+    }
+
+    /// True while the password is still a legacy PBKDF2 hash (format version 1).
+    pub fn password_needs_upgrade(&self) -> bool {
+        matches!(self.password, PasswordCredential::Pbkdf2 { .. })
+    }
+
+    /// Re-hashes a legacy PBKDF2 password with Argon2id and rewrites the file
+    /// as format version 2. The password is verified again against the file on
+    /// disk first. Nothing changes when the file is already version 2.
+    pub fn upgrade_password_hash(
+        path: &Path,
+        password: &[u8],
+        random: &dyn SecureRandom,
+    ) -> Result<Self, AuthError> {
+        let existing = Self::load(path)?;
+        existing.verify_password(password)?;
+        if !existing.password_needs_upgrade() {
+            return Ok(existing);
+        }
+        let updated = Self {
+            password: PasswordCredential::new_argon2id(password, random)?,
             ..existing
         };
         replace_private_file(path, &updated.encode()).map_err(|_| AuthError::Io)?;
@@ -197,7 +254,10 @@ impl AuthConfig {
     }
 
     pub fn verify_password(&self, candidate: &[u8]) -> Result<(), AuthError> {
-        self.verify_secret(candidate, &self.password_salt, &self.password_verifier)
+        if candidate.is_empty() || candidate.len() > MAX_SECRET_BYTES {
+            return Err(AuthError::AuthenticationFailed);
+        }
+        self.password.verify(candidate, self.iterations)
     }
 
     pub fn verify_cli_token(&self, candidate: &[u8]) -> Result<(), AuthError> {

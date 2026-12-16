@@ -232,8 +232,11 @@ mod tests {
 
     #[test]
     fn provisioned_https_origin_round_trips_through_auth_config() {
-        let dir =
-            std::env::temp_dir().join(format!("routrix-provision-origin-{}", std::process::id()));
+        // Canonicalize: private-path checks reject symlinked ancestors, and the
+        // macOS temp dir (/var/folders) is a symlink to /private/var.
+        let dir = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("routrix-provision-origin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("auth.json");
