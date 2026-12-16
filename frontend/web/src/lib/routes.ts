@@ -9,6 +9,7 @@ export const APP_ROUTES = {
   models: '/dashboard/models',
   proxyPools: '/dashboard/proxy-pools',
   usage: '/dashboard/usage',
+  consoleLog: '/dashboard/console-log',
   settings: '/dashboard/settings'
 } as const;
 

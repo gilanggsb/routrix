@@ -1,0 +1,257 @@
+.cl-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: calc(100dvh - 11rem);
+  min-height: 24rem;
+}
+
+.cl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.cl-levels {
+  display: inline-flex;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.cl-level-btn {
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  border: 0;
+  color: var(--rx-text-muted);
+  background: var(--rx-surface-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cl-level-btn + .cl-level-btn {
+  border-left: 1px solid var(--rx-border);
+}
+
+.cl-level-btn.active {
+  color: var(--rx-accent-ink);
+  background: var(--rx-accent);
+}
+
+.cl-level-btn:focus-visible,
+.cl-rid:focus-visible,
+.cl-chip:focus-visible,
+.cl-link:focus-visible,
+.cl-list:focus-visible {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: 2px;
+}
+
+.cl-search {
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+
+.cl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-left: auto;
+}
+
+.cl-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--rx-text-muted);
+}
+
+.cl-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--rx-border-strong);
+}
+
+.cl-conn.ok .cl-dot {
+  background: var(--rx-success);
+}
+
+.cl-conn.warn .cl-dot {
+  background: #f5c76b;
+}
+
+.cl-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cl-chips {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.cl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 999px;
+  color: var(--rx-accent);
+  background: rgba(120, 212, 255, 0.1);
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.cl-dropped {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.4rem 0.75rem;
+  border-left: 0.25rem solid #f5c76b;
+  border-radius: 0.45rem;
+  color: var(--rx-text-soft);
+  background: var(--rx-surface-muted);
+  font-size: 0.85rem;
+}
+
+.cl-link {
+  border: 0;
+  color: var(--rx-accent);
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cl-list-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.cl-list {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 0.5rem 0;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.6rem;
+  background: var(--rx-input-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.cl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.65rem;
+  align-items: baseline;
+  padding: 0.1rem 0.75rem;
+  color: var(--rx-text);
+}
+
+.cl-row:hover {
+  background: rgba(120, 212, 255, 0.05);
+}
+
+.cl-time {
+  color: var(--rx-text-muted);
+  white-space: nowrap;
+}
+
+.cl-level {
+  min-width: 3.4rem;
+  padding: 0 0.4rem;
+  border-radius: 0.3rem;
+  text-align: center;
+  text-transform: uppercase;
+  font-size: 0.7rem;
+  font-weight: 800;
+  background: rgba(120, 212, 255, 0.14);
+  color: var(--rx-accent);
+}
+
+.cl-level.warn {
+  background: rgba(245, 199, 107, 0.16);
+  color: #f5c76b;
+}
+
+.cl-level.error {
+  background: var(--rx-danger-bg);
+  color: var(--rx-danger);
+}
+
+.cl-source {
+  color: var(--rx-text-muted);
+}
+
+.cl-msg {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.cl-meta {
+  color: var(--rx-text-muted);
+  font-size: 0.75rem;
+}
+
+.cl-rid {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 0.4rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.3rem;
+  color: var(--rx-accent);
+  background: transparent;
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.cl-rid.active {
+  background: rgba(120, 212, 255, 0.18);
+}
+
+.cl-empty {
+  display: grid;
+  place-content: center;
+  gap: 0.25rem;
+  height: 100%;
+  min-height: 8rem;
+  text-align: center;
+  color: var(--rx-text-muted);
+  font-family: inherit;
+}
+
+.cl-empty-title {
+  color: var(--rx-text);
+  font-weight: 700;
+}
+
+.cl-jump {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}

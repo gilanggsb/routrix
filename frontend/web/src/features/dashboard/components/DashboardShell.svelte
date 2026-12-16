@@ -20,6 +20,7 @@
     MessageSquare,
     Network,
     Settings,
+    SquareTerminal,
     X
   } from '@lucide/svelte';
   import './DashboardShell.css';
@@ -37,6 +38,7 @@
     models: Cpu,
     'proxy-pools': Network,
     usage: Activity,
+    'console-log': SquareTerminal,
     settings: Settings,
     chat: MessageSquare
   };

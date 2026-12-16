@@ -19,6 +19,13 @@ function row(seq: number, extra: Partial<LogEntry> = {}): LogEntry {
   return { seq, ts: '2026-01-01T00:00:00Z', level: 'info', source: 'gateway', message: `m${seq}`, ...extra };
 }
 
+import {
+  entryMetaParts,
+  formatEntriesText,
+  formatLogTime,
+  isScrolledToBottom
+} from '../src/features/console-log/logic/console-log-view.ts';
+
 describe('console log client logic', () => {
   it('dedupes by seq and keeps ascending order', () => {
     const merged = mergeEntries([row(1), row(2)], [row(2), row(3), row(1)]);
@@ -80,5 +87,35 @@ describe('console log client logic', () => {
     assert.deepEqual(extractLogEntries({ entries: [] }), []);
     assert.equal(parseLogFrame(JSON.stringify(row(5)))[0].seq, 5);
     assert.deepEqual(parseLogFrame('not json'), []);
+  });
+});
+
+describe('console log view helpers', () => {
+  it('detects bottom with tolerance', () => {
+    assert.equal(isScrolledToBottom({ scrollTop: 900, scrollHeight: 1000, clientHeight: 100 }), true);
+    assert.equal(isScrolledToBottom({ scrollTop: 880, scrollHeight: 1000, clientHeight: 100 }), true);
+    assert.equal(isScrolledToBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 100 }), false);
+  });
+
+  it('formats time and falls back on bad input', () => {
+    assert.ok(/^\d{2}:\d{2}:\d{2}$/.test(formatLogTime('2026-01-01T10:20:30Z')));
+    assert.equal(formatLogTime('nope'), '--:--:--');
+  });
+
+  it('builds metadata parts and copy text', () => {
+    const entry = row(1, {
+      request_id: 'req-1',
+      provider: 'openai',
+      model: 'gpt',
+      status: 200,
+      duration_ms: 42
+    });
+    assert.deepEqual(entryMetaParts(entry), ['openai/gpt', 'status 200', '42ms']);
+    assert.deepEqual(entryMetaParts(row(2)), []);
+    const text = formatEntriesText([entry, row(2)]);
+    const lines = text.split('\n');
+    assert.equal(lines.length, 2);
+    assert.ok(/INFO gateway m1 \(openai\/gpt, status 200, 42ms\) \[req-1\]$/.test(lines[0]));
+    assert.ok(/INFO gateway m2$/.test(lines[1]));
   });
 });
