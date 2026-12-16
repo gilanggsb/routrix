@@ -62,17 +62,17 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 ### T4: Emitter di titik log
 - Ganti `eprintln!/println!` (`main.rs:420,426,445`, `admission.rs:82`, `executor_io.rs:131,294`, `streaming.rs:99`, `outbound/types.rs:234`). Tambah baris siklus request: mulai (`executor.rs:235`), selesai/error (`executor_io.rs:283,293,308`, `streaming.rs:110,112`), fallback antar kandidat (lokasi dicari saat implementasi).
 - Acceptance: request lewat gateway muncul dengan `request_id`; tidak ada secret/API key di baris; stderr tetap ada.
-- CODER: agy
+- CODER: native (diganti dari agy: kuota agy habis, 429)
 
 ### T5: Frontend service + state
 - Files: `features/console-log/services/console-log-api.ts`, `features/console-log/state/console-log-state.svelte.ts`, refactor `usage-api.ts` jadi `subscribeEventSource` generik.
 - Acceptance: `npm run check` lolos; Usage tetap jalan; state punya filter, search, pause, dropped, connected.
-- CODER: agy
+- CODER: native (diganti dari agy: kuota agy habis, 429)
 
 ### T6: Frontend halaman + nav
 - Files: `features/console-log/ui/ConsoleLogPage.svelte`, `routes/dashboard/console-log/+page.svelte`, `lib/routes.ts`, `features/dashboard/logic/shell.ts`, `DashboardShell.svelte` (ikon).
 - Acceptance: baris live muncul, filter/search/pause/clear/copy jalan, request_id filter, ikut `DESIGN.md`, build static + CSP hash lolos.
-- CODER: agy (bergantung pada T5)
+- CODER: native (diganti dari agy: kuota agy habis, 429)
 
 ## Setelah semua task
 Full test sekali: cargo test, frontend check/build, e2e.
