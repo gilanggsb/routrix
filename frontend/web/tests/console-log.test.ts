@@ -21,6 +21,8 @@ function row(seq: number, extra: Partial<LogEntry> = {}): LogEntry {
 
 import {
   buildTimeline,
+  displayRequestedModel,
+  pickFocusTarget,
   formatDetailText,
   formatOffset,
   entryMetaChips,
@@ -213,5 +215,28 @@ describe('detail modal logic', () => {
     assert.ok(/detail:\nconnect refused$/.test(text));
     assert.ok(!/detail:/.test(formatDetailText(row(2))));
     assert.ok(!/request_id/.test(formatDetailText(row(2))));
+  });
+});
+
+describe('requested model and focus target', () => {
+  it('parses requested_model and requestedModel, empty becomes null', () => {
+    const base = { seq: 1, level: 'info', message: 'm' };
+    assert.equal(parseLogFrame(JSON.stringify({ ...base, requested_model: 'ont/deepseek-v4-pro-0813' }))[0].requested_model, 'ont/deepseek-v4-pro-0813');
+    assert.equal(parseLogFrame(JSON.stringify({ ...base, requestedModel: 'combo-a' }))[0].requested_model, 'combo-a');
+    assert.equal(parseLogFrame(JSON.stringify({ ...base, requested_model: '' }))[0].requested_model, null);
+    assert.equal(parseLogFrame(JSON.stringify(base))[0].requested_model, null);
+  });
+
+  it('displayRequestedModel hides empty values', () => {
+    assert.equal(displayRequestedModel(row(1, { requested_model: ' alias ' })), 'alias');
+    assert.equal(displayRequestedModel(row(1, { requested_model: '  ' })), null);
+    assert.equal(displayRequestedModel(row(1)), null);
+  });
+
+  it('pickFocusTarget prefers trigger, then chip, then toolbar', () => {
+    assert.equal(pickFocusTarget(2, [1, 2, 3], true), 'trigger');
+    assert.equal(pickFocusTarget(2, [1, 3], true), 'chip');
+    assert.equal(pickFocusTarget(2, [1, 3], false), 'toolbar');
+    assert.equal(pickFocusTarget(null, [1], false), 'toolbar');
   });
 });

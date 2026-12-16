@@ -117,6 +117,7 @@ pub(super) fn stream_gateway_response(
                 .provider(ctx.provider.clone())
                 .provider_name(ctx.provider_name.clone())
                 .model(ctx.upstream_model.clone())
+                .requested_model(ctx.requested_model.clone())
                 .duration_ms(elapsed_ms(ctx.started)),
             );
             if !relay.disconnected {
@@ -162,6 +163,7 @@ pub(super) fn stream_gateway_response(
                 .provider(ctx.provider.clone())
                 .provider_name(ctx.provider_name.clone())
                 .model(ctx.upstream_model.clone())
+                .requested_model(ctx.requested_model.clone())
                 .duration_ms(duration_ms),
         );
         if let Some(guard) = guard {

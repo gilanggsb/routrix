@@ -11,6 +11,7 @@ export interface LogEntry {
   provider?: string | null;
   provider_name?: string | null;
   model?: string | null;
+  requested_model?: string | null;
   status?: number | null;
   duration_ms?: number | null;
   detail?: string | null;
@@ -98,6 +99,10 @@ export function filterEntries(entries: LogEntry[], filters: LogFilters): LogEntr
   });
 }
 
+function parseRequestedModel(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
 /** Parse an unknown payload into a LogEntry, or null when malformed. */
 export function parseLogEntry(value: unknown): LogEntry | null {
   if (!value || typeof value !== 'object') return null;
@@ -114,6 +119,7 @@ export function parseLogEntry(value: unknown): LogEntry | null {
     provider: typeof v.provider === 'string' ? v.provider : null,
     provider_name: typeof v.provider_name === 'string' ? v.provider_name : null,
     model: typeof v.model === 'string' ? v.model : null,
+    requested_model: parseRequestedModel(v.requested_model ?? v.requestedModel),
     status: typeof v.status === 'number' ? v.status : null,
     duration_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
     detail: typeof v.detail === 'string' && v.detail ? v.detail : null

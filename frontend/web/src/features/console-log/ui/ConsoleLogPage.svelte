@@ -7,7 +7,8 @@
     entryMetaChips,
     formatEntriesText,
     formatLogTime,
-    isScrolledToBottom
+    isScrolledToBottom,
+    pickFocusTarget
   } from '../logic/console-log-view';
   import { ConsoleLogState, LEVEL_FILTER_OPTIONS } from '../state/console-log-state.svelte';
   import LogDetailModal from './LogDetailModal.svelte';
@@ -88,25 +89,38 @@
   }
 
   let detailEntry: LogEntry | null = $state(null);
-  let detailTrigger: HTMLElement | null = null;
+  let detailSeq: number | null = null;
+  let chipEl: HTMLButtonElement | undefined = $state();
+  let toolbarEl: HTMLDivElement | undefined = $state();
 
-  function openDetail(entry: LogEntry, event: MouseEvent) {
-    detailTrigger = event.currentTarget as HTMLElement;
+  function openDetail(entry: LogEntry) {
+    detailSeq = entry.seq;
     detailEntry = entry;
   }
 
+  /** Close the modal and return focus to the trigger, the filter chip, or the toolbar. */
   async function closeDetail() {
+    const seq = detailSeq;
     detailEntry = null;
-    const trigger = detailTrigger;
-    detailTrigger = null;
+    detailSeq = null;
     await tick();
-    if (trigger?.isConnected) trigger.focus();
+    const target = pickFocusTarget(
+      seq,
+      log.visibleEntries.map((e) => e.seq),
+      log.requestId !== ''
+    );
+    if (target === 'trigger') {
+      listEl?.querySelector<HTMLElement>(`[data-info-seq="${seq}"]`)?.focus();
+    } else if (target === 'chip') {
+      chipEl?.focus();
+    } else {
+      toolbarEl?.focus();
+    }
   }
 
   async function filterFromDetail(id: string) {
-    detailEntry = null;
-    detailTrigger = null;
     log.requestId = id;
+    await closeDetail();
   }
 
   function filterByRequest(id: string) {
@@ -120,7 +134,7 @@
     notice={log.ui.notice}
   />
 
-  <div class="cl-toolbar">
+  <div class="cl-toolbar" bind:this={toolbarEl} tabindex="-1">
     <div class="cl-levels" role="group" aria-label="Filter by level">
       {#each LEVEL_FILTER_OPTIONS as option (option.value)}
         <button
@@ -200,6 +214,7 @@
       <button
         type="button"
         class="cl-chip"
+        bind:this={chipEl}
         aria-label={`Clear request filter ${log.requestId}`}
         onclick={() => (log.requestId = '')}
       >
@@ -258,9 +273,10 @@
             <button
               type="button"
               class="cl-info"
+              data-info-seq={entry.seq}
               title="Detail"
               aria-label="Detail"
-              onclick={(event) => openDetail(entry, event)}
+              onclick={() => openDetail(entry)}
             >
               <Info size={14} aria-hidden="true" />
             </button>

@@ -269,7 +269,8 @@ async fn dispatch_candidate(
         .request_id(ctx.request_id.clone())
         .provider(candidate.provider.clone())
         .provider_name(candidate.provider_display_name())
-        .model(candidate.upstream_model.clone()),
+        .model(candidate.upstream_model.clone())
+        .requested_model(ctx.requested_model.clone()),
     );
     let guard = ctx.state.live_usage.begin(
         candidate.provider.clone(),
@@ -377,6 +378,7 @@ async fn classify_upstream_status(
 }
 
 fn attempt_entry(
+    requested_model: &str,
     level: LogLevel,
     candidate: &ExecutionCandidate,
     status: Option<StatusCode>,
@@ -395,7 +397,8 @@ fn attempt_entry(
     let mut entry = LogEntry::new(level, "gateway", message)
         .provider(candidate.provider.clone())
         .provider_name(candidate.provider_display_name())
-        .model(candidate.upstream_model.clone());
+        .model(candidate.upstream_model.clone())
+        .requested_model(requested_model);
     if let Some(status) = status {
         entry = entry.status(status.as_u16());
     }
@@ -410,10 +413,16 @@ fn log_attempt_error(
     detail: String,
 ) {
     console_log().push(
-        attempt_entry(LogLevel::Error, candidate, status, message)
-            .detail(detail)
-            .request_id(ctx.request_id.clone())
-            .duration_ms(elapsed_ms(ctx.started)),
+        attempt_entry(
+            &ctx.requested_model,
+            LogLevel::Error,
+            candidate,
+            status,
+            message,
+        )
+        .detail(detail)
+        .request_id(ctx.request_id.clone())
+        .duration_ms(elapsed_ms(ctx.started)),
     );
 }
 
@@ -426,9 +435,15 @@ fn log_retry(
     detail: Option<String>,
 ) {
     let mut entry = if has_next {
-        attempt_entry(LogLevel::Warn, candidate, status, "mencoba berikutnya")
+        attempt_entry(
+            &ctx.requested_model,
+            LogLevel::Warn,
+            candidate,
+            status,
+            "mencoba berikutnya",
+        )
     } else {
-        attempt_entry(LogLevel::Error, candidate, status, "")
+        attempt_entry(&ctx.requested_model, LogLevel::Error, candidate, status, "")
     };
     if let Some(detail) = detail {
         entry = entry.detail(detail);
@@ -502,7 +517,14 @@ mod tests {
     #[test]
     fn last_candidate_failure_has_no_trying_next_or_full_id() {
         let c = candidate();
-        let entry = attempt_entry(LogLevel::Error, &c, Some(StatusCode::BAD_GATEWAY), "");
+        let entry = attempt_entry(
+            "alias/x",
+            LogLevel::Error,
+            &c,
+            Some(StatusCode::BAD_GATEWAY),
+            "",
+        );
+        assert_eq!(entry.requested_model.as_deref(), Some("alias/x"));
         assert!(!entry.message.contains("mencoba berikutnya"));
         assert!(!entry.message.contains(&c.provider));
         assert_eq!(entry.message, "502 Node/m");
@@ -514,6 +536,7 @@ mod tests {
     fn non_last_candidate_failure_warns_trying_next() {
         let c = candidate();
         let entry = attempt_entry(
+            "alias/x",
             LogLevel::Warn,
             &c,
             Some(StatusCode::BAD_GATEWAY),

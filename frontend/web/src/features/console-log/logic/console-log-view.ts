@@ -146,6 +146,27 @@ export function formatFullTime(ts: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${formatLogTime(ts)}.${ms}`;
 }
 
+/** Requested model (alias or combo) to show, or null when empty. */
+export function displayRequestedModel(entry: LogEntry): string | null {
+  const value = entry.requested_model?.trim();
+  return value ? value : null;
+}
+
+export type FocusTarget = 'trigger' | 'chip' | 'toolbar';
+
+/**
+ * Where focus goes after the detail modal closes: the trigger row when it is
+ * still listed, else the active filter chip, else the toolbar. Never the body.
+ */
+export function pickFocusTarget(
+  triggerSeq: number | null,
+  visibleSeqs: ReadonlyArray<number>,
+  hasChip: boolean
+): FocusTarget {
+  if (triggerSeq !== null && visibleSeqs.includes(triggerSeq)) return 'trigger';
+  return hasChip ? 'chip' : 'toolbar';
+}
+
 /** Concise plain text of one entry for the Copy detail action. */
 export function formatDetailText(entry: LogEntry): string {
   const lines = [
@@ -157,6 +178,7 @@ export function formatDetailText(entry: LogEntry): string {
     ['node', nodeLabel(entry)],
     ['provider', entry.provider],
     ['model', entry.model],
+    ['requested_model', displayRequestedModel(entry)],
     ['status', entry.status],
     ['duration', typeof entry.duration_ms === 'number' ? formatDuration(entry.duration_ms) : null]
   ];

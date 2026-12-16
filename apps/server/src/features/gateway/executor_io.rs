@@ -254,6 +254,7 @@ pub(super) async fn finish_successful_candidate(
                     .provider(candidate.provider.clone())
                     .provider_name(candidate.provider_display_name())
                     .model(candidate.upstream_model.clone())
+                    .requested_model(ctx.requested_model.clone())
                     .status(502)
                     .duration_ms(elapsed_ms(ctx.started)),
             );
@@ -276,6 +277,7 @@ pub(super) async fn finish_successful_candidate(
             .provider(candidate.provider.clone())
             .provider_name(candidate.provider_display_name())
             .model(candidate.upstream_model.clone())
+            .requested_model(ctx.requested_model.clone())
             .status(503)
             .duration_ms(elapsed_ms(ctx.started)),
         );
@@ -303,6 +305,7 @@ pub(super) async fn finish_successful_candidate(
         .provider(candidate.provider.clone())
         .provider_name(candidate.provider_display_name())
         .model(candidate.upstream_model.clone())
+        .requested_model(ctx.requested_model.clone())
         .status(200)
         .duration_ms(duration_ms),
     );

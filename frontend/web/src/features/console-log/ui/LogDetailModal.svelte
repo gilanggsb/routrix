@@ -6,6 +6,7 @@
     buildTimeline,
     formatDetailText,
     formatDuration,
+    displayRequestedModel,
     formatFullTime,
     nodeLabel
   } from '../logic/console-log-view';
@@ -24,6 +25,7 @@
 
   let timeline = $derived(entry ? buildTimeline(entries, entry) : []);
   let node = $derived(entry ? nodeLabel(entry) : '');
+  let requestedModel = $derived(entry ? displayRequestedModel(entry) : null);
 
   async function copy(key: string, text: string) {
     try {
@@ -70,6 +72,10 @@
               {/if}
             </button>
           </dd>
+        {/if}
+        {#if requestedModel}
+          <dt>Model diminta</dt>
+          <dd>{requestedModel}</dd>
         {/if}
         {#if entry.model}
           <dt>Model</dt>

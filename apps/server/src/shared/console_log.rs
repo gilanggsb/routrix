@@ -47,6 +47,8 @@ pub struct LogEntry {
     pub provider: Option<String>,
     pub provider_name: Option<String>,
     pub model: Option<String>,
+    /// Model name the client sent (alias or combo), scrubbed and length-capped.
+    pub requested_model: Option<String>,
     pub status: Option<u16>,
     pub duration_ms: Option<u64>,
     /// Scrubbed upstream error or cause text; kept only in the in-memory buffer.
@@ -66,6 +68,7 @@ impl LogEntry {
             provider: None,
             provider_name: None,
             model: None,
+            requested_model: None,
             status: None,
             duration_ms: None,
             detail: None,
@@ -104,6 +107,11 @@ impl LogEntry {
         self
     }
 
+    pub fn requested_model(mut self, requested_model: impl Into<String>) -> Self {
+        self.requested_model = Some(requested_model.into());
+        self
+    }
+
     pub fn status(mut self, status: u16) -> Self {
         self.status = Some(status);
         self
@@ -119,6 +127,9 @@ impl LogEntry {
         self
     }
 }
+
+/// Max characters kept in `LogEntry::requested_model`.
+pub const REQUESTED_MODEL_MAX_CHARS: usize = 200;
 
 /// Max characters kept in `LogEntry::detail`.
 pub const DETAIL_MAX_CHARS: usize = 4096;
@@ -180,6 +191,16 @@ impl ConsoleLog {
     /// stores the entry in the ring buffer, and broadcasts it to subscribers.
     pub fn push(&self, mut entry: LogEntry) -> LogEntry {
         entry.message = scrub_inline_error_secrets(&entry.message);
+        entry.requested_model = entry
+            .requested_model
+            .take()
+            .map(|m| {
+                scrub_inline_error_secrets(&m)
+                    .chars()
+                    .take(REQUESTED_MODEL_MAX_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|m| !m.is_empty());
         entry.detail = entry
             .detail
             .take()
@@ -363,6 +384,30 @@ mod tests {
         let detail = stored.detail.unwrap();
         assert!(detail.ends_with("…[dipotong]"));
         assert_eq!(detail.chars().count(), 4096 + "…[dipotong]".chars().count());
+    }
+
+    #[test]
+    fn requested_model_is_serialized_scrubbed_and_capped() {
+        let log = ConsoleLog::new();
+        let stored = log
+            .push(LogEntry::info("gateway", "started").requested_model("ont/deepseek-v4-pro-0813"));
+        let json: Value = serde_json::to_value(&stored).unwrap();
+        assert_eq!(json["requested_model"], "ont/deepseek-v4-pro-0813");
+
+        let secret = "sk-test-secret-api-key-123456";
+        let stored = log.push(
+            LogEntry::info("gateway", "x")
+                .requested_model(format!("Authorization: Bearer {secret}")),
+        );
+        let m = stored.requested_model.unwrap();
+        assert!(!m.contains(secret));
+
+        let stored = log.push(LogEntry::info("gateway", "x").requested_model("a".repeat(500)));
+        assert_eq!(stored.requested_model.unwrap().chars().count(), 200);
+
+        let none = log.info("gateway", "ok");
+        let json: Value = serde_json::to_value(&none).unwrap();
+        assert!(json["requested_model"].is_null());
     }
 
     #[test]
