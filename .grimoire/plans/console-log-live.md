@@ -112,5 +112,12 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 - Acceptance: test fokus kembali (unit/logic atau cek handler), field muncul di JSON, modal menampilkan baris bila ada dan menyembunyikannya bila kosong; semua test lolos.
 - CODER: native
 
+### T12: Tampilan mobile Console Log
+- Goal: halaman dan modal nyaman di layar sempit (360-430px) tanpa horizontal overflow.
+- Arah: toolbar bertumpuk (search penuh di atas, pill level bisa scroll horizontal, tombol aksi ikon + label ringkas), baris log bertumpuk (waktu+level+source, pesan wrap, chip meta wrap, ikon detail target sentuh >= 40px), modal jadi bottom-sheet/penuh layar di < 640px dengan timeline scrollable, tinggi daftar pakai dvh tanpa scroll ganda, aman terhadap safe-area.
+- Files: `frontend/web/src/features/console-log/ui/{ConsoleLogPage.svelte,ConsoleLogPage.css,LogDetailModal.svelte}` (dan CSS modal bila terpisah). Tidak mengubah backend atau logika state.
+- Acceptance: tidak ada horizontal scroll di 360px dan 390px; semua kontrol bisa dijangkau; desktop tidak berubah; check/unit/build lolos; screenshot sebelum/sesudah bila Playwright bisa jalan.
+- CODER: native
+
 ## Setelah semua task
 Full test sekali: cargo test, frontend check/build, e2e.
