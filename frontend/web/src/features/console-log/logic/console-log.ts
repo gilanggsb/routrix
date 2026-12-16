@@ -9,6 +9,7 @@ export interface LogEntry {
   message: string;
   request_id?: string | null;
   provider?: string | null;
+  provider_name?: string | null;
   model?: string | null;
   status?: number | null;
   duration_ms?: number | null;
@@ -79,7 +80,14 @@ export function filterEntries(entries: LogEntry[], filters: LogFilters): LogEntr
     if (filters.level !== 'all' && entry.level !== filters.level) return false;
     if (requestId && entry.request_id !== requestId) return false;
     if (search) {
-      const haystack = [entry.message, entry.source, entry.provider, entry.model, entry.request_id]
+      const haystack = [
+        entry.message,
+        entry.source,
+        entry.provider,
+        entry.provider_name,
+        entry.model,
+        entry.request_id
+      ]
         .filter((part): part is string => typeof part === 'string')
         .join(' ')
         .toLowerCase();
@@ -103,6 +111,7 @@ export function parseLogEntry(value: unknown): LogEntry | null {
     message: v.message,
     request_id: typeof v.request_id === 'string' ? v.request_id : null,
     provider: typeof v.provider === 'string' ? v.provider : null,
+    provider_name: typeof v.provider_name === 'string' ? v.provider_name : null,
     model: typeof v.model === 'string' ? v.model : null,
     status: typeof v.status === 'number' ? v.status : null,
     duration_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null

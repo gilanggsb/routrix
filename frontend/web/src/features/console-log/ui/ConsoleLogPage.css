@@ -210,8 +210,34 @@
 }
 
 .cl-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+}
+
+.cl-mchip {
+  padding: 0 0.4rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.3rem;
   color: var(--rx-text-muted);
-  font-size: 0.75rem;
+  background: var(--rx-surface-muted);
+}
+
+.cl-mchip.node {
+  color: var(--rx-text);
+}
+
+.cl-mchip.status.ok {
+  color: var(--rx-success);
+}
+
+.cl-mchip.status.warn {
+  color: var(--rx-warning, #d9a441);
+}
+
+.cl-mchip.status.error {
+  color: var(--rx-danger);
 }
 
 .cl-rid {

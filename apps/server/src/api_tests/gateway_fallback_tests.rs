@@ -138,13 +138,13 @@ async fn upstream_401_402_triggers_fallback_and_never_emits_local_401() {
     assert!(
         lines.iter().any(|e| e.request_id.is_some()
             && e.status == Some(401)
-            && e.message.contains("trying next")),
+            && e.message.contains("mencoba berikutnya")),
         "fallback line for upstream 401"
     );
     assert!(
         lines.iter().any(|e| e.request_id.is_some()
             && e.status == Some(200)
-            && e.message.starts_with("done 200")),
+            && e.message.starts_with("200 ")),
         "completion line with request_id and status"
     );
     for entry in &lines {

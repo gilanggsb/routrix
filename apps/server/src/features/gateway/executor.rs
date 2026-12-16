@@ -14,7 +14,7 @@ use crate::{
     features::keys::check_key_token_quota,
     keys::ExternalKeyProvider,
     outbound::{OutboundByteStream, OutboundError},
-    shared::console_log::{LogEntry, LogLevel, console_log},
+    shared::console_log::{LogEntry, LogLevel, console_log, format_duration_ms},
     shared::http::{
         ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc, headers_to_json,
         map_db_error, map_outbound_error, next_detail_id,
@@ -221,10 +221,17 @@ async fn run_candidate_loop(
 
     let response = exhausted_candidates_response(saw_rate_limit, last_upstream_rejection);
     console_log().push(
-        LogEntry::error("gateway", "all candidates failed")
-            .request_id(ctx.request_id.clone())
-            .status(response.status().as_u16())
-            .duration_ms(elapsed_ms(ctx.started)),
+        LogEntry::error(
+            "gateway",
+            format!(
+                "semua kandidat gagal ({}, {})",
+                response.status().as_u16(),
+                format_duration_ms(elapsed_ms(ctx.started))
+            ),
+        )
+        .request_id(ctx.request_id.clone())
+        .status(response.status().as_u16())
+        .duration_ms(elapsed_ms(ctx.started)),
     );
     response
 }
@@ -253,15 +260,15 @@ async fn dispatch_candidate(
         LogEntry::info(
             "gateway",
             format!(
-                "{} {} -> {}/{} started",
-                ctx.endpoint,
+                "{} -> {}/{}",
                 ctx.requested_model,
-                candidate.provider_label(),
+                candidate.provider_display_name(),
                 candidate.upstream_model
             ),
         )
         .request_id(ctx.request_id.clone())
         .provider(candidate.provider.clone())
+        .provider_name(candidate.provider_display_name())
         .model(candidate.upstream_model.clone()),
     );
     let guard = ctx.state.live_usage.begin(
@@ -357,17 +364,18 @@ fn attempt_entry(
     suffix: &str,
 ) -> LogEntry {
     let mut message = format!(
-        "error {} {}/{}",
+        "{} {}/{}",
         status.map_or_else(|| "-".to_owned(), |s| s.as_u16().to_string()),
-        candidate.provider_label(),
+        candidate.provider_display_name(),
         candidate.upstream_model
     );
     if !suffix.is_empty() {
-        message.push_str(": ");
+        message.push_str(", ");
         message.push_str(suffix);
     }
     let mut entry = LogEntry::new(level, "gateway", message)
         .provider(candidate.provider.clone())
+        .provider_name(candidate.provider_display_name())
         .model(candidate.upstream_model.clone());
     if let Some(status) = status {
         entry = entry.status(status.as_u16());
@@ -396,7 +404,7 @@ fn log_retry(
     has_next: bool,
 ) {
     let entry = if has_next {
-        attempt_entry(LogLevel::Warn, candidate, status, "trying next")
+        attempt_entry(LogLevel::Warn, candidate, status, "mencoba berikutnya")
     } else {
         attempt_entry(LogLevel::Error, candidate, status, "")
     };
@@ -470,9 +478,10 @@ mod tests {
     fn last_candidate_failure_has_no_trying_next_or_full_id() {
         let c = candidate();
         let entry = attempt_entry(LogLevel::Error, &c, Some(StatusCode::BAD_GATEWAY), "");
-        assert!(!entry.message.contains("trying next"));
+        assert!(!entry.message.contains("mencoba berikutnya"));
         assert!(!entry.message.contains(&c.provider));
-        assert_eq!(entry.message, "error 502 Node [6edf9186]/m");
+        assert_eq!(entry.message, "502 Node/m");
+        assert_eq!(entry.provider_name.as_deref(), Some("Node"));
         assert_eq!(entry.provider.as_deref(), Some(c.provider.as_str()));
     }
 
@@ -483,10 +492,10 @@ mod tests {
             LogLevel::Warn,
             &c,
             Some(StatusCode::BAD_GATEWAY),
-            "trying next",
+            "mencoba berikutnya",
         );
         assert_eq!(entry.level, LogLevel::Warn);
-        assert!(entry.message.ends_with(": trying next"));
+        assert_eq!(entry.message, "502 Node/m, mencoba berikutnya");
         assert!(!entry.message.contains(&c.provider));
     }
 }

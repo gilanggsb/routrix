@@ -45,6 +45,7 @@ pub struct LogEntry {
     pub message: String,
     pub request_id: Option<String>,
     pub provider: Option<String>,
+    pub provider_name: Option<String>,
     pub model: Option<String>,
     pub status: Option<u16>,
     pub duration_ms: Option<u64>,
@@ -61,6 +62,7 @@ impl LogEntry {
             message: message.into(),
             request_id: None,
             provider: None,
+            provider_name: None,
             model: None,
             status: None,
             duration_ms: None,
@@ -89,6 +91,11 @@ impl LogEntry {
         self
     }
 
+    pub fn provider_name(mut self, provider_name: impl Into<String>) -> Self {
+        self.provider_name = Some(provider_name.into());
+        self
+    }
+
     pub fn model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
         self
@@ -102,6 +109,15 @@ impl LogEntry {
     pub fn duration_ms(mut self, duration_ms: u64) -> Self {
         self.duration_ms = Some(duration_ms);
         self
+    }
+}
+
+/// Compact duration for log messages: `949ms`, `1.5s`.
+pub fn format_duration_ms(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms}ms")
+    } else {
+        format!("{:.1}s", ms as f64 / 1000.0)
     }
 }
 

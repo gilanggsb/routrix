@@ -13,7 +13,7 @@ use crate::{
     db::{DbError, ExecutionCandidate, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
     shared::{
-        console_log::{LogEntry, console_log},
+        console_log::{LogEntry, console_log, format_duration_ms},
         http::{ActiveRequestGuard, ApiError, headers_to_json, map_outbound_error, next_detail_id},
         security::{scrub_inline_error_secrets, scrub_inline_secrets_in_value},
     },
@@ -210,6 +210,7 @@ pub(super) async fn finish_successful_candidate(
                 active_guard: Some(guard),
                 client_format: ctx.client_format,
                 upstream_format: candidate.format,
+                provider_name: candidate.provider_display_name(),
                 provider: candidate.provider,
                 upstream_model: candidate.upstream_model,
                 connection_id: candidate.connection_id,
@@ -241,9 +242,10 @@ pub(super) async fn finish_successful_candidate(
         Err(_) => {
             guard.finish_error();
             console_log().push(
-                LogEntry::error("gateway", "error 502 invalid upstream response")
+                LogEntry::error("gateway", "invalid upstream response")
                     .request_id(ctx.request_id.clone())
                     .provider(candidate.provider.clone())
+                    .provider_name(candidate.provider_display_name())
                     .model(candidate.upstream_model.clone())
                     .status(502)
                     .duration_ms(elapsed_ms(ctx.started)),
@@ -265,6 +267,7 @@ pub(super) async fn finish_successful_candidate(
             )
             .request_id(ctx.request_id.clone())
             .provider(candidate.provider.clone())
+            .provider_name(candidate.provider_display_name())
             .model(candidate.upstream_model.clone())
             .status(503)
             .duration_ms(elapsed_ms(ctx.started)),
@@ -285,12 +288,16 @@ pub(super) async fn finish_successful_candidate(
     guard.finish_success();
     let duration_ms = elapsed_ms(ctx.started);
     console_log().push(
-        LogEntry::info("gateway", format!("done 200 {duration_ms}ms"))
-            .request_id(ctx.request_id.clone())
-            .provider(candidate.provider.clone())
-            .model(candidate.upstream_model.clone())
-            .status(200)
-            .duration_ms(duration_ms),
+        LogEntry::info(
+            "gateway",
+            format!("200 · {}", format_duration_ms(duration_ms)),
+        )
+        .request_id(ctx.request_id.clone())
+        .provider(candidate.provider.clone())
+        .provider_name(candidate.provider_display_name())
+        .model(candidate.upstream_model.clone())
+        .status(200)
+        .duration_ms(duration_ms),
     );
     let response = (StatusCode::OK, Json(client_json)).into_response();
     match permit {

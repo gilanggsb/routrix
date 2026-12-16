@@ -19,7 +19,7 @@ use crate::{
     db::{Database, DbError, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError},
     shared::{
-        console_log::{LogEntry, console_log},
+        console_log::{LogEntry, console_log, format_duration_ms},
         http::{ActiveRequestGuard, UsageLiveTracker, next_detail_id},
     },
     stream::{SseFrame, SseLineParser},
@@ -42,6 +42,7 @@ pub(crate) struct StreamResponseContext {
     pub(crate) client_format: FormatLabel,
     pub(crate) upstream_format: FormatLabel,
     pub(crate) provider: String,
+    pub(crate) provider_name: String,
     pub(crate) upstream_model: String,
     pub(crate) connection_id: String,
     pub(crate) requested_model: String,
@@ -114,6 +115,7 @@ pub(super) fn stream_gateway_response(
                 )
                 .request_id(ctx.request_id.clone())
                 .provider(ctx.provider.clone())
+                .provider_name(ctx.provider_name.clone())
                 .model(ctx.upstream_model.clone())
                 .duration_ms(elapsed_ms(ctx.started)),
             );
@@ -129,21 +131,21 @@ pub(super) fn stream_gateway_response(
             usage_result.is_ok() && !relay.disconnected && relay.stream_error_status.is_none();
         let duration_ms = elapsed_ms(ctx.started);
         let entry = if stream_ok {
-            LogEntry::info("gateway", format!("done 200 {duration_ms}ms")).status(200)
+            LogEntry::info(
+                "gateway",
+                format!("200 · {}", format_duration_ms(duration_ms)),
+            )
+            .status(200)
         } else if relay.disconnected && relay.stream_error_status.is_none() && usage_result.is_ok()
         {
-            LogEntry::warn(
-                "gateway",
-                format!("client disconnected before completion {duration_ms}ms"),
-            )
-            .status(499)
+            LogEntry::warn("gateway", "client disconnected before completion").status(499)
         } else {
             let reason = if relay.disconnected {
                 "client disconnected"
             } else {
                 "stream failed"
             };
-            let entry = LogEntry::error("gateway", format!("error {reason} {duration_ms}ms"));
+            let entry = LogEntry::error("gateway", reason);
             match relay
                 .stream_error_status
                 .and_then(|s| u16::try_from(s).ok())
@@ -156,6 +158,7 @@ pub(super) fn stream_gateway_response(
             entry
                 .request_id(ctx.request_id.clone())
                 .provider(ctx.provider.clone())
+                .provider_name(ctx.provider_name.clone())
                 .model(ctx.upstream_model.clone())
                 .duration_ms(duration_ms),
         );
@@ -454,6 +457,7 @@ mod tests {
                 client_format: FormatLabel::OpenAi,
                 upstream_format: FormatLabel::OpenAi,
                 provider: "prov-1".to_owned(),
+                provider_name: "Prov".to_owned(),
                 upstream_model: "m".to_owned(),
                 connection_id: "conn-1".to_owned(),
                 requested_model: "m".to_owned(),

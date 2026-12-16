@@ -62,6 +62,14 @@ pub struct ExecutionCandidate {
 }
 
 impl ExecutionCandidate {
+    /// Node display name for console logs: the trimmed name, else the 8-char short id.
+    pub fn provider_display_name(&self) -> String {
+        match self.provider_name.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name.to_owned(),
+            _ => short_provider_id(&self.provider),
+        }
+    }
+
     /// Human-friendly provider label for console messages:
     /// `Node Name [first 8 chars of the UUID in the id]`, or the plain id without a name.
     pub fn provider_label(&self) -> String {

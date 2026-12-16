@@ -4,7 +4,7 @@
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
-    entryMetaParts,
+    entryMetaChips,
     formatEntriesText,
     formatLogTime,
     isScrolledToBottom
@@ -215,14 +215,21 @@
         </div>
       {:else}
         {#each log.visibleEntries as entry (entry.seq)}
-          {@const meta = entryMetaParts(entry)}
+          {@const meta = entryMetaChips(entry)}
           <div class="cl-row" role="listitem">
             <time class="cl-time" datetime={entry.ts}>{formatLogTime(entry.ts)}</time>
             <span class={`cl-level ${entry.level}`}>{entry.level}</span>
             <span class="cl-source">{entry.source}</span>
             <span class="cl-msg">{entry.message}</span>
             {#if meta.length > 0}
-              <span class="cl-meta">{meta.join(' · ')}</span>
+              <span class="cl-meta">
+                {#each meta as chip (chip.kind)}
+                  <span
+                    class={`cl-mchip ${chip.kind}${chip.tone ? ` ${chip.tone}` : ''}`}
+                    title={chip.title}>{chip.text}</span
+                  >
+                {/each}
+              </span>
             {/if}
             {#if entry.request_id}
               {@const rid = entry.request_id}
