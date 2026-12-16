@@ -106,5 +106,11 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 - Acceptance: modal terbuka/tutup (Esc, klik luar), fokus kembali ke ikon; detail error muncul penuh; timeline benar saat ada >1 baris per request; tidak ada id/secret yang bocor di detail; test backend dan frontend lolos.
 - CODER: native
 
+### T11: Poles modal detail (fokus + alias/combo)
+- Goal: (a) fokus kembali ke ikon pemicu setelah modal ditutup lewat aksi "Filter request ini" (dan semua cara tutup). (b) Tampilkan baris "Model diminta" (alias/combo yang dikirim client, mis. `ont/deepseek-v4-pro-0813`) di ringkasan modal: tambah `LogEntry.requested_model: Option<String>` (diisi dari nilai yang sudah dipakai di baris "started"; lewat scrubber/panjang dibatasi seperti message).
+- Files: `shared/console_log.rs`, `features/gateway/executor.rs` (+ executor_io/streaming bila baris selesai/error ikut mengisi), `frontend/web/src/features/console-log/{logic/console-log.ts,logic/console-log-view.ts,ui/LogDetailModal.svelte,ui/ConsoleLogPage.svelte}`, test.
+- Acceptance: test fokus kembali (unit/logic atau cek handler), field muncul di JSON, modal menampilkan baris bila ada dan menyembunyikannya bila kosong; semua test lolos.
+- CODER: native
+
 ## Setelah semua task
 Full test sekali: cargo test, frontend check/build, e2e.
