@@ -1,6 +1,6 @@
 //! Candidate resolution, failover loop, and status classification.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     Json,
@@ -14,16 +14,17 @@ use crate::{
     features::keys::check_key_token_quota,
     keys::ExternalKeyProvider,
     outbound::{OutboundByteStream, OutboundError},
+    shared::console_log::{LogEntry, console_log},
     shared::http::{
         ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc, headers_to_json,
-        map_db_error, map_outbound_error,
+        map_db_error, map_outbound_error, next_detail_id,
     },
 };
 
 use super::{
     admission,
     executor_io::{
-        build_upstream_request, finish_successful_candidate, provider_endpoint_url,
+        build_upstream_request, elapsed_ms, finish_successful_candidate, provider_endpoint_url,
         record_client_error_detail,
     },
     translate::{FormatLabel, translate_request},
@@ -40,6 +41,8 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) timestamp: String,
     pub(super) date_key: String,
     pub(super) req_headers_json: Value,
+    pub(super) request_id: String,
+    pub(super) started: Instant,
 }
 
 enum AttemptControl {
@@ -93,6 +96,8 @@ pub(crate) async fn execute_gateway_chat(
         timestamp,
         date_key,
         req_headers_json: headers_to_json(client_headers),
+        request_id: next_detail_id("gw", now_secs),
+        started: Instant::now(),
     };
 
     let permit = match api_key {
@@ -209,7 +214,14 @@ async fn run_candidate_loop(
         }
     }
 
-    exhausted_candidates_response(saw_rate_limit, last_upstream_rejection)
+    let response = exhausted_candidates_response(saw_rate_limit, last_upstream_rejection);
+    console_log().push(
+        LogEntry::error("gateway", "all candidates failed")
+            .request_id(ctx.request_id.clone())
+            .status(response.status().as_u16())
+            .duration_ms(elapsed_ms(ctx.started)),
+    );
+    response
 }
 
 async fn dispatch_candidate(
@@ -232,6 +244,18 @@ async fn dispatch_candidate(
         };
     let requested_alias =
         (ctx.requested_model != candidate.upstream_model).then(|| ctx.requested_model.clone());
+    console_log().push(
+        LogEntry::info(
+            "gateway",
+            format!(
+                "{} {} -> {}/{} started",
+                ctx.endpoint, ctx.requested_model, candidate.provider, candidate.upstream_model
+            ),
+        )
+        .request_id(ctx.request_id.clone())
+        .provider(candidate.provider.clone())
+        .model(candidate.upstream_model.clone()),
+    );
     let guard = ctx.state.live_usage.begin(
         candidate.provider.clone(),
         candidate.upstream_model.clone(),
@@ -256,7 +280,7 @@ async fn dispatch_candidate(
         }
         Err(_) => {
             guard.finish_error();
-            return AttemptControl::RetryNext;
+            return retry_next(ctx, candidate, None);
         }
     };
 
@@ -288,12 +312,12 @@ async fn classify_upstream_status(
         *saw_rate_limit = true;
         guard.finish_error();
         byte_stream.finish_cleanup().await;
-        return AttemptControl::RetryNext;
+        return retry_next(ctx, candidate, Some(status));
     }
     if status.is_server_error() {
         guard.finish_error();
         byte_stream.finish_cleanup().await;
-        return AttemptControl::RetryNext;
+        return retry_next(ctx, candidate, Some(status));
     }
     if status.is_client_error() {
         *last_upstream_rejection = Some(status);
@@ -303,8 +327,9 @@ async fn classify_upstream_status(
             status,
             StatusCode::UNAUTHORIZED | StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN
         ) {
-            return AttemptControl::RetryNext;
+            return retry_next(ctx, candidate, Some(status));
         }
+        log_attempt_error(ctx, candidate, Some(status), "upstream request rejected");
         return AttemptControl::Respond(
             (status, Json(json!({"error": "upstream request rejected"}))).into_response(),
         );
@@ -312,9 +337,44 @@ async fn classify_upstream_status(
     if !status.is_success() {
         guard.finish_error();
         byte_stream.finish_cleanup().await;
-        return AttemptControl::RetryNext;
+        return retry_next(ctx, candidate, Some(status));
     }
     AttemptControl::Ready(byte_stream, guard)
+}
+
+fn log_attempt_error(
+    ctx: &ExecutionContext<'_>,
+    candidate: &ExecutionCandidate,
+    status: Option<StatusCode>,
+    message: &str,
+) {
+    let mut entry = LogEntry::error(
+        "gateway",
+        format!(
+            "error {} {}/{}: {message}",
+            status.map_or_else(|| "-".to_owned(), |s| s.as_u16().to_string()),
+            candidate.provider,
+            candidate.upstream_model
+        ),
+    )
+    .request_id(ctx.request_id.clone())
+    .provider(candidate.provider.clone())
+    .model(candidate.upstream_model.clone())
+    .duration_ms(elapsed_ms(ctx.started));
+    if let Some(status) = status {
+        entry = entry.status(status.as_u16());
+    }
+    console_log().push(entry);
+}
+
+/// Fallback point: logs a failed attempt and moves on to the next candidate.
+fn retry_next(
+    ctx: &ExecutionContext<'_>,
+    candidate: &ExecutionCandidate,
+    status: Option<StatusCode>,
+) -> AttemptControl {
+    log_attempt_error(ctx, candidate, status, "trying next");
+    AttemptControl::RetryNext
 }
 
 fn exhausted_candidates_response(

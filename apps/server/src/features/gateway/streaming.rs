@@ -1,6 +1,6 @@
 //! SSE upstream-to-client streaming relay and asynchronous usage logging.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     body::Body,
@@ -18,13 +18,16 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::{
     db::{Database, DbError, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError},
-    shared::http::{ActiveRequestGuard, UsageLiveTracker, next_detail_id},
+    shared::{
+        console_log::{LogEntry, console_log},
+        http::{ActiveRequestGuard, UsageLiveTracker, next_detail_id},
+    },
     stream::{SseFrame, SseLineParser},
 };
 
 use super::{
     admission::{self, Ownership},
-    executor_io::build_usage_meta,
+    executor_io::{build_usage_meta, elapsed_ms},
     translate::{
         FormatLabel, StreamTranslatorState, extract_sse_usage_tokens,
         extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
@@ -50,6 +53,8 @@ pub(crate) struct StreamResponseContext {
     pub(crate) req_headers_json: Value,
     pub(crate) resp_headers_json: Value,
     pub(crate) upstream_is_sse: bool,
+    pub(crate) request_id: String,
+    pub(crate) started: Instant,
 }
 
 struct StreamRelayState {
@@ -96,7 +101,16 @@ pub(super) fn stream_gateway_response(
         drop(relay_owner);
         let usage_result = record_stream_usage(&ctx, &relay).await;
         if let Err(error) = &usage_result {
-            eprintln!("gateway stream usage accounting persistence failed: {error}");
+            console_log().push_stderr(
+                LogEntry::error(
+                    "gateway",
+                    format!("stream usage accounting persistence failed: {error}"),
+                )
+                .request_id(ctx.request_id.clone())
+                .provider(ctx.provider.clone())
+                .model(ctx.upstream_model.clone())
+                .duration_ms(elapsed_ms(ctx.started)),
+            );
             if !relay.disconnected {
                 let _ = tx
                     .send(Ok(Bytes::from_static(
@@ -105,8 +119,35 @@ pub(super) fn stream_gateway_response(
                     .await;
             }
         }
+        let stream_ok =
+            usage_result.is_ok() && !relay.disconnected && relay.stream_error_status.is_none();
+        let duration_ms = elapsed_ms(ctx.started);
+        let entry = if stream_ok {
+            LogEntry::info("gateway", format!("done 200 {duration_ms}ms")).status(200)
+        } else {
+            let reason = if relay.disconnected {
+                "client disconnected"
+            } else {
+                "stream failed"
+            };
+            let entry = LogEntry::error("gateway", format!("error {reason} {duration_ms}ms"));
+            match relay
+                .stream_error_status
+                .and_then(|s| u16::try_from(s).ok())
+            {
+                Some(status) => entry.status(status),
+                None => entry,
+            }
+        };
+        console_log().push(
+            entry
+                .request_id(ctx.request_id.clone())
+                .provider(ctx.provider.clone())
+                .model(ctx.upstream_model.clone())
+                .duration_ms(duration_ms),
+        );
         if let Some(guard) = guard {
-            if usage_result.is_ok() && !relay.disconnected && relay.stream_error_status.is_none() {
+            if stream_ok {
                 guard.finish_success();
             } else {
                 guard.finish_error();

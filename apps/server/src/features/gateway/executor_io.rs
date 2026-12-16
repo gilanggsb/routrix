@@ -1,6 +1,6 @@
 //! Outbound upstream request construction, response decoding, and usage recording.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     Json,
@@ -13,6 +13,7 @@ use crate::{
     db::{DbError, ExecutionCandidate, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
     shared::{
+        console_log::{LogEntry, console_log},
         http::{ActiveRequestGuard, ApiError, headers_to_json, map_outbound_error, next_detail_id},
         security::{scrub_inline_error_secrets, scrub_inline_secrets_in_value},
     },
@@ -129,7 +130,13 @@ pub(super) async fn record_client_error_detail(
         })
         .await
     {
-        eprintln!("gateway client error detail persistence failed: {error}");
+        console_log().push_stderr(
+            LogEntry::error(
+                "gateway",
+                format!("client error detail persistence failed: {error}"),
+            )
+            .request_id(ctx.request_id.clone()),
+        );
     }
     ctx.state.live_usage.notify_update();
 }
@@ -174,6 +181,10 @@ async fn collect_error_body_preview(
     })
 }
 
+pub(super) fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 pub(super) async fn finish_successful_candidate(
     ctx: &ExecutionContext<'_>,
     candidate: ExecutionCandidate,
@@ -211,6 +222,8 @@ pub(super) async fn finish_successful_candidate(
                 req_headers_json: ctx.req_headers_json.clone(),
                 resp_headers_json,
                 upstream_is_sse,
+                request_id: ctx.request_id.clone(),
+                started: ctx.started,
             },
         );
         return response;
@@ -227,6 +240,14 @@ pub(super) async fn finish_successful_candidate(
         Ok(json) => json,
         Err(_) => {
             guard.finish_error();
+            console_log().push(
+                LogEntry::error("gateway", "error 502 invalid upstream response")
+                    .request_id(ctx.request_id.clone())
+                    .provider(candidate.provider.clone())
+                    .model(candidate.upstream_model.clone())
+                    .status(502)
+                    .duration_ms(elapsed_ms(ctx.started)),
+            );
             return match permit {
                 Some(owner) => admission::attach(ApiError::BadGateway.into_response(), owner),
                 None => ApiError::BadGateway.into_response(),
@@ -237,7 +258,17 @@ pub(super) async fn finish_successful_candidate(
     if let Err(error) = record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await
     {
         guard.finish_error();
-        eprintln!("gateway usage accounting persistence failed: {error}");
+        console_log().push_stderr(
+            LogEntry::error(
+                "gateway",
+                format!("usage accounting persistence failed: {error}"),
+            )
+            .request_id(ctx.request_id.clone())
+            .provider(candidate.provider.clone())
+            .model(candidate.upstream_model.clone())
+            .status(503)
+            .duration_ms(elapsed_ms(ctx.started)),
+        );
         let err_response = (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({
@@ -252,6 +283,15 @@ pub(super) async fn finish_successful_candidate(
         };
     }
     guard.finish_success();
+    let duration_ms = elapsed_ms(ctx.started);
+    console_log().push(
+        LogEntry::info("gateway", format!("done 200 {duration_ms}ms"))
+            .request_id(ctx.request_id.clone())
+            .provider(candidate.provider.clone())
+            .model(candidate.upstream_model.clone())
+            .status(200)
+            .duration_ms(duration_ms),
+    );
     let response = (StatusCode::OK, Json(client_json)).into_response();
     match permit {
         Some(owner) => admission::attach(response, owner),

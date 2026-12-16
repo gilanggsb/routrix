@@ -13,7 +13,10 @@ use server::{
     db::Database,
     keys::{ExternalKeyProvider, FileExternalKeyProvider},
     routes,
-    shared::http::resolve_auth_config_path,
+    shared::{
+        console_log::{LogEntry, console_log},
+        http::resolve_auth_config_path,
+    },
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -585,12 +588,19 @@ async fn run(args: &[String]) -> Result<(), String> {
         }
     };
     for warning in warnings {
-        eprintln!("routrix: warning: {warning}");
+        console_log().push_stderr(LogEntry::warn(
+            "startup",
+            format!("routrix: warning: {warning}"),
+        ));
     }
 
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .map_err(|error| format!("cannot listen on {address}: {error}"))?;
+    console_log().push(LogEntry::info(
+        "startup",
+        format!("Routrix listening on http://{address}"),
+    ));
     println!("Routrix listening on http://{address}");
     axum::serve(
         listener,
@@ -610,7 +620,10 @@ async fn main() -> ExitCode {
     match run(&args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("routrix: startup failed: {message}");
+            console_log().push_stderr(LogEntry::error(
+                "startup",
+                format!("routrix: startup failed: {message}"),
+            ));
             ExitCode::FAILURE
         }
     }

@@ -57,8 +57,8 @@ async fn console_log_endpoints_require_auth_stream_and_clear() {
     let cookie = cookie_from(&login(&router, PASSWORD).await);
     let csrf = csrf_for(&router, &cookie).await;
 
-    console_log().clear();
-    console_log().info("test", "first line");
+    // Other tests write to the shared buffer too, so every check uses unique markers.
+    console_log().info("test", "console-log-test first line");
 
     // Snapshot endpoint.
     let res = router
@@ -74,8 +74,13 @@ async fn console_log_endpoints_require_auth_stream_and_clear() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let body = response_json(res).await;
-    assert_eq!(body["entries"][0]["message"], "first line");
-    assert_eq!(body["entries"][0]["level"], "info");
+    let first = body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["message"] == "console-log-test first line")
+        .expect("marker line in snapshot");
+    assert_eq!(first["level"], "info");
 
     // Stream: snapshot first, then a newly pushed line.
     let mut stream = router
@@ -98,12 +103,22 @@ async fn console_log_endpoints_require_auth_stream_and_clear() {
 
     let first = read_frame(&mut stream).await;
     let snapshot: Value = serde_json::from_str(first.strip_prefix("data: ").unwrap()).unwrap();
-    assert_eq!(snapshot["entries"][0]["message"], "first line");
+    assert!(
+        snapshot["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["message"] == "console-log-test first line")
+    );
 
-    console_log().warn("test", "live line");
-    let second = read_frame(&mut stream).await;
-    let entry: Value = serde_json::from_str(second.strip_prefix("data: ").unwrap()).unwrap();
-    assert_eq!(entry["message"], "live line");
+    console_log().warn("test", "console-log-test live line");
+    let entry = loop {
+        let frame = read_frame(&mut stream).await;
+        let entry: Value = serde_json::from_str(frame.strip_prefix("data: ").unwrap()).unwrap();
+        if entry["message"] == "console-log-test live line" {
+            break entry;
+        }
+    };
     assert_eq!(entry["level"], "warn");
 
     // DELETE without CSRF is rejected and keeps the buffer.
@@ -118,8 +133,13 @@ async fn console_log_endpoints_require_auth_stream_and_clear() {
         ))
         .await
         .unwrap();
-    assert!(res.status().is_client_error());
-    assert!(!console_log().snapshot().is_empty());
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        console_log()
+            .snapshot()
+            .iter()
+            .any(|e| e.message == "console-log-test live line")
+    );
 
     // DELETE with valid CSRF empties the buffer.
     let res = router
@@ -134,5 +154,10 @@ async fn console_log_endpoints_require_auth_stream_and_clear() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    assert!(console_log().snapshot().is_empty());
+    assert!(
+        !console_log()
+            .snapshot()
+            .iter()
+            .any(|e| e.message.starts_with("console-log-test"))
+    );
 }
