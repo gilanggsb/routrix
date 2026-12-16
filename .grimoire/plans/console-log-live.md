@@ -57,7 +57,7 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 ### T3: Endpoint snapshot, stream, clear
 - Files: `features/console_log/{mod,handlers}.rs` (baru), `api.rs`, `routes.rs` (termasuk `DASHBOARD_HTML_ROUTES`).
 - Acceptance: tanpa login 401; DELETE tanpa CSRF ditolak; SSE kirim snapshot lalu baris baru; test integrasi.
-- CODER: agy
+- CODER: native (diganti dari agy: ManageTask DENIED di headless run)
 
 ### T4: Emitter di titik log
 - Ganti `eprintln!/println!` (`main.rs:420,426,445`, `admission.rs:82`, `executor_io.rs:131,294`, `streaming.rs:99`, `outbound/types.rs:234`). Tambah baris siklus request: mulai (`executor.rs:235`), selesai/error (`executor_io.rs:283,293,308`, `streaming.rs:110,112`), fallback antar kandidat (lokasi dicari saat implementasi).
