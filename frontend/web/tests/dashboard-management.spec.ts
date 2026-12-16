@@ -525,6 +525,9 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(menuButton).toBeVisible();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(nav).toBeHidden();
+  // The closed drawer only turns inert once the shell has hydrated and
+  // detected the mobile viewport; clicking the menu before that is lost.
+  await expect(page.locator('#rx-dashboard-sidebar')).toHaveAttribute('inert', '');
 
   const mobileLayout = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,

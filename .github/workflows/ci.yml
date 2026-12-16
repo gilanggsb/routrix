@@ -83,4 +83,9 @@ jobs:
         working-directory: frontend/web
       # The Playwright web server builds with --offline, so fetch crates first.
       - run: cargo fetch --locked
+      # The Playwright web server and the launcher scripts compile the server on
+      # demand, and a cold release build outlasts their startup timeouts on CI.
+      # Build both feature variants up front so those builds are no-ops.
+      - run: cargo build --release --locked --features server/e2e-fixture
+      - run: cargo build --release --locked --bin server --bin provision_test_auth
       - run: make test-e2e
