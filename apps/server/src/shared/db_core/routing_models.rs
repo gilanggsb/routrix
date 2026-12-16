@@ -63,16 +63,42 @@ pub struct ExecutionCandidate {
 
 impl ExecutionCandidate {
     /// Human-friendly provider label for console messages:
-    /// `Node Name [first 8 chars of id]`, or the plain id without a name.
+    /// `Node Name [first 8 chars of the UUID in the id]`, or the plain id without a name.
     pub fn provider_label(&self) -> String {
         match self.provider_name.as_deref().map(str::trim) {
             Some(name) if !name.is_empty() => {
-                let short: String = self.provider.chars().take(8).collect();
+                let short = short_provider_id(&self.provider);
                 format!("{name} [{short}]")
             }
             _ => self.provider.clone(),
         }
     }
+}
+
+/// First 8 chars of the UUID inside a provider id such as
+/// `openai-compatible-chat-<uuid>`; falls back to the first 8 chars of the id.
+fn short_provider_id(id: &str) -> String {
+    let is_uuid = |s: &str| {
+        let parts: Vec<&str> = s.split('-').collect();
+        s.len() == 36
+            && parts.len() == 5
+            && parts
+                .iter()
+                .zip([8, 4, 4, 4, 12])
+                .all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    let uuid = id
+        .char_indices()
+        .filter(|(i, c)| *i == 0 || *c == '-')
+        .map(|(i, _)| {
+            if i == 0 && !id.starts_with('-') {
+                0
+            } else {
+                i + 1
+            }
+        })
+        .find_map(|start| id.get(start..).filter(|rest| is_uuid(rest)));
+    uuid.unwrap_or(id).chars().take(8).collect()
 }
 
 impl fmt::Debug for ExecutionCandidate {

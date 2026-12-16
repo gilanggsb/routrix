@@ -271,4 +271,14 @@ mod tests {
             "openai-compatible-chat-1234abcd-0000"
         );
     }
+
+    #[test]
+    fn candidate_label_uses_uuid_prefix_of_id() {
+        let mut candidate = candidates_for("My Node").remove(0);
+        candidate.provider =
+            "openai-compatible-chat-6edf9186-1111-2222-3333-444455556666".to_owned();
+        assert_eq!(candidate.provider_label(), "My Node [6edf9186]");
+        candidate.provider = "6edf9186-1111-2222-3333-444455556666".to_owned();
+        assert_eq!(candidate.provider_label(), "My Node [6edf9186]");
+    }
 }
