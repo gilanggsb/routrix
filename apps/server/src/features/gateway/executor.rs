@@ -249,7 +249,10 @@ async fn dispatch_candidate(
             "gateway",
             format!(
                 "{} {} -> {}/{} started",
-                ctx.endpoint, ctx.requested_model, candidate.provider, candidate.upstream_model
+                ctx.endpoint,
+                ctx.requested_model,
+                candidate.provider_label(),
+                candidate.upstream_model
             ),
         )
         .request_id(ctx.request_id.clone())
@@ -353,7 +356,7 @@ fn log_attempt_error(
         format!(
             "error {} {}/{}: {message}",
             status.map_or_else(|| "-".to_owned(), |s| s.as_u16().to_string()),
-            candidate.provider,
+            candidate.provider_label(),
             candidate.upstream_model
         ),
     )

@@ -64,6 +64,10 @@ struct StreamRelayState {
     completion_tokens: i64,
     cached_tokens: i64,
     disconnected: bool,
+    /// The `[DONE]` frame was forwarded to the client. A later client close is not an error.
+    done_forwarded: bool,
+    /// Client closed after `[DONE]`; keep draining upstream (usage) without sending.
+    client_gone: bool,
     stream_error_status: Option<i64>,
     raw_json_buf: Vec<u8>,
 }
@@ -77,6 +81,8 @@ impl Default for StreamRelayState {
             completion_tokens: 0,
             cached_tokens: 0,
             disconnected: false,
+            done_forwarded: false,
+            client_gone: false,
             stream_error_status: None,
             raw_json_buf: Vec::new(),
         }
@@ -124,6 +130,13 @@ pub(super) fn stream_gateway_response(
         let duration_ms = elapsed_ms(ctx.started);
         let entry = if stream_ok {
             LogEntry::info("gateway", format!("done 200 {duration_ms}ms")).status(200)
+        } else if relay.disconnected && relay.stream_error_status.is_none() && usage_result.is_ok()
+        {
+            LogEntry::warn(
+                "gateway",
+                format!("client disconnected before completion {duration_ms}ms"),
+            )
+            .status(499)
         } else {
             let reason = if relay.disconnected {
                 "client disconnected"
@@ -182,7 +195,7 @@ async fn relay_upstream_chunks(
 ) {
     loop {
         let next = tokio::select! {
-            _ = tx.closed() => {
+            _ = tx.closed(), if !relay.done_forwarded => {
                 relay.disconnected = true;
                 break;
             }
@@ -318,6 +331,7 @@ async fn emit_translated_sse_frames(
     relay: &mut StreamRelayState,
 ) -> bool {
     for frame in frames {
+        let upstream_done = frame.is_done();
         if !frame.is_done()
             && let Ok(up_val) = serde_json::from_str::<Value>(&frame.data)
         {
@@ -352,14 +366,185 @@ async fn emit_translated_sse_frames(
                     relay.cached_tokens = cached;
                 }
             }
+            if relay.client_gone {
+                continue;
+            }
             if tx
                 .send(Ok(Bytes::from(out_frame.to_sse_bytes())))
                 .await
                 .is_err()
             {
-                return false;
+                if !relay.done_forwarded {
+                    return false;
+                }
+                relay.client_gone = true;
             }
+        }
+        if upstream_done && !relay.client_gone {
+            relay.done_forwarded = true;
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+        time::Duration,
+    };
+
+    use tokio::sync::mpsc;
+    use tokio_stream::StreamExt;
+
+    use super::*;
+    use crate::shared::console_log::LogLevel;
+
+    struct Harness {
+        db: Arc<Database>,
+        root: PathBuf,
+        request_id: String,
+    }
+
+    async fn harness(name: &str) -> Harness {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "routrix-stream-{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = Database::open(&root).await.unwrap();
+        let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+        db.migrate(&keys).await.unwrap();
+        Harness {
+            db: Arc::new(db),
+            root,
+            request_id: format!("req-{name}-{}", std::process::id()),
+        }
+    }
+
+    fn start_stream(
+        h: &Harness,
+    ) -> (
+        mpsc::Sender<Result<Bytes, OutboundError>>,
+        impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+    ) {
+        let (up_tx, up_rx) = mpsc::channel(8);
+        let upstream = OutboundByteStream {
+            status: StatusCode::OK,
+            headers: Default::default(),
+            final_url: String::new(),
+            rx: up_rx,
+            cleanup: None,
+            cleanup_owner: None,
+        };
+        let live_usage = Arc::new(UsageLiveTracker::new());
+        let guard = live_usage.begin("prov-1".to_owned(), "m".to_owned(), None, 0);
+        let resp = stream_gateway_response(
+            upstream,
+            None,
+            StreamResponseContext {
+                db: Arc::clone(&h.db),
+                live_usage,
+                active_guard: Some(guard),
+                client_format: FormatLabel::OpenAi,
+                upstream_format: FormatLabel::OpenAi,
+                provider: "prov-1".to_owned(),
+                upstream_model: "m".to_owned(),
+                connection_id: "conn-1".to_owned(),
+                requested_model: "m".to_owned(),
+                api_key_id: None,
+                endpoint: "/v1/chat/completions",
+                now_secs: 1,
+                timestamp: "2026-12-10T01:00:00Z".to_owned(),
+                date_key: "2026-12-10".to_owned(),
+                req_headers_json: json!({}),
+                resp_headers_json: json!({}),
+                upstream_is_sse: true,
+                request_id: h.request_id.clone(),
+                started: Instant::now(),
+            },
+        );
+        (up_tx, resp.into_body().into_data_stream())
+    }
+
+    async fn final_log(h: &Harness) -> LogEntry {
+        for _ in 0..200 {
+            let found = console_log().snapshot().into_iter().find(|e| {
+                e.request_id.as_deref() == Some(h.request_id.as_str()) && e.duration_ms.is_some()
+            });
+            if let Some(entry) = found {
+                return entry;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("no final log line");
+    }
+
+    async fn usage_status(h: &Harness) -> (i64, i64) {
+        let status: i64 = sqlx::query_scalar("SELECT status FROM requestDetails LIMIT 1")
+            .fetch_one(&h.db.pool)
+            .await
+            .unwrap();
+        let tokens: i64 = sqlx::query_scalar("SELECT completionTokens FROM usageHistory LIMIT 1")
+            .fetch_one(&h.db.pool)
+            .await
+            .unwrap();
+        (status, tokens)
+    }
+
+    const CHUNK: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+    const USAGE: &str =
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":7}}\n\n";
+
+    #[tokio::test]
+    async fn client_close_after_done_is_success() {
+        let h = harness("after-done").await;
+        let (up_tx, mut body) = start_stream(&h);
+        up_tx.send(Ok(Bytes::from(CHUNK))).await.unwrap();
+        up_tx.send(Ok(Bytes::from(USAGE))).await.unwrap();
+        up_tx
+            .send(Ok(Bytes::from("data: [DONE]\n\n")))
+            .await
+            .unwrap();
+        let mut seen = String::new();
+        while !seen.contains("[DONE]") {
+            let chunk = body.next().await.unwrap().unwrap();
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        drop(body);
+        // Usage that arrives after [DONE] must still be counted.
+        up_tx
+            .send(Ok(Bytes::from(
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":9}}\n\n",
+            )))
+            .await
+            .unwrap();
+        drop(up_tx);
+        let entry = final_log(&h).await;
+        assert_eq!(entry.level, LogLevel::Info);
+        assert_eq!(entry.status, Some(200));
+        assert_eq!(usage_status(&h).await, (200, 9));
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn client_close_before_done_is_warn_with_499() {
+        let h = harness("before-done").await;
+        let (up_tx, mut body) = start_stream(&h);
+        up_tx.send(Ok(Bytes::from(CHUNK))).await.unwrap();
+        up_tx.send(Ok(Bytes::from(USAGE))).await.unwrap();
+        let _ = body.next().await.unwrap().unwrap();
+        drop(body);
+        let entry = final_log(&h).await;
+        assert_eq!(entry.level, LogLevel::Warn);
+        assert_eq!(entry.status, Some(499));
+        assert_eq!(usage_status(&h).await.0, 499);
+        drop(up_tx);
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
 }

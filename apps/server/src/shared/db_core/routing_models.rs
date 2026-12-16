@@ -52,11 +52,27 @@ pub struct PricingRate {
 pub struct ExecutionCandidate {
     pub connection_id: String,
     pub provider: String,
+    /// User-set display name of the linked provider node, when present.
+    pub provider_name: Option<String>,
     pub upstream_model: String,
     pub base_url: String,
     pub api_key: Option<String>,
     pub format: FormatLabel,
     pub proxy: Option<ProxyEndpointConfig>,
+}
+
+impl ExecutionCandidate {
+    /// Human-friendly provider label for console messages:
+    /// `Node Name [first 8 chars of id]`, or the plain id without a name.
+    pub fn provider_label(&self) -> String {
+        match self.provider_name.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => {
+                let short: String = self.provider.chars().take(8).collect();
+                format!("{name} [{short}]")
+            }
+            _ => self.provider.clone(),
+        }
+    }
 }
 
 impl fmt::Debug for ExecutionCandidate {
@@ -65,6 +81,7 @@ impl fmt::Debug for ExecutionCandidate {
             .debug_struct("ExecutionCandidate")
             .field("connection_id", &self.connection_id)
             .field("provider", &self.provider)
+            .field("provider_name", &self.provider_name)
             .field("upstream_model", &self.upstream_model)
             .field("base_url", &self.base_url)
             .field("api_key", &REDACTED)
