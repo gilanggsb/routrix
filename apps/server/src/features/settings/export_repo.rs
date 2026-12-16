@@ -40,7 +40,8 @@ impl Database {
         let settings = get_settings_projected_tx(&mut tx).await?;
         let connections = export_connections(&mut tx, key_provider, &active_key, portable).await?;
         let api_keys = export_api_keys(&mut tx).await?;
-        let provider_nodes = export_provider_nodes(&mut tx).await?;
+        let provider_nodes =
+            export_provider_nodes(&mut tx, key_provider, &active_key, portable).await?;
         let proxy_pools = export_proxy_pools(&mut tx, key_provider, &active_key, portable).await?;
         let combos = export_combos(&mut tx).await?;
         let kv = export_kv(&mut tx).await?;
@@ -140,14 +141,21 @@ async fn export_api_keys(
 
 async fn export_provider_nodes(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+    active_key: &KeyMaterial,
+    portable: bool,
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
         "SELECT id, type, name, data, createdAt, updatedAt FROM providerNodes ORDER BY id",
         |row| {
             let data_str: String = row.get("data");
-            let data: Value =
+            let mut data: Value =
                 serde_json::from_str(&data_str).map_err(|_| DbError::UnsupportedVersion)?;
+            let _ = open_sensitive_json_fields(&mut data, key_provider, true)?;
+            if !portable {
+                seal_sensitive_json_fields(&mut data, active_key)?;
+            }
             Ok(json!({
                 "id": row.get::<String, _>("id"),
                 "type": row.get::<String, _>("type"),

@@ -300,6 +300,19 @@ async fn export_v2_moves_provider_keys_between_machines_and_rejects_bad_passphra
     )
     .await
     .unwrap();
+    db_a.upsert_provider_node(
+        keys_a.as_ref(),
+        &crate::db::ProviderNodeInput {
+            id: "node-a".to_owned(),
+            node_type: "openai-compatible".to_owned(),
+            name: "custom".to_owned(),
+            data: json!({"baseUrl": "https://api.example.com/v1", "apiKey": "sk-node-secret-value"}),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+            updated_at: "2026-12-09T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
     db_a.insert_api_key(
         keys_a.as_ref(),
         "k1",
@@ -353,9 +366,33 @@ async fn export_v2_moves_provider_keys_between_machines_and_rejects_bad_passphra
         .await
         .unwrap();
     assert_eq!(export_res.status(), StatusCode::OK);
+    assert_eq!(
+        export_res.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
     let envelope = response_json(export_res).await;
     let text = envelope.to_string();
     assert!(!text.contains("sk-provider-secret-value"));
+    assert!(!text.contains("sk-node-secret-value"));
+
+    // The node secret is sealed at rest and redacted in API output.
+    let stored = db_a.get_provider_node("node-a").await.unwrap().unwrap();
+    let stored_key = stored.data["apiKey"].as_str().unwrap();
+    assert!(stored_key.starts_with("rtxe:") && !stored_key.contains("sk-node-secret-value"));
+    let nodes_res = router_a
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/provider-nodes")
+                .header("cookie", &cookie_a)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(nodes_res.status(), StatusCode::OK);
+    let nodes_text = response_json(nodes_res).await.to_string();
+    assert!(!nodes_text.contains("sk-node-secret-value") && !nodes_text.contains("rtxe:"));
     assert!(!text.contains("rtxe:v1:"));
     assert!(!text.contains("keyHash"));
 
@@ -441,6 +478,9 @@ async fn export_v2_moves_provider_keys_between_machines_and_rejects_bad_passphra
         .unwrap()
         .unwrap();
     assert_eq!(record.data["apiKey"], "sk-provider-secret-value");
+    let node_b = db_b.get_provider_node("node-a").await.unwrap().unwrap();
+    let node_b_key = node_b.data["apiKey"].as_str().unwrap();
+    assert!(node_b_key.starts_with("rtxe:") && !node_b_key.contains("sk-node-secret-value"));
     assert!(
         db_b.resolve_api_key_for_request("gateway-key-0123456789abcdef-0123456789")
             .await

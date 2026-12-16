@@ -68,14 +68,17 @@ async fn compatibility_crud_redaction_and_delete_roundtrip() {
             .is_none()
     );
 
-    db.upsert_provider_node(&ProviderNodeInput {
-        id: "node-1".to_owned(),
-        node_type: "openai-compatible".to_owned(),
-        name: "Custom Node".to_owned(),
-        data: json!({ "baseUrl": "https://api.example.com/v1" }),
-        created_at: "2026-12-10T00:00:00Z".to_owned(),
-        updated_at: "2026-12-10T00:00:00Z".to_owned(),
-    })
+    db.upsert_provider_node(
+        &keys,
+        &ProviderNodeInput {
+            id: "node-1".to_owned(),
+            node_type: "openai-compatible".to_owned(),
+            name: "Custom Node".to_owned(),
+            data: json!({ "baseUrl": "https://api.example.com/v1" }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        },
+    )
     .await
     .unwrap();
     assert!(db.delete_provider_node("node-1").await.unwrap());
@@ -214,6 +217,60 @@ async fn compatibility_crud_redaction_and_delete_roundtrip() {
     assert!(!export_str.contains("raw-sql-secret"));
     assert!(export_str.contains("rtxe:v1:"));
     db.import_database(&keys, &exported).await.unwrap();
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn provider_node_secrets_are_sealed_legacy_rows_resealed_and_rotated() {
+    let root = unique_dir("t6-node-secrets");
+    let db = Database::open(&root).await.unwrap();
+    let mut keys = InMemoryKeyProvider::single(1, [0x31u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
+
+    // A legacy row with a raw secret stays readable.
+    db.insert_raw_provider_node_for_test(
+        "legacy",
+        "openai-compatible",
+        "Legacy",
+        &json!({ "baseUrl": "https://api.example.com/v1", "apiKey": "sk-legacy-node" }),
+    )
+    .await
+    .unwrap();
+    let legacy = db.get_provider_node("legacy").await.unwrap().unwrap();
+    assert_eq!(legacy.data["apiKey"], "sk-legacy-node");
+
+    // Rewriting it (secret omitted) seals the stored secret.
+    db.upsert_provider_node(
+        &keys,
+        &ProviderNodeInput {
+            id: "legacy".to_owned(),
+            node_type: "openai-compatible".to_owned(),
+            name: "Legacy".to_owned(),
+            data: json!({ "baseUrl": "https://api.example.com/v1" }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    let sealed = db.get_provider_node("legacy").await.unwrap().unwrap();
+    let sealed_key = sealed.data["apiKey"].as_str().unwrap();
+    assert!(sealed_key.starts_with("rtxe:v1:00000001:"));
+
+    // Rotation re-seals nodes with the new key version.
+    keys.add_version(2, [0x32u8; 32], true).unwrap();
+    assert_eq!(db.rotate_encryption_key(&keys, 2, false).await.unwrap(), 1);
+    let rotated = db.get_provider_node("legacy").await.unwrap().unwrap();
+    assert!(
+        rotated.data["apiKey"]
+            .as_str()
+            .unwrap()
+            .starts_with("rtxe:v1:00000002:")
+    );
+    let exported = db.export_database(&keys).await.unwrap().to_string();
+    assert!(!exported.contains("sk-legacy-node"));
 
     db.close().await;
     let _ = fs::remove_dir_all(&root);

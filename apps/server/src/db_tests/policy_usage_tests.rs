@@ -158,14 +158,17 @@ async fn save_boundaries_reject_unsafe_urls_in_nodes_pools_and_connections() {
         "file:///etc/passwd",
     ] {
         let err_node = db
-            .upsert_provider_node(&ProviderNodeInput {
-                id: "node-bad".to_owned(),
-                node_type: "openai-compatible".to_owned(),
-                name: "Bad Node".to_owned(),
-                data: json!({ "baseUrl": bad_url }),
-                created_at: "2026-12-09T00:00:00Z".to_owned(),
-                updated_at: "2026-12-09T00:00:00Z".to_owned(),
-            })
+            .upsert_provider_node(
+                &keys,
+                &ProviderNodeInput {
+                    id: "node-bad".to_owned(),
+                    node_type: "openai-compatible".to_owned(),
+                    name: "Bad Node".to_owned(),
+                    data: json!({ "baseUrl": bad_url }),
+                    created_at: "2026-12-09T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-09T00:00:00Z".to_owned(),
+                },
+            )
             .await
             .unwrap_err();
         assert_eq!(err_node, DbError::InvalidInput, "node accepted {bad_url}");
@@ -208,14 +211,17 @@ async fn save_boundaries_reject_unsafe_urls_in_nodes_pools_and_connections() {
     }
 
     // Valid public literal node succeeds.
-    db.upsert_provider_node(&ProviderNodeInput {
-        id: "node-ok".to_owned(),
-        node_type: "openai-compatible".to_owned(),
-        name: "Public Node".to_owned(),
-        data: json!({ "baseUrl": "https://api.example.com/v1" }),
-        created_at: "2026-12-09T00:00:00Z".to_owned(),
-        updated_at: "2026-12-09T00:00:00Z".to_owned(),
-    })
+    db.upsert_provider_node(
+        &keys,
+        &ProviderNodeInput {
+            id: "node-ok".to_owned(),
+            node_type: "openai-compatible".to_owned(),
+            name: "Public Node".to_owned(),
+            data: json!({ "baseUrl": "https://api.example.com/v1" }),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+            updated_at: "2026-12-09T00:00:00Z".to_owned(),
+        },
+    )
     .await
     .unwrap();
     assert_eq!(db.list_provider_nodes().await.unwrap().len(), 1);

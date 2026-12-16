@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::{
     features::{
         models::insert_combo_row,
-        providers::{insert_provider_node_row, validate_outbound_urls_in_json},
+        providers::{insert_provider_node_row_with_data, validate_outbound_urls_in_json},
         proxy_pools::insert_proxy_pool_row_with_data,
         usage::{
             insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row,
@@ -27,7 +27,7 @@ use super::legacy_9router::{is_legacy_9router_payload, normalize_9router_import_
 struct ValidatedImport<'a> {
     settings: &'a Map<String, Value>,
     connections: Vec<(&'a Map<String, Value>, Value)>,
-    provider_nodes: &'a [Value],
+    provider_nodes: Vec<(&'a Map<String, Value>, Value)>,
     proxy_pools: Vec<(&'a Map<String, Value>, Value)>,
     api_keys: Vec<(&'a Map<String, Value>, String)>,
     combos: &'a [Value],
@@ -127,10 +127,14 @@ fn validate_import_bundle<'a>(
         &active_key,
         allow_legacy_plaintext,
     )?;
+    let mut sealed_nodes = Vec::with_capacity(provider_nodes.len());
     for item in provider_nodes {
         let obj = item.as_object().ok_or(DbError::InvalidInput)?;
-        let data = obj.get("data").ok_or(DbError::InvalidInput)?;
-        validate_outbound_urls_in_json(data, true)?;
+        let mut data = obj.get("data").cloned().ok_or(DbError::InvalidInput)?;
+        validate_outbound_urls_in_json(&data, true)?;
+        let _ = open_sensitive_json_fields(&mut data, key_provider, allow_legacy_plaintext)?;
+        seal_sensitive_json_fields(&mut data, &active_key)?;
+        sealed_nodes.push((obj, data));
     }
     let proxy_pools = validate_json_secret_rows(
         raw_proxy_pools,
@@ -143,7 +147,7 @@ fn validate_import_bundle<'a>(
     Ok(ValidatedImport {
         settings,
         connections,
-        provider_nodes,
+        provider_nodes: sealed_nodes,
         proxy_pools,
         api_keys,
         combos: require_array(object, "combos")?,
@@ -262,8 +266,8 @@ async fn insert_validated_entities(
     validated: &ValidatedImport<'_>,
 ) -> Result<(), DbError> {
     insert_validated_connections_and_keys(tx, validated).await?;
-    for item in validated.provider_nodes {
-        insert_provider_node_row(tx, item).await?;
+    for (obj, sealed_data) in &validated.provider_nodes {
+        insert_provider_node_row_with_data(tx, obj, sealed_data).await?;
     }
     for (obj, sealed_data) in &validated.proxy_pools {
         insert_proxy_pool_row_with_data(tx, obj, sealed_data).await?;

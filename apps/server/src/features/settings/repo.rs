@@ -105,6 +105,16 @@ impl Database {
         )
         .await?;
 
+        rotated += rotate_json_table(
+            &mut tx,
+            "SELECT id, data FROM providerNodes",
+            "UPDATE providerNodes SET data = ? WHERE id = ?",
+            key_provider,
+            &target_key,
+            allow_legacy_plaintext,
+        )
+        .await?;
+
         tx.commit().await?;
         self.enforce_sidecar_modes()?;
         Ok(rotated)

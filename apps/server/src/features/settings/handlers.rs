@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{Request, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -172,7 +172,14 @@ pub(crate) async fn database_export_route(
         .map_err(|_| ApiError::Unavailable)?
         .map_err(|_| ApiError::Internal)?;
         ensure_restorable_size(&envelope)?;
-        Ok::<Response, ApiError>((StatusCode::OK, Json(envelope)).into_response())
+        Ok::<Response, ApiError>(
+            (
+                StatusCode::OK,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(envelope),
+            )
+                .into_response(),
+        )
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
