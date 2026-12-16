@@ -48,6 +48,8 @@ export const API_ROUTES = {
   usageBreakdown: '/api/usage/breakdown',
   usageRequestDetails: '/api/usage/request-details',
   usageRequestDetailsOptions: '/api/usage/request-details/options',
+  consoleLogs: '/api/console-logs',
+  consoleLogsStream: '/api/console-logs/stream',
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',
   settingsDatabase: '/api/settings/database'
