@@ -206,7 +206,8 @@
                     <div class="provider-bar-track" title={`${bar.label}: ${bar.value.toLocaleString('en-US')}`}>
                       <div
                         class="provider-bar-fill"
-                        style={`height: ${bar.pct}%; background: ${bar.color};`}
+                        style:height="{bar.pct}%"
+                        style:background={bar.color}
                       ></div>
                     </div>
                     <span class="provider-bar-label" title={bar.label}>{bar.label}</span>
@@ -246,7 +247,7 @@
         {#if modelBars.items.length === 0}
           <p class="rx-muted">No model usage recorded.</p>
         {:else}
-          <div class="model-bars-frame" style={`--model-label-w: ${modelLabelCh + 1}ch`}>
+          <div class="model-bars-frame" style:--model-label-w="{modelLabelCh + 1}ch">
             <div class="model-bars">
               {#each modelBars.items as bar (bar.key)}
                 <div class="model-bar-row" title={`${bar.label}: ${bar.value.toLocaleString('en-US')}`}>
@@ -254,7 +255,8 @@
                   <div class="model-bar-track">
                     <div
                       class="model-bar-fill"
-                      style={`width: ${bar.pct}%; background: ${bar.color};`}
+                      style:width="{bar.pct}%"
+                      style:background={bar.color}
                     ></div>
                   </div>
                 </div>
