@@ -74,5 +74,11 @@ Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
 - Acceptance: baris live muncul, filter/search/pause/clear/copy jalan, request_id filter, ikut `DESIGN.md`, build static + CSP hash lolos.
 - CODER: native (diganti dari agy: kuota agy habis, 429)
 
+### T7: Perbaikan log disconnect dan nama provider (dari temuan user)
+- Goal: (a) disconnect setelah `[DONE]` terkirim bukan error; disconnect sebelum itu jadi WARN (bukan ERROR), status usage 499 tetap untuk disconnect awal. (b) Log menampilkan `Nama Node [8 char id]`; field `provider` terstruktur tetap id penuh.
+- Files: `features/gateway/streaming.rs` (~:122-154,:177-260,:266-272, deteksi `[DONE]` ~:320-345), `features/gateway/executor.rs` (~:248-258), `shared/db_core/routing_models.rs` (ExecutionCandidate tambah field nama node), `features/models/candidate_repo.rs` (~:114, isi nama dari providerNodes), test terkait.
+- Acceptance: test stream: client tutup setelah `[DONE]` -> tidak ada ERROR dan usage tidak 499; client tutup sebelum `[DONE]` -> WARN + 499; log "started" memuat nama node; nama kosong fallback ke id; test gateway lain lolos.
+- CODER: native
+
 ## Setelah semua task
 Full test sekali: cargo test, frontend check/build, e2e.
