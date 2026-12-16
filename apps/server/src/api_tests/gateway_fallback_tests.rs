@@ -133,6 +133,37 @@ async fn upstream_401_402_triggers_fallback_and_never_emits_local_401() {
         );
     }
 
+    // Console log: request cycle lines carry request_id/status and never leak secrets.
+    let lines = crate::shared::console_log::console_log().snapshot();
+    assert!(
+        lines.iter().any(|e| e.request_id.is_some()
+            && e.status == Some(401)
+            && e.message.contains("mencoba berikutnya")),
+        "fallback line for upstream 401"
+    );
+    assert!(
+        lines.iter().any(|e| e.request_id.is_some()
+            && e.status == Some(200)
+            && e.message.starts_with("200 ")),
+        "completion line with request_id and status"
+    );
+    for entry in &lines {
+        for secret in [
+            "sk-live-wire",
+            "sk-upstream-leak-xyz",
+            "rl-secret-inline",
+            "cl-secret",
+            "rl-secret-cookie",
+            "Hi Claude after",
+        ] {
+            assert!(
+                !entry.message.contains(secret),
+                "console log leaked {secret}: {}",
+                entry.message
+            );
+        }
+    }
+
     // B & C. Streaming SSE and forced SSE -> JSON aggregation.
     verify_sse_and_forced_json(&router).await;
 

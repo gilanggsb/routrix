@@ -1,6 +1,6 @@
 //! Outbound upstream request construction, response decoding, and usage recording.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     Json,
@@ -12,8 +12,10 @@ use serde_json::{Value, json};
 use crate::{
     db::{DbError, ExecutionCandidate, UsageRecordInput},
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
-    shared::http::{
-        ActiveRequestGuard, ApiError, headers_to_json, map_outbound_error, next_detail_id,
+    shared::{
+        console_log::{LogEntry, console_log, format_duration_ms},
+        http::{ActiveRequestGuard, ApiError, headers_to_json, map_outbound_error, next_detail_id},
+        security::{scrub_inline_error_secrets, scrub_inline_secrets_in_value},
     },
     stream::collect_sse_frames,
 };
@@ -86,10 +88,15 @@ pub(super) async fn record_client_error_detail(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
     byte_stream: OutboundByteStream,
-) {
+) -> Option<String> {
     let status = byte_stream.status;
     let resp_headers_json = headers_to_json(&byte_stream.headers);
     let body_preview = collect_error_body_preview(byte_stream, MAX_ERROR_BODY_PREVIEW_BYTES).await;
+    // Preview is already scrubbed by `collect_error_body_preview`.
+    let body_text = body_preview.as_ref().map(|body| match body {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    });
     let mut provider_response = json!({
         "headers": resp_headers_json,
         "status": status.as_u16()
@@ -128,9 +135,16 @@ pub(super) async fn record_client_error_detail(
         })
         .await
     {
-        eprintln!("gateway client error detail persistence failed: {error}");
+        console_log().push_stderr(
+            LogEntry::error(
+                "gateway",
+                format!("client error detail persistence failed: {error}"),
+            )
+            .request_id(ctx.request_id.clone()),
+        );
     }
     ctx.state.live_usage.notify_update();
+    body_text
 }
 
 async fn collect_error_body_preview(
@@ -173,59 +187,8 @@ async fn collect_error_body_preview(
     })
 }
 
-fn scrub_inline_secrets_in_value(value: &mut Value) {
-    match value {
-        Value::String(text) => *text = scrub_inline_error_secrets(text),
-        Value::Array(items) => items.iter_mut().for_each(scrub_inline_secrets_in_value),
-        Value::Object(map) => {
-            for inner in map.values_mut() {
-                scrub_inline_secrets_in_value(inner);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn scrub_inline_error_secrets(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].len() >= 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
-            out.push_str(&text[i..i + 7]);
-            i += 7;
-            let token_start = i;
-            while i < bytes.len()
-                && !bytes[i].is_ascii_whitespace()
-                && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}')
-            {
-                i += 1;
-            }
-            if i > token_start {
-                out.push_str("[REDACTED]");
-            }
-            continue;
-        }
-        if bytes[i..].starts_with(b"sk-") && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            let mut j = i + 3;
-            while j < bytes.len()
-                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
-            {
-                j += 1;
-            }
-            if j - (i + 3) >= 6 {
-                out.push_str("[REDACTED]");
-                i = j;
-                continue;
-            }
-        }
-        let Some(ch) = text[i..].chars().next() else {
-            break;
-        };
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
+pub(super) fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 pub(super) async fn finish_successful_candidate(
@@ -253,6 +216,7 @@ pub(super) async fn finish_successful_candidate(
                 active_guard: Some(guard),
                 client_format: ctx.client_format,
                 upstream_format: candidate.format,
+                provider_name: candidate.provider_display_name(),
                 provider: candidate.provider,
                 upstream_model: candidate.upstream_model,
                 connection_id: candidate.connection_id,
@@ -265,6 +229,8 @@ pub(super) async fn finish_successful_candidate(
                 req_headers_json: ctx.req_headers_json.clone(),
                 resp_headers_json,
                 upstream_is_sse,
+                request_id: ctx.request_id.clone(),
+                started: ctx.started,
             },
         );
         return response;
@@ -281,6 +247,17 @@ pub(super) async fn finish_successful_candidate(
         Ok(json) => json,
         Err(_) => {
             guard.finish_error();
+            console_log().push(
+                LogEntry::error("gateway", "invalid upstream response")
+                    .detail("upstream response body could not be decoded")
+                    .request_id(ctx.request_id.clone())
+                    .provider(candidate.provider.clone())
+                    .provider_name(candidate.provider_display_name())
+                    .model(candidate.upstream_model.clone())
+                    .requested_model(ctx.requested_model.clone())
+                    .status(502)
+                    .duration_ms(elapsed_ms(ctx.started)),
+            );
             return match permit {
                 Some(owner) => admission::attach(ApiError::BadGateway.into_response(), owner),
                 None => ApiError::BadGateway.into_response(),
@@ -291,7 +268,19 @@ pub(super) async fn finish_successful_candidate(
     if let Err(error) = record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await
     {
         guard.finish_error();
-        eprintln!("gateway usage accounting persistence failed: {error}");
+        console_log().push_stderr(
+            LogEntry::error(
+                "gateway",
+                format!("usage accounting persistence failed: {error}"),
+            )
+            .request_id(ctx.request_id.clone())
+            .provider(candidate.provider.clone())
+            .provider_name(candidate.provider_display_name())
+            .model(candidate.upstream_model.clone())
+            .requested_model(ctx.requested_model.clone())
+            .status(503)
+            .duration_ms(elapsed_ms(ctx.started)),
+        );
         let err_response = (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({
@@ -306,6 +295,20 @@ pub(super) async fn finish_successful_candidate(
         };
     }
     guard.finish_success();
+    let duration_ms = elapsed_ms(ctx.started);
+    console_log().push(
+        LogEntry::info(
+            "gateway",
+            format!("200 · {}", format_duration_ms(duration_ms)),
+        )
+        .request_id(ctx.request_id.clone())
+        .provider(candidate.provider.clone())
+        .provider_name(candidate.provider_display_name())
+        .model(candidate.upstream_model.clone())
+        .requested_model(ctx.requested_model.clone())
+        .status(200)
+        .duration_ms(duration_ms),
+    );
     let response = (StatusCode::OK, Json(client_json)).into_response();
     match permit {
         Some(owner) => admission::attach(response, owner),

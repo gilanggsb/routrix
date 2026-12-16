@@ -231,7 +231,12 @@ impl OutboundByteStream {
         if let Some(cleanup) = self.cleanup.as_mut()
             && let Err(error) = cleanup.await
         {
-            eprintln!("outbound stream cleanup task failed: {error}");
+            crate::shared::console_log::console_log().push_stderr(
+                crate::shared::console_log::LogEntry::error(
+                    "outbound",
+                    format!("stream cleanup task failed: {error}"),
+                ),
+            );
         }
         self.cleanup.take();
         self.cleanup_owner.take();

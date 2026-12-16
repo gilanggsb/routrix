@@ -46,7 +46,10 @@ pub use fs_private::{
     create_new_private_file, create_private_dir, open_private_file_readonly, replace_private_file,
     set_file_mode, validate_private_path, verify_existing_private_file, write_private_file,
 };
-pub use redaction::{CliTokenVerifier, Redactor, SecretEnvelope, zeroize_bytes};
+pub use redaction::{
+    CliTokenVerifier, Redactor, SecretEnvelope, scrub_inline_error_secrets,
+    scrub_inline_secrets_in_value, zeroize_bytes,
+};
 pub use ssrf::{
     AllowedUrl, Resolver, is_non_public_ip, parse_and_validate_url_base, validate_redirect_chain,
     validate_url_for_save, validate_url_for_use, validate_url_literal,

@@ -79,8 +79,11 @@ impl Drop for LeaseOwner {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 if permit.release().await.is_err() {
-                    eprintln!(
-                        "gateway limiter lease release failed; cancellation fallback engaged"
+                    crate::shared::console_log::console_log().push_stderr(
+                        crate::shared::console_log::LogEntry::warn(
+                            "gateway",
+                            "gateway limiter lease release failed; cancellation fallback engaged",
+                        ),
                     );
                 }
             });

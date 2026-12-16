@@ -1,25 +1,18 @@
 //! Authenticated Server-Sent Events stream for live usage topology and recent requests.
 
-use std::time::Duration;
-
 use axum::{
-    body::Body,
     extract::State,
-    http::{
-        HeaderMap, HeaderValue, StatusCode,
-        header::{CACHE_CONTROL, CONNECTION, CONTENT_TYPE},
-    },
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
-use bytes::Bytes;
 use serde_json::{Value, json};
-use tokio::sync::broadcast::error::RecvError;
-use tokio_stream::wrappers::ReceiverStream;
 
-use crate::shared::http::{ProductionState, authenticate_production, clear_cookie_on_denied};
+use crate::shared::http::{
+    ProductionState, SseBroadcast, SseEvent, authenticate_production, clear_cookie_on_denied,
+    sse_broadcast_response,
+};
 
 const RECENT_STREAM_LIMIT: i64 = 20;
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
 
 pub(crate) async fn build_usage_stream_snapshot(state: &ProductionState) -> Option<Value> {
     let (db, _) = state.persistence().ok()?;
@@ -59,56 +52,21 @@ pub(crate) async fn usage_stream_route(
         return error.into_response();
     }
 
-    let mut rx = state.live_usage.subscribe();
-    let initial = build_usage_stream_snapshot(&state).await;
-    let (tx, stream_rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::convert::Infallible>>(32);
+    let rx = state.live_usage.subscribe();
+    let initial = build_usage_stream_snapshot(&state)
+        .await
+        .map(|snapshot| SseEvent::data(snapshot.to_string()));
 
-    tokio::spawn(async move {
-        if let Some(snapshot) = initial {
-            let frame = format!("data: {snapshot}\n\n");
-            if tx.send(Ok(Bytes::from(frame))).await.is_err() {
-                return;
-            }
-        }
-
-        let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
-        keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        keepalive.tick().await;
-
-        loop {
-            tokio::select! {
-                _ = tx.closed() => break,
-                _ = keepalive.tick() => {
-                    if tx.send(Ok(Bytes::from_static(b": ping\n\n"))).await.is_err() {
-                        break;
-                    }
-                }
-                event = rx.recv() => {
-                    match event {
-                        Ok(()) | Err(RecvError::Lagged(_)) => {
-                            if let Some(snapshot) = build_usage_stream_snapshot(&state).await {
-                                let frame = format!("data: {snapshot}\n\n");
-                                if tx.send(Ok(Bytes::from(frame))).await.is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                        Err(RecvError::Closed) => break,
-                    }
+    sse_broadcast_response(rx, initial, move |event| {
+        let state = state.clone();
+        async move {
+            match event {
+                SseBroadcast::Item(()) | SseBroadcast::Lagged(_) => {
+                    build_usage_stream_snapshot(&state)
+                        .await
+                        .map(|snapshot| SseEvent::data(snapshot.to_string()))
                 }
             }
         }
-    });
-
-    let mut resp = Response::new(Body::from_stream(ReceiverStream::new(stream_rx)));
-    *resp.status_mut() = StatusCode::OK;
-    resp.headers_mut().insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream; charset=utf-8"),
-    );
-    resp.headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    resp.headers_mut()
-        .insert(CONNECTION, HeaderValue::from_static("keep-alive"));
-    resp
+    })
 }

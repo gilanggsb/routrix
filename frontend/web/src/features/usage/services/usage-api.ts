@@ -7,6 +7,7 @@ import {
   type UsageHistoryItem,
   type UsageStatsResponse
 } from '../../../lib/api-client.ts';
+import { subscribeEventSource } from '../../../lib/event-source.ts';
 import { API_ROUTES } from '../../../lib/routes.ts';
 import {
   deduplicateTopologyProviders,
@@ -210,21 +211,15 @@ export function subscribeUsageStream(
   onSnapshot: (snapshot: UsageLiveSnapshot) => void,
   onError?: () => void
 ): () => void {
-  if (typeof EventSource === 'undefined') return () => {};
-  const source = new EventSource(API_ROUTES.usageStream);
-  source.onmessage = (event) => {
-    try {
-      const parsed = JSON.parse(event.data);
-      const snapshot = normalizeLiveSnapshot(parsed);
-      if (snapshot) onSnapshot(snapshot);
-    } catch {
-      // Ignore malformed SSE keepalive/frame payloads.
-    }
-  };
-  source.onerror = () => {
-    onError?.();
-  };
-  return () => {
-    source.close();
-  };
+  return subscribeEventSource(API_ROUTES.usageStream, {
+    onMessage: (data) => {
+      try {
+        const snapshot = normalizeLiveSnapshot(JSON.parse(data));
+        if (snapshot) onSnapshot(snapshot);
+      } catch {
+        // Ignore malformed SSE keepalive/frame payloads.
+      }
+    },
+    onError
+  });
 }

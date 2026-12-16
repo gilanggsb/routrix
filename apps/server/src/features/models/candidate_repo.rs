@@ -113,6 +113,10 @@ fn append_spec_candidates(
         candidates.push(ExecutionCandidate {
             connection_id: conn.id.clone(),
             provider: conn.provider.clone(),
+            provider_name: linked_node
+                .map(|node| node.name.trim())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
             upstream_model: upstream_model.clone(),
             base_url,
             api_key,
@@ -220,4 +224,61 @@ fn candidate_format(provider: &str, linked_node: Option<&ProviderNodeRecord>) ->
     linked_node
         .map(|node| FormatLabel::from_provider(&node.node_type))
         .unwrap_or(direct)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn candidates_for(node_name: &str) -> Vec<ExecutionCandidate> {
+        let node_id = "openai-compatible-chat-1234abcd-0000";
+        let nodes = vec![ProviderNodeRecord {
+            id: node_id.to_owned(),
+            node_type: "openai-compatible".to_owned(),
+            name: node_name.to_owned(),
+            data: json!({"baseUrl": "https://example.test/v1"}),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }];
+        let connections = vec![ActiveConnectionRow {
+            id: "conn-1".to_owned(),
+            provider: node_id.to_owned(),
+            data: json!({"apiKey": "k"}),
+        }];
+        let mut out = Vec::new();
+        append_spec_candidates("gpt-x", &connections, &nodes, &[], &mut out);
+        out
+    }
+
+    #[test]
+    fn candidate_label_uses_node_name_and_short_id() {
+        let candidates = candidates_for("My Node");
+        assert_eq!(candidates.len(), 1);
+        let candidate = &candidates[0];
+        assert_eq!(candidate.provider, "openai-compatible-chat-1234abcd-0000");
+        assert_eq!(candidate.provider_name.as_deref(), Some("My Node"));
+        assert_eq!(candidate.provider_label(), "My Node [openai-c]");
+    }
+
+    #[test]
+    fn candidate_label_falls_back_to_id_when_name_empty() {
+        let candidates = candidates_for("  ");
+        assert_eq!(candidates[0].provider_name, None);
+        assert_eq!(
+            candidates[0].provider_label(),
+            "openai-compatible-chat-1234abcd-0000"
+        );
+    }
+
+    #[test]
+    fn candidate_label_uses_uuid_prefix_of_id() {
+        let mut candidate = candidates_for("My Node").remove(0);
+        candidate.provider =
+            "openai-compatible-chat-6edf9186-1111-2222-3333-444455556666".to_owned();
+        assert_eq!(candidate.provider_label(), "My Node [6edf9186]");
+        candidate.provider = "6edf9186-1111-2222-3333-444455556666".to_owned();
+        assert_eq!(candidate.provider_label(), "My Node [6edf9186]");
+    }
 }

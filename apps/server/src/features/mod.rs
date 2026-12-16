@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod console_log;
 pub mod gateway;
 pub mod keys;
 pub mod models;

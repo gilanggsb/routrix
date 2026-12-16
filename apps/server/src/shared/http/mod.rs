@@ -7,6 +7,7 @@ pub(crate) mod guards;
 pub(crate) mod legacy_fixture;
 pub(crate) mod live_usage;
 pub(crate) mod reauth;
+pub(crate) mod sse;
 pub(crate) mod state;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,6 +44,7 @@ pub(crate) use reauth::reauth_header_gate;
 pub use reauth::{ReauthCredential, strict_reauth_credential};
 #[cfg(test)]
 pub(crate) use reauth::{verify_reauth_credential, verify_sensitive_reauth};
+pub(crate) use sse::{SseBroadcast, SseEvent, sse_broadcast_response};
 #[cfg(test)]
 pub(crate) use state::production_state;
 #[cfg(test)]
