@@ -243,7 +243,7 @@ struct ProductionArgs {
     persistence: Option<(PathBuf, PathBuf)>,
 }
 
-const USAGE: &str = "usage: server [--auth-config PATH [--data-dir DIR --key-file PATH]] \
+const USAGE: &str = "usage: server [--auth-config PATH --data-dir DIR --key-file PATH] \
                      [--bind IP:PORT] [--static-dir DIR] [--trust-cf-connecting-ip]";
 
 fn set_once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), String> {
@@ -300,6 +300,12 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
     let production = match (auth_config, persistence) {
         (None, None) => None,
         (None, Some(_)) => return Err("--data-dir and --key-file need --auth-config".to_owned()),
+        (Some(_), None) => {
+            return Err(format!(
+                "--auth-config needs --data-dir and --key-file: the master key file is \
+                 required to unseal the session key\n{USAGE}"
+            ));
+        }
         (Some(auth_config), persistence) => Some(ProductionArgs {
             auth_config,
             persistence,
@@ -366,22 +372,24 @@ struct LoadedProduction {
 /// paths and error kinds are reported, never secrets.
 async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, String> {
     let auth_config_path = resolve_auth_config_path(args.auth_config.clone());
-    let auth_config = AuthConfig::load(&auth_config_path).map_err(|error| {
-        format!(
-            "cannot load auth config {}: {error}",
-            auth_config_path.display()
-        )
-    })?;
     let Some((data_dir, key_file)) = &args.persistence else {
-        return Ok(LoadedProduction {
-            auth_config,
-            auth_config_path,
-            persistence: None,
-        });
+        return Err(
+            "a master key file is required (--key-file with --data-dir); \
+                    starting without one is not supported"
+                .to_owned(),
+        );
     };
+    // The master key loads first: it unseals the session key in the auth config.
     let keys = FileExternalKeyProvider::load(key_file)
         .map_err(|error| format!("cannot load key file {}: {error}", key_file.display()))?;
     let keys: Arc<dyn ExternalKeyProvider> = Arc::new(keys);
+    let auth_config =
+        AuthConfig::load_with_keys(&auth_config_path, keys.as_ref()).map_err(|error| {
+            format!(
+                "cannot load auth config {} with the key file: {error}",
+                auth_config_path.display()
+            )
+        })?;
     let db = Database::open(data_dir)
         .await
         .map_err(|error| format!("cannot open database in {}: {error}", data_dir.display()))?;

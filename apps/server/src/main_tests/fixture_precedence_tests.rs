@@ -35,11 +35,21 @@ async fn valid_production_config_wins_over_fixture_in_actual_argument_path() {
     )
     .unwrap();
     let path_arg = path.to_str().unwrap().to_owned();
-    let router = app_from_args(&["--auth-config".to_owned(), path_arg])
-        .await
-        .layer(axum::extract::connect_info::MockConnectInfo(
-            "127.0.0.1:3200".parse::<SocketAddr>().unwrap(),
-        ));
+    let key_path = fixture_auth_config_path();
+    FileExternalKeyProvider::provision(&key_path, &[7u8; 32], 1).unwrap();
+    let data_dir = fixture_auth_config_path();
+    let router = app_from_args(&[
+        "--auth-config".to_owned(),
+        path_arg,
+        "--data-dir".to_owned(),
+        data_dir.to_str().unwrap().to_owned(),
+        "--key-file".to_owned(),
+        key_path.to_str().unwrap().to_owned(),
+    ])
+    .await
+    .layer(axum::extract::connect_info::MockConnectInfo(
+        "127.0.0.1:3200".parse::<SocketAddr>().unwrap(),
+    ));
     fs::remove_file(&path).unwrap();
 
     let fixture_only = Request::builder()

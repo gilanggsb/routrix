@@ -105,6 +105,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rng.fill(&mut key_bytes).map_err(|_| "csprng failed")?;
         FileExternalKeyProvider::provision(&kf, &key_bytes, 1)?;
         key_bytes.fill(0);
+        // Seal the session key in auth.json with the new master key right away.
+        let keys = FileExternalKeyProvider::load(&kf)?;
+        AuthConfig::load_with_keys(&path, &keys)?;
     }
     Ok(())
 }

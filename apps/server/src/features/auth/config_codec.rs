@@ -3,6 +3,8 @@ use std::{
     path::Path,
 };
 
+use crate::shared::keys::CIPHERTEXT_PREFIX;
+
 use super::{
     AuthConfig, AuthError, CookieTransport, DEFAULT_PASSWORD, LEGACY_DEV_PASSWORD,
     MAX_ORIGIN_BYTES, MAX_PBKDF2_ITERATIONS, MAX_PHC_BYTES, MAX_SECRET_BYTES,
@@ -16,6 +18,13 @@ const CONFIG_MAGIC: &[u8; 8] = b"ROUAUTH1";
 const CONFIG_VERSION_PBKDF2: u8 = 1;
 /// Version 2 stores the password as an Argon2id PHC string (u16 length prefix).
 const CONFIG_VERSION_ARGON2: u8 = 2;
+/// Version 3 stores the session key as a sealed `rtxe:v1:` envelope (u16 length
+/// prefix) and tags the password kind with one byte. Versions 1 and 2 store the
+/// session key raw and are rewritten as version 3 once a master key is known.
+const CONFIG_VERSION_SEALED: u8 = 3;
+const PASSWORD_KIND_PBKDF2: u8 = 1;
+const PASSWORD_KIND_ARGON2: u8 = 2;
+pub(super) const MAX_SEALED_KEY_BYTES: usize = 512;
 /// Size of a version-1 file without the origin. Version 2 is shorter by the
 /// PBKDF2 salt and verifier, plus the PHC length prefix and PHC string.
 pub(super) const CONFIG_FIXED_LEN: usize = CONFIG_MAGIC.len()
@@ -30,8 +39,13 @@ pub(super) const CONFIG_FIXED_LEN: usize = CONFIG_MAGIC.len()
     + VERIFIER_LEN
     + SESSION_KEY_LEN;
 pub(super) const MIN_CONFIG_BYTES: usize = CONFIG_FIXED_LEN - SALT_LEN - VERIFIER_LEN;
-pub(super) const MAX_CONFIG_BYTES: usize =
-    CONFIG_FIXED_LEN + MAX_ORIGIN_BYTES + std::mem::size_of::<u16>() + MAX_PHC_BYTES;
+pub(super) const MAX_CONFIG_BYTES: usize = CONFIG_FIXED_LEN
+    + MAX_ORIGIN_BYTES
+    + std::mem::size_of::<u16>()
+    + MAX_PHC_BYTES
+    + 1
+    + std::mem::size_of::<u16>()
+    + MAX_SEALED_KEY_BYTES;
 
 impl AuthConfig {
     pub(super) fn parse(bytes: &[u8]) -> Result<Self, AuthError> {
@@ -42,7 +56,10 @@ impl AuthConfig {
         }
         let mut cursor = CONFIG_MAGIC.len();
         let version = take_u8(bytes, &mut cursor)?;
-        if version != CONFIG_VERSION_PBKDF2 && version != CONFIG_VERSION_ARGON2 {
+        if !matches!(
+            version,
+            CONFIG_VERSION_PBKDF2 | CONFIG_VERSION_ARGON2 | CONFIG_VERSION_SEALED
+        ) {
             return Err(AuthError::InvalidConfig);
         }
         let transport = CookieTransport::decode(take_u8(bytes, &mut cursor)?)?;
@@ -51,7 +68,16 @@ impl AuthConfig {
         validate_ranges(iterations, session_lifetime_secs)?;
         let canonical_origin = parse_origin_slice(bytes, &mut cursor)?;
         validate_origin(transport, &canonical_origin)?;
-        let password = if version == CONFIG_VERSION_PBKDF2 {
+        let argon2 = match version {
+            CONFIG_VERSION_PBKDF2 => false,
+            CONFIG_VERSION_ARGON2 => true,
+            _ => match take_u8(bytes, &mut cursor)? {
+                PASSWORD_KIND_PBKDF2 => false,
+                PASSWORD_KIND_ARGON2 => true,
+                _ => return Err(AuthError::InvalidConfig),
+            },
+        };
+        let password = if !argon2 {
             PasswordCredential::Pbkdf2 {
                 salt: take_array(bytes, &mut cursor)?,
                 verifier: take_array(bytes, &mut cursor)?,
@@ -65,32 +91,67 @@ impl AuthConfig {
             cursor = end;
             PasswordCredential::Argon2id(phc.to_owned())
         };
+        let cli_salt = take_array(bytes, &mut cursor)?;
+        let cli_verifier = take_array(bytes, &mut cursor)?;
+        let (session_key, sealed_session_key) = if version == CONFIG_VERSION_SEALED {
+            let length = take_u16(bytes, &mut cursor)? as usize;
+            let end = cursor.checked_add(length).ok_or(AuthError::InvalidConfig)?;
+            let slice = bytes.get(cursor..end).ok_or(AuthError::InvalidConfig)?;
+            let sealed = std::str::from_utf8(slice).map_err(|_| AuthError::InvalidConfig)?;
+            if length > MAX_SEALED_KEY_BYTES
+                || !sealed.is_ascii()
+                || !sealed.starts_with(CIPHERTEXT_PREFIX)
+            {
+                return Err(AuthError::InvalidConfig);
+            }
+            cursor = end;
+            // The key stays unresolved until the master key opens the blob.
+            ([0u8; SESSION_KEY_LEN], Some(sealed.to_owned()))
+        } else {
+            (take_array(bytes, &mut cursor)?, None)
+        };
         let config = Self {
             transport,
             iterations,
             session_lifetime_secs,
             canonical_origin,
             password,
-            cli_salt: take_array(bytes, &mut cursor)?,
-            cli_verifier: take_array(bytes, &mut cursor)?,
-            session_key: take_array(bytes, &mut cursor)?,
+            cli_salt,
+            cli_verifier,
+            session_key,
+            sealed_session_key,
         };
         (cursor == bytes.len())
             .then_some(config)
             .ok_or(AuthError::InvalidConfig)
     }
 
-    /// Writes version 1 for PBKDF2 passwords and version 2 for Argon2id.
+    /// Writes version 3 when a sealed session key is held, otherwise version 1
+    /// for PBKDF2 passwords and version 2 for Argon2id (raw session key).
     pub(super) fn encode(&self) -> Vec<u8> {
-        let (version, password_len) = match &self.password {
-            PasswordCredential::Pbkdf2 { .. } => (CONFIG_VERSION_PBKDF2, SALT_LEN + VERIFIER_LEN),
-            PasswordCredential::Argon2id(phc) => (
+        let sealed = self.sealed_session_key.as_deref();
+        let (version, password_len) = match (&self.password, sealed) {
+            (PasswordCredential::Pbkdf2 { .. }, None) => {
+                (CONFIG_VERSION_PBKDF2, SALT_LEN + VERIFIER_LEN)
+            }
+            (PasswordCredential::Argon2id(phc), None) => (
                 CONFIG_VERSION_ARGON2,
                 std::mem::size_of::<u16>() + phc.len(),
             ),
+            (PasswordCredential::Pbkdf2 { .. }, Some(_)) => {
+                (CONFIG_VERSION_SEALED, 1 + SALT_LEN + VERIFIER_LEN)
+            }
+            (PasswordCredential::Argon2id(phc), Some(_)) => (
+                CONFIG_VERSION_SEALED,
+                1 + std::mem::size_of::<u16>() + phc.len(),
+            ),
         };
-        let fixed = CONFIG_FIXED_LEN - SALT_LEN - VERIFIER_LEN;
-        let mut bytes = vec![0u8; fixed + password_len + self.canonical_origin.len()];
+        let fixed = CONFIG_FIXED_LEN - SALT_LEN - VERIFIER_LEN - SESSION_KEY_LEN;
+        let key_len = match sealed {
+            Some(blob) => std::mem::size_of::<u16>() + blob.len(),
+            None => SESSION_KEY_LEN,
+        };
+        let mut bytes = vec![0u8; fixed + password_len + self.canonical_origin.len() + key_len];
         let mut cursor = 0;
         put(&mut bytes, &mut cursor, CONFIG_MAGIC);
         put(&mut bytes, &mut cursor, &[version]);
@@ -109,17 +170,29 @@ impl AuthConfig {
         put(&mut bytes, &mut cursor, self.canonical_origin.as_bytes());
         match &self.password {
             PasswordCredential::Pbkdf2 { salt, verifier } => {
+                if sealed.is_some() {
+                    put(&mut bytes, &mut cursor, &[PASSWORD_KIND_PBKDF2]);
+                }
                 put(&mut bytes, &mut cursor, salt);
                 put(&mut bytes, &mut cursor, verifier);
             }
             PasswordCredential::Argon2id(phc) => {
+                if sealed.is_some() {
+                    put(&mut bytes, &mut cursor, &[PASSWORD_KIND_ARGON2]);
+                }
                 put(&mut bytes, &mut cursor, &(phc.len() as u16).to_be_bytes());
                 put(&mut bytes, &mut cursor, phc.as_bytes());
             }
         }
         put(&mut bytes, &mut cursor, &self.cli_salt);
         put(&mut bytes, &mut cursor, &self.cli_verifier);
-        put(&mut bytes, &mut cursor, &self.session_key);
+        match sealed {
+            Some(blob) => {
+                put(&mut bytes, &mut cursor, &(blob.len() as u16).to_be_bytes());
+                put(&mut bytes, &mut cursor, blob.as_bytes());
+            }
+            None => put(&mut bytes, &mut cursor, &self.session_key),
+        }
         bytes
     }
 

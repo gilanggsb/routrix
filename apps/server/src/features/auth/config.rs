@@ -2,8 +2,12 @@ use std::{fmt, io::Read, num::NonZeroU32, path::Path};
 
 use ring::{hmac, pbkdf2, rand::SecureRandom};
 
-use crate::shared::security::{
-    REDACTED, create_new_private_file, replace_private_file, validate_private_path,
+use crate::shared::{
+    keys::{ExternalKeyProvider, open_bytes, seal_bytes},
+    security::{
+        REDACTED, create_new_private_file, replace_private_file, validate_private_path,
+        zeroize_bytes,
+    },
 };
 
 use super::{
@@ -28,6 +32,9 @@ pub struct AuthConfig {
     pub(super) cli_salt: [u8; SALT_LEN],
     pub(super) cli_verifier: [u8; VERIFIER_LEN],
     pub(super) session_key: [u8; SESSION_KEY_LEN],
+    /// The session key as stored on disk (`rtxe:v1:` envelope), when sealed.
+    /// An unopened config holds a zeroed `session_key` next to it.
+    pub(super) sealed_session_key: Option<String>,
 }
 
 impl fmt::Debug for AuthConfig {
@@ -42,6 +49,7 @@ impl fmt::Debug for AuthConfig {
             .field("cli_salt", &REDACTED)
             .field("cli_verifier", &REDACTED)
             .field("session_key", &REDACTED)
+            .field("sealed_session_key", &REDACTED)
             .finish()
     }
 }
@@ -50,8 +58,52 @@ impl AuthConfig {
     /// Binary format (`ROUAUTH1`, version, cookie mode, PBKDF2 iterations for the
     /// CLI token, session lifetime, origin, password credential, CLI salt and
     /// verifier, session HMAC key). Version 1 stores the password as PBKDF2
-    /// salt and verifier; version 2 stores an Argon2id PHC string.
+    /// salt and verifier; version 2 stores an Argon2id PHC string; version 3
+    /// stores the session key sealed with the master key.
+    ///
+    /// This reads files with a raw session key only. Use [`Self::load_with_keys`]
+    /// for production, which also seals the key.
     pub fn load(path: &Path) -> Result<Self, AuthError> {
+        let config = Self::read_file(path)?;
+        if config.sealed_session_key.is_some() {
+            return Err(AuthError::InvalidConfig);
+        }
+        Ok(config)
+    }
+
+    /// Loads the config and makes sure the session key is sealed with the
+    /// active master key. A raw key (older file) is sealed and the file is
+    /// rewritten. A key sealed with an older master key version is resealed with
+    /// the active one, which is how master key rotation reaches auth.json.
+    pub fn load_with_keys(path: &Path, keys: &dyn ExternalKeyProvider) -> Result<Self, AuthError> {
+        let mut config = Self::read_file(path)?;
+        let active = keys.active_key().map_err(|_| AuthError::InvalidConfig)?;
+        if let Some(blob) = &config.sealed_session_key {
+            let (mut bytes, version) =
+                open_bytes(keys, blob).map_err(|_| AuthError::InvalidConfig)?;
+            let key = <[u8; SESSION_KEY_LEN]>::try_from(bytes.as_slice());
+            zeroize_bytes(&mut bytes);
+            config.session_key = key.map_err(|_| AuthError::InvalidConfig)?;
+            if version == active.version() {
+                return Ok(config);
+            }
+        }
+        let sealed =
+            seal_bytes(&active, &config.session_key).map_err(|_| AuthError::InvalidConfig)?;
+        config.sealed_session_key = Some(sealed);
+        replace_private_file(path, &config.encode()).map_err(|_| AuthError::Io)?;
+        Ok(config)
+    }
+
+    /// Copies the usable session key from the live config. Password rewrites
+    /// keep the sealed blob opaque (no master key needed), so their result has
+    /// no usable key until this is applied.
+    pub(crate) fn with_session_key_from(mut self, live: &AuthConfig) -> Self {
+        self.session_key = live.session_key;
+        self
+    }
+
+    fn read_file(path: &Path) -> Result<Self, AuthError> {
         validate_private_path(path).map_err(|_| AuthError::Io)?;
         let mut file = open_config_file(path)?;
         let metadata = file.metadata().map_err(|_| AuthError::Io)?;
@@ -130,6 +182,7 @@ impl AuthConfig {
             cli_salt,
             cli_verifier: derive_verifier(nz, &cli_salt, cli_token),
             session_key,
+            sealed_session_key: None,
         };
         create_new_private_file(path, &config.encode()).map_err(|_| AuthError::Io)
     }
@@ -168,6 +221,7 @@ impl AuthConfig {
             cli_salt,
             cli_verifier: derive_verifier(nz, &cli_salt, cli_token),
             session_key,
+            sealed_session_key: None,
         };
         create_new_private_file(path, &config.encode()).map_err(|_| AuthError::Io)
     }
@@ -184,6 +238,8 @@ impl AuthConfig {
 
     /// Resets the password on an existing auth config file (for CLI recovery),
     /// enforcing length bounds while allowing default or current passwords.
+    /// A sealed session key is kept as an opaque blob, so the returned config
+    /// has no usable session key and is meant to be dropped.
     pub fn reset_password(
         path: &Path,
         new_password: &[u8],
@@ -199,7 +255,7 @@ impl AuthConfig {
         random: &R,
     ) -> Result<Self, AuthError> {
         validate_new_password(new_password, enforce_change_rules)?;
-        let existing = Self::load(path)?;
+        let existing = Self::read_file(path)?;
         if enforce_change_rules {
             match existing.verify_password(new_password) {
                 Ok(()) => return Err(AuthError::InvalidSecret),
@@ -228,7 +284,7 @@ impl AuthConfig {
         password: &[u8],
         random: &dyn SecureRandom,
     ) -> Result<Self, AuthError> {
-        let existing = Self::load(path)?;
+        let existing = Self::read_file(path)?;
         existing.verify_password(password)?;
         if !existing.password_needs_upgrade() {
             return Ok(existing);

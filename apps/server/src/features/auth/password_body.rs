@@ -163,12 +163,14 @@ pub(super) async fn change_password_bounded(
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::Limited)?;
+    let live = state.config()?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         AuthConfig::change_password(&auth_path, &new_password, &SystemRandom::new())
     })
     .await
     .map_err(|_| ApiError::Unavailable)?
+    .map(|updated| updated.with_session_key_from(&live))
     .map_err(|error| match error {
         AuthError::InvalidSecret => ApiError::InvalidInput,
         _ => ApiError::Unavailable,
@@ -185,12 +187,16 @@ pub(super) async fn upgrade_password_hash_best_effort(state: &ProductionState, p
     let Ok(permit) = state.blocking.clone().try_acquire_owned() else {
         return;
     };
+    let Ok(live) = state.config() else {
+        return;
+    };
     let upgraded = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         AuthConfig::upgrade_password_hash(&auth_path, &password, &SystemRandom::new())
     })
     .await;
     if let Ok(Ok(config)) = upgraded {
+        let config = config.with_session_key_from(&live);
         let default_password = state.is_default_password().unwrap_or(false);
         let _ = state.swap_auth_config(config, default_password);
     }

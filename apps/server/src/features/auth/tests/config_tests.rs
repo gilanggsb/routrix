@@ -626,3 +626,125 @@ fn argon2_config_rejects_malformed_or_out_of_bounds_hashes() {
         assert!(AuthConfig::parse(&bytes).is_err(), "accepted {replacement}");
     }
 }
+
+fn sealed_fixture(
+    name: &str,
+) -> (
+    std::path::PathBuf,
+    AuthConfig,
+    crate::shared::keys::InMemoryKeyProvider,
+) {
+    use crate::shared::keys::InMemoryKeyProvider;
+    let path = test_path(name);
+    let rng = SystemRandom::new();
+    AuthConfig::provision(
+        &path,
+        b"initial-secret-123",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &rng,
+    )
+    .unwrap();
+    let raw = AuthConfig::load(&path).unwrap();
+    let keys = InMemoryKeyProvider::single(1, [5u8; 32]).unwrap();
+    (path, raw, keys)
+}
+
+fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+#[test]
+fn load_with_keys_seals_a_raw_session_key_and_keeps_it_stable() {
+    let (path, raw, keys) = sealed_fixture("seal-raw-session-key");
+    assert!(contains_subslice(
+        &fs::read(&path).unwrap(),
+        &raw.session_key
+    ));
+
+    let sealed = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(sealed.session_key, raw.session_key);
+    assert!(sealed.verify_password(b"initial-secret-123").is_ok());
+    let bytes = fs::read(&path).unwrap();
+    assert!(!contains_subslice(&bytes, &raw.session_key));
+    assert!(contains_subslice(&bytes, b"rtxe:v1:00000001:"));
+
+    // Plain load refuses a sealed file; load_with_keys opens it again unchanged.
+    assert!(AuthConfig::load(&path).is_err());
+    let again = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(again.session_key, raw.session_key);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    // A different master key cannot open it.
+    let wrong = crate::shared::keys::InMemoryKeyProvider::single(1, [6u8; 32]).unwrap();
+    assert!(AuthConfig::load_with_keys(&path, &wrong).is_err());
+}
+
+#[test]
+fn sealed_session_key_survives_password_rewrite_as_an_opaque_blob() {
+    let (path, raw, keys) = sealed_fixture("seal-opaque-rewrite");
+    AuthConfig::load_with_keys(&path, &keys).unwrap();
+    let before = fs::read(&path).unwrap();
+    let rng = SystemRandom::new();
+
+    AuthConfig::reset_password(&path, DEFAULT_PASSWORD.as_bytes(), &rng).unwrap();
+    AuthConfig::change_password(&path, b"another-new-secret-1", &rng).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_ne!(bytes, before);
+    assert!(!contains_subslice(&bytes, &raw.session_key));
+    let reloaded = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(reloaded.session_key, raw.session_key);
+    assert!(reloaded.verify_password(b"another-new-secret-1").is_ok());
+    assert!(reloaded.verify_cli_token(b"synthetic cli token").is_ok());
+}
+
+#[test]
+fn load_with_keys_reseals_after_master_key_rotation() {
+    let (path, raw, mut keys) = sealed_fixture("seal-rotation");
+    AuthConfig::load_with_keys(&path, &keys).unwrap();
+    keys.add_version(2, [8u8; 32], true).unwrap();
+
+    let rotated = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert_eq!(rotated.session_key, raw.session_key);
+    assert!(contains_subslice(
+        &fs::read(&path).unwrap(),
+        b"rtxe:v1:00000002:"
+    ));
+    // Only the new key is needed afterwards.
+    let only_new = crate::shared::keys::InMemoryKeyProvider::single(2, [8u8; 32]).unwrap();
+    assert_eq!(
+        AuthConfig::load_with_keys(&path, &only_new)
+            .unwrap()
+            .session_key,
+        raw.session_key
+    );
+}
+
+#[test]
+fn sealed_legacy_pbkdf2_password_file_roundtrips() {
+    use crate::shared::keys::InMemoryKeyProvider;
+    let path = test_path("seal-legacy-pbkdf2");
+    AuthConfig::provision_legacy_pbkdf2_for_test(
+        &path,
+        b"legacy password",
+        b"synthetic cli token",
+        CookieTransport::Https,
+        default_origin(CookieTransport::Https),
+        MIN_PBKDF2_ITERATIONS,
+        MIN_SESSION_LIFETIME_SECS,
+        &SystemRandom::new(),
+    )
+    .unwrap();
+    let keys = InMemoryKeyProvider::single(1, [5u8; 32]).unwrap();
+    let sealed = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert!(sealed.password_needs_upgrade());
+    let reloaded = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert!(reloaded.password_needs_upgrade());
+    assert!(reloaded.verify_password(b"legacy password").is_ok());
+    assert_eq!(reloaded.session_key, sealed.session_key);
+}
