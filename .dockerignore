@@ -1,0 +1,10 @@
+.git
+.github
+.grimoire
+.routrix
+target
+frontend/web/node_modules
+frontend/web/build
+frontend/web/.svelte-kit
+frontend/web/test-results
+frontend/web/playwright-report
