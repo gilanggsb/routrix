@@ -1,0 +1,77 @@
+# Plan (DRAFT v2): Live Console Log
+
+Status: approved (semua task CODER = agy, atas permintaan user). Branch usulan: `feat/console-log-live`.
+
+## Tujuan
+Halaman dashboard "Console Log" di routrix, mirip 9router, tapi lebih berguna: log server tampil live, terstruktur, bisa difilter, bisa dikaitkan ke request.
+
+## Acuan 9router (jangan salin bug-nya)
+- Buffer in-memory + SSE + Clear.
+- Bug yang dihindari: tanpa timestamp/level, warna salah, auto-scroll memaksa user turun, pending lines tidak dikosongkan saat clear.
+
+## Kode yang dipakai ulang
+| Kode | Status | Dipakai untuk |
+|---|---|---|
+| `authenticate_production`, `clear_cookie_on_denied` (`guards.rs:70,109`) | apa adanya | auth GET snapshot + SSE |
+| `authorize_mutation` (`guards.rs:143`) | apa adanya | DELETE (Clear) |
+| Pola route DELETE (`models/handlers.rs:136`, dipasang di `api.rs`) | contoh | wiring route Clear |
+| Loop SSE `usage/stream.rs:51` (select recv + keepalive 25 dtk + closed, header `:103-111`) | refactor kecil | ekstrak jadi helper SSE generik `shared/http/sse.rs`, dipakai Usage dan Console Log |
+| `Redactor` (`redaction.rs:43`) + `scrub_inline_secrets_in_value` (`executor_io.rs:176`, jadikan `pub(crate)`) | refactor kecil | redaksi baris log |
+| `subscribeUsageStream` (`usage-api.ts:209`) | refactor kecil | jadikan `subscribeEventSource(url, onMessage, onError)` generik |
+| Pola `UsageState` runes (`usage-state.svelte.ts:38`) | acuan | state Console Log |
+| `.rx-card`, `SearchInput`, `PillToggle`, `CopyButton`, `StatusBanner`, `RecentRequestsFeed` (acuan layout) | apa adanya | UI |
+| `live_usage.rs` (`broadcast<()>`) | JANGAN diubah | channel `()` tidak cocok; Console Log pakai `broadcast<LogEntry>` sendiri (hindari risiko ke Usage) |
+
+Yang harus baru: ring buffer, skema entry, emitter di titik log, aturan lag (marker "N baris terlewat"), halaman + state.
+
+## Desain
+- `LogEntry { seq, ts, level, source, message, request_id?, provider?, model?, status?, duration_ms? }`. Terstruktur, bukan teks polos.
+- `ConsoleLog`: ring buffer 500 baris + `broadcast<LogEntry>` (kapasitas 256) + global `OnceLock`. Tiap pesan lewat redaksi sebelum disimpan. Output stderr tetap ada.
+- Lag di SSE: kirim event `dropped {count}`, bukan snapshot ulang.
+- Endpoint: `GET /api/console-logs` (snapshot), `GET /api/console-logs/stream` (SSE), `DELETE /api/console-logs`.
+- Frontend: `features/console-log/`, route `/dashboard/console-log`, item sidebar.
+
+## Improvement (dibanding 9router)
+1. Entry terstruktur: kolom waktu, level (warna benar), sumber, pesan.
+2. Filter level (All/Info/Warn/Error) dan search teks.
+3. Pause/resume stream tanpa kehilangan baris (buffer di client), auto-scroll hanya saat di bawah.
+4. `request_id`: klik untuk filter semua baris satu request. Link ke detail request di halaman Usage (datanya sudah di SQLite).
+5. Copy baris / copy semua yang terfilter.
+6. Marker "N baris terlewat" saat client lambat.
+7. Indikator connected/reconnecting.
+Di luar scope: persist log ke DB/file, migrasi ke `tracing`.
+
+## Tasks
+
+### T1: Helper SSE generik (refactor, tanpa ubah perilaku)
+- Files: `shared/http/sse.rs` (baru), `shared/http/mod.rs`, `features/usage/stream.rs`.
+- Acceptance: Usage stream berperilaku sama; semua test Usage lolos.
+- CODER: agy
+
+### T2: Buffer ConsoleLog
+- Files: `shared/console_log.rs` (baru), `shared/mod.rs`, `executor_io.rs` (scrubber jadi `pub(crate)` saja).
+- Acceptance: unit test batas buffer, clear, redaksi secret, urutan `seq`, subscribe menerima baris baru.
+- CODER: agy
+
+### T3: Endpoint snapshot, stream, clear
+- Files: `features/console_log/{mod,handlers}.rs` (baru), `api.rs`, `routes.rs` (termasuk `DASHBOARD_HTML_ROUTES`).
+- Acceptance: tanpa login 401; DELETE tanpa CSRF ditolak; SSE kirim snapshot lalu baris baru; test integrasi.
+- CODER: agy
+
+### T4: Emitter di titik log
+- Ganti `eprintln!/println!` (`main.rs:420,426,445`, `admission.rs:82`, `executor_io.rs:131,294`, `streaming.rs:99`, `outbound/types.rs:234`). Tambah baris siklus request: mulai (`executor.rs:235`), selesai/error (`executor_io.rs:283,293,308`, `streaming.rs:110,112`), fallback antar kandidat (lokasi dicari saat implementasi).
+- Acceptance: request lewat gateway muncul dengan `request_id`; tidak ada secret/API key di baris; stderr tetap ada.
+- CODER: agy
+
+### T5: Frontend service + state
+- Files: `features/console-log/services/console-log-api.ts`, `features/console-log/state/console-log-state.svelte.ts`, refactor `usage-api.ts` jadi `subscribeEventSource` generik.
+- Acceptance: `npm run check` lolos; Usage tetap jalan; state punya filter, search, pause, dropped, connected.
+- CODER: agy
+
+### T6: Frontend halaman + nav
+- Files: `features/console-log/ui/ConsoleLogPage.svelte`, `routes/dashboard/console-log/+page.svelte`, `lib/routes.ts`, `features/dashboard/logic/shell.ts`, `DashboardShell.svelte` (ikon).
+- Acceptance: baris live muncul, filter/search/pause/clear/copy jalan, request_id filter, ikut `DESIGN.md`, build static + CSP hash lolos.
+- CODER: agy (bergantung pada T5)
+
+## Setelah semua task
+Full test sekali: cargo test, frontend check/build, e2e.
