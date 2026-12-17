@@ -140,7 +140,8 @@ pub(super) async fn record_client_error_detail(
                 "gateway",
                 format!("client error detail persistence failed: {error}"),
             )
-            .request_id(ctx.request_id.clone()),
+            .request_id(ctx.request_id.clone())
+            .api_key_name_opt(ctx.api_key_name.as_deref()),
         );
     }
     ctx.state.live_usage.notify_update();
@@ -222,6 +223,7 @@ pub(super) async fn finish_successful_candidate(
                 connection_id: candidate.connection_id,
                 requested_model: ctx.requested_model.clone(),
                 api_key_id: ctx.api_key_id.clone(),
+                api_key_name: ctx.api_key_name.clone(),
                 endpoint: ctx.endpoint,
                 now_secs: ctx.now_secs,
                 timestamp: ctx.timestamp.clone(),
@@ -251,6 +253,7 @@ pub(super) async fn finish_successful_candidate(
                 LogEntry::error("gateway", "invalid upstream response")
                     .detail("upstream response body could not be decoded")
                     .request_id(ctx.request_id.clone())
+                    .api_key_name_opt(ctx.api_key_name.as_deref())
                     .provider(candidate.provider.clone())
                     .provider_name(candidate.provider_display_name())
                     .model(candidate.upstream_model.clone())
@@ -274,6 +277,7 @@ pub(super) async fn finish_successful_candidate(
                 format!("usage accounting persistence failed: {error}"),
             )
             .request_id(ctx.request_id.clone())
+            .api_key_name_opt(ctx.api_key_name.as_deref())
             .provider(candidate.provider.clone())
             .provider_name(candidate.provider_display_name())
             .model(candidate.upstream_model.clone())
@@ -302,6 +306,7 @@ pub(super) async fn finish_successful_candidate(
             format!("200 · {}", format_duration_ms(duration_ms)),
         )
         .request_id(ctx.request_id.clone())
+        .api_key_name_opt(ctx.api_key_name.as_deref())
         .provider(candidate.provider.clone())
         .provider_name(candidate.provider_display_name())
         .model(candidate.upstream_model.clone())

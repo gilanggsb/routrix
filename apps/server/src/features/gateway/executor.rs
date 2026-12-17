@@ -34,6 +34,7 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) state: &'a ProductionState,
     pub(super) db: &'a Arc<Database>,
     pub(super) api_key_id: Option<String>,
+    pub(super) api_key_name: Option<String>,
     pub(super) client_format: FormatLabel,
     pub(super) requested_model: String,
     pub(super) endpoint: &'static str,
@@ -89,6 +90,7 @@ pub(crate) async fn execute_gateway_chat(
         state,
         db,
         api_key_id: api_key.map(|k| k.id.clone()),
+        api_key_name: api_key.map(|k| k.name.clone()),
         client_format,
         requested_model,
         endpoint,
@@ -220,19 +222,21 @@ async fn run_candidate_loop(
     }
 
     let response = exhausted_candidates_response(saw_rate_limit, last_upstream_rejection);
-    console_log().push(
-        LogEntry::error(
-            "gateway",
-            format!(
-                "semua kandidat gagal ({}, {})",
-                response.status().as_u16(),
-                format_duration_ms(elapsed_ms(ctx.started))
-            ),
-        )
-        .request_id(ctx.request_id.clone())
-        .status(response.status().as_u16())
-        .duration_ms(elapsed_ms(ctx.started)),
-    );
+    let mut exhausted = LogEntry::error(
+        "gateway",
+        format!(
+            "semua kandidat gagal ({}, {})",
+            response.status().as_u16(),
+            format_duration_ms(elapsed_ms(ctx.started))
+        ),
+    )
+    .request_id(ctx.request_id.clone())
+    .status(response.status().as_u16())
+    .duration_ms(elapsed_ms(ctx.started));
+    if let Some(name) = ctx.api_key_name.as_deref() {
+        exhausted = exhausted.api_key_name(name);
+    }
+    console_log().push(exhausted);
     response
 }
 
@@ -256,22 +260,24 @@ async fn dispatch_candidate(
         };
     let requested_alias =
         (ctx.requested_model != candidate.upstream_model).then(|| ctx.requested_model.clone());
-    console_log().push(
-        LogEntry::info(
-            "gateway",
-            format!(
-                "{} -> {}/{}",
-                ctx.requested_model,
-                candidate.provider_display_name(),
-                candidate.upstream_model
-            ),
-        )
-        .request_id(ctx.request_id.clone())
-        .provider(candidate.provider.clone())
-        .provider_name(candidate.provider_display_name())
-        .model(candidate.upstream_model.clone())
-        .requested_model(ctx.requested_model.clone()),
-    );
+    let mut routed = LogEntry::info(
+        "gateway",
+        format!(
+            "{} -> {}/{}",
+            ctx.requested_model,
+            candidate.provider_display_name(),
+            candidate.upstream_model
+        ),
+    )
+    .request_id(ctx.request_id.clone())
+    .provider(candidate.provider.clone())
+    .provider_name(candidate.provider_display_name())
+    .model(candidate.upstream_model.clone())
+    .requested_model(ctx.requested_model.clone());
+    if let Some(name) = ctx.api_key_name.as_deref() {
+        routed = routed.api_key_name(name);
+    }
+    console_log().push(routed);
     let guard = ctx.state.live_usage.begin(
         candidate.provider.clone(),
         candidate.upstream_model.clone(),
@@ -379,6 +385,7 @@ async fn classify_upstream_status(
 
 fn attempt_entry(
     requested_model: &str,
+    api_key_name: Option<&str>,
     level: LogLevel,
     candidate: &ExecutionCandidate,
     status: Option<StatusCode>,
@@ -402,6 +409,9 @@ fn attempt_entry(
     if let Some(status) = status {
         entry = entry.status(status.as_u16());
     }
+    if let Some(name) = api_key_name {
+        entry = entry.api_key_name(name);
+    }
     entry
 }
 
@@ -415,6 +425,7 @@ fn log_attempt_error(
     console_log().push(
         attempt_entry(
             &ctx.requested_model,
+            ctx.api_key_name.as_deref(),
             LogLevel::Error,
             candidate,
             status,
@@ -437,13 +448,21 @@ fn log_retry(
     let mut entry = if has_next {
         attempt_entry(
             &ctx.requested_model,
+            ctx.api_key_name.as_deref(),
             LogLevel::Warn,
             candidate,
             status,
             "mencoba berikutnya",
         )
     } else {
-        attempt_entry(&ctx.requested_model, LogLevel::Error, candidate, status, "")
+        attempt_entry(
+            &ctx.requested_model,
+            ctx.api_key_name.as_deref(),
+            LogLevel::Error,
+            candidate,
+            status,
+            "",
+        )
     };
     if let Some(detail) = detail {
         entry = entry.detail(detail);
@@ -519,6 +538,7 @@ mod tests {
         let c = candidate();
         let entry = attempt_entry(
             "alias/x",
+            None,
             LogLevel::Error,
             &c,
             Some(StatusCode::BAD_GATEWAY),
@@ -533,10 +553,27 @@ mod tests {
     }
 
     #[test]
+    fn gateway_entry_has_api_key_name() {
+        let c = candidate();
+        let entry = attempt_entry("m", Some("mac-host"), LogLevel::Error, &c, None, "");
+        assert_eq!(entry.api_key_name.as_deref(), Some("mac-host"));
+        let stored = console_log().push(entry);
+        assert_eq!(stored.api_key_name.as_deref(), Some("mac-host"));
+    }
+
+    #[test]
+    fn no_key_entry_has_no_name() {
+        let c = candidate();
+        let entry = attempt_entry("m", None, LogLevel::Error, &c, None, "");
+        assert!(entry.api_key_name.is_none());
+    }
+
+    #[test]
     fn non_last_candidate_failure_warns_trying_next() {
         let c = candidate();
         let entry = attempt_entry(
             "alias/x",
+            None,
             LogLevel::Warn,
             &c,
             Some(StatusCode::BAD_GATEWAY),

@@ -47,6 +47,7 @@ pub(crate) struct StreamResponseContext {
     pub(crate) connection_id: String,
     pub(crate) requested_model: String,
     pub(crate) api_key_id: Option<String>,
+    pub(crate) api_key_name: Option<String>,
     pub(crate) endpoint: &'static str,
     pub(crate) now_secs: u64,
     pub(crate) timestamp: String,
@@ -114,6 +115,7 @@ pub(super) fn stream_gateway_response(
                     format!("stream usage accounting persistence failed: {error}"),
                 )
                 .request_id(ctx.request_id.clone())
+                .api_key_name_opt(ctx.api_key_name.as_deref())
                 .provider(ctx.provider.clone())
                 .provider_name(ctx.provider_name.clone())
                 .model(ctx.upstream_model.clone())
@@ -160,6 +162,7 @@ pub(super) fn stream_gateway_response(
         console_log().push(
             entry
                 .request_id(ctx.request_id.clone())
+                .api_key_name_opt(ctx.api_key_name.as_deref())
                 .provider(ctx.provider.clone())
                 .provider_name(ctx.provider_name.clone())
                 .model(ctx.upstream_model.clone())
@@ -466,6 +469,7 @@ mod tests {
                 connection_id: "conn-1".to_owned(),
                 requested_model: "m".to_owned(),
                 api_key_id: None,
+                api_key_name: None,
                 endpoint: "/v1/chat/completions",
                 now_secs: 1,
                 timestamp: "2026-12-10T01:00:00Z".to_owned(),

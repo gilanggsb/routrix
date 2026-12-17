@@ -44,6 +44,8 @@ pub struct LogEntry {
     pub source: String,
     pub message: String,
     pub request_id: Option<String>,
+    /// Calling API key display name, control chars stripped and length-capped.
+    pub api_key_name: Option<String>,
     pub provider: Option<String>,
     pub provider_name: Option<String>,
     pub model: Option<String>,
@@ -65,6 +67,7 @@ impl LogEntry {
             source: source.into(),
             message: message.into(),
             request_id: None,
+            api_key_name: None,
             provider: None,
             provider_name: None,
             model: None,
@@ -89,6 +92,17 @@ impl LogEntry {
 
     pub fn request_id(mut self, request_id: impl Into<String>) -> Self {
         self.request_id = Some(request_id.into());
+        self
+    }
+
+    pub fn api_key_name(mut self, api_key_name: impl Into<String>) -> Self {
+        self.api_key_name = Some(api_key_name.into());
+        self
+    }
+
+    /// Sets the key name only when present; `None` leaves the field unset.
+    pub fn api_key_name_opt(mut self, api_key_name: Option<&str>) -> Self {
+        self.api_key_name = api_key_name.map(str::to_owned);
         self
     }
 
@@ -130,6 +144,9 @@ impl LogEntry {
 
 /// Max characters kept in `LogEntry::requested_model`.
 pub const REQUESTED_MODEL_MAX_CHARS: usize = 200;
+
+/// Max characters kept in `LogEntry::api_key_name`.
+pub const API_KEY_NAME_MAX_CHARS: usize = 64;
 
 /// Max characters kept in `LogEntry::detail`.
 pub const DETAIL_MAX_CHARS: usize = 4096;
@@ -201,6 +218,18 @@ impl ConsoleLog {
                     .collect::<String>()
             })
             .filter(|m| !m.is_empty());
+        entry.api_key_name = entry
+            .api_key_name
+            .take()
+            .map(|n| {
+                n.chars()
+                    .filter(|c| !c.is_control())
+                    .take(API_KEY_NAME_MAX_CHARS)
+                    .collect::<String>()
+                    .trim()
+                    .to_owned()
+            })
+            .filter(|n| !n.is_empty());
         entry.detail = entry
             .detail
             .take()
@@ -227,21 +256,14 @@ impl ConsoleLog {
     /// Pushes the entry (redacted and broadcast) and mirrors the redacted line to stderr.
     pub fn push_stderr(&self, entry: LogEntry) -> LogEntry {
         let stored = self.push(entry);
-        match &stored.request_id {
-            Some(request_id) => eprintln!(
-                "[{}] {} request_id={}: {}",
-                stored.level.as_str(),
-                stored.source,
-                request_id,
-                stored.message
-            ),
-            None => eprintln!(
-                "[{}] {}: {}",
-                stored.level.as_str(),
-                stored.source,
-                stored.message
-            ),
+        let mut prefix = format!("[{}] {}", stored.level.as_str(), stored.source);
+        if let Some(request_id) = &stored.request_id {
+            prefix.push_str(&format!(" request_id={request_id}"));
         }
+        if let Some(name) = &stored.api_key_name {
+            prefix.push_str(&format!(" key={name}"));
+        }
+        eprintln!("{prefix}: {}", stored.message);
         stored
     }
 
@@ -429,5 +451,28 @@ mod tests {
         assert_eq!(received, pushed);
 
         let _global = console_log();
+    }
+
+    #[test]
+    fn api_key_name_sanitized_and_bounded() {
+        let log = ConsoleLog::new();
+        let stored = log.push(LogEntry::info("gateway", "x").api_key_name("a\nb\x1b[31mred\r"));
+        let name = stored.api_key_name.unwrap();
+        assert_eq!(name, "ab[31mred");
+        let long = log.push(LogEntry::info("gateway", "x").api_key_name("k".repeat(200)));
+        assert_eq!(long.api_key_name.unwrap().chars().count(), 64);
+        let blank = log.push(LogEntry::info("gateway", "x").api_key_name("\n\t"));
+        assert!(blank.api_key_name.is_none());
+    }
+
+    #[test]
+    fn entry_never_contains_key_secret_or_hash() {
+        let log = ConsoleLog::new();
+        let stored = log.push(LogEntry::info("gateway", "x").api_key_name("mac-host"));
+        let json = serde_json::to_string(&stored).unwrap();
+        assert!(json.contains("\"api_key_name\":\"mac-host\""));
+        assert!(!json.contains("api_key_id"));
+        assert!(!json.contains("key_hash"));
+        assert!(!json.contains("secret"));
     }
 }
