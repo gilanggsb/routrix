@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     buildTopologyLayout,
     type ActiveRequestSnapshot,
@@ -34,12 +35,17 @@
 
   $effect(() => {
     const current = new Set(activeRequests.map((r) => r.provider.toLowerCase()));
-    const next: Record<string, number> = {};
     const now = Date.now();
-    for (const key of current) {
-      next[key] = firstSeenByProvider[key] ?? now;
-    }
-    firstSeenByProvider = next;
+    // untrack: reading firstSeenByProvider here must not make this effect
+    // depend on it, or writing it would re-run the effect forever.
+    untrack(() => {
+      const prev = firstSeenByProvider;
+      const next: Record<string, number> = {};
+      for (const key of current) {
+        next[key] = prev[key] ?? now;
+      }
+      firstSeenByProvider = next;
+    });
     if (current.size === 0) return;
     nowMs = now;
     const timer = setInterval(() => {
