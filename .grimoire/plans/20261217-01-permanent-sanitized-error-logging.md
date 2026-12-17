@@ -35,7 +35,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ### [ ] T2. Add safe context for usage handlers and SSE snapshot failures
 
-- CODER: agy
+- CODER: native
 - Waits on: T1
 - Files: `apps/server/src/features/usage/handlers.rs`, `apps/server/src/features/usage/stream.rs`, usage/API tests (edit)
 - Interface: Usage operations log stable labels (`usage_stats`, `usage_history`, `usage_breakdown`, `usage_request_details`, `usage_stream`, `usage_stream_snapshot`) with sanitized error category, bounded detail, and the request ID from the extension. Failures after an SSE 200 are logged without a second HTTP response. Client-facing status/body unchanged.
@@ -49,7 +49,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ### [ ] T3. Add calling API key name to log entries
 
-- CODER: agy
+- CODER: native
 - Waits on: T1
 - Files: `apps/server/src/shared/console_log.rs` (add `api_key_name: Option<String>` + sanitize in `push`), `apps/server/src/features/gateway/executor.rs` (store name in `ExecutionContext`, set in `attempt_entry`), gateway/console_log tests (edit)
 - Interface: Gateway log entries (`/v1/*` via `authenticate_v1_api_key`, and dashboard chat via `apiKeyId`) carry `api_key_name` from `ApiKeyAccessRecord.name`. Requests without a key leave it `None`. Stderr line includes `key=<name>` when present. The name is stripped of control chars and cut to 64 chars. Key secret, hash, and id are never in the entry.

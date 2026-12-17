@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Request, State},
     http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
@@ -10,13 +10,126 @@ use serde_json::{Map, Value, json};
 
 use super::repo::{RequestDetailFilters, extract_requested_model_from_meta};
 use crate::shared::{
-    db_core::{PricingRate, UsageHistoryRecord},
+    console_log::{LogEntry, console_log},
+    db_core::{DbError, PricingRate, UsageHistoryRecord},
     http::{
-        ApiError, ProductionState, authenticate_production, authorize_mutation,
+        ApiError, ProductionState, RequestId, authenticate_production, authorize_mutation,
         clear_cookie_on_denied, format_epoch_utc, map_db_error, optional_request_json,
         request_json,
     },
 };
+
+pub(super) const USAGE_DETAIL_MAX_CHARS: usize = 256;
+
+pub(super) fn db_error_category(error: &DbError) -> &'static str {
+    match error {
+        DbError::Sqlx => "db_query_failed",
+        DbError::Internal => "db_internal_error",
+        DbError::Io => "db_io_error",
+        DbError::Permission => "db_permission_error",
+        DbError::Key(_) => "db_key_error",
+        DbError::Storage(_) => "db_storage_error",
+        DbError::UnsupportedVersion => "db_unsupported_version",
+        DbError::InvalidInput => "db_invalid_input",
+    }
+}
+
+pub(super) fn db_error_detail(error: &DbError) -> &'static str {
+    match error {
+        DbError::Sqlx => "database query or transaction failed",
+        DbError::Internal => "internal database aggregation failed",
+        DbError::Io => "database filesystem operation failed",
+        DbError::Permission => "database permission or symlink check failed",
+        DbError::Key(_) => "database key operation failed",
+        DbError::Storage(_) => "database storage operation failed",
+        DbError::UnsupportedVersion => "unsupported database schema or export version",
+        DbError::InvalidInput => "invalid database input",
+    }
+}
+
+pub(super) fn api_error_category(error: ApiError) -> &'static str {
+    match error {
+        ApiError::Unavailable => "persistence_unavailable",
+        ApiError::Internal => "internal_server_error",
+        ApiError::BadGateway => "bad_gateway",
+        ApiError::GatewayTimeout => "gateway_timeout",
+        _ => "usage_error",
+    }
+}
+
+pub(super) fn api_error_detail(error: ApiError) -> &'static str {
+    match error {
+        ApiError::Unavailable => "persistence unavailable",
+        ApiError::Internal => "internal server error",
+        ApiError::BadGateway => "upstream request failed",
+        ApiError::GatewayTimeout => "upstream request timed out",
+        _ => "usage request failed",
+    }
+}
+
+fn sanitize_bounded_detail(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(USAGE_DETAIL_MAX_CHARS)
+        .collect()
+}
+
+pub(super) fn log_usage_failure(
+    operation: &'static str,
+    category: &'static str,
+    request_id: Option<&RequestId>,
+    status: Option<u16>,
+    detail: &str,
+) {
+    let message = match status {
+        Some(code) => format!("operation={operation} status={code} category={category}"),
+        None => format!("operation={operation} category={category}"),
+    };
+    let mut entry = LogEntry::error("usage", message).detail(sanitize_bounded_detail(detail));
+    if let Some(req_id) = request_id {
+        entry = entry.request_id(req_id.as_str());
+    }
+    if let Some(code) = status {
+        entry = entry.status(code);
+    }
+    console_log().push_stderr(entry);
+}
+
+fn log_usage_db_error(
+    operation: &'static str,
+    request_id: Option<&RequestId>,
+    error: DbError,
+) -> ApiError {
+    let category = db_error_category(&error);
+    let detail = db_error_detail(&error);
+    let api_error = map_db_error(error);
+    if api_error.status().is_server_error() {
+        log_usage_failure(
+            operation,
+            category,
+            request_id,
+            Some(api_error.status().as_u16()),
+            detail,
+        );
+    }
+    api_error
+}
+
+pub(super) fn log_usage_api_error(
+    operation: &'static str,
+    request_id: Option<&RequestId>,
+    error: ApiError,
+) {
+    if error.status().is_server_error() {
+        log_usage_failure(
+            operation,
+            api_error_category(error),
+            request_id,
+            Some(error.status().as_u16()),
+            api_error_detail(error),
+        );
+    }
+}
 
 fn usage_history_json(h: UsageHistoryRecord) -> Value {
     let requested_model = extract_requested_model_from_meta(h.meta.as_deref());
@@ -81,9 +194,11 @@ fn page_param(uri: &Uri, name: &str, default: i64) -> Result<i64, ApiError> {
 
 pub(crate) async fn usage_breakdown_route(
     State(state): State<ProductionState>,
+    request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    let request_id = request_id.map(|Extension(id)| id);
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
     }
@@ -99,7 +214,10 @@ pub(crate) async fn usage_breakdown_route(
     };
     let (db, _) = match state.persistence() {
         Ok(pair) => pair,
-        Err(error) => return error.into_response(),
+        Err(error) => {
+            log_usage_api_error("usage_breakdown", request_id.as_ref(), error);
+            return error.into_response();
+        }
     };
     match db.query_usage_breakdown(bounds.as_ref().map(|(s, e)| (s.as_str(), e.as_str())), limit).await {
         Ok(breakdown) => (StatusCode::OK, Json(json!({
@@ -113,7 +231,7 @@ pub(crate) async fn usage_breakdown_route(
             "apiKeys": {"items": breakdown.api_keys.items.into_iter().map(breakdown_item_json).collect::<Vec<_>>(), "truncated": breakdown.api_keys.truncated},
             "modelDetails": breakdown.model_details.into_iter().map(model_detail_json).collect::<Vec<_>>()
         }))).into_response(),
-        Err(error) => map_db_error(error).into_response(),
+        Err(error) => log_usage_db_error("usage_breakdown", request_id.as_ref(), error).into_response(),
     }
 }
 
@@ -140,15 +258,20 @@ fn model_detail_json(item: crate::shared::db_core::UsageModelProviderDetail) -> 
 
 pub(crate) async fn usage_get_route(
     State(state): State<ProductionState>,
+    request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    let request_id = request_id.map(|Extension(id)| id);
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
     }
     let (db, _) = match state.persistence() {
         Ok(pair) => pair,
-        Err(error) => return error.into_response(),
+        Err(error) => {
+            log_usage_api_error("usage_stats", request_id.as_ref(), error);
+            return error.into_response();
+        }
     };
     let bounds = match period_bounds(&uri, state.clock.now()) {
         Ok(bounds) => bounds,
@@ -183,29 +306,35 @@ pub(crate) async fn usage_get_route(
             )
                 .into_response()
         }
-        Err(error) => map_db_error(error).into_response(),
+        Err(error) => log_usage_db_error("usage_stats", request_id.as_ref(), error).into_response(),
     }
 }
 
 pub(crate) async fn usage_stats_route(
     State(state): State<ProductionState>,
+    request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
-    usage_get_route(State(state), headers, uri).await
+    usage_get_route(State(state), request_id, headers, uri).await
 }
 
 pub(crate) async fn usage_history_route(
     State(state): State<ProductionState>,
+    request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    let request_id = request_id.map(|Extension(id)| id);
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
     }
     let (db, _) = match state.persistence() {
         Ok(pair) => pair,
-        Err(error) => return error.into_response(),
+        Err(error) => {
+            log_usage_api_error("usage_history", request_id.as_ref(), error);
+            return error.into_response();
+        }
     };
     let params = (|| {
         let bounds = period_bounds(&uri, state.clock.now())?;
@@ -236,7 +365,9 @@ pub(crate) async fn usage_history_route(
             let total_pages = total / page_size + i64::from(total % page_size != 0);
             (StatusCode::OK, Json(json!({ "history": history, "pagination": {"page": page, "pageSize": page_size, "total": total, "totalPages": total_pages} }))).into_response()
         }
-        Err(error) => map_db_error(error).into_response(),
+        Err(error) => {
+            log_usage_db_error("usage_history", request_id.as_ref(), error).into_response()
+        }
     }
 }
 
@@ -310,14 +441,19 @@ fn detail_params(uri: &Uri) -> Result<(RequestDetailFilters, i64, i64, i64), Api
 
 pub(crate) async fn usage_request_details_options_route(
     State(state): State<ProductionState>,
+    request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
 ) -> Response {
+    let request_id = request_id.map(|Extension(id)| id);
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
     }
     let (db, _) = match state.persistence() {
         Ok(pair) => pair,
-        Err(error) => return error.into_response(),
+        Err(error) => {
+            log_usage_api_error("usage_request_details", request_id.as_ref(), error);
+            return error.into_response();
+        }
     };
     match db.list_request_detail_options().await {
         Ok((providers, models)) => (
@@ -325,15 +461,19 @@ pub(crate) async fn usage_request_details_options_route(
             Json(json!({"providers": providers, "models": models})),
         )
             .into_response(),
-        Err(error) => map_db_error(error).into_response(),
+        Err(error) => {
+            log_usage_db_error("usage_request_details", request_id.as_ref(), error).into_response()
+        }
     }
 }
 
 pub(crate) async fn usage_request_details_route(
     State(state): State<ProductionState>,
+    request_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    let request_id = request_id.map(|Extension(id)| id);
     if let Err(error) = authenticate_production(&state, &headers) {
         return clear_cookie_on_denied(&state, &headers, error);
     }
@@ -343,7 +483,10 @@ pub(crate) async fn usage_request_details_route(
     };
     let (db, _) = match state.persistence() {
         Ok(pair) => pair,
-        Err(error) => return error.into_response(),
+        Err(error) => {
+            log_usage_api_error("usage_request_details", request_id.as_ref(), error);
+            return error.into_response();
+        }
     };
     match db
         .list_request_details_sanitized_page(&filters, page_size, offset)
@@ -370,7 +513,9 @@ pub(crate) async fn usage_request_details_route(
                 "pagination": {"page": page, "pageSize": page_size, "total": total, "totalPages": total_pages}
             }))).into_response()
         }
-        Err(error) => map_db_error(error).into_response(),
+        Err(error) => {
+            log_usage_db_error("usage_request_details", request_id.as_ref(), error).into_response()
+        }
     }
 }
 
