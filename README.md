@@ -43,9 +43,10 @@ mkdir -p routrix-data && sudo chown 65532:65532 routrix-data
 make docker-run
 ```
 
-`make docker-run` builds the image, provisions the auth config and master key in the
-host folder `./routrix-data` (first run only), and starts the container `routrix` in
-the background. Follow the logs with `make docker-logs` and stop it with
+The first `make docker-run` asks for the host address, port, dashboard origin, data
+folder and Docker network (Enter keeps each default) and saves the answers to `.env`.
+It then builds the image, provisions the auth config and master key in the data folder
+(first run only), and starts the container `routrix` in the background. Follow the logs with `make docker-logs` and stop it with
 `make docker-stop`. See [Running with Docker](docs/docker.md) for ports, origins and
 the other targets.
 
@@ -109,13 +110,17 @@ Run `make` or `make help` for the full list.
 | `make check` | `cargo fmt --check`, `cargo check` and the Svelte typecheck |
 | `make test` | Rust tests, frontend unit tests and the Playwright suites |
 | `make clean-local` | Delete `.routrix/` (all local data) |
+| `make docker-setup` | Ask for the Docker settings again and save them to `.env` |
+| `make docker-config` | Show the Docker settings in effect |
 | `make docker-build` | Build the Docker image `routrix:local` |
-| `make docker-provision` | Provision the host folder `./routrix-data` |
+| `make docker-provision` | Provision the data folder (`./routrix-data` by default) |
 | `make docker-run` | Build, provision and (re)start the `routrix` container |
 | `make docker-logs` | Follow the container logs |
-| `make docker-stop` | Stop and remove the container, keep the volume |
-| `make docker-reset-password` | Reset the password inside the volume and restart |
-| `make docker-clean` | Remove the container and delete the volume (all data) |
+| `make docker-stop` | Stop and remove the container, keep the data |
+| `make docker-reset-password` | Reset the password in the data folder and restart |
+| `make docker-clean` | Remove the container; a named volume is deleted, a host folder kept |
+
+Settings for both local and Docker targets can live in `.env` (see `.env.example`).
 
 ## Documentation
 
