@@ -26,7 +26,7 @@ export function loadUsageSummary(period: UsagePeriod) {
   return fetchUsageSummary(period);
 }
 
-export function loadUsageHistory(period: UsagePeriod, page: number, pageSize = 20) {
+export function loadUsageHistory(period: UsagePeriod, page: number, pageSize = 10) {
   return fetchUsageHistory(period, page, pageSize);
 }
 

@@ -28,15 +28,15 @@ test('detail pagination resets to page one for each filter without unrelated req
   ];
   for (const apply of applyFilters) {
     await pages.getByRole('button', { name: 'Next' }).click();
-    await expect(pages).toContainText('Page 2 of 3');
+    await expect(pages).toContainText('Page 2 of 21');
     await apply();
     await panel.getByRole('heading', { name: 'Sanitized Request Details' }).click();
-    await expect(pages).toContainText('Page 1 of 3');
+    await expect(pages).toContainText('Page 1 of 21');
     expect(new URL(`http://localhost${calls.at(-1)}`).searchParams.get('page')).toBe('1');
   }
   expect(otherCalls()).toEqual(initialOtherCalls);
   await panel.getByRole('button', { name: 'Reset filters' }).click();
-  await expect.poll(() => calls.at(-1)).toBe(`${detailPath}?page=1&pageSize=100`);
+  await expect.poll(() => calls.at(-1)).toBe(`${detailPath}?page=1&pageSize=10`);
   expect(otherCalls()).toEqual(initialOtherCalls);
 });
 

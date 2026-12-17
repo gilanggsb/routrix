@@ -29,8 +29,8 @@ async function mockApi(page: Page, options: { daily?: unknown[]; failStats?: boo
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': options.breakdownPayload ?? breakdown,
       '/api/usage/stats': stats(options.daily ?? []),
-      '/api/usage/history': { history: options.emptyHistory ? [] : history, pagination: { page: 1, pageSize: 20, total: options.emptyHistory ? 0 : 1, totalPages: options.emptyHistory ? 0 : 1 } },
-      '/api/usage/request-details': options.detailsPayload ?? { details: options.emptyDetails ? [] : details, pagination: { page: 1, pageSize: 100, total: options.emptyDetails ? 0 : details.length, totalPages: options.emptyDetails ? 0 : 1 } },
+      '/api/usage/history': { history: options.emptyHistory ? [] : history, pagination: { page: 1, pageSize: 10, total: options.emptyHistory ? 0 : 1, totalPages: options.emptyHistory ? 0 : 1 } },
+      '/api/usage/request-details': options.detailsPayload ?? { details: options.emptyDetails ? [] : details, pagination: { page: 1, pageSize: 10, total: options.emptyDetails ? 0 : details.length, totalPages: options.emptyDetails ? 0 : 1 } },
       '/api/usage/request-details/options': options.emptyOptions ? { providers: [], models: [] } : { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: options.providers ?? [] },
       '/api/provider-nodes': { nodes: [] },
@@ -257,8 +257,8 @@ test('request detail filters send exact values and reset to page one', async ({ 
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
-      '/api/usage/history': { history, pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: 2, totalPages: 2 } },
+      '/api/usage/history': { history, pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: 2, totalPages: 2 } },
       '/api/usage/request-details/options': { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
@@ -280,9 +280,9 @@ test('request detail filters send exact values and reset to page one', async ({ 
   await calDialog.locator('button[data-date="2026-01-31"]').click();
   await calDialog.getByRole('button', { name: 'Apply' }).click();
   await expect.poll(() => detailCalls.length).toBeGreaterThan(1);
-  await expect.poll(() => detailCalls.at(-1)).toBe('/api/usage/request-details?provider=provider&model=detail-model&status=418&startDate=2026-01-01&endDate=2026-01-31&page=1&pageSize=100');
+  await expect.poll(() => detailCalls.at(-1)).toBe('/api/usage/request-details?provider=provider&model=detail-model&status=418&startDate=2026-01-01&endDate=2026-01-31&page=1&pageSize=10');
   await panel.getByRole('button', { name: 'Reset filters' }).click();
-  await expect.poll(() => detailCalls.at(-1)).toBe('/api/usage/request-details?page=1&pageSize=100');
+  await expect.poll(() => detailCalls.at(-1)).toBe('/api/usage/request-details?page=1&pageSize=10');
 });
 
 test('inspected JSON opens in modal without horizontal scroll and clears when request details change', async ({ page }) => {
@@ -305,7 +305,7 @@ test('inspected JSON opens in modal without horizontal scroll and clears when re
           }
         }
       }],
-      pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 }
+      pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 }
     }
   });
   await page.goto('/tests/usage-harness.html');
@@ -426,8 +426,8 @@ test('request detail options failure is explicit and retryable', async ({ page }
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
-      '/api/usage/history': { history, pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: details.length, totalPages: 1 } },
+      '/api/usage/history': { history, pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: details.length, totalPages: 1 } },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
       '/api/pricing': pricing
@@ -519,8 +519,8 @@ test('period resets history page while request details keep independent filters'
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': breakdown,
       '/api/usage/stats': { ...stats([day('2026-01-01', 1, 2, 0)]), totalRequests: selected === 'all' ? 42 : 11 },
-      '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 20, total: 42, totalPages: 3 } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: details.length, totalPages: 1 } },
+      '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 10, total: 25, totalPages: 3 } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: details.length, totalPages: 1 } },
       '/api/usage/request-details/options': { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
@@ -535,11 +535,11 @@ test('period resets history page while request details keep independent filters'
   await expect(page.getByText(/Detail filters are independent from the Usage period selector/)).toBeVisible();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
   await expect(historyPanel(page).getByText('all-2')).toBeVisible();
-  expect(calls.at(-1)).toBe('/api/usage/history?page=2&pageSize=20');
+  expect(calls.at(-1)).toBe('/api/usage/history?page=2&pageSize=10');
   await selectPeriod(page, '24h');
   await expect(historyPanel(page).getByText('24h-1')).toBeVisible();
   expect(calls).toContain('/api/usage/stats?period=24h');
-  expect(calls).toContain('/api/usage/history?period=24h&page=1&pageSize=20');
+  expect(calls).toContain('/api/usage/history?period=24h&page=1&pageSize=10');
   expect(calls).toContain('/api/usage/breakdown?period=24h&limit=10');
   await expect(historyPanel(page).getByRole('button', { name: 'Previous' })).toBeDisabled();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
@@ -570,8 +570,8 @@ test('older period responses cannot replace the latest selection', async ({ page
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': periodBreakdown,
       '/api/usage/stats': { ...stats([]), totalRequests: selected === '7d' ? 7 : selected === '30d' ? 30 : 1 },
-      '/api/usage/history': { history: [{ ...history[0], model: selected }], pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: details.length, totalPages: 1 } },
+      '/api/usage/history': { history: [{ ...history[0], model: selected }], pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: details.length, totalPages: 1 } },
       '/api/usage/request-details/options': { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
@@ -587,7 +587,7 @@ test('older period responses cannot replace the latest selection', async ({ page
   await expect(providerRow.locator('td')).toHaveText(['Active', '30', '—', '$0.0540', '$0.0360', '$0.2100', '$0.3000']);
   release();
   await expectProcessed(page, '/api/usage/stats?period=7d');
-  await expectProcessed(page, '/api/usage/history?period=7d&page=1&pageSize=20');
+  await expectProcessed(page, '/api/usage/history?period=7d&page=1&pageSize=10');
   await expectProcessed(page, '/api/usage/breakdown?period=7d&limit=10');
   await expect(providerRow.locator('td')).toHaveText(['Active', '30', '—', '$0.0540', '$0.0360', '$0.2100', '$0.3000']);
   await expect(breakdownPanel(page).getByText('provider-7d')).toHaveCount(0);
@@ -610,13 +610,13 @@ test('UTC calendar modal clears active date range and updates request details', 
   await calDialog.locator('button[data-date="2026-01-10"]').click();
   await calDialog.locator('button[data-date="2026-01-20"]').click();
   await calDialog.getByRole('button', { name: 'Apply' }).click();
-  await expect.poll(() => calls.at(-1)).toBe('/api/usage/request-details?startDate=2026-01-10&endDate=2026-01-20&page=1&pageSize=100');
+  await expect.poll(() => calls.at(-1)).toBe('/api/usage/request-details?startDate=2026-01-10&endDate=2026-01-20&page=1&pageSize=10');
   await expect(panel.getByLabel('Start date (UTC)')).toContainText('2026-01-10');
   await expect(panel.getByLabel('End date (UTC)')).toContainText('2026-01-20');
 
   await panel.getByLabel('End date (UTC)').click();
   await page.getByRole('dialog', { name: 'Select UTC Date Range' }).getByRole('button', { name: 'Clear' }).click();
-  await expect.poll(() => calls.at(-1)).toBe('/api/usage/request-details?page=1&pageSize=100');
+  await expect.poll(() => calls.at(-1)).toBe('/api/usage/request-details?page=1&pageSize=10');
   await expect(panel.getByLabel('Start date (UTC)')).toContainText('YYYY-MM-DD');
 });
 
@@ -632,8 +632,8 @@ test('each period is sent to summary and history and history failures remain exp
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
-      '/api/usage/history': { history, pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: details.length, totalPages: 1 } },
+      '/api/usage/history': { history, pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: details.length, totalPages: 1 } },
       '/api/usage/request-details/options': { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
@@ -647,7 +647,7 @@ test('each period is sent to summary and history and history failures remain exp
   await expect(historyPanel(page).getByText('history-model')).toBeVisible();
   for (const [label, period] of [['Today', 'today'], ['24h', '24h'], ['7D', '7d'], ['30D', '30d'], ['60D', '60d']] as const) {
     await selectPeriod(page, label);
-    await expect.poll(() => calls.includes(`/api/usage/history?period=${period}&page=1&pageSize=20`)).toBe(true);
+    await expect.poll(() => calls.includes(`/api/usage/history?period=${period}&page=1&pageSize=10`)).toBe(true);
     await expect.poll(() => calls.includes(`/api/usage/stats?period=${period}`)).toBe(true);
   }
   await expect(page.getByRole('alert')).toHaveText('Usage history: History failed');
@@ -669,8 +669,8 @@ test('refresh clamps an out-of-range page after the history total shrinks', asyn
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
-      '/api/usage/history': { history: selectedPage <= totalPages ? history : [], pagination: { page: selectedPage, pageSize: 20, total: totalPages * 20, totalPages } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: details.length, totalPages: 1 } },
+      '/api/usage/history': { history: selectedPage <= totalPages ? history : [], pagination: { page: selectedPage, pageSize: 10, total: totalPages * 10, totalPages } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: details.length, totalPages: 1 } },
       '/api/usage/request-details/options': { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
@@ -712,8 +712,8 @@ test('an older page response cannot overwrite a newer period', async ({ page }) 
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': breakdown,
       '/api/usage/stats': stats([]),
-      '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 20, total: 21, totalPages: 2 } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: details.length, totalPages: 1 } },
+      '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 10, total: 11, totalPages: 2 } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: details.length, totalPages: 1 } },
       '/api/usage/request-details/options': { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
@@ -729,7 +729,7 @@ test('an older page response cannot overwrite a newer period', async ({ page }) 
   await selectPeriod(page, 'Today');
   await expect(historyPanel(page).getByText('today-1')).toBeVisible();
   release();
-  await expectProcessed(page, '/api/usage/history?page=2&pageSize=20');
+  await expectProcessed(page, '/api/usage/history?page=2&pageSize=10');
   await expect(periodGroup(page).getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
   await expect(historyPanel(page).getByText(/Page 1 of 2/)).toBeVisible();
   await expect(historyPanel(page).getByText('today-1')).toBeVisible();
@@ -780,8 +780,8 @@ test('delayed refresh cannot replace the subsequently selected period and page',
     const payloads: Record<string, unknown> = {
       '/api/usage/breakdown': breakdown,
       '/api/usage/stats': { ...stats([]), totalRequests: selected === 'all' ? 1 : 70 },
-      '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 20, total: 21, totalPages: 2 } },
-      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 100, total: details.length, totalPages: 1 } },
+      '/api/usage/history': { history: [{ ...history[0], model: `${selected}-${selectedPage}` }], pagination: { page: selectedPage, pageSize: 10, total: 11, totalPages: 2 } },
+      '/api/usage/request-details': { details, pagination: { page: 1, pageSize: 10, total: details.length, totalPages: 1 } },
       '/api/usage/request-details/options': { providers: ['provider'], models: ['detail-model'] },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },
@@ -800,7 +800,7 @@ test('delayed refresh cannot replace the subsequently selected period and page',
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
   await expect(historyPanel(page).getByText('7d-2')).toBeVisible();
   release();
-  await expectProcessed(page, '/api/usage/history?page=1&pageSize=20', 2);
+  await expectProcessed(page, '/api/usage/history?page=1&pageSize=10', 2);
   await expect(periodGroup(page).getByRole('button', { name: '7D' })).toHaveAttribute('aria-pressed', 'true');
   await expect(historyPanel(page).getByText(/Page 2 of 2/)).toBeVisible();
   await expect(historyPanel(page).getByText('7d-2')).toBeVisible();

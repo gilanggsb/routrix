@@ -8,7 +8,7 @@ export function detailResponse(url: URL) {
   const provider = url.searchParams.get('provider') ?? 'alpha';
   return {
     details: [{ id: `${provider}-page-${page}`, timestamp: '2026-01-01T00:00:00Z', provider, model: 'model-a', status: 200, data: { example: true } }],
-    pagination: { page, pageSize: 100, total: 201, totalPages: 3 }
+    pagination: { page, pageSize: 10, total: 201, totalPages: 21 }
   };
 }
 
@@ -29,7 +29,7 @@ export async function installDetailFixture(page: Page, overrides?: (route: Route
     const empty = { items: [], truncated: false };
     const payloads: Record<string, unknown> = {
       '/api/usage/stats': { totalRequests: 0, totalPromptTokens: 0, totalCompletionTokens: 0, totalCachedTokens: 0, totalCost: 0, daily: [], history: [] },
-      '/api/usage/history': { history: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } },
+      '/api/usage/history': { history: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 0 } },
       '/api/usage/breakdown': { period: 'all', start: null, end: null, limit: 10, providers: empty, models: empty, accounts: empty, apiKeys: empty },
       '/api/providers': { connections: [] },
       '/api/provider-nodes': { nodes: [] },

@@ -1493,17 +1493,19 @@ describe('usage period and pagination queries', () => {
     assert.equal(usageStatsRoute('all'), '/api/usage/stats');
     for (const period of ['today', '24h', '7d', '30d', '60d'] as const) {
       assert.equal(usageStatsRoute(period), `/api/usage/stats?period=${period}`);
-      assert.equal(usageHistoryRoute(period, 2), `/api/usage/history?period=${period}&page=2&pageSize=20`);
+      assert.equal(usageHistoryRoute(period, 2), `/api/usage/history?period=${period}&page=2&pageSize=10`);
     }
-    assert.equal(usageHistoryRoute('all', 1), '/api/usage/history?page=1&pageSize=20');
+    assert.equal(usageHistoryRoute('all', 1), '/api/usage/history?page=1&pageSize=10');
     assert.equal(usageHistoryRoute('all', 3, 50), '/api/usage/history?page=3&pageSize=50');
   });
 
   it('builds metadata-only request detail filters and pagination', () => {
+    assert.equal(buildUsageDetailsQuery(), '?page=1&pageSize=10');
     assert.equal(
       buildUsageDetailsQuery({ provider: 'Open AI', model: 'gpt/4', status: 200, startDate: '2026-01-01', endDate: '2026-01-31' }, 2, 25),
       '?provider=Open+AI&model=gpt%2F4&status=200&startDate=2026-01-01&endDate=2026-01-31&page=2&pageSize=25'
     );
+    assert.equal(usageDetailsRoute(), '/api/usage/request-details?page=1&pageSize=10');
     assert.equal(usageDetailsRoute({}, 1, 100), '/api/usage/request-details?page=1&pageSize=100');
   });
 

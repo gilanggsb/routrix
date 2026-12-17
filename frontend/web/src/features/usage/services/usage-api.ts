@@ -73,7 +73,7 @@ export function buildUsageQuery(
 export function buildUsageDetailsQuery(
   filters: UsageDetailsFilters = {},
   page = 1,
-  pageSize = 100
+  pageSize = 10
 ): string {
   const query = new URLSearchParams();
   if (filters.provider) query.set('provider', filters.provider);
@@ -96,11 +96,11 @@ export function usageBreakdownRoute(period: UsagePeriod, limit = 10): string {
   return `${API_ROUTES.usageBreakdown}${query}${separator}limit=${limit}`;
 }
 
-export function usageHistoryRoute(period: UsagePeriod, page: number, pageSize = 20): string {
+export function usageHistoryRoute(period: UsagePeriod, page: number, pageSize = 10): string {
   return `${API_ROUTES.usageHistory}${buildUsageQuery({ period, page, pageSize })}`;
 }
 
-export function usageDetailsRoute(filters: UsageDetailsFilters = {}, page = 1, pageSize = 100): string {
+export function usageDetailsRoute(filters: UsageDetailsFilters = {}, page = 1, pageSize = 10): string {
   return `${API_ROUTES.usageRequestDetails}${buildUsageDetailsQuery(filters, page, pageSize)}`;
 }
 
@@ -120,7 +120,7 @@ export async function fetchUsageBreakdown(
 export async function fetchUsageHistory(
   period: UsagePeriod,
   page: number,
-  pageSize = 20
+  pageSize = 10
 ): Promise<ApiCallResult<UsageHistoryPage>> {
   return apiRequest<UsageHistoryPage>(usageHistoryRoute(period, page, pageSize));
 }
@@ -128,7 +128,7 @@ export async function fetchUsageHistory(
 export async function fetchUsageDetails(
   filters: UsageDetailsFilters = {},
   page = 1,
-  pageSize = 100
+  pageSize = 10
 ): Promise<ApiCallResult<UsageDetailsPage>> {
   return apiRequest<UsageDetailsPage>(usageDetailsRoute(filters, page, pageSize));
 }
@@ -166,7 +166,7 @@ export async function fetchUsageAll(period: UsagePeriod = 'all', page = 1): Prom
     history: historyRes.ok ? historyRes.data.history : [],
     pagination: historyRes.ok
       ? historyRes.data.pagination
-      : { page, pageSize: 20, total: 0, totalPages: 0 },
+      : { page, pageSize: 10, total: 0, totalPages: 0 },
     details: detailsRes.ok ? detailsRes.data.details : [],
     pricing: pricingRes.ok ? pricingRes.data : { rates: {}, overrides: {} },
     errors,
