@@ -11,13 +11,35 @@ DEFAULT_DEV_PASSWORD ?= routrix-password
 # server behind a TLS reverse proxy; http:// is accepted only for loopback.
 ORIGIN ?= http://127.0.0.1:20127
 
+# Docker. The container always listens on 20127; DOCKER_PUBLISH_IP and
+# DOCKER_PUBLISH_PORT choose where the host exposes it. DOCKER_ORIGIN must be
+# the address the browser uses: it follows the publish address by default, or
+# set https://<your-host> when a TLS reverse proxy sits in front.
+DOCKER ?= docker
+DOCKERFILE ?= Dockerfile
+DOCKER_IMAGE ?= routrix:local
+DOCKER_BUILD_FLAGS ?=
+DOCKER_CONTAINER ?= routrix
+# Host folder bind-mounted at /data (auth.json, master.key, db/). The image runs
+# as uid 65532, so create it first: mkdir -p routrix-data && sudo chown
+# 65532:65532 routrix-data. A plain name (e.g. routrix-data) uses a named volume.
+DOCKER_VOLUME ?= $(CURDIR)/routrix-data
+DOCKER_PUBLISH_IP ?= 127.0.0.1
+DOCKER_PUBLISH_PORT ?= 20127
+DOCKER_ORIGIN ?= http://$(DOCKER_PUBLISH_IP):$(DOCKER_PUBLISH_PORT)
+# Optional host file with the initial dashboard password. Empty means the
+# default password, which must be changed at first login.
+DOCKER_PASSWORD_FILE ?=
+DOCKER_RUN_FLAGS ?=
+
 .PHONY: help build build-web build-server provision reset-password run dev dev-backend dev-frontend \
-	check test-rust test-unit test-e2e test test-all clean-local
+	check test-rust test-unit test-e2e test test-all clean-local \
+	docker-build docker-provision docker-run docker-logs docker-stop docker-reset-password docker-clean
 
 help: ## Show available Make targets
 	@printf "Routrix Makefile targets:\n\n"
 	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | \
-		awk -F ':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
+		awk -F ':.*## ' '{printf "  %-22s %s\n", $$1, $$2}'
 
 build: build-web build-server ## Build static frontend and Rust server binary
 
@@ -65,7 +87,7 @@ dev-backend: provision ## Run Rust backend only on http://127.0.0.1:20127
 	@echo "Starting Routrix backend at http://127.0.0.1:20127 (default password on new install: $(DEFAULT_DEV_PASSWORD); reset with 'make reset-password')"
 	cargo run -p server -- --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)"
 
-dev-frontend: ## Run SvelteKit Vite HMR dev server on http://127.0.0.1:5173 (proxies API to :20127)
+dev-frontend: ## Run the Vite HMR dev server on port 5173, all interfaces (proxies API to :20127)
 	npm --prefix frontend/web run dev
 
 dev: build-server provision ## Run Rust backend (:20127) and Vite HMR frontend (:5173) together
@@ -79,7 +101,7 @@ dev: build-server provision ## Run Rust backend (:20127) and Vite HMR frontend (
 		npm --prefix frontend/web run dev \
 	'
 
-check: ## Run Rust formatting + clippy/check and Svelte typecheck
+check: ## Run cargo fmt --check, cargo check and the Svelte typecheck
 	cargo fmt --check
 	cargo check --workspace --offline --locked
 	npm --prefix frontend/web run check
@@ -104,3 +126,65 @@ test-all: test ## Alias for test
 
 clean-local: ## Remove local provisioned runtime state ($(STATE_DIR))
 	rm -rf "$(STATE_DIR)"
+
+docker-build: ## Build the Docker image $(DOCKER_IMAGE)
+	$(DOCKER) build -f "$(DOCKERFILE)" $(DOCKER_BUILD_FLAGS) -t "$(DOCKER_IMAGE)" .
+
+docker-provision: docker-build ## Provision auth config and master key in Docker volume $(DOCKER_VOLUME)
+	@case "$(DOCKER_VOLUME)" in /*) \
+		mkdir -p "$(DOCKER_VOLUME)" 2>/dev/null || [ -d "$(DOCKER_VOLUME)" ] || { \
+			echo "Cannot create $(DOCKER_VOLUME). Run: sudo mkdir -p '$(DOCKER_VOLUME)' && sudo chown 65532:65532 '$(DOCKER_VOLUME)'" >&2; exit 1; }; \
+		if [ "$$(uname -s)" = Linux ] && [ "$$(stat -c %u "$(DOCKER_VOLUME)")" != 65532 ]; then \
+			echo "$(DOCKER_VOLUME) must be owned by uid 65532 (the container user). Run: sudo chown 65532:65532 '$(DOCKER_VOLUME)'" >&2; exit 1; \
+		fi ;; \
+	esac
+	@cid=$$($(DOCKER) create -v "$(DOCKER_VOLUME):/data" "$(DOCKER_IMAGE)") || exit $$?; \
+	found=""; \
+	for name in auth.json master.key cli-token; do \
+		if $(DOCKER) cp "$$cid:/data/$$name" - >/dev/null 2>&1; then found="$$found $$name"; fi; \
+	done; \
+	$(DOCKER) rm "$$cid" >/dev/null; \
+	case "$$found" in \
+		" auth.json master.key"*) \
+			echo "Docker volume $(DOCKER_VOLUME) is already provisioned."; exit 0 ;; \
+		"") ;; \
+		*) echo "Partial state in Docker volume $(DOCKER_VOLUME) ($$found ): run 'make docker-clean' before re-provisioning." >&2; exit 1 ;; \
+	esac; \
+	provision() { \
+		$(DOCKER) run --rm -i -v "$(DOCKER_VOLUME):/data" --entrypoint /app/provision_test_auth "$(DOCKER_IMAGE)" \
+			/data/auth.json /dev/stdin --key-file /data/master.key --cli-token-file /data/cli-token \
+			--origin "$(DOCKER_ORIGIN)" --session-lifetime 900; \
+	}; \
+	if [ -n "$(DOCKER_PASSWORD_FILE)" ]; then \
+		provision < "$(DOCKER_PASSWORD_FILE)" || exit $$?; \
+		echo "Provisioned Docker volume $(DOCKER_VOLUME) for $(DOCKER_ORIGIN) (password from $(DOCKER_PASSWORD_FILE))."; \
+	else \
+		printf '%s' "$(DEFAULT_DEV_PASSWORD)" | provision || exit $$?; \
+		echo "Provisioned Docker volume $(DOCKER_VOLUME) for $(DOCKER_ORIGIN) (default password: $(DEFAULT_DEV_PASSWORD))."; \
+	fi
+
+docker-run: docker-provision ## Build, provision and (re)start the container in the background
+	@$(DOCKER) rm -f "$(DOCKER_CONTAINER)" >/dev/null 2>&1 || true
+	$(DOCKER) run -d --name "$(DOCKER_CONTAINER)" --restart unless-stopped \
+		-p "$(DOCKER_PUBLISH_IP):$(DOCKER_PUBLISH_PORT):20127" \
+		-v "$(DOCKER_VOLUME):/data" $(DOCKER_RUN_FLAGS) "$(DOCKER_IMAGE)"
+	@echo "Routrix is starting at http://$(DOCKER_PUBLISH_IP):$(DOCKER_PUBLISH_PORT) (dashboard origin $(DOCKER_ORIGIN)). Follow logs with 'make docker-logs'."
+
+docker-logs: ## Follow logs of container $(DOCKER_CONTAINER)
+	$(DOCKER) logs -f "$(DOCKER_CONTAINER)"
+
+docker-stop: ## Stop and remove container $(DOCKER_CONTAINER); the data volume is kept
+	$(DOCKER) rm -f "$(DOCKER_CONTAINER)"
+
+docker-reset-password: ## Reset the dashboard password in volume $(DOCKER_VOLUME) to the default
+	$(DOCKER) run --rm -v "$(DOCKER_VOLUME):/data" --entrypoint /app/reset_password "$(DOCKER_IMAGE)" /data/auth.json
+	@if $(DOCKER) container inspect "$(DOCKER_CONTAINER)" >/dev/null 2>&1; then \
+		$(DOCKER) restart "$(DOCKER_CONTAINER)" >/dev/null && echo "Restarted $(DOCKER_CONTAINER)."; \
+	fi
+
+docker-clean: ## Remove container $(DOCKER_CONTAINER) and DELETE volume $(DOCKER_VOLUME) with all its data
+	-$(DOCKER) rm -f "$(DOCKER_CONTAINER)"
+	@case "$(DOCKER_VOLUME)" in \
+		/*) echo "Bind mount $(DOCKER_VOLUME) kept: delete it by hand to drop the data." ;; \
+		*) $(DOCKER) volume rm "$(DOCKER_VOLUME)" || true ;; \
+	esac
