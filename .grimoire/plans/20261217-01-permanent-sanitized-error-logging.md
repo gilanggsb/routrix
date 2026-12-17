@@ -85,6 +85,30 @@ _Run or resume: read `references/plan-execute.md`._
   - Docker stdout unavailable: in-memory log still works (test: existing console log tests)
 - Verify: `cargo test --workspace --offline --locked` -> pass; `cargo fmt --check` -> pass; `npm --prefix frontend/web run check` -> pass; `npm --prefix frontend/web run test:unit` -> pass.
 
+### [ ] T6. Make operation and category real LogEntry fields
+
+- CODER: native
+- Waits on: T5
+- Files: `apps/server/src/shared/console_log.rs`, `apps/server/src/shared/http/observability.rs`, `apps/server/src/features/usage/handlers.rs`, `apps/server/src/features/usage/stream.rs` (set fields), `frontend/web/src/features/console-log/logic/console-log.ts` (read fields, drop regex parse), related tests, README logging section (edit)
+- Interface: `LogEntry` gets `operation: Option<String>` and `category: Option<String>` (fixed labels, bounded 64 chars, serialized only when set). Message text stays as now for stderr. Frontend reads the fields directly; no regex on message.
+- Test: server: 5xx and usage entries carry `operation`/`category` fields; frontend: `parseLogEntry` keeps both fields; filter/modal tests pass without message parsing.
+- Edge cases:
+  - old entries without the fields: shown as empty, no crash (test: parse entry without fields)
+  - label longer than 64: cut (test: bounded label)
+- Verify: `cargo test -p server --lib -- console_log usage observability` -> pass; `cargo fmt --check`; `npm --prefix frontend/web run check` and `run test:unit` -> pass.
+
+### [ ] T7. Details tab: 10 rows per page for Sanitized Request Details and Recent Usage History
+
+- CODER: agy
+- Waits on: T6
+- Files: `frontend/web/src/features/usage/services/usage-api.ts` (default pageSize 10 for history and details, incl. `fetchUsageAll` fallback), `frontend/web/src/features/usage/state/usage-state.svelte.ts` (if pageSize is passed), `frontend/web/tests/feature-logic.test.ts`, `frontend/web/tests/usage-ui.spec.ts`, `frontend/web/tests/usage-details-fixture.ts`, `frontend/web/tests/usage-details-behavior.ts` (update expectations)
+- Interface: `RequestDetailsPanel` and `UsageHistoryTable` request `pageSize=10`; existing Previous/Next pagination works with the new size. Server unchanged (accepts 1-100). Details tab badge still shows the full total.
+- Test: unit tests assert `pageSize=10` in history and details routes; e2e behavior updated for the new page count (fixture total 201 -> 21 pages).
+- Edge cases:
+  - total under 10: one page, Next disabled (test: existing clamp test)
+  - current page beyond new last page after refresh: clamped by `clampUsagePage` (test: existing clamp test)
+- Verify: `npm --prefix frontend/web run check` -> pass; `npm --prefix frontend/web run test:unit` -> pass.
+
 ## Incident follow-up (manual, not a task gate)
 
 - Deploy, reproduce the 500, and match the failing response's `x-request-id` to one sanitized backend log entry (also visible and filterable in the console-log page).
