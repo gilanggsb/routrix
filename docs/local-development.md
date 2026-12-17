@@ -22,7 +22,7 @@ npm ci
 | --- | --- |
 | `apps/server/` | Rust crate `server`: the HTTP server (`src/main.rs`), the API (`src/features/*`) and two admin tools in `src/bin/` |
 | `apps/server/src/bin/provision_test_auth.rs` | Creates `auth.json`, the master key and the CLI token |
-| `apps/server/src/bin/reset_password.rs` | Sets the dashboard password back to the default |
+| `apps/server/src/bin/reset_password.rs` | Sets a new random dashboard password, or the default with `--default` |
 | `frontend/web/` | SvelteKit dashboard, built as static files into `frontend/web/build/` |
 | `Dockerfile` | Multi-stage image: dashboard build, Rust build, distroless runtime |
 | `.github/workflows/` | CI (`ci.yml`) and tag releases (`release.yml`) |
@@ -111,7 +111,8 @@ not), `make provision` refuses to continue. Run `make clean-local` to delete
 make reset-password
 ```
 
-This rewrites the password in `auth.json` to `routrix-password` and keeps everything
+This rewrites the password in `auth.json` to `routrix-password` (the target passes
+`--default`; without it `reset_password` prints a random password) and keeps everything
 else. Restart the server afterwards; the next login has to change the password again.
 
 ## Tests

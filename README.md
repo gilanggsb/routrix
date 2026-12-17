@@ -74,7 +74,8 @@ hot reload, the state directory and tests.
 Open <http://127.0.0.1:20127/dashboard> and sign in with the default password
 `routrix-password`. Routrix makes you change it first: until you do, every data route
 answers `403 password_change_required`. Forgot the password? `make reset-password`
-(or `make docker-reset-password`) sets it back to the default and keeps your data.
+sets it back to the default and keeps your data; `make docker-reset-password` prints a
+new random password instead.
 
 ## Usage
 
@@ -117,7 +118,7 @@ Run `make` or `make help` for the full list.
 | `make docker-run` | Build, provision and (re)start the `routrix` container |
 | `make docker-logs` | Follow the container logs |
 | `make docker-stop` | Stop and remove the container, keep the data |
-| `make docker-reset-password` | Reset the password in the data folder and restart |
+| `make docker-reset-password` | Set a new random password in the data folder, print it and restart |
 | `make docker-clean` | Remove the container; a named volume is deleted, a host folder kept |
 
 Settings for both local and Docker targets can live in `.env` (see `.env.example`).

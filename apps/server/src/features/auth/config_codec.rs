@@ -22,6 +22,13 @@ const CONFIG_VERSION_ARGON2: u8 = 2;
 /// prefix) and tags the password kind with one byte. Versions 1 and 2 store the
 /// session key raw and are rewritten as version 3 once a master key is known.
 const CONFIG_VERSION_SEALED: u8 = 3;
+/// Version 4 adds a flags byte after the origin and a key-form byte before the
+/// session key, which is then raw or sealed. It is written only when a flag is
+/// set, so files without flags keep their older, byte-identical layout.
+const CONFIG_VERSION_FLAGS: u8 = 4;
+const FLAG_PASSWORD_CHANGE_REQUIRED: u8 = 0b0000_0001;
+const KEY_FORM_RAW: u8 = 1;
+const KEY_FORM_SEALED: u8 = 2;
 const PASSWORD_KIND_PBKDF2: u8 = 1;
 const PASSWORD_KIND_ARGON2: u8 = 2;
 pub(super) const MAX_SEALED_KEY_BYTES: usize = 512;
@@ -45,7 +52,8 @@ pub(super) const MAX_CONFIG_BYTES: usize = CONFIG_FIXED_LEN
     + MAX_PHC_BYTES
     + 1
     + std::mem::size_of::<u16>()
-    + MAX_SEALED_KEY_BYTES;
+    + MAX_SEALED_KEY_BYTES
+    + 2;
 
 impl AuthConfig {
     pub(super) fn parse(bytes: &[u8]) -> Result<Self, AuthError> {
@@ -58,7 +66,10 @@ impl AuthConfig {
         let version = take_u8(bytes, &mut cursor)?;
         if !matches!(
             version,
-            CONFIG_VERSION_PBKDF2 | CONFIG_VERSION_ARGON2 | CONFIG_VERSION_SEALED
+            CONFIG_VERSION_PBKDF2
+                | CONFIG_VERSION_ARGON2
+                | CONFIG_VERSION_SEALED
+                | CONFIG_VERSION_FLAGS
         ) {
             return Err(AuthError::InvalidConfig);
         }
@@ -68,6 +79,15 @@ impl AuthConfig {
         validate_ranges(iterations, session_lifetime_secs)?;
         let canonical_origin = parse_origin_slice(bytes, &mut cursor)?;
         validate_origin(transport, &canonical_origin)?;
+        let flags = if version == CONFIG_VERSION_FLAGS {
+            let flags = take_u8(bytes, &mut cursor)?;
+            if flags & !FLAG_PASSWORD_CHANGE_REQUIRED != 0 {
+                return Err(AuthError::InvalidConfig);
+            }
+            flags
+        } else {
+            0
+        };
         let argon2 = match version {
             CONFIG_VERSION_PBKDF2 => false,
             CONFIG_VERSION_ARGON2 => true,
@@ -93,7 +113,16 @@ impl AuthConfig {
         };
         let cli_salt = take_array(bytes, &mut cursor)?;
         let cli_verifier = take_array(bytes, &mut cursor)?;
-        let (session_key, sealed_session_key) = if version == CONFIG_VERSION_SEALED {
+        let sealed_key = match version {
+            CONFIG_VERSION_SEALED => true,
+            CONFIG_VERSION_FLAGS => match take_u8(bytes, &mut cursor)? {
+                KEY_FORM_RAW => false,
+                KEY_FORM_SEALED => true,
+                _ => return Err(AuthError::InvalidConfig),
+            },
+            _ => false,
+        };
+        let (session_key, sealed_session_key) = if sealed_key {
             let length = take_u16(bytes, &mut cursor)? as usize;
             let end = cursor.checked_add(length).ok_or(AuthError::InvalidConfig)?;
             let slice = bytes.get(cursor..end).ok_or(AuthError::InvalidConfig)?;
@@ -120,15 +149,20 @@ impl AuthConfig {
             cli_verifier,
             session_key,
             sealed_session_key,
+            password_change_required: flags & FLAG_PASSWORD_CHANGE_REQUIRED != 0,
         };
         (cursor == bytes.len())
             .then_some(config)
             .ok_or(AuthError::InvalidConfig)
     }
 
-    /// Writes version 3 when a sealed session key is held, otherwise version 1
-    /// for PBKDF2 passwords and version 2 for Argon2id (raw session key).
+    /// Writes version 4 when a flag is set. Otherwise version 3 when a sealed
+    /// session key is held, else version 1 for PBKDF2 passwords and version 2
+    /// for Argon2id (raw session key).
     pub(super) fn encode(&self) -> Vec<u8> {
+        if self.password_change_required {
+            return self.encode_with_flags();
+        }
         let sealed = self.sealed_session_key.as_deref();
         let (version, password_len) = match (&self.password, sealed) {
             (PasswordCredential::Pbkdf2 { .. }, None) => {
@@ -192,6 +226,48 @@ impl AuthConfig {
                 put(&mut bytes, &mut cursor, blob.as_bytes());
             }
             None => put(&mut bytes, &mut cursor, &self.session_key),
+        }
+        bytes
+    }
+
+    fn encode_with_flags(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(MAX_CONFIG_BYTES);
+        bytes.extend_from_slice(CONFIG_MAGIC);
+        bytes.push(CONFIG_VERSION_FLAGS);
+        bytes.push(self.transport.encode());
+        bytes.extend_from_slice(&self.iterations.to_be_bytes());
+        bytes.extend_from_slice(&self.session_lifetime_secs.to_be_bytes());
+        bytes.extend_from_slice(&(self.canonical_origin.len() as u16).to_be_bytes());
+        bytes.extend_from_slice(self.canonical_origin.as_bytes());
+        let mut flags = 0;
+        if self.password_change_required {
+            flags |= FLAG_PASSWORD_CHANGE_REQUIRED;
+        }
+        bytes.push(flags);
+        match &self.password {
+            PasswordCredential::Pbkdf2 { salt, verifier } => {
+                bytes.push(PASSWORD_KIND_PBKDF2);
+                bytes.extend_from_slice(salt);
+                bytes.extend_from_slice(verifier);
+            }
+            PasswordCredential::Argon2id(phc) => {
+                bytes.push(PASSWORD_KIND_ARGON2);
+                bytes.extend_from_slice(&(phc.len() as u16).to_be_bytes());
+                bytes.extend_from_slice(phc.as_bytes());
+            }
+        }
+        bytes.extend_from_slice(&self.cli_salt);
+        bytes.extend_from_slice(&self.cli_verifier);
+        match self.sealed_session_key.as_deref() {
+            Some(blob) => {
+                bytes.push(KEY_FORM_SEALED);
+                bytes.extend_from_slice(&(blob.len() as u16).to_be_bytes());
+                bytes.extend_from_slice(blob.as_bytes());
+            }
+            None => {
+                bytes.push(KEY_FORM_RAW);
+                bytes.extend_from_slice(&self.session_key);
+            }
         }
         bytes
     }

@@ -10,12 +10,13 @@ use axum::{Router, http::StatusCode, routing::get};
 use server::{
     api::{self, SystemClock},
     auth::{AuthConfig, CookieTransport},
+    bootstrap::{self, FirstRun, FirstRunSettings},
     db::Database,
     keys::{ExternalKeyProvider, FileExternalKeyProvider},
     routes,
     shared::{
         console_log::{LogEntry, console_log},
-        http::{resolve_auth_config_path, with_http_observability},
+        http::{TrustedProxies, resolve_auth_config_path, with_http_observability},
     },
 };
 use tower_http::services::{ServeDir, ServeFile};
@@ -27,6 +28,10 @@ pub const BIND_ENV: &str = "ROUTRIX_BIND";
 pub const STATIC_DIR_ENV: &str = "ROUTRIX_STATIC_DIR";
 /// Environment fallback for `--trust-cf-connecting-ip` (`1` or `true`).
 pub const TRUST_CF_IP_ENV: &str = "ROUTRIX_TRUST_CF_CONNECTING_IP";
+/// Environment fallback for `--trusted-proxy`.
+pub const TRUSTED_PROXY_ENV: &str = "ROUTRIX_TRUSTED_PROXY";
+/// Timeout for `--health-check`.
+const HEALTH_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The SvelteKit build directory of the checkout this binary was compiled in.
 fn compiled_frontend_directory() -> PathBuf {
@@ -279,7 +284,7 @@ pub fn app_with_persistence_and_path(
         auth_config_path,
         db,
         keys,
-        false,
+        &ClientIpPolicy::default(),
     )
 }
 
@@ -289,20 +294,21 @@ fn production_app(
     auth_config_path: Option<PathBuf>,
     db: Option<Arc<Database>>,
     keys: Option<Arc<dyn ExternalKeyProvider>>,
-    trust_cf_connecting_ip: bool,
+    client_ip: &ClientIpPolicy,
 ) -> Router {
     let readiness = Readiness {
         configured: config.is_some(),
         db: db.clone(),
     };
     with_static(
-        api::production_router_with_trusted_proxy(
+        api::production_router_with_client_ip_policy(
             config,
             auth_config_path,
             db,
             keys,
             Arc::new(SystemClock),
-            trust_cf_connecting_ip,
+            client_ip.trust_cf_connecting_ip,
+            client_ip.trusted_proxies.clone(),
         ),
         frontend,
         Some(readiness),
@@ -325,7 +331,15 @@ struct ParsedArgs {
     bind: Option<String>,
     static_dir: Option<PathBuf>,
     trust_cf_connecting_ip: bool,
+    trusted_proxy: Option<String>,
     production: Option<ProductionArgs>,
+}
+
+/// How the login lockout finds the client address behind a proxy.
+#[derive(Debug, Clone, Default)]
+struct ClientIpPolicy {
+    trust_cf_connecting_ip: bool,
+    trusted_proxies: TrustedProxies,
 }
 
 #[derive(Debug)]
@@ -335,7 +349,8 @@ struct ProductionArgs {
 }
 
 const USAGE: &str = "usage: server [--auth-config PATH --data-dir DIR --key-file PATH] \
-                     [--bind IP:PORT] [--static-dir DIR] [--trust-cf-connecting-ip]";
+                     [--bind IP:PORT] [--static-dir DIR] [--trust-cf-connecting-ip] \
+                     [--trusted-proxy IP|CIDR[,...]]\n       server --health-check [--bind IP:PORT]";
 
 fn set_once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), String> {
     if slot.is_some() {
@@ -352,6 +367,7 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
     let mut bind: Option<String> = None;
     let mut static_dir: Option<PathBuf> = None;
     let mut trust_cf_connecting_ip = false;
+    let mut trusted_proxy: Option<String> = None;
 
     let mut index = 0;
     while index < args.len() {
@@ -366,7 +382,12 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
         }
         if !matches!(
             flag,
-            "--auth-config" | "--data-dir" | "--key-file" | "--bind" | "--static-dir"
+            "--auth-config"
+                | "--data-dir"
+                | "--key-file"
+                | "--bind"
+                | "--static-dir"
+                | "--trusted-proxy"
         ) {
             return Err(format!("unknown argument {flag:?}\n{USAGE}"));
         }
@@ -378,6 +399,7 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
             "--data-dir" => set_once(&mut data_dir, flag, PathBuf::from(value))?,
             "--key-file" => set_once(&mut key_file, flag, PathBuf::from(value))?,
             "--bind" => set_once(&mut bind, flag, value.clone())?,
+            "--trusted-proxy" => set_once(&mut trusted_proxy, flag, value.clone())?,
             _ => set_once(&mut static_dir, flag, PathBuf::from(value))?,
         }
         index += 2;
@@ -406,6 +428,7 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
         bind,
         static_dir,
         trust_cf_connecting_ip,
+        trusted_proxy,
         production,
     })
 }
@@ -435,6 +458,92 @@ fn resolve_trust_cf_ip(flag: bool, env: Option<OsString>) -> bool {
     flag || non_empty(env)
         .and_then(|value| value.into_string().ok())
         .is_some_and(|value| matches!(value.trim(), "1" | "true" | "TRUE" | "True"))
+}
+
+/// `--trusted-proxy`, then `ROUTRIX_TRUSTED_PROXY`; empty trusts no proxy.
+fn resolve_trusted_proxies(
+    flag: Option<&str>,
+    env: Option<OsString>,
+) -> Result<TrustedProxies, String> {
+    let raw = match (flag, non_empty(env)) {
+        (Some(flag), _) => flag.to_owned(),
+        (None, Some(env)) => env
+            .into_string()
+            .map_err(|_| format!("{TRUSTED_PROXY_ENV} is not valid UTF-8"))?,
+        (None, None) => return Ok(TrustedProxies::default()),
+    };
+    TrustedProxies::parse(&raw)
+}
+
+/// First-run settings from `ROUTRIX_ORIGIN` and `ROUTRIX_INITIAL_PASSWORD_FILE`.
+fn first_run_settings(
+    origin: Option<OsString>,
+    password_file: Option<OsString>,
+) -> Result<FirstRunSettings, String> {
+    let origin = non_empty(origin)
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| format!("{} is not valid UTF-8", bootstrap::ORIGIN_ENV))
+        })
+        .transpose()?;
+    Ok(FirstRunSettings {
+        origin,
+        initial_password_file: non_empty(password_file).map(PathBuf::from),
+    })
+}
+
+/// Provisions an empty data folder before the first start, and reports a
+/// generated password once on stdout (never in the dashboard's console log).
+fn run_first_start(args: &ProductionArgs, settings: &FirstRunSettings) -> Result<(), String> {
+    let Some((_, key_file)) = &args.persistence else {
+        return Ok(());
+    };
+    let auth_config_path = resolve_auth_config_path(args.auth_config.clone());
+    let outcome = bootstrap::first_run(
+        &auth_config_path,
+        key_file,
+        settings,
+        &ring::rand::SystemRandom::new(),
+    )?;
+    if let FirstRun::Provisioned {
+        origin,
+        generated_password,
+    } = outcome
+    {
+        println!(
+            "routrix: first start: provisioned {} for {origin}",
+            auth_config_path.display()
+        );
+        match generated_password {
+            Some(password) => {
+                println!("routrix: initial password: {password}");
+                println!(
+                    "routrix: sign in with it at {origin}; you will be asked to set a new \
+                     password first."
+                );
+            }
+            None => println!(
+                "routrix: the password is the one in {}.",
+                bootstrap::INITIAL_PASSWORD_FILE_ENV
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// `server --health-check`: probe `/health` on the configured listen address.
+fn run_health_check(args: &[String]) -> Result<(), String> {
+    let bind = match args {
+        [] => None,
+        [flag, value] if flag == "--bind" => Some(value.as_str()),
+        _ => return Err(format!("unexpected arguments for --health-check\n{USAGE}")),
+    };
+    let address = resolve_bind(bind, std::env::var_os(BIND_ENV))?;
+    bootstrap::health_check(
+        bootstrap::health_check_address(address),
+        HEALTH_CHECK_TIMEOUT,
+    )
 }
 
 /// `--static-dir`, then `ROUTRIX_STATIC_DIR`, then [`default_frontend_directory`].
@@ -499,7 +608,7 @@ async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, Stri
     })
 }
 
-fn loaded_app(frontend: &Path, loaded: LoadedProduction, trust_cf_connecting_ip: bool) -> Router {
+fn loaded_app(frontend: &Path, loaded: LoadedProduction, client_ip: &ClientIpPolicy) -> Router {
     let (db, keys) = match loaded.persistence {
         Some((db, keys)) => (Some(db), Some(keys)),
         None => (None, None),
@@ -510,7 +619,7 @@ fn loaded_app(frontend: &Path, loaded: LoadedProduction, trust_cf_connecting_ip:
         Some(loaded.auth_config_path),
         db,
         keys,
-        trust_cf_connecting_ip,
+        client_ip,
     )
 }
 
@@ -526,7 +635,21 @@ async fn app_from_args(args: &[String]) -> Router {
         return app_in(&frontend);
     };
     match load_production(production).await {
-        Ok(loaded) => loaded_app(&frontend, loaded, parsed.trust_cf_connecting_ip),
+        Ok(loaded) => loaded_app(
+            &frontend,
+            loaded,
+            &ClientIpPolicy {
+                trust_cf_connecting_ip: parsed.trust_cf_connecting_ip,
+                trusted_proxies: parsed
+                    .trusted_proxy
+                    .as_deref()
+                    .map(TrustedProxies::parse)
+                    .transpose()
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            },
+        ),
         Err(_) => app_with_config(None),
     }
 }
@@ -567,10 +690,20 @@ async fn run(args: &[String]) -> Result<(), String> {
     let address = resolve_bind(parsed.bind.as_deref(), std::env::var_os(BIND_ENV))?;
     let frontend =
         resolve_frontend_dir(parsed.static_dir.clone(), std::env::var_os(STATIC_DIR_ENV))?;
-    let trust_cf_ip = resolve_trust_cf_ip(
-        parsed.trust_cf_connecting_ip,
-        std::env::var_os(TRUST_CF_IP_ENV),
-    );
+    let client_ip = ClientIpPolicy {
+        trust_cf_connecting_ip: resolve_trust_cf_ip(
+            parsed.trust_cf_connecting_ip,
+            std::env::var_os(TRUST_CF_IP_ENV),
+        ),
+        trusted_proxies: resolve_trusted_proxies(
+            parsed.trusted_proxy.as_deref(),
+            std::env::var_os(TRUSTED_PROXY_ENV),
+        )?,
+    };
+    let first_run = first_run_settings(
+        std::env::var_os(bootstrap::ORIGIN_ENV),
+        std::env::var_os(bootstrap::INITIAL_PASSWORD_FILE_ENV),
+    )?;
 
     let (app, warnings) = match &parsed.production {
         None => (
@@ -578,8 +711,9 @@ async fn run(args: &[String]) -> Result<(), String> {
             startup_warnings(address, &frontend, None),
         ),
         Some(production) => {
+            run_first_start(production, &first_run)?;
             let loaded = load_production(production).await?;
-            let warnings = startup_warnings(
+            let mut warnings = startup_warnings(
                 address,
                 &frontend,
                 Some((
@@ -587,7 +721,11 @@ async fn run(args: &[String]) -> Result<(), String> {
                     loaded.auth_config.canonical_origin(),
                 )),
             );
-            (loaded_app(&frontend, loaded, trust_cf_ip), warnings)
+            warnings.extend(bootstrap::origin_mismatch_warning(
+                loaded.auth_config.canonical_origin(),
+                first_run.origin.as_deref(),
+            ));
+            (loaded_app(&frontend, loaded, &client_ip), warnings)
         }
     };
     for warning in warnings {
@@ -620,6 +758,15 @@ async fn not_found() -> (StatusCode, &'static str) {
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--health-check") {
+        return match run_health_check(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("routrix: health check failed: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(&args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

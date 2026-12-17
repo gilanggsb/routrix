@@ -86,7 +86,12 @@ pub(crate) async fn health_route() -> Response {
 }
 
 pub(crate) async fn require_login_route(State(state): State<ProductionState>) -> Response {
-    let default_password = state.is_default_password().unwrap_or(false);
+    // The login page shows the default password as a hint, so this is true only
+    // for the public default, not for a generated password that must change.
+    let generated = state
+        .optional_config()
+        .is_some_and(|config| config.password_change_required());
+    let default_password = !generated && state.is_default_password().unwrap_or(false);
     (
         StatusCode::OK,
         Json(json!({

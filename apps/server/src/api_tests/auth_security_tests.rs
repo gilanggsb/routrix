@@ -391,3 +391,75 @@ async fn invalid_cf_connecting_ip_falls_back_to_peer() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+async fn failed_login_forwarded_for(router: &axum::Router, xff: Option<&str>) -> StatusCode {
+    let mut request =
+        production_request(Method::POST, "/api/auth/login", r#"{"password":"invalid"}"#);
+    if let Some(value) = xff {
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", value.parse().unwrap());
+    }
+    router.clone().oneshot(request).await.unwrap().status()
+}
+
+fn trusted_proxy_state(clock_secs: u64, proxies: &str) -> crate::shared::http::ProductionState {
+    production_state(
+        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Arc::new(ManualClock::new(clock_secs)),
+    )
+    .with_trusted_proxies(crate::shared::http::TrustedProxies::parse(proxies).unwrap())
+}
+
+#[tokio::test]
+async fn trusted_proxy_separates_lockout_per_forwarded_client() {
+    let state = trusted_proxy_state(6_400, "172.16.0.0/12");
+    let router = forwarded_router(&state, "172.18.0.2:6400");
+    for _ in 0..LOGIN_FAILURE_THRESHOLD {
+        failed_login_forwarded_for(&router, Some("203.0.113.1")).await;
+    }
+    assert_eq!(
+        failed_login_forwarded_for(&router, Some("203.0.113.1")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Another visitor behind the same proxy is not locked out.
+    assert_eq!(
+        failed_login_forwarded_for(&router, Some("203.0.113.2")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // A spoofed left-most entry does not change the client the proxy saw.
+    assert_eq!(
+        failed_login_forwarded_for(&router, Some("198.51.100.9, 203.0.113.1")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn forwarded_for_is_ignored_from_untrusted_peer() {
+    let state = trusted_proxy_state(6_500, "172.16.0.0/12");
+    let router = forwarded_router(&state, "198.51.100.30:6500");
+    // Rotating the header from a peer that is not a trusted proxy must not dodge the lockout.
+    for attempt in 0..LOGIN_FAILURE_THRESHOLD {
+        failed_login_forwarded_for(&router, Some(&format!("203.0.113.{attempt}"))).await;
+    }
+    assert_eq!(
+        failed_login_forwarded_for(&router, Some("192.0.2.1")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn forwarded_for_is_ignored_without_trusted_proxy() {
+    let state = production_state(
+        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Arc::new(ManualClock::new(6_600)),
+    );
+    let router = forwarded_router(&state, "172.18.0.2:6600");
+    for attempt in 0..LOGIN_FAILURE_THRESHOLD {
+        failed_login_forwarded_for(&router, Some(&format!("203.0.113.{attempt}"))).await;
+    }
+    assert_eq!(
+        failed_login_forwarded_for(&router, Some("192.0.2.1")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}

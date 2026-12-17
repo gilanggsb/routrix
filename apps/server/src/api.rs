@@ -265,8 +265,31 @@ pub fn production_router_with_trusted_proxy(
     clock: Arc<dyn Clock>,
     trust_cf_connecting_ip: bool,
 ) -> Router {
+    production_router_with_client_ip_policy(
+        config,
+        auth_config_path,
+        db,
+        keys,
+        clock,
+        trust_cf_connecting_ip,
+        crate::shared::http::TrustedProxies::default(),
+    )
+}
+
+/// Like [`production_router_with_trusted_proxy`], plus reverse proxies whose
+/// `X-Forwarded-For` header names the client for the login lockout.
+pub fn production_router_with_client_ip_policy(
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    trust_cf_connecting_ip: bool,
+    trusted_proxies: crate::shared::http::TrustedProxies,
+) -> Router {
     let mut state = production_state_with_persistence(config, db, keys, clock)
-        .with_trust_cf_connecting_ip(trust_cf_connecting_ip);
+        .with_trust_cf_connecting_ip(trust_cf_connecting_ip)
+        .with_trusted_proxies(trusted_proxies);
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);
     }

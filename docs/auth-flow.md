@@ -112,9 +112,11 @@ make docker-reset-password   # Docker volume
 reset_password /path/to/auth.json   # anywhere else
 ```
 
-The tool rewrites the password in `auth.json` to `routrix-password` and keeps the
-origin, keys and data. Restart the server (the Docker target does this for you); the
-next login goes through the forced password change again.
+The tool rewrites the password in `auth.json` and keeps the origin, keys and data.
+By default it picks a random password, prints it once and marks it as one that has to
+be changed. `make reset-password` passes `--default`, which sets `routrix-password`
+instead. Restart the server (the Docker target does this for you); either way the next
+login goes through the forced password change again.
 
 ## 7. Gateway API keys
 

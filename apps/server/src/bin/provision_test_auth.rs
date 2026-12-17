@@ -2,12 +2,14 @@ use std::{fs, path::PathBuf};
 
 use ring::rand::{SecureRandom, SystemRandom};
 use server::{
-    auth::{AuthConfig, CookieTransport, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS},
+    auth::{AuthConfig, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS},
+    bootstrap::{dashboard_origin, generate_cli_token},
     keys::{FileExternalKeyProvider, KEY_LEN},
     security::create_new_private_file,
 };
 
 const SYNTHETIC_PASSWORD: &[u8] = b"routrix-owned-production-test-password";
+#[cfg(test)]
 const CLI_TOKEN_BYTES: usize = 32;
 /// Origin used when `--origin` is not given: the local loopback server.
 const DEFAULT_ORIGIN: &str = "http://127.0.0.1:20127";
@@ -112,62 +114,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Normalizes the dashboard origin and picks the cookie transport for it:
-/// `https://` origins get `Secure` cookies for a server behind a TLS proxy,
-/// and `http://` is allowed only for a loopback host.
-fn dashboard_origin(raw: &str) -> Result<(CookieTransport, String), String> {
-    const HINT: &str =
-        "use https://<your-host> for a server, or an http:// loopback origin for local use";
-    let parsed = url::Url::parse(raw.trim()).map_err(|_| format!("invalid --origin {raw:?}"))?;
-    if !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-        || parsed.path() != "/"
-    {
-        return Err(format!(
-            "--origin must be scheme, host and optional port only, got {raw:?}"
-        ));
-    }
-    let transport = match parsed.scheme() {
-        "https" => CookieTransport::Https,
-        "http" => {
-            let loopback = match parsed.host() {
-                Some(url::Host::Ipv4(address)) => address.is_loopback(),
-                Some(url::Host::Ipv6(address)) => address.is_loopback(),
-                Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-                None => false,
-            };
-            if !loopback {
-                return Err(format!(
-                    "--origin {raw:?} is plain http on a public host; {HINT}"
-                ));
-            }
-            CookieTransport::LoopbackHttp
-        }
-        _ => {
-            return Err(format!(
-                "--origin {raw:?} has an unsupported scheme; {HINT}"
-            ));
-        }
-    };
-    Ok((transport, parsed.origin().ascii_serialization()))
-}
-
-/// Hex-encoded random CLI token from the system CSPRNG.
-fn generate_cli_token(rng: &dyn SecureRandom) -> Result<String, &'static str> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut bytes = [0u8; CLI_TOKEN_BYTES];
-    rng.fill(&mut bytes).map_err(|_| "csprng failed")?;
-    let mut token = String::with_capacity(CLI_TOKEN_BYTES * 2);
-    for byte in bytes {
-        token.push(HEX[(byte >> 4) as usize] as char);
-        token.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    bytes.fill(0);
-    Ok(token)
-}
-
 fn zeroize_string(value: &mut String) {
     let mut bytes = std::mem::take(value).into_bytes();
     bytes.fill(0);
@@ -176,7 +122,7 @@ fn zeroize_string(value: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use server::auth::LEGACY_SYNTHETIC_CLI_TOKEN;
+    use server::auth::{CookieTransport, LEGACY_SYNTHETIC_CLI_TOKEN};
 
     #[test]
     fn generated_cli_tokens_are_random_hex_and_never_the_legacy_constant() {
