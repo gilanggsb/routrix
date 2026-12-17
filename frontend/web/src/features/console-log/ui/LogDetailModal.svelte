@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, Copy, Filter } from '@lucide/svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
-  import type { LogEntry } from '../logic/console-log.ts';
+  import { extractEntryContext, type LogEntry } from '../logic/console-log.ts';
   import {
     buildTimeline,
     formatDetailText,
@@ -26,6 +26,7 @@
   let timeline = $derived(entry ? buildTimeline(entries, entry) : []);
   let node = $derived(entry ? nodeLabel(entry) : '');
   let requestedModel = $derived(entry ? displayRequestedModel(entry) : null);
+  let context = $derived(entry ? extractEntryContext(entry) : { operation: null, category: null });
 
   async function copy(key: string, text: string) {
     try {
@@ -52,6 +53,18 @@
         </div>
 
         <dl class="cl-dm-summary">
+          {#if entry.api_key_name}
+            <dt>API key</dt>
+            <dd>{entry.api_key_name}</dd>
+          {/if}
+          {#if context.operation}
+            <dt>Operation</dt>
+            <dd><code>{context.operation}</code></dd>
+          {/if}
+          {#if context.category}
+            <dt>Category</dt>
+            <dd><code>{context.category}</code></dd>
+          {/if}
           {#if node}
             <dt>Node</dt>
             <dd>{node}</dd>
@@ -92,7 +105,21 @@
           {/if}
           {#if entry.request_id}
             <dt>Request</dt>
-            <dd><code>{entry.request_id}</code></dd>
+            <dd class="cl-dm-id">
+              <code>{entry.request_id}</code>
+              <button
+                type="button"
+                class="rx-icon-btn"
+                aria-label="Copy request id"
+                onclick={() => copy('request_id', entry.request_id ?? '')}
+              >
+                {#if copiedKey === 'request_id'}
+                  <Check size={14} aria-hidden="true" />
+                {:else}
+                  <Copy size={14} aria-hidden="true" />
+                {/if}
+              </button>
+            </dd>
           {/if}
         </dl>
 

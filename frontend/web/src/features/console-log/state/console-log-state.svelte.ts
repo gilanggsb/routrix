@@ -2,6 +2,9 @@ import { formatApiError } from '../../../lib/api-client';
 import { createActionState, runApiAction } from '../../dashboard/logic/action-runner';
 import {
   addDropped,
+  API_KEY_FILTER_ALL,
+  API_KEY_FILTER_NONE,
+  collectApiKeyNames,
   emptyLogBuffer,
   filterEntries,
   ingestEntries,
@@ -23,6 +26,7 @@ export const LEVEL_FILTER_OPTIONS: Array<{ value: LevelFilter; label: string }> 
 export class ConsoleLogState {
   buffer = $state<LogBuffer>(emptyLogBuffer());
   level = $state<LevelFilter>('all');
+  apiKey = $state<string>(API_KEY_FILTER_ALL);
   search = $state('');
   requestId = $state('');
   paused = $state(false);
@@ -33,9 +37,16 @@ export class ConsoleLogState {
   entries = $derived(this.buffer.entries);
   pendingCount = $derived(this.buffer.pending.length);
   dropped = $derived(this.buffer.dropped);
+  apiKeyNames = $derived<string[]>(collectApiKeyNames(this.buffer.entries));
+  isMissingApiKeyFilter = $derived<boolean>(
+    this.apiKey !== API_KEY_FILTER_ALL &&
+      this.apiKey !== API_KEY_FILTER_NONE &&
+      !this.apiKeyNames.includes(this.apiKey)
+  );
   visibleEntries = $derived<LogEntry[]>(
     filterEntries(this.buffer.entries, {
       level: this.level,
+      apiKey: this.apiKey,
       search: this.search,
       requestId: this.requestId
     })

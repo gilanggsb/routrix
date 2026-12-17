@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 
 import {
   addDropped,
+  API_KEY_FILTER_ALL,
+  API_KEY_FILTER_NONE,
+  collectApiKeyNames,
   CONSOLE_LOG_CLIENT_CAP,
   emptyLogBuffer,
+  extractEntryContext,
   extractLogEntries,
   filterEntries,
   ingestEntries,
   mergeEntries,
   parseDroppedCount,
+  parseLogEntry,
   parseLogFrame,
   resumeBuffer,
   type LogEntry
@@ -238,5 +243,173 @@ describe('requested model and focus target', () => {
     assert.equal(pickFocusTarget(2, [1, 3], true), 'chip');
     assert.equal(pickFocusTarget(2, [1, 3], false), 'toolbar');
     assert.equal(pickFocusTarget(null, [1], false), 'toolbar');
+  });
+});
+
+describe('API key filter, parsing, context, and HTML safety', () => {
+  it('parseLogEntry keeps api_key_name and drops unknown fields', () => {
+    const parsed = parseLogEntry({
+      seq: 10,
+      ts: '2026-12-17T00:00:00Z',
+      level: 'error',
+      source: 'gateway',
+      message: 'failed',
+      request_id: 'req-42',
+      api_key_name: 'mac-host',
+      secret: 'sk-should-drop',
+      key_hash: 'hash-should-drop',
+      extra_field: 123
+    });
+    assert.ok(parsed);
+    assert.equal(parsed.api_key_name, 'mac-host');
+    assert.equal('secret' in parsed, false);
+    assert.equal('key_hash' in parsed, false);
+    assert.equal('extra_field' in parsed, false);
+
+    const blank = parseLogEntry({
+      seq: 11,
+      level: 'info',
+      message: 'ok',
+      api_key_name: '   '
+    });
+    assert.equal(blank?.api_key_name, null);
+  });
+
+  it('filterEntries filters by API key alone and combined with level and request_id', () => {
+    const entries = [
+      row(1, { level: 'error', request_id: 'r1', api_key_name: 'mac-host' }),
+      row(2, { level: 'info', request_id: 'r1', api_key_name: 'mac-host' }),
+      row(3, { level: 'error', request_id: 'r2', api_key_name: 'ci-bot' }),
+      row(4, { level: 'warn', request_id: 'r3', api_key_name: null }),
+      row(5, { level: 'info', request_id: 'r4' })
+    ];
+    const base = { level: 'all' as const, search: '', requestId: '', apiKey: API_KEY_FILTER_ALL };
+
+    assert.deepEqual(
+      filterEntries(entries, { ...base, apiKey: 'mac-host' }).map((e) => e.seq),
+      [1, 2]
+    );
+    assert.deepEqual(
+      filterEntries(entries, { ...base, apiKey: 'mac-host', level: 'error' }).map((e) => e.seq),
+      [1]
+    );
+    assert.deepEqual(
+      filterEntries(entries, { ...base, apiKey: 'ci-bot', level: 'error', requestId: 'r2' }).map(
+        (e) => e.seq
+      ),
+      [3]
+    );
+    assert.deepEqual(
+      filterEntries(entries, { ...base, apiKey: 'ci-bot', requestId: 'r1' }).map((e) => e.seq),
+      []
+    );
+  });
+
+  it('No key filter matches only entries without an api_key_name', () => {
+    const entries = [
+      row(1, { api_key_name: 'mac-host' }),
+      row(2, { api_key_name: null }),
+      row(3, { api_key_name: undefined }),
+      row(4, { api_key_name: '   ' })
+    ];
+    const filtered = filterEntries(entries, {
+      level: 'all',
+      search: '',
+      requestId: '',
+      apiKey: API_KEY_FILTER_NONE
+    });
+    assert.deepEqual(
+      filtered.map((e) => e.seq),
+      [2, 3, 4]
+    );
+  });
+
+  it('filter on a missing key returns zero rows and is absent from collected names', () => {
+    const entries = [row(1, { api_key_name: 'active-key' }), row(2, { api_key_name: null })];
+    assert.deepEqual(collectApiKeyNames(entries), ['active-key']);
+    const filtered = filterEntries(entries, {
+      level: 'all',
+      search: '',
+      requestId: '',
+      apiKey: 'evicted-key'
+    });
+    assert.deepEqual(filtered, []);
+  });
+
+  it('search also matches api_key_name case-insensitively', () => {
+    const entries = [
+      row(1, { api_key_name: 'Prod-MacBook' }),
+      row(2, { api_key_name: 'ci-runner' }),
+      row(3, { api_key_name: null })
+    ];
+    const filtered = filterEntries(entries, {
+      level: 'all',
+      search: 'macbook',
+      requestId: '',
+      apiKey: API_KEY_FILTER_ALL
+    });
+    assert.deepEqual(
+      filtered.map((e) => e.seq),
+      [1]
+    );
+  });
+
+  it('extracts operation and category from structured usage and HTTP log messages', () => {
+    const usage = extractEntryContext(
+      row(1, {
+        source: 'usage',
+        message: 'operation=usage_stats status=500 category=db_query_failed'
+      })
+    );
+    assert.deepEqual(usage, { operation: 'usage_stats', category: 'db_query_failed' });
+
+    const http = extractEntryContext(
+      row(2, {
+        source: 'http',
+        message: 'route=/api/usage/stats status=500 category=internal_server_error duration=12ms'
+      })
+    );
+    assert.deepEqual(http, { operation: '/api/usage/stats', category: 'internal_server_error' });
+
+    const plain = extractEntryContext(row(3, { message: '200 · 1.5s' }));
+    assert.deepEqual(plain, { operation: null, category: null });
+  });
+
+  it('keeps HTML-like key names as plain text and console-log UI never uses @html', async () => {
+    const htmlName = '<img src=x onerror=alert(1)>';
+    const parsed = parseLogEntry({
+      seq: 99,
+      level: 'info',
+      message: 'ok',
+      api_key_name: htmlName
+    });
+    assert.equal(parsed?.api_key_name, htmlName);
+    assert.deepEqual(collectApiKeyNames(parsed ? [parsed] : []), [htmlName]);
+    assert.deepEqual(
+      filterEntries(parsed ? [parsed] : [], {
+        level: 'all',
+        search: '',
+        requestId: '',
+        apiKey: htmlName
+      }).map((e) => e.seq),
+      [99]
+    );
+
+    const fsSpecifier: string = 'node:fs/promises';
+    const fs = (await import(fsSpecifier)) as {
+      readFile(url: URL, encoding: string): Promise<string>;
+    };
+    const pageSrc = await fs.readFile(
+      new URL('../src/features/console-log/ui/ConsoleLogPage.svelte', import.meta.url),
+      'utf8'
+    );
+    const modalSrc = await fs.readFile(
+      new URL('../src/features/console-log/ui/LogDetailModal.svelte', import.meta.url),
+      'utf8'
+    );
+    assert.equal(pageSrc.includes('{@html'), false);
+    assert.equal(modalSrc.includes('{@html'), false);
+    assert.ok(pageSrc.includes('{entry.api_key_name}'));
+    assert.ok(modalSrc.includes('{entry.api_key_name}'));
   });
 });

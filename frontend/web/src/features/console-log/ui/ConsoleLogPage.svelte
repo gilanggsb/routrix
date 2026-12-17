@@ -12,7 +12,11 @@
   } from '../logic/console-log-view';
   import { ConsoleLogState, LEVEL_FILTER_OPTIONS } from '../state/console-log-state.svelte';
   import LogDetailModal from './LogDetailModal.svelte';
-  import type { LogEntry } from '../logic/console-log.ts';
+  import {
+    API_KEY_FILTER_ALL,
+    API_KEY_FILTER_NONE,
+    type LogEntry
+  } from '../logic/console-log.ts';
   import './ConsoleLogPage.css';
 
   const log = new ConsoleLogState();
@@ -91,6 +95,7 @@
   let detailEntry: LogEntry | null = $state(null);
   let detailSeq: number | null = null;
   let chipEl: HTMLButtonElement | undefined = $state();
+  let apiKeyChipEl: HTMLButtonElement | undefined = $state();
   let toolbarEl: HTMLDivElement | undefined = $state();
 
   function openDetail(entry: LogEntry) {
@@ -107,12 +112,12 @@
     const target = pickFocusTarget(
       seq,
       log.visibleEntries.map((e) => e.seq),
-      log.requestId !== ''
+      log.requestId !== '' || log.apiKey !== API_KEY_FILTER_ALL
     );
     if (target === 'trigger') {
       listEl?.querySelector<HTMLElement>(`[data-info-seq="${seq}"]`)?.focus();
     } else if (target === 'chip') {
-      chipEl?.focus();
+      (chipEl ?? apiKeyChipEl)?.focus();
     } else {
       toolbarEl?.focus();
     }
@@ -148,6 +153,21 @@
         </button>
       {/each}
     </div>
+
+    <select
+      class="cl-key-filter"
+      aria-label="Filter by API key"
+      bind:value={log.apiKey}
+    >
+      <option value={API_KEY_FILTER_ALL}>All</option>
+      <option value={API_KEY_FILTER_NONE}>No key</option>
+      {#if log.isMissingApiKeyFilter}
+        <option value={log.apiKey}>{log.apiKey}</option>
+      {/if}
+      {#each log.apiKeyNames as name (name)}
+        <option value={name}>{name}</option>
+      {/each}
+    </select>
 
     <SearchInput
       bind:value={log.search}
@@ -209,18 +229,33 @@
 
   <p class="cl-sr-only" aria-live="polite" aria-atomic="true">{statusAnnouncement}</p>
 
-  {#if log.requestId}
+  {#if log.requestId || log.apiKey !== API_KEY_FILTER_ALL}
     <div class="cl-chips">
-      <button
-        type="button"
-        class="cl-chip"
-        bind:this={chipEl}
-        aria-label={`Clear request filter ${log.requestId}`}
-        onclick={() => (log.requestId = '')}
-      >
-        <span>filter: {log.requestId}</span>
-        <X size={13} aria-hidden="true" />
-      </button>
+      {#if log.requestId}
+        <button
+          type="button"
+          class="cl-chip"
+          bind:this={chipEl}
+          aria-label={`Clear request filter ${log.requestId}`}
+          onclick={() => (log.requestId = '')}
+        >
+          <span>filter: {log.requestId}</span>
+          <X size={13} aria-hidden="true" />
+        </button>
+      {/if}
+      {#if log.apiKey !== API_KEY_FILTER_ALL}
+        {@const keyLabel = log.apiKey === API_KEY_FILTER_NONE ? 'No key' : log.apiKey}
+        <button
+          type="button"
+          class="cl-chip"
+          bind:this={apiKeyChipEl}
+          aria-label={`Clear API key filter ${keyLabel}`}
+          onclick={() => (log.apiKey = API_KEY_FILTER_ALL)}
+        >
+          <span>key: {keyLabel}</span>
+          <X size={13} aria-hidden="true" />
+        </button>
+      {/if}
     </div>
   {/if}
 
@@ -244,12 +279,12 @@
     >
       {#if log.visibleEntries.length === 0}
         <div class="cl-empty">
-          {#if log.entries.length === 0}
+          {#if log.entries.length === 0 && log.apiKey === API_KEY_FILTER_ALL && !log.requestId && !log.search && log.level === 'all'}
             <p class="cl-empty-title">No log lines yet</p>
             <p>Lines appear here live when Routrix starts or handles a request.</p>
           {:else}
             <p class="cl-empty-title">No lines match the filters</p>
-            <p>Change the level, search text, or request filter.</p>
+            <p>Change the level, API key, search text, or request filter.</p>
           {/if}
         </div>
       {:else}
@@ -260,8 +295,13 @@
             <span class={`cl-level ${entry.level}`}>{entry.level}</span>
             <span class="cl-source">{entry.source}</span>
             <span class="cl-msg">{entry.message}</span>
-            {#if meta.length > 0}
+            {#if entry.api_key_name || meta.length > 0}
               <span class="cl-meta">
+                {#if entry.api_key_name}
+                  <span class="cl-mchip key" title={`API key: ${entry.api_key_name}`}>
+                    {entry.api_key_name}
+                  </span>
+                {/if}
                 {#each meta as chip (chip.kind)}
                   <span
                     class={`cl-mchip ${chip.kind}${chip.tone ? ` ${chip.tone}` : ''}`}
@@ -319,3 +359,38 @@
   onclose={closeDetail}
   onfilter={filterFromDetail}
 />
+
+<style>
+  .cl-key-filter {
+    min-height: 2rem;
+    max-width: 14rem;
+    padding: 0 0.6rem;
+    border: 1px solid var(--rx-border);
+    border-radius: 0.5rem;
+    color: var(--rx-text);
+    background: var(--rx-input-bg);
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cl-key-filter:focus-visible {
+    outline: 2px solid var(--rx-accent);
+    outline-offset: 2px;
+  }
+
+  .cl-mchip.key {
+    color: var(--rx-accent);
+    border-color: rgba(120, 212, 255, 0.35);
+  }
+
+  @media (max-width: 640px) {
+    .cl-key-filter {
+      min-height: 2.5rem;
+      max-width: none;
+      width: 100%;
+    }
+  }
+</style>
