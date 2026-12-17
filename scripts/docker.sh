@@ -35,14 +35,8 @@ default_for() {
 
 die() { echo "docker.sh: $*" >&2; exit 1; }
 
-# Value of KEY in the env file, or nothing. Lines are KEY=value with no quoting,
-# the same way make reads them; the file is never executed.
-env_file_value() {
-	[ -f "$ENV_FILE" ] || return 1
-	line=$(grep -E "^[[:space:]]*$1=" "$ENV_FILE" | tail -n 1)
-	[ -n "$line" ] || return 1
-	printf '%s\n' "${line#*=}"
-}
+# shellcheck source=scripts/lib/prompt.sh
+. "$ROOT/scripts/lib/prompt.sh"
 
 env_file_configured() {
 	[ -f "$ENV_FILE" ] && grep -qE '^[[:space:]]*DOCKER_ORIGIN=' "$ENV_FILE"
@@ -76,29 +70,8 @@ load_config() {
 	esac
 }
 
-# Write KEY=value into the env file, in place of an existing line for KEY.
-set_env_value() {
-	tmp=$(mktemp "$ENV_FILE.XXXXXX")
-	[ -f "$ENV_FILE" ] || : > "$ENV_FILE"
-	KEY=$1 VALUE=$2 awk '
-		BEGIN { done = 0 }
-		$0 ~ "^[[:space:]]*" ENVIRON["KEY"] "=" { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; done = 1; next }
-		{ print }
-		END { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"] }
-	' "$ENV_FILE" > "$tmp"
-	mv "$tmp" "$ENV_FILE"
-}
-
-ask() { # ask KEY "Question" default
-	printf '%s [%s]: ' "$2" "$3" > /dev/tty
-	IFS= read -r answer < /dev/tty || answer=""
-	[ -n "$answer" ] || answer=$3
-	[ "$answer" = "-" ] && answer=""
-	eval "$1=\$answer"
-}
-
 cmd_setup() {
-	[ -t 0 ] && [ -z "${CI:-}" ] || die "setup needs a terminal. Copy .env.example to .env and edit it instead."
+	can_prompt || die "setup needs a terminal. Copy .env.example to .env and edit it instead."
 	load_config
 	echo "Docker settings for Routrix. Press Enter to keep the value in brackets, or type - to leave it empty."
 	ask DOCKER_PUBLISH_IP "Host address to publish on" "$DOCKER_PUBLISH_IP"
@@ -123,7 +96,7 @@ cmd_setup() {
 # defaults are used and nothing is written.
 maybe_setup() {
 	env_file_configured && return 0
-	if [ -t 0 ] && [ -z "${CI:-}" ]; then
+	if can_prompt; then
 		cmd_setup
 	else
 		echo "No Docker settings in ${ENV_FILE#"$ROOT"/}; using defaults."

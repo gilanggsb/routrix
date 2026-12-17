@@ -89,3 +89,20 @@ jobs:
       - run: cargo build --release --locked --features server/e2e-fixture
       - run: cargo build --release --locked --bin server --bin provision_test_auth
       - run: make test-e2e
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: routrix:smoke
+          cache-from: type=gha,scope=routrix-image
+          cache-to: type=gha,scope=routrix-image,mode=max
+      # Runs the deploy/ bundle against the image: first start, generated
+      # password, forced change, backup, reset-password and restore.
+      - run: scripts/ci/docker-smoke.sh routrix:smoke

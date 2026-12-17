@@ -29,10 +29,30 @@ manage upstream providers, API keys, routing and usage from a single dashboard.
 
 ## Quick start
 
-There are two ways to run Routrix. Both serve the dashboard and the API on
-<http://127.0.0.1:20127>.
+There are three ways to run Routrix. Each serves the dashboard and the API on
+<http://127.0.0.1:20127> unless you choose another address.
 
-### With Docker
+### On a server (prebuilt image)
+
+Requirements: Docker with the Compose plugin, `make`, and a Linux x86_64 host.
+
+Each [release](https://github.com/gilanggsb/routrix/releases) ships
+`routrix-deploy-<tag>.tar.gz`, a small bundle that pulls the image
+`ghcr.io/gilanggsb/routrix` instead of building it:
+
+```sh
+VERSION=v0.1.0-beta.1
+curl -fsSLO https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz
+tar -xzf routrix-deploy-$VERSION.tar.gz && cd routrix
+./setup.sh      # local only, Caddy with automatic HTTPS, or your own proxy
+make up
+make password   # prints the first password; you choose a new one at first login
+```
+
+See [Running with Docker](docs/docker.md#install-from-a-release) for the questions
+`setup.sh` asks, updates, backups and the other `make` targets.
+
+### With Docker (build from source)
 
 Requirements: Docker and `make`.
 
