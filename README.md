@@ -205,6 +205,8 @@ Each entry in `/api/console-logs` and `/api/console-logs/stream` uses a fixed JS
 | `level` | string | `info`, `warn`, or `error`. |
 | `source` | string | Subsystem label (for example `http`, `usage`, `gateway`, `server`). |
 | `message` | string | Scrubbed summary line. HTTP 5xx entries use `route=<matched-route> status=<code> category=<category> duration=<duration>`; usage failures use `operation=<operation> [status=<code>] category=<category>`. |
+| `operation` | string, optional | Fixed operation or matched-route label (max 64 chars). Omitted when unset. |
+| `category` | string, optional | Fixed error category label (max 64 chars). Omitted when unset. |
 | `request_id` | string \| `null` | Server-generated correlation ID (`req-...`). |
 | `api_key_name` | string \| `null` | Display name of the calling API key for `/v1/*` and keyed dashboard chat requests (`null` when unkeyed). Control characters are stripped and values are capped at 64 characters. Key secrets, hashes, and key IDs are never logged. |
 | `provider`, `provider_name` | string \| `null` | Upstream provider ID and display name when applicable. |

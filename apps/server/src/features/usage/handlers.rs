@@ -85,7 +85,10 @@ pub(super) fn log_usage_failure(
         Some(code) => format!("operation={operation} status={code} category={category}"),
         None => format!("operation={operation} category={category}"),
     };
-    let mut entry = LogEntry::error("usage", message).detail(sanitize_bounded_detail(detail));
+    let mut entry = LogEntry::error("usage", message)
+        .operation(operation)
+        .category(category)
+        .detail(sanitize_bounded_detail(detail));
     if let Some(req_id) = request_id {
         entry = entry.request_id(req_id.as_str());
     }

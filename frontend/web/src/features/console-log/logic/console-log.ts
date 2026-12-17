@@ -19,6 +19,8 @@ export interface LogEntry {
   status?: number | null;
   duration_ms?: number | null;
   detail?: string | null;
+  operation?: string | null;
+  category?: string | null;
 }
 
 export const CONSOLE_LOG_CLIENT_CAP = 500;
@@ -122,20 +124,12 @@ export function collectApiKeyNames(entries: ReadonlyArray<LogEntry>): string[] {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
-function extractMessageToken(message: string, key: string): string | null {
-  const match = new RegExp(`(?:^|\\s)${key}=([^\\s]+)`).exec(message);
-  return match ? match[1] : null;
-}
-
-/** Extract safe operation (or route) and category labels from structured log messages. */
+/** Operation (or route) and category labels, read from the structured entry fields. */
 export function extractEntryContext(entry: LogEntry): {
   operation: string | null;
   category: string | null;
 } {
-  const operation =
-    extractMessageToken(entry.message, 'operation') ?? extractMessageToken(entry.message, 'route');
-  const category = extractMessageToken(entry.message, 'category');
-  return { operation, category };
+  return { operation: entry.operation ?? null, category: entry.category ?? null };
 }
 
 function parseNonEmptyString(value: unknown): string | null {
@@ -162,7 +156,9 @@ export function parseLogEntry(value: unknown): LogEntry | null {
     requested_model: parseNonEmptyString(v.requested_model ?? v.requestedModel),
     status: typeof v.status === 'number' ? v.status : null,
     duration_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
-    detail: typeof v.detail === 'string' && v.detail ? v.detail : null
+    detail: typeof v.detail === 'string' && v.detail ? v.detail : null,
+    operation: parseNonEmptyString(v.operation),
+    category: parseNonEmptyString(v.category)
   };
 }
 

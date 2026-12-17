@@ -171,6 +171,8 @@ async fn request_id_and_error_logging(mut request: Request, next: Next) -> Respo
         );
         console_log().push_stderr(
             LogEntry::error("http", message)
+                .operation(route_label)
+                .category(category)
                 .request_id(request_id.as_str())
                 .status(status.as_u16())
                 .duration_ms(duration_ms),
@@ -346,7 +348,9 @@ mod tests {
             entry.message
         );
         assert!(
-            entry.message.contains("category=internal_server_error"),
+            entry.message.contains("category=internal_server_error")
+                && entry.category.as_deref() == Some("internal_server_error")
+                && entry.operation.as_deref() == Some("/fail-500"),
             "unexpected message: {}",
             entry.message
         );

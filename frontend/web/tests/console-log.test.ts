@@ -354,25 +354,26 @@ describe('API key filter, parsing, context, and HTML safety', () => {
     );
   });
 
-  it('extracts operation and category from structured usage and HTTP log messages', () => {
+  it('reads operation and category from structured fields, not the message', () => {
     const usage = extractEntryContext(
-      row(1, {
-        source: 'usage',
-        message: 'operation=usage_stats status=500 category=db_query_failed'
-      })
+      row(1, { source: 'usage', operation: 'usage_stats', category: 'db_query_failed' })
     );
     assert.deepEqual(usage, { operation: 'usage_stats', category: 'db_query_failed' });
 
-    const http = extractEntryContext(
-      row(2, {
-        source: 'http',
-        message: 'route=/api/usage/stats status=500 category=internal_server_error duration=12ms'
-      })
-    );
-    assert.deepEqual(http, { operation: '/api/usage/stats', category: 'internal_server_error' });
+    const parsed = parseLogEntry({
+      seq: 2,
+      level: 'error',
+      message: 'operation=ignored category=ignored',
+      operation: '/api/usage/stats',
+      category: 'internal_server_error'
+    });
+    assert.deepEqual(extractEntryContext(parsed!), {
+      operation: '/api/usage/stats',
+      category: 'internal_server_error'
+    });
 
-    const plain = extractEntryContext(row(3, { message: '200 · 1.5s' }));
-    assert.deepEqual(plain, { operation: null, category: null });
+    const old = parseLogEntry({ seq: 3, level: 'info', message: 'operation=x category=y' });
+    assert.deepEqual(extractEntryContext(old!), { operation: null, category: null });
   });
 
   it('keeps HTML-like key names as plain text and console-log UI never uses @html', async () => {

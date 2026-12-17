@@ -338,6 +338,8 @@ async fn usage_handlers_log_operation_category_request_id_without_leaking_sensit
             "missing category in {}",
             entry.message
         );
+        assert_eq!(entry.operation.as_deref(), Some(expected_op), "{uri}");
+        assert_eq!(entry.category.as_deref(), Some(expected_category), "{uri}");
         let detail = entry.detail.as_deref().expect("detail must be present");
         assert!(!detail.is_empty() && detail.chars().count() <= 256);
 

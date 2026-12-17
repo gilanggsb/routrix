@@ -55,6 +55,12 @@ pub struct LogEntry {
     pub duration_ms: Option<u64>,
     /// Scrubbed upstream error or cause text; kept only in the in-memory buffer.
     pub detail: Option<String>,
+    /// Fixed operation or route label, length-capped; omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    /// Fixed error category label, length-capped; omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 impl LogEntry {
@@ -75,6 +81,8 @@ impl LogEntry {
             status: None,
             duration_ms: None,
             detail: None,
+            operation: None,
+            category: None,
         }
     }
 
@@ -140,6 +148,16 @@ impl LogEntry {
         self.detail = Some(detail.into());
         self
     }
+
+    pub fn operation(mut self, operation: impl Into<String>) -> Self {
+        self.operation = Some(operation.into());
+        self
+    }
+
+    pub fn category(mut self, category: impl Into<String>) -> Self {
+        self.category = Some(category.into());
+        self
+    }
 }
 
 /// Max characters kept in `LogEntry::requested_model`.
@@ -147,6 +165,22 @@ pub const REQUESTED_MODEL_MAX_CHARS: usize = 200;
 
 /// Max characters kept in `LogEntry::api_key_name`.
 pub const API_KEY_NAME_MAX_CHARS: usize = 64;
+
+/// Max characters kept in `LogEntry::operation` and `LogEntry::category`.
+pub const LABEL_MAX_CHARS: usize = 64;
+
+fn bound_label(label: Option<String>) -> Option<String> {
+    label
+        .map(|l| {
+            l.chars()
+                .filter(|c| !c.is_control())
+                .take(LABEL_MAX_CHARS)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .filter(|l| !l.is_empty())
+}
 
 /// Max characters kept in `LogEntry::detail`.
 pub const DETAIL_MAX_CHARS: usize = 4096;
@@ -230,6 +264,8 @@ impl ConsoleLog {
                     .to_owned()
             })
             .filter(|n| !n.is_empty());
+        entry.operation = bound_label(entry.operation.take());
+        entry.category = bound_label(entry.category.take());
         entry.detail = entry
             .detail
             .take()
@@ -451,6 +487,23 @@ mod tests {
         assert_eq!(received, pushed);
 
         let _global = console_log();
+    }
+
+    #[test]
+    fn operation_and_category_are_bounded_and_skipped_when_unset() {
+        let log = ConsoleLog::new();
+        let stored = log.push(
+            LogEntry::info("usage", "x")
+                .operation("o".repeat(200))
+                .category("db_query_failed"),
+        );
+        assert_eq!(stored.operation.as_ref().unwrap().chars().count(), 64);
+        let json = serde_json::to_string(&stored).unwrap();
+        assert!(json.contains("\"category\":\"db_query_failed\""));
+        let plain = log.push(LogEntry::info("usage", "x").operation("\n"));
+        assert!(plain.operation.is_none());
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("operation") && !json.contains("category"));
     }
 
     #[test]
