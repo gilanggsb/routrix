@@ -21,7 +21,7 @@ use crate::{
 
 use super::{
     AliasService, ApiError, Clock, LOGIN_FAILURE_THRESHOLD, LOGIN_FAILURE_WINDOW_SECS,
-    LOGIN_LOCKOUT_SECS, PBKDF2_MAX_CONCURRENCY, UsageLiveTracker,
+    LOGIN_LOCKOUT_SECS, PBKDF2_MAX_CONCURRENCY, TrustedProxies, UsageLiveTracker,
 };
 
 #[derive(Clone, Copy)]
@@ -52,6 +52,8 @@ pub(crate) struct Authenticated {
 
 pub(crate) struct AuthRuntimeConfig {
     pub(crate) config: Option<Arc<AuthConfig>>,
+    /// True while the password must be changed before the dashboard opens: the
+    /// public default password, or a config flagged as requiring a change.
     pub(crate) default_password: bool,
 }
 
@@ -74,6 +76,8 @@ pub(crate) struct ProductionState {
     pub(crate) live_usage: Arc<UsageLiveTracker>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
     pub(crate) trust_cf_connecting_ip: bool,
+    /// Reverse proxies whose `X-Forwarded-For` names the client.
+    pub(crate) trusted_proxies: Arc<TrustedProxies>,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -103,12 +107,23 @@ impl ProductionState {
         self
     }
 
+    pub(crate) fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
+        self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
     /// Per-client throttling key. The `CF-Connecting-IP` header counts only when
     /// the operator opted in and the TCP peer is loopback (a local tunnel such
-    /// as cloudflared); otherwise the peer address is used and the header is
-    /// ignored. A missing or invalid header falls back to the peer.
+    /// as cloudflared). `X-Forwarded-For` counts only when the TCP peer is a
+    /// configured trusted proxy. Otherwise the peer address is used and the
+    /// headers are ignored. A missing or invalid header falls back to the peer.
     pub(crate) fn client_ip(&self, peer: IpAddr, headers: &axum::http::HeaderMap) -> IpAddr {
-        resolve_client_ip(self.trust_cf_connecting_ip, peer, headers)
+        resolve_client_ip_with_proxies(
+            self.trust_cf_connecting_ip,
+            &self.trusted_proxies,
+            peer,
+            headers,
+        )
     }
 
     pub(crate) fn config(&self) -> Result<Arc<AuthConfig>, ApiError> {
@@ -209,20 +224,41 @@ impl ProductionState {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_client_ip(
     trust_cf_connecting_ip: bool,
     peer: IpAddr,
     headers: &axum::http::HeaderMap,
 ) -> IpAddr {
-    if !trust_cf_connecting_ip || !peer.to_canonical().is_loopback() {
-        return peer;
+    resolve_client_ip_with_proxies(
+        trust_cf_connecting_ip,
+        &TrustedProxies::default(),
+        peer,
+        headers,
+    )
+}
+
+pub(crate) fn resolve_client_ip_with_proxies(
+    trust_cf_connecting_ip: bool,
+    trusted_proxies: &TrustedProxies,
+    peer: IpAddr,
+    headers: &axum::http::HeaderMap,
+) -> IpAddr {
+    if trust_cf_connecting_ip && peer.to_canonical().is_loopback() {
+        if let Some(client) = headers
+            .get("cf-connecting-ip")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<IpAddr>().ok())
+        {
+            return client.to_canonical();
+        }
     }
-    headers
-        .get("cf-connecting-ip")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<IpAddr>().ok())
-        .map(|ip| ip.to_canonical())
-        .unwrap_or(peer)
+    if trusted_proxies.contains(peer) {
+        if let Some(client) = trusted_proxies.forwarded_client(headers) {
+            return client;
+        }
+    }
+    peer
 }
 
 #[cfg(test)]
@@ -270,9 +306,11 @@ pub(crate) fn production_state_with_outbound_and_limiter(
     clock: Arc<dyn Clock>,
     key_limiter: Arc<dyn Limiter>,
 ) -> ProductionState {
-    let default_password = config
-        .as_ref()
-        .is_some_and(|cfg| cfg.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok());
+    // The change-password gate: a flagged config (generated first-run password)
+    // or one that still uses the public default password.
+    let default_password = config.as_ref().is_some_and(|cfg| {
+        cfg.password_change_required() || cfg.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok()
+    });
     ProductionState {
         auth: Arc::new(RwLock::new(AuthRuntimeConfig {
             config: config.map(Arc::new),
@@ -293,5 +331,6 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
         live_usage: Arc::new(UsageLiveTracker::new()),
         trust_cf_connecting_ip: false,
+        trusted_proxies: Arc::new(TrustedProxies::default()),
     }
 }

@@ -38,19 +38,31 @@ use super::helpers::{
     response_json, temp_test_dir,
 };
 
-async fn setup_password_change_router(
-    prefix: &str,
-    initial_password: &str,
-    clock_secs: u64,
-    peer: &str,
-) -> (
+type PasswordChangeSetup = (
     PathBuf,
     PathBuf,
     Arc<Database>,
     Arc<ManualClock>,
     Router,
     ProductionState,
-) {
+);
+
+async fn setup_password_change_router(
+    prefix: &str,
+    initial_password: &str,
+    clock_secs: u64,
+    peer: &str,
+) -> PasswordChangeSetup {
+    setup_password_change_router_with(prefix, initial_password, clock_secs, peer, false).await
+}
+
+async fn setup_password_change_router_with(
+    prefix: &str,
+    initial_password: &str,
+    clock_secs: u64,
+    peer: &str,
+    require_change: bool,
+) -> PasswordChangeSetup {
     let root = temp_test_dir(prefix);
     fs::create_dir_all(&root).unwrap();
     let auth_path = root.join("auth.json");
@@ -65,6 +77,9 @@ async fn setup_password_change_router(
         &SystemRandom::new(),
     )
     .unwrap();
+    if require_change {
+        AuthConfig::require_password_change(&auth_path).unwrap();
+    }
     let config = AuthConfig::load(&auth_path).unwrap();
     let db = Arc::new(Database::open(&root).await.unwrap());
     let keys = crate::shared::keys::InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
@@ -822,4 +837,97 @@ async fn login_with_legacy_pbkdf2_config_rewrites_it_as_argon2_v2() {
 
     db.close().await;
     let _ = fs::remove_dir_all(&root);
+}
+
+async fn require_login_json(router: &Router) -> serde_json::Value {
+    response_json(
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/settings/require-login")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn flagged_random_password_gates_dashboard_until_changed_without_default_hint() {
+    let first_password = "Gx7kP2mQ9wRt4vLz8nHs3bYc";
+    let (root, auth_path, _db, _clock, router, _state) = setup_password_change_router_with(
+        "pw-flag-gate",
+        first_password,
+        21_000,
+        "127.0.0.1:4111",
+        true,
+    )
+    .await;
+
+    // The login page must not suggest the well-known default password.
+    let before = require_login_json(&router).await;
+    assert_eq!(before["requireLogin"], true);
+    assert_eq!(before["defaultPassword"], false);
+
+    let login_res = login(&router, first_password).await;
+    assert_eq!(login_res.status(), StatusCode::OK);
+    let (session, _refresh) = cookie_pair_from(&login_res);
+    let csrf = csrf_for(&router, &session).await;
+
+    let blocked = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .header(COOKIE, &session)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        response_json(blocked).await["error"],
+        "password_change_required"
+    );
+
+    let new_password = "my-own-chosen-password";
+    let change_res = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/auth/password",
+            &session,
+            &csrf,
+            &format!(r#"{{"currentPassword":"{first_password}","newPassword":"{new_password}"}}"#),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(change_res.status(), StatusCode::OK);
+    let (new_session, _new_refresh) = cookie_pair_from(&change_res);
+
+    let open = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .header(COOKIE, &new_session)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(open.status(), StatusCode::OK);
+
+    // The flag is cleared on disk too, so a restart stays unblocked.
+    assert!(
+        !AuthConfig::load(&auth_path)
+            .unwrap()
+            .password_change_required()
+    );
+    assert_eq!(require_login_json(&router).await["defaultPassword"], false);
+    fs::remove_dir_all(root).ok();
 }

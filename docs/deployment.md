@@ -106,6 +106,9 @@ Started with none of them, it runs but warns that login and every API route answ
 | `--bind IP:PORT` | `ROUTRIX_BIND` | `127.0.0.1:20127` | Listen address. Keep loopback when the proxy runs on the same host; use `0.0.0.0:20127` or `[::]:20127` only when it runs elsewhere. |
 | `--static-dir DIR` | `ROUTRIX_STATIC_DIR` | the checkout's `frontend/web/build/` if it exists, else `web/` next to the binary | Dashboard assets. A directory given here must contain `index.html`. |
 | `--trust-cf-connecting-ip` (no value) | `ROUTRIX_TRUST_CF_CONNECTING_IP=1` | off | Read the client IP for login lockout from `CF-Connecting-IP`. See [Login lockout behind a proxy](#login-lockout-behind-a-proxy). |
+| `--trusted-proxy LIST` | `ROUTRIX_TRUSTED_PROXY` | none | Addresses or CIDR ranges of reverse proxies, separated by commas or spaces, whose `X-Forwarded-For` header names the client for login lockout. See [Login lockout behind a proxy](#login-lockout-behind-a-proxy). |
+| | `ROUTRIX_ORIGIN` | none | Dashboard origin for [first-run setup](#first-run-setup). Ignored once `auth.json` exists. |
+| | `ROUTRIX_INITIAL_PASSWORD_FILE` | none | File with the first dashboard password for [first-run setup](#first-run-setup). Without it a random password is printed. |
 
 Flags win over environment variables. If the auth config, key file, database,
 migration, static directory or listen address is unusable, the server prints
@@ -115,6 +118,28 @@ non-loopback address with a loopback-only origin.
 
 `auth.json` and `master.key` must be regular files with mode `0600` and no symlinks in
 their path.
+
+When `ROUTRIX_ORIGIN` is set and differs from the origin stored in `auth.json`, the
+server prints a warning and keeps the stored origin; see
+[Moving to another origin](#moving-to-another-origin).
+
+### First-run setup
+
+Instead of step 3, the server can provision itself. When `--auth-config` and
+`--key-file` are given and neither file exists, it creates `auth.json`, `master.key`
+and `cli-token` (next to `auth.json`) before it starts, using `ROUTRIX_ORIGIN` as the
+dashboard origin. The first password comes from `ROUTRIX_INITIAL_PASSWORD_FILE` (one
+trailing newline is ignored, at least 8 bytes). Without that file the server generates
+a random password and prints it once on stdout, never in the dashboard's console log;
+that password has to be changed at the first login.
+
+If only one of the two files exists, the server refuses to start rather than overwrite
+it. Without `ROUTRIX_ORIGIN` it refuses to start too, and names the variable.
+
+`server --health-check [--bind IP:PORT]` asks `GET /health` on the listen address
+(`ROUTRIX_BIND` or `127.0.0.1:20127`; `0.0.0.0` and `[::]` are checked on loopback) and
+exits with status 0 only on `200`. It needs no shell or `curl`, so it works as a
+container health check.
 
 ## 5. Reverse proxy
 
@@ -146,6 +171,14 @@ server with `--trust-cf-connecting-ip` to count per real client. The header is u
 only when the flag is on and the TCP peer is loopback; a missing or invalid header
 falls back to the peer address. Do not enable it if the listener can be reached
 without going through that tunnel.
+
+Behind any other reverse proxy (Caddy, nginx, Traefik, including one in another
+container), set `--trusted-proxy` or `ROUTRIX_TRUSTED_PROXY` to the proxy's address or
+range, for example `172.16.0.0/12` for a Docker network. When the TCP peer is in that
+list, the server reads `X-Forwarded-For` from the right, skips entries that are
+trusted proxies too, and counts the first other address as the client. Entries further
+left are ignored, so a client cannot pick its own bucket. A missing or invalid header
+falls back to the peer. `/0` ranges are refused; keep the list to your own proxies.
 
 ## Operations
 
@@ -201,5 +234,6 @@ the existing `master.key`.
 /opt/routrix/reset_password /var/lib/routrix/auth.json
 ```
 
-This sets the password to `routrix-password` and keeps all other data. Restart the
-server; the next login has to choose a new password.
+This sets a random password, prints it once and keeps all other data; add `--default`
+before the path to set `routrix-password` instead. Restart the server; the next login
+has to choose a new password.

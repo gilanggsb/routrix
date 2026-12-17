@@ -175,7 +175,7 @@ export async function apiRequest<T>(
       : await authenticatedMutation(path, method, options.body, options.extraHeaders);
 
   if (raw.kind === 'password-change-required') {
-    return { ok: false, status: 403, error: 'Change the default password to continue.' };
+    return { ok: false, status: 403, error: 'Change your password to continue.' };
   }
 
   if (raw.kind !== 'response') {

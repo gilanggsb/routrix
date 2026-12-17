@@ -10,6 +10,7 @@ pub(crate) mod observability;
 pub(crate) mod reauth;
 pub(crate) mod sse;
 pub(crate) mod state;
+pub(crate) mod trusted_proxy;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -58,6 +59,7 @@ pub(crate) use state::{
     Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
     production_state_with_persistence,
 };
+pub use trusted_proxy::TrustedProxies;
 
 pub const DASHBOARD_AUTH_HEADER: &str = "x-routrix-dashboard-auth";
 pub const CLI_TOKEN_HEADER: &str = "x-routrix-cli-token";

@@ -60,7 +60,7 @@ provision: ## Provision local auth config and master key under $(STATE_DIR)
 	fi
 
 reset-password: ## Reset local login password in $(AUTH_CONFIG) to the default password
-	@cargo run -p server --bin reset_password -- "$(AUTH_CONFIG)"
+	@cargo run -p server --bin reset_password -- --default "$(AUTH_CONFIG)"
 
 run: build-web provision ## Build frontend and run Rust server serving UI + API on http://127.0.0.1:20127
 	@mkdir -p "$(DATA_DIR)"
@@ -133,7 +133,7 @@ docker-logs: ## Follow the container logs
 docker-stop: ## Stop and remove the container; the data is kept
 	@$(DOCKER_SH) stop
 
-docker-reset-password: ## Reset the dashboard password in the data folder to the default
+docker-reset-password: ## Reset the dashboard password in the data folder to a new random one
 	@$(DOCKER_SH) reset-password
 
 docker-clean: ## Remove the container; a named volume is DELETED, a host folder is kept

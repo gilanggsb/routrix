@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod bootstrap;
 pub mod db;
 pub mod features;
 pub mod keys;

@@ -227,7 +227,7 @@
     <header class="rx-header">
       <div>
         <p class="rx-eyebrow">Production Management</p>
-        <h1>{dashboardSession.mustChangePassword ? 'Change default password' : title}</h1>
+        <h1>{dashboardSession.mustChangePassword ? 'Set a new password' : title}</h1>
         <p class="rx-subtitle">
           {dashboardSession.mustChangePassword
             ? 'Set a new password to continue to the dashboard.'

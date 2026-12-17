@@ -123,7 +123,7 @@ export async function sendGatewayChatAction(
     return { kind: 'error', status: 401, error: 'Authentication required.' };
   }
   if (result.kind === 'password-change-required') {
-    return { kind: 'error', status: 403, error: 'Change the default password to continue.' };
+    return { kind: 'error', status: 403, error: 'Change your password to continue.' };
   }
   if (result.kind !== 'response') {
     return { kind: 'error', status: 503, error: 'Gateway server is unavailable.' };

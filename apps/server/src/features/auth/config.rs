@@ -35,6 +35,9 @@ pub struct AuthConfig {
     /// The session key as stored on disk (`rtxe:v1:` envelope), when sealed.
     /// An unopened config holds a zeroed `session_key` next to it.
     pub(super) sealed_session_key: Option<String>,
+    /// The dashboard stays behind the change-password gate until the password
+    /// is changed, whatever it is (set for generated first-run passwords).
+    pub(super) password_change_required: bool,
 }
 
 impl fmt::Debug for AuthConfig {
@@ -50,6 +53,7 @@ impl fmt::Debug for AuthConfig {
             .field("cli_verifier", &REDACTED)
             .field("session_key", &REDACTED)
             .field("sealed_session_key", &REDACTED)
+            .field("password_change_required", &self.password_change_required)
             .finish()
     }
 }
@@ -183,6 +187,7 @@ impl AuthConfig {
             cli_verifier: derive_verifier(nz, &cli_salt, cli_token),
             session_key,
             sealed_session_key: None,
+            password_change_required: false,
         };
         create_new_private_file(path, &config.encode()).map_err(|_| AuthError::Io)
     }
@@ -222,6 +227,7 @@ impl AuthConfig {
             cli_verifier: derive_verifier(nz, &cli_salt, cli_token),
             session_key,
             sealed_session_key: None,
+            password_change_required: false,
         };
         create_new_private_file(path, &config.encode()).map_err(|_| AuthError::Io)
     }
@@ -233,7 +239,7 @@ impl AuthConfig {
         new_password: &[u8],
         random: &dyn SecureRandom,
     ) -> Result<Self, AuthError> {
-        Self::rewrite_password_with_random(path, new_password, true, random)
+        Self::rewrite_password_with_random(path, new_password, true, false, random)
     }
 
     /// Resets the password on an existing auth config file (for CLI recovery),
@@ -245,13 +251,39 @@ impl AuthConfig {
         new_password: &[u8],
         random: &dyn SecureRandom,
     ) -> Result<Self, AuthError> {
-        Self::rewrite_password_with_random(path, new_password, false, random)
+        Self::rewrite_password_with_random(path, new_password, false, false, random)
+    }
+
+    /// Like [`Self::reset_password`], and the new password must be changed at
+    /// the next login (used for generated passwords).
+    pub fn reset_password_requiring_change(
+        path: &Path,
+        new_password: &[u8],
+        random: &dyn SecureRandom,
+    ) -> Result<Self, AuthError> {
+        Self::rewrite_password_with_random(path, new_password, false, true, random)
+    }
+
+    /// Marks an existing config so that its password must be changed at the
+    /// next login. Nothing else in the file changes.
+    pub fn require_password_change(path: &Path) -> Result<Self, AuthError> {
+        let existing = Self::read_file(path)?;
+        if existing.password_change_required {
+            return Ok(existing);
+        }
+        let updated = Self {
+            password_change_required: true,
+            ..existing
+        };
+        replace_private_file(path, &updated.encode()).map_err(|_| AuthError::Io)?;
+        Ok(updated)
     }
 
     pub(super) fn rewrite_password_with_random<R: RandomSource + ?Sized>(
         path: &Path,
         new_password: &[u8],
         enforce_change_rules: bool,
+        require_change: bool,
         random: &R,
     ) -> Result<Self, AuthError> {
         validate_new_password(new_password, enforce_change_rules)?;
@@ -265,10 +297,17 @@ impl AuthConfig {
         }
         let updated = Self {
             password: PasswordCredential::new_argon2id(new_password, random)?,
+            password_change_required: require_change,
             ..existing
         };
         replace_private_file(path, &updated.encode()).map_err(|_| AuthError::Io)?;
         Ok(updated)
+    }
+
+    /// True when the password must be changed before the dashboard opens,
+    /// regardless of what the password is.
+    pub fn password_change_required(&self) -> bool {
+        self.password_change_required
     }
 
     /// True while the password is still a legacy PBKDF2 hash (format version 1).

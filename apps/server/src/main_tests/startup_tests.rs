@@ -73,6 +73,49 @@ fn trust_cf_connecting_ip_flag_and_env_are_opt_in() {
 }
 
 #[test]
+fn trusted_proxy_flag_wins_over_env_and_rejects_bad_ranges() {
+    assert!(parse_args(&strings(&[])).unwrap().trusted_proxy.is_none());
+    let parsed = parse_args(&strings(&["--trusted-proxy", "172.16.0.0/12"])).unwrap();
+    assert_eq!(parsed.trusted_proxy.as_deref(), Some("172.16.0.0/12"));
+    assert!(parse_args(&strings(&["--trusted-proxy"])).is_err());
+
+    assert!(resolve_trusted_proxies(None, None).unwrap().is_empty());
+    assert!(
+        resolve_trusted_proxies(None, Some(OsString::new()))
+            .unwrap()
+            .is_empty()
+    );
+    let from_env =
+        resolve_trusted_proxies(None, Some(OsString::from("10.0.0.0/8, 172.16.0.0/12"))).unwrap();
+    assert!(from_env.contains("172.18.0.2".parse().unwrap()));
+    assert!(!from_env.contains("192.168.1.1".parse().unwrap()));
+    let flag_wins =
+        resolve_trusted_proxies(Some("192.168.0.0/16"), Some(OsString::from("10.0.0.0/8")))
+            .unwrap();
+    assert!(flag_wins.contains("192.168.1.1".parse().unwrap()));
+    assert!(!flag_wins.contains("10.1.1.1".parse().unwrap()));
+    assert!(resolve_trusted_proxies(Some("0.0.0.0/0"), None).is_err());
+    assert!(resolve_trusted_proxies(Some("not-an-ip"), None).is_err());
+}
+
+#[test]
+fn first_run_settings_ignore_empty_values() {
+    let empty = first_run_settings(Some(OsString::new()), Some(OsString::new())).unwrap();
+    assert!(empty.origin.is_none());
+    assert!(empty.initial_password_file.is_none());
+    let set = first_run_settings(
+        Some(OsString::from("https://routrix.example.com")),
+        Some(OsString::from("/run/secrets/routrix_password")),
+    )
+    .unwrap();
+    assert_eq!(set.origin.as_deref(), Some("https://routrix.example.com"));
+    assert_eq!(
+        set.initial_password_file,
+        Some(PathBuf::from("/run/secrets/routrix_password"))
+    );
+}
+
+#[test]
 fn parse_args_reads_production_flags_in_any_order() {
     let parsed = parse_args(&strings(&[
         "--key-file",
@@ -273,7 +316,7 @@ async fn health_checks_the_database() {
     .await
     .unwrap();
     let db = loaded.persistence.as_ref().unwrap().0.clone();
-    let router = loaded_app(&root, loaded, false);
+    let router = loaded_app(&root, loaded, &ClientIpPolicy::default());
 
     assert_eq!(health_status(router.clone()).await, StatusCode::OK);
     db.close().await;
@@ -310,7 +353,7 @@ async fn https_origin_config_loads_for_a_public_bind() {
         .all(|warning| !warning.contains("--origin")),
     );
     assert_eq!(
-        health_status(loaded_app(&root, loaded, false)).await,
+        health_status(loaded_app(&root, loaded, &ClientIpPolicy::default())).await,
         StatusCode::OK
     );
     let _ = fs::remove_dir_all(&root);

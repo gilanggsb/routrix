@@ -9,8 +9,20 @@ use std::{
 use ring::rand::SystemRandom;
 use server::{
     auth::{AuthConfig, DEFAULT_PASSWORD},
+    bootstrap::generate_password,
     shared::http::resolve_auth_config_path,
 };
+
+const USAGE: &str = "usage: reset_password [--default] <auth-config-path>";
+
+/// What the password is reset to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResetMode {
+    /// A new random password, printed once, that must be changed at the next login.
+    Generated,
+    /// The public default password (local development), also changed at login.
+    Default,
+}
 
 #[derive(Debug)]
 enum ResetError {
@@ -35,23 +47,26 @@ impl fmt::Display for ResetError {
     }
 }
 
-fn parse_args<I>(args: I) -> Result<PathBuf, ResetError>
+fn parse_args<I>(args: I) -> Result<(PathBuf, ResetMode), ResetError>
 where
     I: IntoIterator<Item = OsString>,
 {
-    let mut paths = args.into_iter().map(PathBuf::from);
-    let path = paths
-        .next()
-        .ok_or_else(|| ResetError::Usage("usage: reset_password <auth-config-path>".to_owned()))?;
-    if paths.next().is_some() {
-        return Err(ResetError::Usage(
-            "unexpected argument; usage: reset_password <auth-config-path>".to_owned(),
-        ));
+    let mut mode = ResetMode::Generated;
+    let mut path = None;
+    for arg in args {
+        if arg == "--default" && mode == ResetMode::Generated {
+            mode = ResetMode::Default;
+        } else if path.is_none() {
+            path = Some(PathBuf::from(arg));
+        } else {
+            return Err(ResetError::Usage(format!("unexpected argument; {USAGE}")));
+        }
     }
-    Ok(path)
+    let path = path.ok_or_else(|| ResetError::Usage(USAGE.to_owned()))?;
+    Ok((path, mode))
 }
 
-fn reset_password_at(path: &Path) -> Result<String, ResetError> {
+fn reset_password_at(path: &Path, mode: ResetMode) -> Result<String, ResetError> {
     let resolved = resolve_auth_config_path(path.to_path_buf());
     match fs::symlink_metadata(&resolved) {
         Ok(_) => {}
@@ -67,25 +82,41 @@ fn reset_password_at(path: &Path) -> Result<String, ResetError> {
     }
 
     let rng = SystemRandom::new();
-    AuthConfig::reset_password(&resolved, DEFAULT_PASSWORD.as_bytes(), &rng).map_err(|error| {
+    let failed = |error| {
         ResetError::Failed(format!(
             "failed to reset password in {}: {error}",
             resolved.display()
         ))
-    })?;
-
-    Ok(format!(
-        "Password reset to default in {}. Restart the server for changes to take effect.",
-        resolved.display()
-    ))
+    };
+    match mode {
+        ResetMode::Default => {
+            AuthConfig::reset_password(&resolved, DEFAULT_PASSWORD.as_bytes(), &rng)
+                .map_err(failed)?;
+            Ok(format!(
+                "Password reset to default in {}. Restart the server for changes to take effect.",
+                resolved.display()
+            ))
+        }
+        ResetMode::Generated => {
+            let password =
+                generate_password(&rng).map_err(|error| ResetError::Failed(error.to_owned()))?;
+            AuthConfig::reset_password_requiring_change(&resolved, password.as_bytes(), &rng)
+                .map_err(failed)?;
+            Ok(format!(
+                "Password reset in {}.\nNew password: {password}\nIt must be changed at the next \
+                 login. Restart the server for changes to take effect.",
+                resolved.display()
+            ))
+        }
+    }
 }
 
 fn run<I>(args: I) -> Result<String, ResetError>
 where
     I: IntoIterator<Item = OsString>,
 {
-    let path = parse_args(args)?;
-    reset_password_at(&path)
+    let (path, mode) = parse_args(args)?;
+    reset_password_at(&path, mode)
 }
 
 fn main() -> ExitCode {
@@ -170,10 +201,15 @@ mod tests {
         let data_before = fs::read(&data_file).unwrap();
         let session_before = before.session_codec().issue(100).unwrap();
 
-        let message = run(vec![auth_path.as_os_str().to_os_string()]).unwrap();
+        let message = run(vec![
+            OsString::from("--default"),
+            auth_path.as_os_str().to_os_string(),
+        ])
+        .unwrap();
         assert!(message.to_ascii_lowercase().contains("restart the server"));
 
         let after = AuthConfig::load(&auth_path).unwrap();
+        assert!(!after.password_change_required());
         assert!(after.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok());
         assert!(after.verify_password(b"custom-user-password-999").is_err());
         assert!(after.verify_cli_token(b"custom-cli-token-999").is_ok());
@@ -196,6 +232,38 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn reset_without_flag_generates_a_password_that_must_change() {
+        let dir = TempDir::new("generated");
+        let auth_path = dir.path.join("auth.json");
+        let rng = SystemRandom::new();
+        AuthConfig::provision(
+            &auth_path,
+            b"custom-user-password-999",
+            b"custom-cli-token-999",
+            CookieTransport::LoopbackHttp,
+            "http://127.0.0.1:20127",
+            MIN_PBKDF2_ITERATIONS,
+            900,
+            &rng,
+        )
+        .unwrap();
+
+        let message = run(vec![auth_path.as_os_str().to_os_string()]).unwrap();
+        let password = message
+            .lines()
+            .find_map(|line| line.strip_prefix("New password: "))
+            .expect("the new password is printed")
+            .to_owned();
+
+        let after = AuthConfig::load(&auth_path).unwrap();
+        assert!(after.password_change_required());
+        assert!(after.verify_password(password.as_bytes()).is_ok());
+        assert!(after.verify_password(DEFAULT_PASSWORD.as_bytes()).is_err());
+        assert!(after.verify_password(b"custom-user-password-999").is_err());
+        assert!(after.verify_cli_token(b"custom-cli-token-999").is_ok());
     }
 
     #[test]
@@ -230,7 +298,19 @@ mod tests {
         ));
         assert_eq!(
             parse_args(vec![OsString::from("state/auth.json")]).unwrap(),
-            PathBuf::from("state/auth.json")
+            (PathBuf::from("state/auth.json"), ResetMode::Generated)
         );
+        assert_eq!(
+            parse_args(vec![
+                OsString::from("--default"),
+                OsString::from("state/auth.json")
+            ])
+            .unwrap(),
+            (PathBuf::from("state/auth.json"), ResetMode::Default)
+        );
+        assert!(matches!(
+            parse_args(vec![OsString::from("--default")]),
+            Err(ResetError::Usage(_))
+        ));
     }
 }

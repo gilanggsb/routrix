@@ -54,7 +54,7 @@ directly (`./scripts/docker.sh run`).
 | `make docker-run` | Ask for settings if `.env` has none, then build, provision and (re)start the container |
 | `make docker-logs` | Follow the container logs (`docker logs -f`) |
 | `make docker-stop` | Stop and remove the container. The data is kept. |
-| `make docker-reset-password` | Set the password in the data folder back to `routrix-password` and restart the container if it exists |
+| `make docker-reset-password` | Set a new random password in the data folder, print it, and restart the container if it exists |
 | `make docker-clean` | Remove the container. A named volume is **deleted with all data**; a host folder is kept |
 
 ## Settings and `.env`
@@ -229,12 +229,20 @@ docker run --rm -v "$PWD/routrix-data":/data --entrypoint /app/reset_password \
 docker restart routrix
 ```
 
+The tool prints a new random password, which has to be changed at the next login. Add
+`--default` before the path to set `routrix-password` instead.
+
 ## Things to know
 
 - The first build compiles the Rust server and takes a few minutes; later builds reuse
   the Docker cache.
 - Login lockout counts failed logins per client IP. Behind Docker's port mapping all
-  clients may arrive from the same bridge address and share one lockout bucket.
+  clients may arrive from the same bridge address and share one lockout bucket. When a
+  reverse proxy in front of the container sets `X-Forwarded-For`, set
+  `ROUTRIX_TRUSTED_PROXY` to the proxy's address range (for example the Docker network
+  `172.16.0.0/12`); see [Login lockout behind a proxy](deployment.md#login-lockout-behind-a-proxy).
 - `GET /health` answers `200 ok` once the auth config is loaded and the database
   answers. The image has no shell or `curl`, so check it from the host:
-  `curl -fsS http://127.0.0.1:20127/health`.
+  `curl -fsS http://127.0.0.1:20127/health`, or inside the container with
+  `/app/server --health-check` (exit status 0 when healthy), which also works as a
+  Compose `healthcheck`.

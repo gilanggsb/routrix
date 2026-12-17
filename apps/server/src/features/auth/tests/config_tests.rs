@@ -548,6 +548,7 @@ fn change_password_leaves_file_unchanged_if_random_fails() {
             &path,
             b"valid-new-password",
             true,
+            false,
             &FailingRandom
         )
         .unwrap_err(),
@@ -747,4 +748,88 @@ fn sealed_legacy_pbkdf2_password_file_roundtrips() {
     assert!(reloaded.password_needs_upgrade());
     assert!(reloaded.verify_password(b"legacy password").is_ok());
     assert_eq!(reloaded.session_key, sealed.session_key);
+}
+
+#[test]
+fn password_change_flag_round_trips_raw_and_sealed_and_clears_on_change() {
+    let (path, raw, keys) = sealed_fixture("flag-roundtrip");
+    let rng = SystemRandom::new();
+    // Without the flag the file keeps its older layout (version 2 here).
+    assert_eq!(fs::read(&path).unwrap()[8], 2);
+
+    // Flag a raw-key file: version 4 with a raw key, still readable by load.
+    let flagged = AuthConfig::require_password_change(&path).unwrap();
+    assert!(flagged.password_change_required());
+    assert_eq!(fs::read(&path).unwrap()[8], 4);
+    let loaded = AuthConfig::load(&path).unwrap();
+    assert!(loaded.password_change_required());
+    assert_eq!(loaded.session_key, raw.session_key);
+    assert!(loaded.verify_password(b"initial-secret-123").is_ok());
+
+    // Sealing keeps the flag; the key is sealed inside version 4.
+    let sealed = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert!(sealed.password_change_required());
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes[8], 4);
+    assert!(!contains_subslice(&bytes, &raw.session_key));
+    assert!(AuthConfig::load(&path).is_err());
+    let reopened = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert!(reopened.password_change_required());
+    assert_eq!(reopened.session_key, raw.session_key);
+
+    // Flagging again changes nothing.
+    let before = fs::read(&path).unwrap();
+    AuthConfig::require_password_change(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    // A real change clears the flag and goes back to version 3 (sealed).
+    let changed = AuthConfig::change_password(&path, b"a-brand-new-secret", &rng).unwrap();
+    assert!(!changed.password_change_required());
+    assert_eq!(fs::read(&path).unwrap()[8], 3);
+    let after = AuthConfig::load_with_keys(&path, &keys).unwrap();
+    assert!(!after.password_change_required());
+    assert_eq!(after.session_key, raw.session_key);
+
+    // A generated reset sets it again; a plain reset clears it.
+    let reset =
+        AuthConfig::reset_password_requiring_change(&path, b"generated-secret-1", &rng).unwrap();
+    assert!(reset.password_change_required());
+    assert!(
+        AuthConfig::load_with_keys(&path, &keys)
+            .unwrap()
+            .password_change_required()
+    );
+    AuthConfig::reset_password(&path, DEFAULT_PASSWORD.as_bytes(), &rng).unwrap();
+    assert!(
+        !AuthConfig::load_with_keys(&path, &keys)
+            .unwrap()
+            .password_change_required()
+    );
+}
+
+#[test]
+fn flagged_config_rejects_unknown_flags_key_forms_and_truncation() {
+    let (path, _, _) = sealed_fixture("flag-malformed");
+    AuthConfig::require_password_change(&path).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(AuthConfig::parse(&bytes).is_ok());
+    let origin_len = u16::from_be_bytes([bytes[22], bytes[23]]) as usize;
+    let flags_at = 24 + origin_len;
+    assert_eq!(bytes[flags_at], 1);
+
+    let mut unknown_flag = bytes.clone();
+    unknown_flag[flags_at] = 0b0000_0011;
+    assert!(AuthConfig::parse(&unknown_flag).is_err());
+
+    // The key-form byte sits right before the 32-byte raw session key.
+    let key_form_at = bytes.len() - 33;
+    assert_eq!(bytes[key_form_at], 1);
+    let mut bad_form = bytes.clone();
+    bad_form[key_form_at] = 9;
+    assert!(AuthConfig::parse(&bad_form).is_err());
+
+    assert!(AuthConfig::parse(&bytes[..bytes.len() - 1]).is_err());
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(AuthConfig::parse(&trailing).is_err());
 }
