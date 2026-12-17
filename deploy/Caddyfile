@@ -1,0 +1,7 @@
+# Caddy gets a certificate for ROUTRIX_DOMAIN and forwards everything to
+# Routrix. It passes the browser's Origin header on unchanged, sets
+# X-Forwarded-For, streams server-sent events and has no body size limit.
+{$ROUTRIX_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy routrix:20127
+}

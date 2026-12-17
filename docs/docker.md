@@ -1,11 +1,108 @@
 # Running with Docker
 
+There are two ways to run Routrix in Docker:
+
+- **[Install from a release](#install-from-a-release):** pull the prebuilt image from
+  GitHub Container Registry with the small deploy bundle. This is the way to run it on
+  a server.
+- **[Build from source](#build-from-source):** build the image from a clone with
+  `make docker-*`. Use this to try local changes.
+
 The `Dockerfile` builds a small image (about 60 MB) in three stages: the SvelteKit
 dashboard on `node:22`, the Rust binaries on `rust:1`, and a runtime on
 `gcr.io/distroless/cc-debian12:nonroot` with no shell, no Node and no Rust toolchain.
 The server runs as the unprivileged user `65532`.
 
-## Quick start
+
+## Install from a release
+
+Requirements: Docker with the Compose plugin, `make`, and a Linux x86_64 host (arm64
+images come later). Each [release](https://github.com/gilanggsb/routrix/releases) ships
+the bundle `routrix-deploy-<tag>.tar.gz` with:
+
+| File | What it is |
+| --- | --- |
+| `compose.yaml` | The `routrix` service, plus an optional `caddy` service for HTTPS |
+| `.env.example` | Settings, with `ROUTRIX_VERSION` pinned to the release |
+| `setup.sh` | Asks a few questions and writes `.env` |
+| `Makefile` | `make up`, `make password`, `make update`, `make backup`, … |
+| `Caddyfile` | Used only when the Caddy option is on |
+| `README.md` | The full guide for the bundle |
+
+### Steps
+
+```sh
+VERSION=v0.1.0-beta.1
+curl -fsSLO https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz
+curl -fsSLO https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz.sha256
+sha256sum -c routrix-deploy-$VERSION.tar.gz.sha256
+tar -xzf routrix-deploy-$VERSION.tar.gz && cd routrix
+./setup.sh
+make up
+make password
+```
+
+`setup.sh` offers three setups:
+
+1. **Local only:** the dashboard on `http://127.0.0.1:<port>`, reached from the host
+   itself or through an SSH tunnel.
+2. **Caddy with automatic HTTPS:** asks for a domain, turns on the `caddy` profile and
+   serves `https://<domain>`. Point the domain's DNS at the server and open ports 80
+   and 443 in the firewall (`sudo ufw allow 80,443/tcp`) before `make up`, so Caddy can
+   get a certificate.
+3. **Your own reverse proxy:** asks for the public `https://` origin. A proxy on the
+   same host reaches Routrix on `127.0.0.1:<port>`; a proxy on another machine needs
+   the port published on `0.0.0.0`, which `setup.sh` warns about.
+
+On first start the server creates its auth config and master key in the Docker volume
+`routrix-data` and prints a random first password once. `make password` reads it back
+from the logs; the first login has to choose a new one (see [Auth flow](auth-flow.md)).
+
+### Everyday commands
+
+| Command | What it does |
+| --- | --- |
+| `make up` / `make down` | Start (and wait until healthy) / stop |
+| `make logs` / `make status` | Follow the logs / show the container state |
+| `make password` | Print the first password from the logs |
+| `make reset-password` | Set a new random password, printed once; all other data stays |
+| `make update VERSION=0.1.0-beta.2` | Pull the image, back up the volume, pin the version, restart |
+| `make backup` | Write `backups/routrix-<date>.tar.gz` with the database and the master key |
+| `make restore FILE=backups/…` | Replace the volume with a backup (asks you to type `yes`) |
+
+A backup holds `master.key`, so keep it as private as the server. Running `make` with
+no target lists every target.
+
+### Image tags
+
+The image is `ghcr.io/gilanggsb/routrix`, built for `linux/amd64` from each `v*` tag:
+
+| Tag | Points to |
+| --- | --- |
+| `0.1.0-beta.1` | That exact release; the bundle pins this one |
+| `beta` | The newest beta release |
+| `latest` | The newest stable release (none yet) |
+
+### Settings in the bundle's `.env`
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ROUTRIX_VERSION` | the release | Image tag to run |
+| `ROUTRIX_ORIGIN` | `http://127.0.0.1:20127` | Address the browser uses for the dashboard; logins from any other origin are refused |
+| `ROUTRIX_PUBLISH_IP` | `127.0.0.1` | Host address the port is published on |
+| `ROUTRIX_PORT` | `20127` | Host port |
+| `COMPOSE_PROFILES` | empty | `caddy` turns on the Caddy service |
+| `ROUTRIX_DOMAIN` | empty | Domain Caddy serves, required with the `caddy` profile |
+| `ROUTRIX_TRUSTED_PROXY` | `172.31.240.10` (Caddy) | Proxy addresses whose `X-Forwarded-For` is read; `172.31.240.1` for a proxy on the host |
+
+The compose file puts both services on the network `routrix` (`172.31.240.0/24`), so
+Caddy always has the address `172.31.240.10` and a proxy on the host reaches Routrix
+from the gateway `172.31.240.1`. See
+[Login lockout behind a proxy](deployment.md#login-lockout-behind-a-proxy).
+
+## Build from source
+
+### Quick start
 
 ```sh
 mkdir -p routrix-data && sudo chown 65532:65532 routrix-data
@@ -40,7 +137,7 @@ After the questions, `make docker-run`:
 Running `make docker-run` again after a `git pull` rebuilds the image and recreates
 the container without asking again. Your data stays in the data folder.
 
-## Make targets
+### Make targets
 
 The targets are thin wrappers around `scripts/docker.sh`, which you can also run
 directly (`./scripts/docker.sh run`).
@@ -57,7 +154,7 @@ directly (`./scripts/docker.sh run`).
 | `make docker-reset-password` | Set a new random password in the data folder, print it, and restart the container if it exists |
 | `make docker-clean` | Remove the container. A named volume is **deleted with all data**; a host folder is kept |
 
-## Settings and `.env`
+### Settings and `.env`
 
 All settings live in `.env` at the repository root, next to the local-development
 settings. `.env.example` lists every key with its default; `.env` is ignored by git.
@@ -87,14 +184,14 @@ settings. `.env.example` lists every key with its default; `.env` is ignored by 
 | `DOCKERFILE` | `Dockerfile` | Dockerfile to build |
 | `DOCKER` | `docker` | Container CLI. `podman` may work but is not tested. |
 
-### Docker network
+#### Docker network
 
 Leave `DOCKER_NETWORK` empty unless another container has to reach Routrix by name,
 for example a reverse proxy running in Docker. Put both containers on the same network
 and point the proxy at `http://routrix:20127`. The port is still published on the host
 address as well.
 
-## Ports and the dashboard origin
+### Ports and the dashboard origin
 
 Inside the container the server always listens on `0.0.0.0:20127`. You choose the host
 side with the publish address. The dashboard only accepts logins whose `Origin` header
@@ -128,7 +225,7 @@ The server logs a warning at startup that it listens on `0.0.0.0:20127` with a
 loopback-only origin. With the default publish address that is expected: Docker only
 exposes the port on the host's loopback interface.
 
-## Choosing the initial password
+### Choosing the initial password
 
 By default the volume is provisioned with `routrix-password`, which must be changed at
 the first login. To start with your own password:
@@ -149,7 +246,7 @@ The file is read on the host and piped to the provisioning tool, so it does not 
 to be readable by the container user. Trailing newlines count as part of the password.
 A password other than the default is not forced to change.
 
-## The volume
+### The volume
 
 | Path in the volume | Purpose |
 | --- | --- |
@@ -173,7 +270,7 @@ To back up, copy the whole volume while the container is stopped, or use the
 encrypted backup in **Settings → Database Backup & Restore**. Always keep `master.key` together with the
 database.
 
-## Moving to another origin
+### Moving to another origin
 
 `make docker-provision` does nothing on a provisioned volume, so changing the origin
 is a manual step. The provisioning tool will not overwrite an existing file, so first
@@ -196,7 +293,7 @@ database could no longer be read. Without `--key-file` the new `auth.json` keeps
 session key, and the server seals it with the existing `master.key` at its first
 start.
 
-## Without make
+### Without make
 
 The same steps with plain `docker` commands:
 
@@ -232,7 +329,7 @@ docker restart routrix
 The tool prints a new random password, which has to be changed at the next login. Add
 `--default` before the path to set `routrix-password` instead.
 
-## Things to know
+### Things to know
 
 - The first build compiles the Rust server and takes a few minutes; later builds reuse
   the Docker cache.

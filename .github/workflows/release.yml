@@ -7,15 +7,55 @@ on:
 permissions:
   contents: read
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
   gate:
     uses: ./.github/workflows/ci.yml
 
-  release:
+  # Pushes ghcr.io/<owner>/routrix:<version>, plus `beta` for a -beta tag and
+  # `latest` for a tag without a pre-release part. amd64 only for now.
+  image:
     needs: gate
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=beta,enable=${{ contains(github.ref_name, '-beta') }}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=routrix-image
+          cache-to: type=gha,scope=routrix-image,mode=max
+
+  release:
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
       contents: write
+    env:
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94
@@ -29,19 +69,40 @@ jobs:
         working-directory: frontend/web
       - run: npm run build
         working-directory: frontend/web
-      - run: cargo build --release --locked
-      - name: Package
-        env:
-          TAG: ${{ github.ref_name }}
+      - run: cargo build --release --locked -p server --bins
+      - name: Package the server
         run: |
           name="routrix-${TAG}-linux-x86_64"
           mkdir -p "dist/${name}"
-          cp target/release/server "dist/${name}/server"
-          cp -r frontend/web/build "dist/${name}/web"
+          cp target/release/server target/release/provision_test_auth target/release/reset_password "dist/${name}/"
+          cp -R frontend/web/build "dist/${name}/web"
           tar -C dist -czf "${name}.tar.gz" "${name}"
           sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
+      - name: Package the deploy bundle
+        run: |
+          version="${TAG#v}"
+          dir=dist/bundle/routrix
+          mkdir -p "${dir}/lib"
+          cp deploy/compose.yaml deploy/Caddyfile deploy/Makefile deploy/README.md \
+            deploy/setup.sh deploy/.env.example deploy/.gitignore "${dir}/"
+          cp scripts/lib/prompt.sh "${dir}/lib/"
+          # Pin the bundle to the image it was released with.
+          sed -i "s/^ROUTRIX_VERSION=.*/ROUTRIX_VERSION=${version}/" "${dir}/.env.example"
+          sed -i "s/^   VERSION=v.*/   VERSION=${TAG}/" "${dir}/README.md"
+          grep -qx "ROUTRIX_VERSION=${version}" "${dir}/.env.example"
+          name="routrix-deploy-${TAG}"
+          tar -C dist/bundle -czf "${name}.tar.gz" routrix
+          sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
+      - name: Write the release notes
+        run: |
+          sed -e "s/{{TAG}}/${TAG}/g" -e "s/{{VERSION}}/${TAG#v}/g" \
+            -e "s#{{IMAGE}}#${IMAGE}#g" -e "s#{{REPOSITORY}}#${GITHUB_REPOSITORY}#g" \
+            .github/release-notes.md > release-notes.md
       - uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             routrix-*.tar.gz
             routrix-*.tar.gz.sha256

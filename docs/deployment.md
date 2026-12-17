@@ -7,9 +7,9 @@ default it listens on `127.0.0.1:20127` and accepts dashboard logins only from
 
 You can deploy it in two ways:
 
-- **Docker:** see [Running with Docker](docker.md). Provision with
-  `DOCKER_ORIGIN=https://your-host` and keep the publish address on `127.0.0.1` when
-  the proxy runs on the same host.
+- **Docker:** the release bundle pulls the prebuilt image and can run Caddy for
+  HTTPS; see [Install from a release](docker.md#install-from-a-release). To build the
+  image yourself, see [Build from source](docker.md#build-from-source).
 - **Binary:** the rest of this page.
 
 ## 1. Build
@@ -24,9 +24,9 @@ cargo build --release --locked -p server \
 This gives `target/release/server`, the two admin tools next to it, and the dashboard
 in `frontend/web/build/`.
 
-Tagged releases on GitHub also ship `routrix-<tag>-linux-x86_64.tar.gz` with `server`
-and `web/`. That archive does not include `provision_test_auth` or `reset_password`, so
-build those from the same tag.
+Tagged releases on GitHub also ship `routrix-<tag>-linux-x86_64.tar.gz` with `server`,
+`provision_test_auth`, `reset_password` and `web/`, plus a `.sha256` file to check the
+download with `sha256sum -c`.
 
 ## 2. Install
 
@@ -160,6 +160,50 @@ For nginx, also:
 
 Routrix does not set `Strict-Transport-Security`; set HSTS at the TLS edge.
 
+A complete nginx server block:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name routrix.example.com;
+    # ssl_certificate and ssl_certificate_key here
+
+    client_max_body_size 32m;
+
+    location / {
+        proxy_pass http://127.0.0.1:20127;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Then start the server with `--trusted-proxy 127.0.0.1` so the login lockout counts each
+client (see below). With the Docker release bundle and nginx on the host, use
+`ROUTRIX_TRUSTED_PROXY=172.31.240.1` instead, because the container sees the host as the
+gateway of its `routrix` network.
+
+### Firewall
+
+Open only what the proxy needs: ports 80 and 443 (80 is used for certificate
+challenges and the redirect to HTTPS), plus SSH. With `ufw`:
+
+```sh
+sudo ufw allow OpenSSH
+sudo ufw allow 80,443/tcp
+sudo ufw enable
+```
+
+Keep the Routrix port (`20127`) closed and listening on `127.0.0.1`. If the proxy runs
+on another machine and the port has to listen on a public address, allow it only from
+that machine, for example `sudo ufw allow from 10.0.0.5 to any port 20127 proto tcp`.
+Docker publishes ports through its own iptables rules, which `ufw` does not filter, so
+with Docker keep `ROUTRIX_PUBLISH_IP` on `127.0.0.1` or a private address.
+
 ### Login lockout behind a proxy
 
 Five failed logins within 60 seconds lock out the client for 120 seconds. The client is
@@ -174,7 +218,9 @@ without going through that tunnel.
 
 Behind any other reverse proxy (Caddy, nginx, Traefik, including one in another
 container), set `--trusted-proxy` or `ROUTRIX_TRUSTED_PROXY` to the proxy's address or
-range, for example `172.16.0.0/12` for a Docker network. When the TCP peer is in that
+range, for example `172.16.0.0/12` for a Docker network. The release bundle sets it for
+you: `172.31.240.10` for its Caddy service, or `172.31.240.1` when `setup.sh` is told
+the proxy runs on the same host. When the TCP peer is in that
 list, the server reads `X-Forwarded-For` from the right, skips entries that are
 trusted proxies too, and counts the first other address as the client. Entries further
 left are ignored, so a client cannot pick its own bucket. A missing or invalid header

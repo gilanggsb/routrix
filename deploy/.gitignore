@@ -1,0 +1,3 @@
+# Settings and backups written by setup.sh and make backup.
+/.env
+/backups/
