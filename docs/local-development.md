@@ -85,7 +85,9 @@ must change it. To provision with your own password instead, put it in
 `.routrix/password.txt` (no trailing newline, mode `0600`) before the first run; that
 file is used and kept.
 
-The Makefile variables can move or reshape the state:
+The Makefile variables can move or reshape the state. Set them in `.env` at the
+repository root (one `KEY=value` per line, no quotes; see `.env.example`) or on the
+command line, which wins over `.env`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

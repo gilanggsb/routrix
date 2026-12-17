@@ -8,53 +8,91 @@ The server runs as the unprivileged user `65532`.
 ## Quick start
 
 ```sh
+mkdir -p routrix-data && sudo chown 65532:65532 routrix-data
 make docker-run
+```
+
+The first `make docker-run` asks a few questions and saves the answers to `.env`.
+Press Enter to keep each default:
+
+```text
+Host address to publish on [127.0.0.1]:
+Host port [20127]:
+Dashboard origin (https://<host> behind a TLS proxy) [http://127.0.0.1:20127]:
+Data folder (./path or /path) or Docker volume name [./routrix-data]:
+Docker network (empty for the default bridge) []:
+File with the initial password (empty for the default, changed at first login) []:
 ```
 
 Open <http://127.0.0.1:20127/dashboard> and sign in with `routrix-password`; Routrix
 asks for a new password first (see [Auth flow](auth-flow.md)).
 
-`make docker-run` does three things:
+After the questions, `make docker-run`:
 
-1. `docker-build`: `docker build -t routrix:local .`
-2. `docker-provision`: on the first run, creates `auth.json`, `master.key` and
-   `cli-token` inside the host folder `./routrix-data`. Later runs see the files and
-   change nothing.
-3. Removes any old `routrix` container and starts a new one in the background with
-   `--restart unless-stopped`, publishing `127.0.0.1:20127` and mounting the volume
-   at `/data`.
+1. builds the image (`docker build -t routrix:local .`);
+2. on the first run, creates `auth.json`, `master.key` and `cli-token` in the data
+   folder. Later runs see the files and change nothing;
+3. creates the Docker network if you named one that doesn't exist yet;
+4. removes any old `routrix` container and starts a new one in the background with
+   `--restart unless-stopped`, publishing the host address and port and mounting the
+   data folder at `/data`.
 
 Running `make docker-run` again after a `git pull` rebuilds the image and recreates
-the container. Your data stays in the volume.
+the container without asking again. Your data stays in the data folder.
 
 ## Make targets
 
+The targets are thin wrappers around `scripts/docker.sh`, which you can also run
+directly (`./scripts/docker.sh run`).
+
 | Target | What it does |
 | --- | --- |
+| `make docker-setup` | Ask the questions again and update `.env` |
+| `make docker-config` | Print the settings in effect after `.env` and overrides |
 | `make docker-build` | Build the image |
-| `make docker-provision` | Build, then provision the volume if it is empty |
-| `make docker-run` | Build, provision, then (re)start the container |
+| `make docker-provision` | Build, then provision the data folder if it is empty |
+| `make docker-run` | Ask for settings if `.env` has none, then build, provision and (re)start the container |
 | `make docker-logs` | Follow the container logs (`docker logs -f`) |
-| `make docker-stop` | Stop and remove the container. The volume is kept. |
-| `make docker-reset-password` | Set the password in the volume back to `routrix-password` and restart the container if it exists |
-| `make docker-clean` | Remove the container and **delete the volume with all data** |
+| `make docker-stop` | Stop and remove the container. The data is kept. |
+| `make docker-reset-password` | Set the password in the data folder back to `routrix-password` and restart the container if it exists |
+| `make docker-clean` | Remove the container. A named volume is **deleted with all data**; a host folder is kept |
 
-Variables (pass them on the command line, for example
-`make docker-run DOCKER_PUBLISH_PORT=8080`):
+## Settings and `.env`
 
-| Variable | Default | Meaning |
+All settings live in `.env` at the repository root, next to the local-development
+settings. `.env.example` lists every key with its default; `.env` is ignored by git.
+
+- `make docker-run` asks the questions only when `.env` has no `DOCKER_ORIGIN` line.
+  Copying `.env.example` to `.env` counts as configured, so nothing is asked.
+- Without a terminal (CI, scripts, `make docker-run < /dev/null`) or with `CI` set,
+  nothing is asked: the defaults are used and `.env` is not written.
+- A value on the make command line wins over `.env`, for example
+  `make docker-run DOCKER_PUBLISH_PORT=8080`. Variables exported in your shell lose
+  to `.env` when you go through make.
+- Write values without quotes, one `KEY=value` per line. The file is read as text and
+  never executed.
+
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `DOCKER` | `docker` | Container CLI. `podman` may work but is not tested. |
-| `DOCKERFILE` | `Dockerfile` | Dockerfile to build |
-| `DOCKER_IMAGE` | `routrix:local` | Image tag |
-| `DOCKER_BUILD_FLAGS` | empty | Extra `docker build` flags, for example `--no-cache` or `--build-arg` |
-| `DOCKER_CONTAINER` | `routrix` | Container name |
-| `DOCKER_VOLUME` | `$(CURDIR)/routrix-data` | Host folder (bind mount) at `/data`; owner must be uid 65532. A plain name uses a named volume |
 | `DOCKER_PUBLISH_IP` | `127.0.0.1` | Host address to publish on |
 | `DOCKER_PUBLISH_PORT` | `20127` | Host port to publish on |
-| `DOCKER_ORIGIN` | `http://$(DOCKER_PUBLISH_IP):$(DOCKER_PUBLISH_PORT)` | Dashboard origin written into `auth.json` at provisioning |
-| `DOCKER_PASSWORD_FILE` | empty | Host file with the initial password. Empty means the default password. |
+| `DOCKER_ORIGIN` | `http://<publish ip>:<publish port>` | Dashboard origin written into `auth.json` at provisioning |
+| `DOCKER_VOLUME` | `./routrix-data` | `./path`, `../path`, `~/path` or `/path` is a host folder (bind mount) that must be owned by uid 65532. A plain name is a named Docker volume |
+| `DOCKER_NETWORK` | empty | Docker network to join. Empty uses the default bridge. A missing network is created |
+| `DOCKER_PASSWORD_FILE` | empty | Host file with the initial password. Empty means the default password. A relative path starts at the repository root |
+| `DOCKER_IMAGE` | `routrix:local` | Image tag |
+| `DOCKER_CONTAINER` | `routrix` | Container name |
+| `DOCKER_BUILD_FLAGS` | empty | Extra `docker build` flags, for example `--no-cache` |
 | `DOCKER_RUN_FLAGS` | empty | Extra `docker run` flags, for example `-e ROUTRIX_TRUST_CF_CONNECTING_IP=1` |
+| `DOCKERFILE` | `Dockerfile` | Dockerfile to build |
+| `DOCKER` | `docker` | Container CLI. `podman` may work but is not tested. |
+
+### Docker network
+
+Leave `DOCKER_NETWORK` empty unless another container has to reach Routrix by name,
+for example a reverse proxy running in Docker. Put both containers on the same network
+and point the proxy at `http://routrix:20127`. The port is still published on the host
+address as well.
 
 ## Ports and the dashboard origin
 
@@ -101,6 +139,12 @@ chmod 600 ~/routrix-password.txt
 make docker-provision DOCKER_PASSWORD_FILE=$HOME/routrix-password.txt
 ```
 
+Or answer the last setup question with the file's path, which saves it to `.env`:
+
+```text
+File with the initial password (empty for the default, changed at first login) []: ~/routrix-password.txt
+```
+
 The file is read on the host and piped to the provisioning tool, so it does not have
 to be readable by the container user. Trailing newlines count as part of the password.
 A password other than the default is not forced to change.
@@ -115,9 +159,9 @@ A password other than the default is not forced to change.
 | `/data/db/` | Database directory (`--data-dir`), holding `db/data.sqlite` and `backups/` |
 
 All files are owned by `65532` with mode `0600`; the server refuses to start
-otherwise. That is why the Makefile provisions with a named volume instead of a bind
-mount: a host directory or file owned by your user or by root, or with mode `0644`,
-makes startup fail.
+otherwise. That is why a host folder has to be owned by uid 65532 before the first
+run (`sudo chown 65532:65532 routrix-data`). `make docker-run` stops with that hint
+when it isn't. The check only runs on Linux.
 
 To read the CLI token:
 

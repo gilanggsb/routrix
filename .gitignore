@@ -14,3 +14,6 @@ frontend/web/playwright-report/
 
 # Docker data (auth.json, master.key, db)
 /routrix-data/
+
+# Local settings (copy from .env.example)
+/.env

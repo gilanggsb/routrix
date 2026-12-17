@@ -8,3 +8,5 @@ frontend/web/build
 frontend/web/.svelte-kit
 frontend/web/test-results
 frontend/web/playwright-report
+routrix-data
+.env
