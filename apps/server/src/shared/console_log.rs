@@ -227,12 +227,21 @@ impl ConsoleLog {
     /// Pushes the entry (redacted and broadcast) and mirrors the redacted line to stderr.
     pub fn push_stderr(&self, entry: LogEntry) -> LogEntry {
         let stored = self.push(entry);
-        eprintln!(
-            "[{}] {}: {}",
-            stored.level.as_str(),
-            stored.source,
-            stored.message
-        );
+        match &stored.request_id {
+            Some(request_id) => eprintln!(
+                "[{}] {} request_id={}: {}",
+                stored.level.as_str(),
+                stored.source,
+                request_id,
+                stored.message
+            ),
+            None => eprintln!(
+                "[{}] {}: {}",
+                stored.level.as_str(),
+                stored.source,
+                stored.message
+            ),
+        }
         stored
     }
 

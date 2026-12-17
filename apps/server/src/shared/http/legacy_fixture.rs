@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::routes;
 
-use super::{ApiError, DASHBOARD_AUTH_HEADER, request_json};
+use super::{ApiError, DASHBOARD_AUTH_HEADER, request_json, with_http_observability};
 
 #[derive(Clone)]
 pub struct DashboardAuthVerifier {
@@ -219,11 +219,13 @@ async fn alias_get_route(
 }
 
 pub(crate) fn router_with_state(state: ApiState) -> Router {
-    Router::new()
-        .route(routes::DASHBOARD_CHAT_COMPLETIONS, post(chat_route))
-        .route(routes::MODELS_ALIAS, put(alias_put_route))
-        .route(routes::MODELS_ALIAS_BY_NAME, get(alias_get_route))
-        .with_state(state)
+    with_http_observability(
+        Router::new()
+            .route(routes::DASHBOARD_CHAT_COMPLETIONS, post(chat_route))
+            .route(routes::MODELS_ALIAS, put(alias_put_route))
+            .route(routes::MODELS_ALIAS_BY_NAME, get(alias_get_route))
+            .with_state(state),
+    )
 }
 
 /// Legacy synthetic-auth router retained for isolated compatibility tests.

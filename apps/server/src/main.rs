@@ -15,7 +15,7 @@ use server::{
     routes,
     shared::{
         console_log::{LogEntry, console_log},
-        http::resolve_auth_config_path,
+        http::{resolve_auth_config_path, with_http_observability},
     },
 };
 use tower_http::services::{ServeDir, ServeFile};
@@ -96,7 +96,10 @@ fn with_static(api_router: Router, frontend: &Path, readiness: Option<Readiness>
         router = router.route_service(route, ServeFile::new(frontend.join(rel_path)));
     }
     let csp = content_security_policy(&load_csp_hashes(frontend));
-    with_security_headers_and_csp(router.fallback_service(static_files), &csp)
+    with_security_headers_and_csp(
+        with_http_observability(router.fallback_service(static_files)),
+        &csp,
+    )
 }
 
 /// File written by `frontend/web/scripts/write-csp-hashes.mjs` into the build

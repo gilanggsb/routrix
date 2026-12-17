@@ -63,6 +63,7 @@ use crate::{
     routes,
     shared::http::{
         ProductionState, production_state_with_outbound, production_state_with_persistence,
+        with_http_observability,
     },
 };
 
@@ -72,16 +73,18 @@ pub use crate::shared::http::{
     AliasService, ApiError, BACKUP_PASSPHRASE_HEADER, CLI_TOKEN_HEADER, ChatCompletionsRequest,
     Clock, DASHBOARD_AUTH_HEADER, DashboardAuthVerifier, LOGIN_FAILURE_THRESHOLD,
     LOGIN_FAILURE_WINDOW_SECS, LOGIN_LOCKOUT_SECS, MAX_LOGIN_BODY_BYTES, ManualClock,
-    PBKDF2_MAX_CONCURRENCY, REAUTH_PASSWORD_HEADER, ReauthCredential, SystemClock, router,
-    strict_reauth_credential,
+    PBKDF2_MAX_CONCURRENCY, REAUTH_PASSWORD_HEADER, REQUEST_ID_HEADER, ReauthCredential, RequestId,
+    SystemClock, router, strict_reauth_credential,
 };
 
 fn production_router_from_state(state: ProductionState) -> Router {
-    auth_and_core_routes()
-        .merge(provider_and_pool_routes())
-        .merge(gateway_v1_routes())
-        .merge(usage_combo_key_routes())
-        .with_state(state)
+    with_http_observability(
+        auth_and_core_routes()
+            .merge(provider_and_pool_routes())
+            .merge(gateway_v1_routes())
+            .merge(usage_combo_key_routes())
+            .with_state(state),
+    )
 }
 
 fn auth_and_core_routes() -> Router<ProductionState> {
