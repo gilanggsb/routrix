@@ -41,7 +41,7 @@ Each [release](https://github.com/gilanggsb/routrix/releases) ships
 `ghcr.io/gilanggsb/routrix` instead of building it:
 
 ```sh
-VERSION=v0.1.0-beta.1
+VERSION=v0.1.0
 curl -fsSLO https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz
 tar -xzf routrix-deploy-$VERSION.tar.gz && cd routrix
 ./setup.sh      # local only, Caddy with automatic HTTPS, or your own proxy
@@ -150,6 +150,8 @@ Settings for both local and Docker targets can live in `.env` (see `.env.example
 - [Running with Docker](docs/docker.md): image, volume, ports and origin.
 - [Deploying on a server](docs/deployment.md): release binary, TLS reverse proxy,
   server flags, health check.
+- [Releasing](docs/releasing.md): how a merge into `main` becomes a versioned
+  release and image.
 - [Auth flow](docs/auth-flow.md): provisioning, login, forced password change,
   sessions, CSRF, re-authentication and password reset.
 - [Request flow](docs/request-flow.md): what happens to a `/v1/*` request.

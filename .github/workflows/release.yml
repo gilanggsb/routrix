@@ -1,23 +1,91 @@
 name: Release
 
+# Every push to main is a release: merge development into main through a pull
+# request to publish one. The version comes from the newest vX.Y.Z tag:
+#   - patch by default (v0.1.0 -> v0.1.1),
+#   - minor when the merged pull request has the label release:minor,
+#   - major when it has release:major (v0.x -> v1.0.0).
+# "Run workflow" on main releases by hand with the part you pick.
+# The first release is v0.1.0. See docs/releasing.md.
+
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version part to bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: read
+
+# One release at a time, so two quick merges never pick the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
   gate:
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
 
-  # Pushes ghcr.io/<owner>/routrix:<version>, plus `beta` for a -beta tag and
-  # `latest` for a tag without a pre-release part. amd64 only for now.
-  image:
+  version:
     needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+      version: ${{ steps.next.outputs.version }}
+      minor: ${{ steps.next.outputs.minor }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: bump
+        name: Pick the version part
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
+            bump="${INPUT_BUMP}"
+          else
+            labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+              --jq '.[] | select(.base.ref == "main") | .labels[].name')"
+            if grep -qx 'release:major' <<<"${labels}"; then
+              bump="major"
+            elif grep -qx 'release:minor' <<<"${labels}"; then
+              bump="minor"
+            else
+              bump="patch"
+            fi
+          fi
+          echo "bump=${bump}" >> "${GITHUB_OUTPUT}"
+      - id: next
+        name: Work out the version
+        env:
+          BUMP: ${{ steps.bump.outputs.bump }}
+        run: |
+          tag="$(scripts/ci/next-version.sh "${BUMP}")"
+          version="${tag#v}"
+          {
+            echo "tag=${tag}"
+            echo "version=${version}"
+            echo "minor=${version%.*}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Releasing ${tag} (${BUMP})" >> "${GITHUB_STEP_SUMMARY}"
+
+  # Pushes ghcr.io/<owner>/routrix:<X.Y.Z>, :<X.Y> and :latest. amd64 only for now.
+  image:
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -36,9 +104,11 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=beta,enable=${{ contains(github.ref_name, '-beta') }}
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=${{ needs.version.outputs.version }}
+            type=raw,value=${{ needs.version.outputs.minor }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -49,13 +119,15 @@ jobs:
           cache-from: type=gha,scope=routrix-image
           cache-to: type=gha,scope=routrix-image,mode=max
 
+  # Creates the tag and the GitHub release only after the image is pushed, so a
+  # failed build leaves no tag behind.
   release:
-    needs: image
+    needs: [version, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94
@@ -100,9 +172,12 @@ jobs:
             .github/release-notes.md > release-notes.md
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.version.outputs.tag }}
           body_path: release-notes.md
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: true
           files: |
             routrix-*.tar.gz
             routrix-*.tar.gz.sha256

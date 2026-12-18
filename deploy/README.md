@@ -24,7 +24,7 @@ Rust or Node.
 1. **Download the bundle** from the release page and check it:
 
    ```sh
-   VERSION=v0.1.0-beta.1
+   VERSION=v0.1.0
    curl -fsSLO "https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz"
    curl -fsSLO "https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz.sha256"
    sha256sum -c "routrix-deploy-$VERSION.tar.gz.sha256"
@@ -76,7 +76,7 @@ If you lose it before signing in, run `make reset-password`.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ROUTRIX_ORIGIN` | required | The address you open the dashboard at, scheme and host (and port), no path. `http://` works only for `127.0.0.1`, `::1` or `localhost`; anything else needs `https://`. Read only on the first start. |
-| `ROUTRIX_VERSION` | the bundle's version | Image tag. `beta` follows the newest beta. |
+| `ROUTRIX_VERSION` | the bundle's version | Image tag. `latest` follows the newest release; the bundle pins its own version. |
 | `ROUTRIX_PUBLISH_IP` | `127.0.0.1` | Host address the Routrix port is published on. |
 | `ROUTRIX_PORT` | `20127` | Host port. |
 | `COMPOSE_PROFILES` | empty | `caddy` starts Caddy on ports 80 and 443. |
@@ -114,7 +114,7 @@ location / {
 ## Update
 
 ```sh
-make update VERSION=0.1.0-beta.2
+make update VERSION=0.1.1
 ```
 
 This pulls the new image first, backs up the data, saves the version in `.env`, and
@@ -125,8 +125,8 @@ notes first: when `compose.yaml` changes, download the new bundle and copy your
 Without make:
 
 ```sh
-ROUTRIX_VERSION=0.1.0-beta.2 docker compose pull
-# back up as below, then set ROUTRIX_VERSION=0.1.0-beta.2 in .env
+ROUTRIX_VERSION=0.1.1 docker compose pull
+# back up as below, then set ROUTRIX_VERSION=0.1.1 in .env
 docker compose up -d --wait
 ```
 
