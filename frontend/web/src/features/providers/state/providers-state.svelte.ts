@@ -36,6 +36,11 @@ export class ProvidersState {
   availableModels = $state<string[]>([]);
   loading = $state(true);
   ui = $state(createActionState());
+  showAllApiKey = $state(false);
+
+  toggleShowAllApiKey = (): void => {
+    this.showAllApiKey = !this.showAllApiKey;
+  };
 
   showConnectionModal = $state(false);
   editingConn = $state<ProviderConnection | null>(null);

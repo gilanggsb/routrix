@@ -14,27 +14,32 @@
     catalog: ProviderCatalog;
     loading: boolean;
     busy: boolean;
+    showAllApiKey?: boolean;
     onopenProvider: (id: string) => void;
     onaddConnection: () => void;
     onaddNode: (nodeType: 'openai-compatible' | 'anthropic-compatible') => void;
     ontoggleProvider: (card: ProviderCardItem, nextActive: boolean) => void;
+    ontoggleShowAllApiKey?: () => void;
   }
 
   let {
     catalog,
     loading,
     busy,
+    showAllApiKey = false,
     onopenProvider,
     onaddConnection,
     onaddNode,
-    ontoggleProvider
+    ontoggleProvider,
+    ontoggleShowAllApiKey
   }: Props = $props();
 
   const APIKEY_INITIAL_VISIBLE = 16;
 
   let searchQuery = $state('');
   let statusFilter: ProviderStatusFilter = $state('all');
-  let showAllApiKey = $state(false);
+  let localShowAllApiKey = $state(false);
+  let effectiveShowAllApiKey = $derived(showAllApiKey || localShowAllApiKey);
 
   let isFiltering = $derived(searchQuery.trim().length > 0 || statusFilter !== 'all');
   let filteredCustomCards = $derived(
@@ -47,13 +52,23 @@
     filterProviderCards(catalog.apiKeyCards, searchQuery, statusFilter)
   );
   let visibleApiKeyCards = $derived(
-    isFiltering || showAllApiKey
+    isFiltering || effectiveShowAllApiKey
       ? filteredApiKeyCards
       : filteredApiKeyCards.slice(0, APIKEY_INITIAL_VISIBLE)
   );
   let hiddenApiKeyCount = $derived(
     Math.max(0, filteredApiKeyCards.length - visibleApiKeyCards.length)
   );
+
+  function handleShowAllClick(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (ontoggleShowAllApiKey) {
+      ontoggleShowAllApiKey();
+    } else {
+      localShowAllApiKey = true;
+    }
+  }
 </script>
 
 <SsrfTargetValidator {busy} />
@@ -198,9 +213,7 @@
         <button
           type="button"
           class="show-all-providers-btn"
-          onclick={() => {
-            showAllApiKey = true;
-          }}
+          onclick={handleShowAllClick}
         >
           <ChevronDown size={16} />
           <span>Show all {filteredApiKeyCards.length} API key providers</span>

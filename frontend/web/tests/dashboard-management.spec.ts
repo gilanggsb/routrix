@@ -125,6 +125,15 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('button', { name: 'Validate Target' }).click();
   await expect(page.getByRole('alert')).toContainText(/Request rejected \(400\)/i);
 
+  // Verify Free Tier + API Key catalog sections and "Show all" expansion button.
+  await expect(page.locator('[data-provider-card="openrouter"]')).toBeVisible();
+  const showAllBtn = page.getByRole('button', { name: /Show all \d+ API key providers/i });
+  await expect(showAllBtn).toBeVisible();
+  await expect(page.locator('[data-provider-card="glm"]')).toHaveCount(0);
+  await showAllBtn.click();
+  await expect(page.locator('[data-provider-card="glm"]')).toBeVisible();
+  await expect(showAllBtn).toHaveCount(0);
+
   const providerSecret = 'sk-e2e-upstream-provider-secret';
   await page.locator('[data-provider-card="openai"]').click();
   await expect(page).toHaveURL(/\/dashboard\/providers\?provider=openai$/);

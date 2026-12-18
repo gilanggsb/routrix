@@ -28,11 +28,9 @@
 
   let src = $derived(getProviderIconSrc(providerId));
   let imgPx = $derived(size === 'lg' ? 30 : 24);
-  let tintStyle = $derived(
-    color && /^#[0-9a-f]{6}$/i.test(color)
-      ? `background: ${color}1f; border-color: ${color}4d;`
-      : ''
-  );
+  let validColor = $derived(color && /^#[0-9a-f]{6}$/i.test(color) ? color : '');
+  let tintBg = $derived(validColor ? `${validColor}1f` : undefined);
+  let tintBorder = $derived(validColor ? `${validColor}4d` : undefined);
 
   function handleError() {
     markProviderIconMissing(providerId);
@@ -45,7 +43,8 @@
   class:lg={size === 'lg'}
   class:custom
   class:has-logo={Boolean(src && !errored)}
-  style={tintStyle}
+  style:background={tintBg}
+  style:border-color={tintBorder}
 >
   {#if src && !errored}
     <img
