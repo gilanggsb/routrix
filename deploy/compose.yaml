@@ -11,7 +11,7 @@ name: routrix
 
 services:
   routrix:
-    image: ${ROUTRIX_IMAGE:-ghcr.io/gilanggsb/routrix}:${ROUTRIX_VERSION:-beta}
+    image: ${ROUTRIX_IMAGE:-ghcr.io/gilanggsb/routrix}:${ROUTRIX_VERSION:-latest}
     restart: unless-stopped
     environment:
       # Address the browser uses for the dashboard. Only read on the first

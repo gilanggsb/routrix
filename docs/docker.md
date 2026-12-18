@@ -32,7 +32,7 @@ the bundle `routrix-deploy-<tag>.tar.gz` with:
 ### Steps
 
 ```sh
-VERSION=v0.1.0-beta.1
+VERSION=v0.1.0
 curl -fsSLO https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz
 curl -fsSLO https://github.com/gilanggsb/routrix/releases/download/$VERSION/routrix-deploy-$VERSION.tar.gz.sha256
 sha256sum -c routrix-deploy-$VERSION.tar.gz.sha256
@@ -66,7 +66,7 @@ from the logs; the first login has to choose a new one (see [Auth flow](auth-flo
 | `make logs` / `make status` | Follow the logs / show the container state |
 | `make password` | Print the first password from the logs |
 | `make reset-password` | Set a new random password, printed once; all other data stays |
-| `make update VERSION=0.1.0-beta.2` | Pull the image, back up the volume, pin the version, restart |
+| `make update VERSION=0.1.1` | Pull the image, back up the volume, pin the version, restart |
 | `make backup` | Write `backups/routrix-<date>.tar.gz` with the database and the master key |
 | `make restore FILE=backups/…` | Replace the volume with a backup (asks you to type `yes`) |
 
@@ -75,13 +75,16 @@ no target lists every target.
 
 ### Image tags
 
-The image is `ghcr.io/gilanggsb/routrix`, built for `linux/amd64` from each `v*` tag:
+The image is `ghcr.io/gilanggsb/routrix`, built for `linux/amd64` for each release:
 
 | Tag | Points to |
 | --- | --- |
-| `0.1.0-beta.1` | That exact release; the bundle pins this one |
-| `beta` | The newest beta release |
-| `latest` | The newest stable release (none yet) |
+| `0.1.1` | That exact release; the bundle pins this one |
+| `0.1` | The newest `0.1.x` release |
+| `latest` | The newest release |
+
+Versions stay below `1.0.0` while Routrix is still changing quickly; see
+[Releasing](releasing.md).
 
 ### Settings in the bundle's `.env`
 
