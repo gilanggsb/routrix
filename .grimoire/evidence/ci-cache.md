@@ -150,5 +150,50 @@ Run warm tidak memperlihatkan biaya kompilasi awal karena cache `Swatinem/rust-c
 | `make test-e2e` (`BypassSandbox: true`, port `20127`) | Lulus (`exit 0`, `2m3s`) | `test:e2e` (`2/2`, `11.5s`), `test:e2e:production-auth` (`8/8`), `test:e2e:dashboard` (`1/1`, `12.5s`) |
 | Pengukuran GHA Linux 3x cold/warm | **Belum terukur** | Memerlukan push branch oleh pengguna |
 
+---
+
+## T5. Evaluasi Cache Rust E2E (`e2e-cache-parity`) & Perbandingan PR dengan T1
+
+### 1. Penelusuran Baseline `e2e` (`Swatinem/rust-cache@v2`, Linking, & Launcher)
+Dari log GHA 6 PR run sukses pasca-`C1` (`50308082272`, `50303138793`, `50221529873`, `50220045355`, `50218610966`, `50206088358`):
+- **Hit rate `Swatinem/rust-cache@v2` (`v0-rust-e2e-Linux-x64-dc146b96-0987a1a9`, ~136 MB):** **6/6 hit (100%)** pada run warm; restore `1s–8s`, post save `0s` (`Cache up-to-date`). Tidak ada cache miss yang tidak perlu -> perubahan key cache tidak terbukti diperlukan.
+- **Penyebab dua build tetap memakan `22s–35s` + `23s–35s` (`45s–70s`):** `Swatinem/rust-cache@v2` sengaja tidak menyimpan artifact crate workspace (`server`), sehingga `Compiling server v0.1.0` + linking dijalankan dua kali per run: sekali untuk `--features server/e2e-fixture` dan sekali untuk `--bin server --bin provision_test_auth`.
+- **Launcher rebuild & Vite overhead di `make test-e2e`:**
+  - `cargo fetch --locked` hanya memakan `0s–1s`.
+  - Di dalam `make test-e2e` (`120s–146s`), `playwright.config.ts` (`[WebServer]`) mencatat `Finished release profile [optimized] target(s) in 0.06s–0.09s` (no-op sukses; tidak ada rebuild Cargo di launcher dan tidak ada timeout startup).
+  - Catatan observasi (read-only pada `Makefile` & skrip Playwright): `Makefile` (`test-e2e: build-web`) plus `playwright.config.ts`, `run-production-auth-e2e.mjs`, dan `run-dashboard-e2e.mjs` masing-masing menjalankan `vite build` (`~10s–15s` x 4) di samping eksekusi test Playwright.
+- **Evaluasi `sccache` (kandidat terpin: `mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba` / `v0.0.11`):**
+  - Karena `Swatinem/rust-cache@v2` sudah meng-cache seluruh crate dependency dan `server` adalah satu crate workspace (yang juga mengalami miss unit kompilasi setiap kali source `apps/server/` berubah, serta linking tidak di-cache oleh `sccache`), manfaat `sccache` pada job `e2e` kemungkinan kecil sementara menambah latensi restore/save cache `sccache`.
+  - Data 3 sampel Linux belum tersedia (`belum terukur`, karena branch belum di-push).
+- **Keputusan:** **Pertahankan konfigurasi baseline `Swatinem/rust-cache@v2` di job `e2e`** (tanpa menambah `sccache`, tanpa mengubah key, tanpa mengubah izin, dan tanpa berbagi output lintas workflow).
+
+### 2. Verifikasi Lokal Lengkap (Pasca-Suntingan Akhir)
+| Pemeriksaan | Hasil | Catatan |
+|---|---|---|
+| `cargo fetch --locked` | Lulus (`exit 0`) | — |
+| `cargo build --release --locked --features server/e2e-fixture` | Lulus (`exit 0`, `57.94s`) | Varian fixture dibangun |
+| `cargo build --release --locked --bin server --bin provision_test_auth` | Lulus (`exit 0`, `37.42s`) | Varian production dibangun |
+| `make test-e2e` (`BypassSandbox: true`, port `20127`) | Lulus (`exit 0`, `2m3s`) | `test:e2e` `2/2` (`11.5s`, `[WebServer]` Cargo no-op `0.32s`), `test:e2e:production-auth` `8/8`, `test:e2e:dashboard` `1/1` (`12.5s`) |
+| `cargo fmt --check` (`BypassSandbox: true`) | Lulus (`exit 0`) | — |
+| `cargo test --workspace --offline --locked` (`BypassSandbox: true`) | Lulus (`336/336` passed) | `295 lib + 5 + 5 + 24 main + 2 + 2 + 1 + 2` (`BypassSandbox: true` untuk test loopback TCP) |
+| `cargo test --workspace --features server/e2e-fixture --offline --locked` (`BypassSandbox: true`) | Lulus (`337/337` passed) | `295 lib + 5 + 5 + 25 main + 2 + 2 + 1 + 2` |
+| `cargo deny check` (`BypassSandbox: true`) | Lulus (`advisories ok, bans ok, licenses ok, sources ok`) | — |
+| `npm --prefix frontend/web run check` | Lulus (`0 errors, 0 warnings`) | — |
+| `npm --prefix frontend/web run test:unit` | Lulus (`78/78`, `23` suite) | — |
+| `npm --prefix frontend/web run build` | Lulus (`✓ built in 7.19s`, 12 CSP hashes) | — |
+| `npm --prefix frontend/web audit --omit=dev --audit-level=high` (`BypassSandbox: true`) | Lulus (`found 0 vulnerabilities`) | — |
+| `python3` YAML check `.github/workflows/ci.yml` | Lulus (`YAML_OK`) | `actionlint` tidak terpasang secara lokal |
+
+### 3. Perbandingan Keseluruhan PR terhadap T1
+
+| Area / Job | Baseline T1 (GHA `ubuntu-26.04`) | Status Sesudah Perubahan (Lokal + GHA) |
+|---|---|---|
+| `supply-chain` (`cargo-deny` cold / warm) | Cold `196s` (`cargo install` `173s`), Warm median `18.5s` | Diubah ke `taiki-e/install-action` (`v2.91.3`, `cargo-deny@0.22.3`); **belum terukur di GHA** (menunggu push pengguna) |
+| `frontend` & `e2e` (`npm ci`) | `2s–3s` (`npm ci`) | Diubah ke `npm ci --prefer-offline --no-audit`; teruji lokal (`7s`), **belum terukur di GHA** |
+| `e2e` (Chromium cache & Rust cache) | `e2e` warm median `232.0s` (cold `443s`/`474s`); Chromium step `21.0s` | Konfigurasi baseline dipertahankan (opsional T3/T5 tidak lolos bukti / **belum terukur di GHA**) |
+| `docker-smoke` (`Dockerfile` `cargo-chef`) | Source-changed median `239.5s` (`Build the image` `142.5s`, `cargo build` `112s–115s`); non-source `99.5s` | `Dockerfile` dipecah via `cargo-chef` `v0.1.78` (layer `cook` normal); **belum terukur di Docker lokal / GHA** (OrbStack lokal `Stopped`; menunggu push pengguna) |
+| Total PR wall & runner minutes | Wall median `255.0s`, runner median `626.5s` (`10.44m`) | Pengukuran sesudah pada 5 job PR di GHA: **belum terukur** (butuh push branch `ci/optimize-build-cache` & `3` sampel PR run) |
+
+
 
 
