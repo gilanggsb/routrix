@@ -302,6 +302,7 @@ async fn record_stream_usage(
             &ctx.upstream_model,
             relay.prompt_tokens,
             relay.completion_tokens,
+            relay.cached_tokens,
         )
         .await
         .unwrap_or(0.0);

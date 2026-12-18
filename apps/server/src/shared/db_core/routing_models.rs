@@ -46,6 +46,7 @@ impl fmt::Debug for ProxyEndpointConfig {
 pub struct PricingRate {
     pub input: f64,
     pub output: f64,
+    pub cached: Option<f64>,
 }
 
 #[derive(Clone, PartialEq, Eq)]

@@ -117,13 +117,19 @@ async fn pricing_overrides_cost_calculation_and_candidate_proxy_resolution() {
 
     // Built-in default pricing calculates exact per-1M token cost and longest prefix wins.
     let mini_cost = db
-        .calculate_usage_cost("openai", "gpt-4o-mini", 1_000_000, 500_000)
+        .calculate_usage_cost("openai", "gpt-4o-mini", 1_000_000, 500_000, 0)
         .await
         .unwrap();
     assert!((mini_cost - 0.45).abs() < 1e-9);
 
     let dated_sonnet = db
-        .calculate_usage_cost("claude", "claude-3-5-sonnet-20241022", 2_000_000, 1_000_000)
+        .calculate_usage_cost(
+            "claude",
+            "claude-3-5-sonnet-20241022",
+            2_000_000,
+            1_000_000,
+            0,
+        )
         .await
         .unwrap();
     assert!((dated_sonnet - 21.0).abs() < 1e-9);
@@ -136,7 +142,7 @@ async fn pricing_overrides_cost_calculation_and_candidate_proxy_resolution() {
     );
     db.patch_pricing(&updates).await.unwrap();
     let overridden_cost = db
-        .calculate_usage_cost("openai", "gpt-4o-mini", 1_000_000, 1_000_000)
+        .calculate_usage_cost("openai", "gpt-4o-mini", 1_000_000, 1_000_000, 0)
         .await
         .unwrap();
     assert!((overridden_cost - 3.0).abs() < 1e-9);
@@ -192,6 +198,108 @@ async fn pricing_overrides_cost_calculation_and_candidate_proxy_resolution() {
     assert_eq!(proxy.username.as_deref(), Some("pool-user"));
     assert_eq!(proxy.password.as_deref(), Some("pool-secret-password"));
     assert!(!format!("{:?}", candidates[0]).contains("pool-secret-password"));
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn pricing_resolution_parity_cached_tokens_and_patterns() {
+    let root = unique_dir("pricing-parity");
+    let keys = InMemoryKeyProvider::single(1, [0x56u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+
+    // Custom/compatible provider node IDs still match provider-agnostic canonical MODEL_PRICING.
+    let compat_gpt4o = db
+        .calculate_usage_cost(
+            "openai-compatible-chat-abc123",
+            "gpt-4o",
+            1_000_000,
+            500_000,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!((compat_gpt4o - 7.50).abs() < 1e-9);
+
+    // Vendor-prefixed model IDs strip vendor prefix for canonical lookup.
+    // gemini-2.5-pro: input 2.00, output 12.00, cached 0.25.
+    // 1M prompt (400k cached -> 600k non-cached) + 500k output:
+    // 0.6 * 2.00 + 0.4 * 0.25 + 0.5 * 12.00 = 1.20 + 0.10 + 6.00 = 7.30.
+    let gemini_cached = db
+        .calculate_usage_cost(
+            "openrouter",
+            "google/gemini-2.5-pro",
+            1_000_000,
+            500_000,
+            400_000,
+        )
+        .await
+        .unwrap();
+    assert!((gemini_cached - 7.30).abs() < 1e-9);
+
+    // Free namespace bills $0 even if the stripped model exists in MODEL_PRICING.
+    let free_cost = db
+        .calculate_usage_cost(
+            "custom-node",
+            "cline-free/deepseek-v4.1-flash",
+            1_000_000,
+            1_000_000,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!((free_cost - 0.0).abs() < 1e-12);
+
+    // Glob pattern fallback matches unseen model IDs in known families.
+    // claude-sonnet-*: input 3.00, output 15.00, cached 0.30.
+    let glob_claude = db
+        .calculate_usage_cost(
+            "anthropic",
+            "claude-sonnet-9-preview",
+            1_000_000,
+            1_000_000,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!((glob_claude - 18.0).abs() < 1e-9);
+
+    // Provider-specific override (tokenrouter) takes precedence over canonical MODEL_PRICING.
+    // tokenrouter "deepseek/deepseek-v3.2": input 0.26, output 0.38, cached 0.13.
+    let tr_cost = db
+        .calculate_usage_cost(
+            "tokenrouter",
+            "deepseek/deepseek-v3.2",
+            1_000_000,
+            1_000_000,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!((tr_cost - 0.64).abs() < 1e-9);
+
+    // Edge cases: empty model, negative tokens, cached_tokens > prompt_tokens.
+    assert_eq!(
+        db.calculate_usage_cost("openai", "   ", 1000, 1000, 0)
+            .await
+            .unwrap(),
+        0.0
+    );
+    assert_eq!(
+        db.calculate_usage_cost("openai", "gpt-4o", -500, -100, -50)
+            .await
+            .unwrap(),
+        0.0
+    );
+    // cached_tokens > prompt_tokens clamps non_cached_input to 0 and cached to prompt_tokens.
+    // gpt-4o cached rate = 1.25; 1M prompt, 2M cached -> billed as 1M cached = 1.25.
+    let clamped = db
+        .calculate_usage_cost("openai", "gpt-4o", 1_000_000, 0, 2_000_000)
+        .await
+        .unwrap();
+    assert!((clamped - 1.25).abs() < 1e-9);
 
     db.close().await;
     let _ = fs::remove_dir_all(&root);

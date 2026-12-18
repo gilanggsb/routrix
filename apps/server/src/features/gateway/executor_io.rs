@@ -336,6 +336,7 @@ async fn record_success_usage(
             &candidate.upstream_model,
             prompt_tokens,
             completion_tokens,
+            cached_tokens,
         )
         .await
         .unwrap_or(0.0);

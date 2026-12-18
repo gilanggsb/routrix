@@ -2,6 +2,7 @@ pub(crate) mod breakdown_repo;
 pub(crate) mod handlers;
 pub(crate) mod key_usage;
 pub(crate) mod pricing;
+pub(crate) mod pricing_catalog;
 pub(crate) mod repo;
 pub(crate) mod stream;
 

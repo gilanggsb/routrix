@@ -3,7 +3,16 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md (done)
+Latest plan: .grimoire/plans/20261218-03-pricing-catalog-sync.md (in-progress)
+
+## Active: 9router-Parity Pricing Engine, `models.dev` Catalog Sync & Settings Controls
+
+**Started:** 2026-12-18 15:28 +07:00 | **Branch:** `feat/pricing-catalog-sync`
+**Plan:** `.grimoire/plans/20261218-03-pricing-catalog-sync.md`
+**Next:** T2 — Slim `models.dev` catalog syncer, SQLite `kv` cache, export exclusion, and zero-cost backfill
+
+### Log
+- T1 done: 9router-parity pricing engine + `cached_tokens` math verified (`cargo test -p server pricing --offline --locked`: 5/5 passed).
 
 ## Done: Provider /models import endpoint & model test spinner
 

@@ -525,10 +525,13 @@ pub(crate) async fn usage_request_details_route(
 fn pricing_map_json(rates: &BTreeMap<String, PricingRate>) -> Value {
     let mut map = Map::new();
     for (model, rate) in rates {
-        map.insert(
-            model.clone(),
-            json!({ "input": rate.input, "output": rate.output }),
-        );
+        let mut obj = Map::new();
+        obj.insert("input".to_owned(), json!(rate.input));
+        obj.insert("output".to_owned(), json!(rate.output));
+        if let Some(cached) = rate.cached {
+            obj.insert("cached".to_owned(), json!(cached));
+        }
+        map.insert(model.clone(), Value::Object(obj));
     }
     Value::Object(map)
 }
