@@ -322,19 +322,35 @@ pub fn first_run(
     })
 }
 
-/// A warning when `ROUTRIX_ORIGIN` names another origin than the auth config,
-/// which keeps the origin it was provisioned with.
-pub fn origin_mismatch_warning(configured: &str, env_origin: Option<&str>) -> Option<String> {
-    let raw = env_origin.map(str::trim).filter(|o| !o.is_empty())?;
-    match dashboard_origin(raw) {
-        Ok((_, normalized)) if normalized == configured => None,
-        Ok((_, normalized)) => Some(format!(
-            "{ORIGIN_ENV} is {normalized}, but the auth config was provisioned for {configured}, \
-             which stays in use. To move to the new origin, re-provision the auth config \
-             (see \"Moving to another origin\" in docs/docker.md)."
-        )),
-        Err(error) => Some(format!("{ORIGIN_ENV} is ignored: {error}")),
+/// Applies `ROUTRIX_ORIGIN` to an existing auth config at every start. When it
+/// is set and differs from the stored origin, the file is rewritten (atomic,
+/// 0600) and the rewritten config is returned with the old and new origin.
+/// Unset, empty or equal: nothing changes and nothing is written. An invalid
+/// origin or a failed write is an error and leaves the file untouched.
+pub fn apply_env_origin(
+    path: &Path,
+    keys: &dyn crate::keys::ExternalKeyProvider,
+    current: AuthConfig,
+    env_origin: Option<&str>,
+) -> Result<(AuthConfig, Option<(String, String)>), String> {
+    let Some(raw) = env_origin.map(str::trim).filter(|o| !o.is_empty()) else {
+        return Ok((current, None));
+    };
+    let (transport, normalized) =
+        dashboard_origin(raw).map_err(|error| format!("{ORIGIN_ENV}: {error}"))?;
+    if normalized == current.canonical_origin() && transport == current.cookie_transport() {
+        return Ok((current, None));
     }
+    let previous = current.canonical_origin().to_owned();
+    let rewritten = AuthConfig::rewrite_origin(path, keys, transport, &normalized).map_err(
+        |error| {
+            format!(
+                "cannot change the origin in {} to {normalized}: {error}",
+                path.display()
+            )
+        },
+    )?;
+    Ok((rewritten, Some((previous, normalized))))
 }
 
 /// The address to probe for a server listening on `bind`: a wildcard bind is

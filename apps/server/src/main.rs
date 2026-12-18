@@ -712,8 +712,23 @@ async fn run(args: &[String]) -> Result<(), String> {
         ),
         Some(production) => {
             run_first_start(production, &first_run)?;
-            let loaded = load_production(production).await?;
-            let mut warnings = startup_warnings(
+            let mut loaded = load_production(production).await?;
+            if let Some((_, keys)) = &loaded.persistence {
+                let current = loaded.auth_config.clone();
+                let (config, changed) = bootstrap::apply_env_origin(
+                    &loaded.auth_config_path,
+                    keys.as_ref(),
+                    current,
+                    first_run.origin.as_deref(),
+                )?;
+                loaded.auth_config = config;
+                if let Some((from, to)) = changed {
+                    let message = format!("origin changed from {from} to {to}");
+                    println!("routrix: {message}");
+                    console_log().push(LogEntry::info("startup", message));
+                }
+            }
+            let warnings = startup_warnings(
                 address,
                 &frontend,
                 Some((
@@ -721,10 +736,6 @@ async fn run(args: &[String]) -> Result<(), String> {
                     loaded.auth_config.canonical_origin(),
                 )),
             );
-            warnings.extend(bootstrap::origin_mismatch_warning(
-                loaded.auth_config.canonical_origin(),
-                first_run.origin.as_deref(),
-            ));
             (loaded_app(&frontend, loaded, &client_ip), warnings)
         }
     };
