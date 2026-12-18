@@ -646,3 +646,38 @@ pub(crate) async fn pricing_delete_route(
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
 }
+
+pub(crate) async fn pricing_sync_get_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match state.pricing_sync.status(&db).await {
+        Ok(status) => (StatusCode::OK, Json(status)).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+pub(crate) async fn pricing_sync_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let now = state.clock.now();
+    match state.pricing_sync.sync_now(&db, &state.outbound, now).await {
+        Ok(status) => (StatusCode::OK, Json(status)).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}

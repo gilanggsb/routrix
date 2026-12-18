@@ -53,9 +53,11 @@ use crate::{
             settings_get_route, settings_patch_route,
         },
         usage::{
-            pricing_delete_route, pricing_get_route, pricing_patch_route, usage_breakdown_route,
-            usage_get_route, usage_history_route, usage_request_details_options_route,
-            usage_request_details_route, usage_stats_route, usage_stream_route,
+            pricing_delete_route, pricing_get_route, pricing_patch_route, pricing_sync_get_route,
+            pricing_sync_post_route, spawn_pricing_sync_scheduler as start_pricing_sync_scheduler,
+            usage_breakdown_route, usage_get_route, usage_history_route,
+            usage_request_details_options_route, usage_request_details_route, usage_stats_route,
+            usage_stream_route,
         },
     },
     keys::ExternalKeyProvider,
@@ -154,6 +156,10 @@ fn provider_and_pool_routes() -> Router<ProductionState> {
             get(pricing_get_route)
                 .patch(pricing_patch_route)
                 .delete(pricing_delete_route),
+        )
+        .route(
+            routes::PRICING_SYNC,
+            get(pricing_sync_get_route).post(pricing_sync_post_route),
         )
 }
 
@@ -310,6 +316,25 @@ pub fn production_router_with_outbound(
     production_router_from_state(production_state_with_outbound(
         config, db, keys, outbound, clock,
     ))
+}
+
+pub fn spawn_pricing_sync_scheduler(db: Arc<Database>, clock: Arc<dyn Clock>) {
+    start_pricing_sync_scheduler(db, clock);
+}
+
+#[cfg(test)]
+pub(crate) fn production_router_with_outbound_and_pricing_url(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+    catalog_url: String,
+) -> Router {
+    production_router_from_state(
+        production_state_with_outbound(config, db, keys, outbound, clock)
+            .with_pricing_catalog_url_for_test(catalog_url),
+    )
 }
 
 #[cfg(test)]

@@ -41,7 +41,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Re-running backfill twice: second run updates `0` rows and preserves totals (test: `catalog_sync_slim_store_export_exclusion_and_zero_cost_backfill`)
 - Verify: `cargo test -p server catalog_sync --offline --locked` -> all catalog sync and backfill tests pass.
 
-### [ ] T3. Pricing sync HTTP endpoints, settings validation, and background scheduler
+### [x] T3. Pricing sync HTTP endpoints, settings validation, and background scheduler
 
 - Waits on: T2
 - Files: `apps/server/src/routes.rs` (edit), `apps/server/src/api.rs` (edit), `apps/server/src/shared/http/state.rs` (edit), `apps/server/src/features/usage/handlers.rs` (edit), `apps/server/src/features/usage/catalog_sync.rs` (edit), `apps/server/src/features/settings/repo.rs` (edit), `apps/server/src/main.rs` (edit), `apps/server/src/api_tests/proxy_pricing_tests.rs` (edit)

@@ -736,6 +736,9 @@ async fn run(args: &[String]) -> Result<(), String> {
                     loaded.auth_config.canonical_origin(),
                 )),
             );
+            if let Some((db, _)) = &loaded.persistence {
+                api::spawn_pricing_sync_scheduler(db.clone(), Arc::new(SystemClock));
+            }
             (loaded_app(&frontend, loaded, &client_ip), warnings)
         }
     };

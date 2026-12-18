@@ -7,10 +7,11 @@ pub(crate) mod pricing_catalog;
 pub(crate) mod repo;
 pub(crate) mod stream;
 
+pub(crate) use catalog_sync::{PricingSyncCoordinator, spawn_pricing_sync_scheduler};
 pub(crate) use handlers::{
-    pricing_delete_route, pricing_get_route, pricing_patch_route, usage_breakdown_route,
-    usage_get_route, usage_history_route, usage_request_details_options_route,
-    usage_request_details_route, usage_stats_route,
+    pricing_delete_route, pricing_get_route, pricing_patch_route, pricing_sync_get_route,
+    pricing_sync_post_route, usage_breakdown_route, usage_get_route, usage_history_route,
+    usage_request_details_options_route, usage_request_details_route, usage_stats_route,
 };
 pub(crate) use key_usage::rebuild_api_key_usage;
 pub(crate) use repo::{

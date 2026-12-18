@@ -11,6 +11,7 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
+        usage::PricingSyncCoordinator,
     },
     shared::{
         db_core::Database,
@@ -74,6 +75,7 @@ pub(crate) struct ProductionState {
     pub(crate) peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     pub(crate) blocking: Arc<Semaphore>,
     pub(crate) live_usage: Arc<UsageLiveTracker>,
+    pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
     pub(crate) trust_cf_connecting_ip: bool,
     /// Reverse proxies whose `X-Forwarded-For` names the client.
@@ -99,6 +101,12 @@ pub fn resolve_auth_config_path(path: PathBuf) -> PathBuf {
 impl ProductionState {
     pub(crate) fn with_auth_config_path(mut self, path: PathBuf) -> Self {
         self.auth_config_path = Some(resolve_auth_config_path(path));
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_pricing_catalog_url_for_test(mut self, url: String) -> Self {
+        self.pricing_sync = Arc::new(PricingSyncCoordinator::new(url));
         self
     }
 
@@ -330,6 +338,7 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
         live_usage: Arc::new(UsageLiveTracker::new()),
+        pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),
     }
