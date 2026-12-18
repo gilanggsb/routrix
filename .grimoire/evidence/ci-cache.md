@@ -80,3 +80,29 @@ Run warm tidak memperlihatkan biaya kompilasi awal karena cache `Swatinem/rust-c
 3. **`supply-chain` cold penalty (`173s`):** `cargo install --locked cargo-deny` mengompilasi dari source saat cache miss/invalidasi.
 4. **Chromium di `e2e` (`17s–33s`):** ~8s untuk `apt-get`, ~8–25s unduh ~327 MiB; butuh pengukuran nyata GHA sebelum memutuskan apakah cache GHA menghemat >=5% dibanding CDN Azure.
 5. **Rust di `e2e`:** `Swatinem/rust-cache@v2` sudah cache hit penuh pada dependency, tetapi mengompilasi ulang crate workspace `server` dua kali (`22s–35s` + `23s–35s`) untuk varian `e2e-fixture` dan production.
+
+---
+
+## T2. Percepat Instalasi Tool Audit dan Dependency npm
+
+### Perubahan
+- **`.github/workflows/ci.yml` (`supply-chain`):**
+  - Mengganti `cargo install --locked cargo-deny` dengan `taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c` (`v2.91.3`, `tool: cargo-deny@0.22.3`). Versi `0.22.3` sama dengan baseline yang terpasang di CI dan menggunakan manifest SHA256 bawaan `install-action` (`f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c` untuk `x86_64-unknown-linux-musl`).
+  - Menghapus `Swatinem/rust-cache@v2` dari job `supply-chain` karena tidak ada lagi kompilasi crate atau `cargo install`, sambil mempertahankan `dtolnay/rust-toolchain@stable` (`cargo` untuk `cargo metadata` oleh `cargo-deny`), `cargo deny check`, `npm ci`, dan `npm audit --omit=dev --audit-level=high`.
+- **`.github/workflows/ci.yml` (`frontend` dan `e2e`):**
+  - Mengubah `npm ci` menjadi `npm ci --prefer-offline --no-audit` dengan tetap memakai `actions/setup-node@v4` (`cache: npm`, `cache-dependency-path: frontend/web/package-lock.json`).
+
+### Verifikasi Lokal (`install-parity`)
+| Pemeriksaan | Hasil | Catatan |
+|---|---|---|
+| Validasi YAML `.github/workflows/ci.yml` (`python3` `yaml.safe_load`) | Lulus (`YAML_OK`) | Dijalankan ulang setelah suntingan komentar terakhir |
+| `actionlint` | Tidak dijalankan | `actionlint` tidak terpasang di lingkungan lokal (`actionlint not found`) |
+| `cargo deny --version` | `cargo-deny 0.20.2` | CLI lokal terpasang (`0.22.3` dipin untuk runner CI via `install-action`) |
+| `cargo deny check` (`BypassSandbox: true` untuk lock `~/.cargo/advisory-dbs/db.lock`) | Lulus (`advisories ok, bans ok, licenses ok, sources ok`) | Sesuai output baseline CI |
+| `npm ci --prefer-offline --no-audit` (`frontend/web`) | Lulus (`added 86 packages in 7s`) | Lockfile sinkron |
+| `npm run check` (`frontend/web`) | Lulus (`0 errors and 0 warnings`) | — |
+| `npm run test:unit` (`frontend/web`) | Lulus (`78/78` di `23` suite) | — |
+| `npm run build` (`frontend/web`) | Lulus (`✓ built in 3.72s`, 12 CSP hashes) | — |
+| `npm audit --omit=dev --audit-level=high` (`BypassSandbox: true` untuk registry) | Lulus (`found 0 vulnerabilities`) | Audit eksplisit tetap aktif |
+| Pengukuran sesudah di GHA (`3` sampel Linux) | **Belum terukur** | Branch belum di-push ke GitHub (agent tidak melakukan push) |
+

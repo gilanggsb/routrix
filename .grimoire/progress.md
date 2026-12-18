@@ -9,7 +9,7 @@ Latest plan: .grimoire/plans/20261218-05-ci-cache.md (in-progress)
 
 **Started:** 2026-12-18 21:05 +07:00 | **Branch:** `ci/optimize-build-cache`
 **Plan:** `.grimoire/plans/20261218-05-ci-cache.md`
-**Next:** T2 and T4 in parallel via subagents (quick wins in `ci.yml` and `cargo-chef` layer split in `Dockerfile`).
+**Next:** Commit T4 (`Dockerfile` `cargo-chef`), then evaluate T3 (`Chromium` cache) and T5 (`e2e` Rust cache).
 
 ### Decisions
 
