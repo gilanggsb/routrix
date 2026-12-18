@@ -77,7 +77,11 @@ async fn import_provider_models(state: &ProductionState, id: &str) -> Result<Res
     let payload: Value =
         serde_json::from_slice(&response.body).map_err(|_| ApiError::BadGateway)?;
     let models = extract_models(&payload);
-    Ok((axum::http::StatusCode::OK, Json(json!({ "models": models }))).into_response())
+    Ok((
+        axum::http::StatusCode::OK,
+        Json(json!({ "models": models })),
+    )
+        .into_response())
 }
 
 fn find_linked_node<'a>(

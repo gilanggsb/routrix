@@ -3,7 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-03-pricing-catalog-sync.md (done)
+Latest plan: .grimoire/plans/20261218-04-preserve-tool-strict.md (done)
+
+## Done: Preserve tool `strict` flag across Chat and Responses translation
+
+**Completed:** 2026-12-18 19:22 +07:00 | **Started:** 2026-12-18 19:10 +07:00 | **Branch:** `subagent` | **Plan:** `.grimoire/plans/20261218-04-preserve-tool-strict.md`
+**Summary:** Merged latest `origin/development` (`f3556cf`), preserved `strict: Option<bool>` through `parse_tools` -> `NormalizedTool` -> Chat/Responses rendering (omitted when absent or targeting Claude; non-booleans ignored), updated `tool_schema_debug` normalized summary, and verified full Rust suites (336 default + 337 `e2e-fixture` tests passed, 0 clippy issues on touched files).
+Rulings: committed Stage 2-3 opt-in tracing/tests separately (`2e2aed6`) so T1 stays surgical; left historical `done` plans in `.grimoire/plans/` untouched to avoid out-of-scope bulk deletion.
 
 ## Done: 9router-Parity Pricing Engine, `models.dev` Catalog Sync & Settings Controls
 
