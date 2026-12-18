@@ -40,7 +40,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: Gambar 404 / gagal load → `onerror` menandai ID di `failedIds` dan langsung render fallback `shortCode` tanpa spam request ulang; ID kosong/asing → langsung fallback `shortCode`.
 - Verify: `npm --prefix frontend/web run test:unit` -> semua test termasuk suite `provider-icon` lulus
 
-### [ ] T3. Perluas katalog `BUILTIN_PROVIDER_DEFS`, section Free Tier / API Key, logo di Card & Detail, dan auto-sync Base URL di Form
+### [x] T3. Perluas katalog `BUILTIN_PROVIDER_DEFS`, section Free Tier / API Key, logo di Card & Detail, dan auto-sync Base URL di Form
 
 - Waits on: T2
 - Files: `frontend/web/src/features/providers/logic/providers-pure.ts` (edit), `frontend/web/src/features/providers/ui/ProviderCard.svelte` (edit), `frontend/web/src/features/providers/ui/ProviderDetailView.svelte` (edit), `frontend/web/src/features/providers/ui/ProvidersCatalogView.svelte` (edit), `frontend/web/src/features/providers/ui/ProviderConnectionForm.svelte` (edit), `frontend/web/src/features/providers/ui/ProvidersPage.css` (edit), `frontend/web/tests/feature-logic.test.ts` (edit)

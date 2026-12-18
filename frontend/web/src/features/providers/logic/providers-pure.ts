@@ -1,5 +1,12 @@
 import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
 import type { ProviderConnectionPayload, ProviderNodePayload } from '../services/providers-api';
+import {
+  BUILTIN_PROVIDER_DEFS,
+  type BuiltinProviderDef,
+  type ProviderCategory
+} from './builtin-providers.ts';
+
+export { BUILTIN_PROVIDER_DEFS, type BuiltinProviderDef, type ProviderCategory };
 
 export interface ConnectionDraft {
   id: string;
@@ -35,9 +42,13 @@ export interface ProviderCardItem {
   id: string;
   name: string;
   kind: 'custom' | 'builtin';
+  category: ProviderCategory;
   subtitle: string;
   badgeLabel: string;
   shortCode: string;
+  iconId: string;
+  color: string;
+  priority: number;
   prefix: string;
   defaultBaseUrl: string;
   node: ProviderNode | null;
@@ -52,50 +63,6 @@ export interface ProviderModelRow {
   aliasBadge: string | null;
   source: 'alias' | 'custom';
 }
-
-export interface BuiltinProviderDef {
-  id: string;
-  name: string;
-  subtitle: string;
-  badgeLabel: string;
-  shortCode: string;
-  defaultBaseUrl: string;
-}
-
-export const BUILTIN_PROVIDER_DEFS: ReadonlyArray<BuiltinProviderDef> = [
-  {
-    id: 'openai',
-    name: 'OpenAI',
-    subtitle: 'Chat Completions API',
-    badgeLabel: 'API Key',
-    shortCode: 'OA',
-    defaultBaseUrl: 'https://api.openai.com/v1'
-  },
-  {
-    id: 'claude',
-    name: 'Claude',
-    subtitle: 'Anthropic Messages API',
-    badgeLabel: 'API Key',
-    shortCode: 'CL',
-    defaultBaseUrl: 'https://api.anthropic.com/v1'
-  },
-  {
-    id: 'openai-responses',
-    name: 'OpenAI Responses',
-    subtitle: 'Responses & Codex API',
-    badgeLabel: 'Responses',
-    shortCode: 'OR',
-    defaultBaseUrl: 'https://api.openai.com/v1'
-  },
-  {
-    id: 'openai-compatible',
-    name: 'OpenAI Compatible',
-    subtitle: 'Generic Compatible Endpoint',
-    badgeLabel: 'Compatible',
-    shortCode: 'OC',
-    defaultBaseUrl: 'https://api.openai.com/v1'
-  }
-];
 
 /** Generate a unique entity ID with a stable readable prefix. */
 export function generateUniqueEntityId(prefix: string): string {
@@ -242,15 +209,50 @@ export function summarizeProviderStats(connections: ReadonlyArray<ProviderConnec
   };
 }
 
-function customNodeMeta(node: ProviderNode): { subtitle: string; badgeLabel: string; shortCode: string } {
+/** Resolve default base URL when switching the selected provider in the create-connection form. */
+export function resolveBaseUrlForProviderChange(
+  previousProviderId: string,
+  nextProviderId: string,
+  currentBaseUrl: string,
+  customNodeBaseUrls?: ReadonlyMap<string, string>
+): string {
+  const defaultFor = (id: string): string =>
+    customNodeBaseUrls?.get(id)?.trim() ||
+    BUILTIN_PROVIDER_DEFS.find((def) => def.id === id)?.defaultBaseUrl ||
+    'https://api.openai.com/v1';
+
+  const trimmed = currentBaseUrl.trim();
+  const prevDefault = defaultFor(previousProviderId);
+  if (!trimmed || trimmed === prevDefault) {
+    return defaultFor(nextProviderId);
+  }
+  return currentBaseUrl;
+}
+
+function customNodeMeta(node: ProviderNode): {
+  subtitle: string;
+  badgeLabel: string;
+  shortCode: string;
+  iconId: string;
+  color: string;
+} {
   if (node.type === 'anthropic-compatible') {
-    return { subtitle: 'Anthropic Compatible', badgeLabel: 'Messages', shortCode: 'AC' };
+    return {
+      subtitle: 'Anthropic Compatible',
+      badgeLabel: 'Messages',
+      shortCode: 'AC',
+      iconId: 'anthropic-m',
+      color: '#D97757'
+    };
   }
   const apiType = typeof node.data.apiType === 'string' ? node.data.apiType : '';
+  const isResponses = apiType === 'responses';
   return {
     subtitle: 'OpenAI Compatible',
-    badgeLabel: apiType === 'responses' ? 'Responses' : 'Chat',
-    shortCode: 'OC'
+    badgeLabel: isResponses ? 'Responses' : 'Chat',
+    shortCode: 'OC',
+    iconId: isResponses ? 'oai-r' : 'oai-cc',
+    color: '#10A37F'
   };
 }
 
@@ -276,9 +278,21 @@ function extractConnectionPrefix(conns: ReadonlyArray<ProviderConnection>): stri
 export interface ProviderCatalog {
   customCards: ProviderCardItem[];
   builtinCards: ProviderCardItem[];
+  freeTierCards: ProviderCardItem[];
+  apiKeyCards: ProviderCardItem[];
 }
 
-/** Group provider connections and custom nodes into 9router-style Custom + Built-in provider cards. */
+function sortProviderCards(cards: ReadonlyArray<ProviderCardItem>): ProviderCardItem[] {
+  return [...cards].sort((a, b) => {
+    const aConn = a.stats.connectedCount > 0 ? 1 : 0;
+    const bConn = b.stats.connectedCount > 0 ? 1 : 0;
+    if (aConn !== bConn) return bConn - aConn;
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+/** Group provider connections and custom nodes into 9router-style Custom + Free Tier + API Key provider cards. */
 export function buildProviderCatalog(
   connections: ReadonlyArray<ProviderConnection>,
   nodes: ReadonlyArray<ProviderNode>
@@ -296,7 +310,7 @@ export function buildProviderCatalog(
     list.sort((a, b) => (a.priority - b.priority) || a.name.localeCompare(b.name));
   }
 
-  const customCards: ProviderCardItem[] = nodes.map((node) => {
+  const customCards: ProviderCardItem[] = nodes.map((node, index) => {
     const meta = customNodeMeta(node);
     const nodeConns = byProvider.get(node.id) ?? [];
     const baseUrl = typeof node.data.baseUrl === 'string' ? node.data.baseUrl : '';
@@ -308,9 +322,13 @@ export function buildProviderCatalog(
       id: node.id,
       name: node.name || node.id,
       kind: 'custom',
+      category: 'apikey',
       subtitle: meta.subtitle,
       badgeLabel: meta.badgeLabel,
       shortCode: meta.shortCode,
+      iconId: meta.iconId,
+      color: meta.color,
+      priority: index,
       prefix: nodePrefix,
       defaultBaseUrl: baseUrl || 'https://api.openai.com/v1',
       node,
@@ -327,9 +345,13 @@ export function buildProviderCatalog(
       id: def.id,
       name: def.name,
       kind: 'builtin',
+      category: def.category,
       subtitle: def.subtitle,
       badgeLabel: def.badgeLabel,
       shortCode: def.shortCode,
+      iconId: def.iconId,
+      color: def.color,
+      priority: def.priority,
       prefix: extractConnectionPrefix(providerConns),
       defaultBaseUrl: def.defaultBaseUrl,
       node: null,
@@ -346,9 +368,13 @@ export function buildProviderCatalog(
       id: providerId,
       name: providerId,
       kind: 'builtin',
+      category: 'apikey',
       subtitle: 'Configured Provider',
       badgeLabel: 'Custom ID',
       shortCode: providerId.slice(0, 2).toUpperCase() || 'PR',
+      iconId: providerId,
+      color: '',
+      priority: 999,
       prefix: extractConnectionPrefix(providerConns),
       defaultBaseUrl: typeof firstUrl === 'string' ? firstUrl : 'https://api.openai.com/v1',
       node: null,
@@ -357,7 +383,14 @@ export function buildProviderCatalog(
     });
   }
 
-  return { customCards, builtinCards };
+  const freeTierCards = sortProviderCards(
+    builtinCards.filter((card) => card.category === 'free-tier')
+  );
+  const apiKeyCards = sortProviderCards(
+    builtinCards.filter((card) => card.category === 'apikey')
+  );
+
+  return { customCards, builtinCards, freeTierCards, apiKeyCards };
 }
 
 /** Filter provider cards by search query and connection status. */

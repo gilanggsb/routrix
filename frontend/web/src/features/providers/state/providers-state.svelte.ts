@@ -51,7 +51,8 @@ export class ProvidersState {
   providerFormOptions = $derived(
     this.allCards.map((card) => ({
       id: card.id,
-      label: card.kind === 'custom' ? `${card.name} (${card.subtitle})` : card.name
+      label: card.kind === 'custom' ? `${card.name} (${card.subtitle})` : card.name,
+      defaultBaseUrl: card.defaultBaseUrl
     }))
   );
 

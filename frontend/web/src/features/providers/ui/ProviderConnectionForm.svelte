@@ -7,13 +7,15 @@
   import {
     BUILTIN_PROVIDER_DEFS,
     buildConnectionPayload,
-    connectionDraftFromModel
+    connectionDraftFromModel,
+    resolveBaseUrlForProviderChange
   } from '../logic/providers-pure';
   import type { ProviderConnectionPayload } from '../services/providers-api';
 
   interface ProviderOption {
     id: string;
     label: string;
+    defaultBaseUrl?: string;
   }
 
   interface Props {
@@ -30,13 +32,18 @@
     editing,
     defaultProvider,
     defaultBaseUrl,
-    providerOptions = BUILTIN_PROVIDER_DEFS.map((d) => ({ id: d.id, label: d.name })),
+    providerOptions = BUILTIN_PROVIDER_DEFS.map((d) => ({
+      id: d.id,
+      label: d.name,
+      defaultBaseUrl: d.defaultBaseUrl
+    })),
     busy,
     onsubmitConnection,
     oncancel
   }: Props = $props();
 
   let draft = $state(connectionDraftFromModel(null));
+  let previousProvider = $state('openai');
   let testUi = $state(createActionState());
 
   $effect(() => {
@@ -44,8 +51,31 @@
       provider: defaultProvider,
       baseUrl: defaultBaseUrl
     });
+    previousProvider = draft.provider;
     testUi = createActionState();
   });
+
+  let optionBaseUrls = $derived(
+    new Map(
+      providerOptions
+        .filter((opt) => opt.defaultBaseUrl)
+        .map((opt) => [opt.id, opt.defaultBaseUrl as string])
+    )
+  );
+
+  function handleProviderChange(event: Event) {
+    const nextProvider = (event.currentTarget as HTMLSelectElement).value;
+    if (!editing) {
+      draft.baseUrl = resolveBaseUrlForProviderChange(
+        previousProvider,
+        nextProvider,
+        draft.baseUrl,
+        optionBaseUrls
+      );
+    }
+    draft.provider = nextProvider;
+    previousProvider = nextProvider;
+  }
 
   let selectOptions = $derived(
     !draft.provider || providerOptions.some((opt) => opt.id === draft.provider)
@@ -76,7 +106,7 @@
   </div>
   <div class="rx-field span-all">
     <label for="conn-provider">Provider</label>
-    <select id="conn-provider" bind:value={draft.provider}>
+    <select id="conn-provider" value={draft.provider} onchange={handleProviderChange}>
       {#each selectOptions as option}
         <option value={option.id}>{option.label}</option>
       {/each}

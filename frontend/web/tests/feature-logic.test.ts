@@ -23,6 +23,7 @@ import {
   resolveProviderIconId
 } from '../src/features/providers/logic/provider-icon.ts';
 import {
+  BUILTIN_PROVIDER_DEFS,
   appendModelsPathIfEligible,
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
@@ -38,6 +39,7 @@ import {
   nodeDraftFromModel,
   normalizeProviderModelIds,
   parseFetchedModelIds,
+  resolveBaseUrlForProviderChange,
   resolveProviderModelPrefix,
   summarizeProviderStats
 } from '../src/features/providers/logic/providers-pure.ts';
@@ -448,6 +450,67 @@ describe('providers and keys pure logic', () => {
     assert.equal(filterProviderCards(catalog.customCards, 'premkey', 'connected').length, 1);
     assert.equal(filterProviderCards(catalog.builtinCards, '', 'disabled').map((c) => c.id).join(','), 'custom-legacy');
     assert.equal(filterProviderCards(catalog.builtinCards, 'claude', 'empty').length, 1);
+  });
+
+  it('exposes expanded built-in providers grouped into freeTierCards and apiKeyCards with connected-first sorting', () => {
+    const ids = BUILTIN_PROVIDER_DEFS.map((d) => d.id);
+    assert.ok(ids.length >= 28);
+    assert.equal(new Set(ids).size, ids.length, 'provider IDs must be unique');
+    assert.ok(ids.includes('openrouter'));
+    assert.ok(ids.includes('deepseek'));
+    assert.ok(ids.includes('gemini'));
+    assert.ok(ids.includes('groq'));
+
+    const catalog = buildProviderCatalog(
+      [
+        {
+          id: 'c-ds-1',
+          provider: 'deepseek',
+          authType: 'apikey',
+          name: 'DS Main',
+          email: null,
+          priority: 1,
+          isActive: true,
+          data: { baseUrl: 'https://api.deepseek.com' },
+          createdAt: '',
+          updatedAt: ''
+        },
+        {
+          id: 'c-gq-1',
+          provider: 'groq',
+          authType: 'apikey',
+          name: 'Groq Free',
+          email: null,
+          priority: 1,
+          isActive: true,
+          data: { baseUrl: 'https://api.groq.com/openai/v1' },
+          createdAt: '',
+          updatedAt: ''
+        }
+      ],
+      []
+    );
+
+    assert.ok(catalog.freeTierCards.length >= 8);
+    assert.ok(catalog.apiKeyCards.length >= 20);
+    assert.equal(catalog.freeTierCards[0].id, 'groq', 'connected free-tier provider sorts first');
+    assert.equal(catalog.apiKeyCards[0].id, 'deepseek', 'connected api-key provider sorts first');
+    assert.equal(catalog.freeTierCards.find((c) => c.id === 'openrouter')?.iconId, 'openrouter');
+  });
+
+  it('auto-syncs baseUrl when switching provider unless user entered a custom URL', () => {
+    assert.equal(
+      resolveBaseUrlForProviderChange('openai', 'deepseek', 'https://api.openai.com/v1'),
+      'https://api.deepseek.com'
+    );
+    assert.equal(
+      resolveBaseUrlForProviderChange('openai', 'openrouter', ''),
+      'https://openrouter.ai/api/v1'
+    );
+    assert.equal(
+      resolveBaseUrlForProviderChange('openai', 'deepseek', 'https://my-custom-proxy.example.com/v1'),
+      'https://my-custom-proxy.example.com/v1'
+    );
   });
 
   it('builds api key draft and converts blank accessAllow to null', () => {
