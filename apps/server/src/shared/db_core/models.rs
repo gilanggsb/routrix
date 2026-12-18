@@ -228,13 +228,94 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 }
 
 pub fn default_provider_base_url(provider: &str) -> Option<&'static str> {
-    if provider.eq_ignore_ascii_case("openai") || provider.eq_ignore_ascii_case("openai-responses")
-    {
-        Some("https://api.openai.com/v1")
-    } else if provider.eq_ignore_ascii_case("claude") || provider.eq_ignore_ascii_case("anthropic")
-    {
-        Some("https://api.anthropic.com/v1")
-    } else {
-        None
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "openai" | "openai-responses" | "openai-compatible" => Some("https://api.openai.com/v1"),
+        "claude" | "anthropic" => Some("https://api.anthropic.com/v1"),
+        "openrouter" => Some("https://openrouter.ai/api/v1"),
+        "gemini" => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+        "nvidia" => Some("https://integrate.api.nvidia.com/v1"),
+        "groq" => Some("https://api.groq.com/openai/v1"),
+        "cerebras" => Some("https://api.cerebras.ai/v1"),
+        "byteplus" => Some("https://ark.ap-southeast.bytepluses.com/api/coding/v3"),
+        "huggingface" => Some("https://router.huggingface.co/v1"),
+        "ollama" => Some("https://ollama.com/v1"),
+        "deepseek" => Some("https://api.deepseek.com"),
+        "xai" => Some("https://api.x.ai/v1"),
+        "mistral" => Some("https://api.mistral.ai/v1"),
+        "together" => Some("https://api.together.xyz/v1"),
+        "fireworks" => Some("https://api.fireworks.ai/inference/v1"),
+        "perplexity" => Some("https://api.perplexity.ai"),
+        "cohere" => Some("https://api.cohere.ai/v1"),
+        "nebius" => Some("https://api.studio.nebius.ai/v1"),
+        "sambanova" => Some("https://api.sambanova.ai/v1"),
+        "siliconflow" => Some("https://api.siliconflow.com/v1"),
+        "alicode-intl" => Some("https://coding-intl.dashscope.aliyuncs.com/v1"),
+        "venice" => Some("https://api.venice.ai/api/v1"),
+        "vercel-ai-gateway" => Some("https://ai-gateway.vercel.sh/v1"),
+        "glm" => Some("https://api.z.ai/api/paas/v4"),
+        "minimax" => Some("https://api.minimax.io/v1"),
+        "kimi" => Some("https://api.moonshot.ai/v1"),
+        "chutes" => Some("https://llm.chutes.ai/v1"),
+        "hyperbolic" => Some("https://api.hyperbolic.xyz/v1"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_provider_base_url;
+
+    #[test]
+    fn default_provider_base_url_covers_builtin_catalog_case_insensitively() {
+        let cases = [
+            ("openai", "https://api.openai.com/v1"),
+            ("openai-responses", "https://api.openai.com/v1"),
+            ("openai-compatible", "https://api.openai.com/v1"),
+            ("claude", "https://api.anthropic.com/v1"),
+            ("anthropic", "https://api.anthropic.com/v1"),
+            ("OpenRouter", "https://openrouter.ai/api/v1"),
+            (
+                "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            ),
+            ("nvidia", "https://integrate.api.nvidia.com/v1"),
+            ("groq", "https://api.groq.com/openai/v1"),
+            ("cerebras", "https://api.cerebras.ai/v1"),
+            (
+                "byteplus",
+                "https://ark.ap-southeast.bytepluses.com/api/coding/v3",
+            ),
+            ("huggingface", "https://router.huggingface.co/v1"),
+            ("ollama", "https://ollama.com/v1"),
+            ("DEEPSEEK", "https://api.deepseek.com"),
+            ("xai", "https://api.x.ai/v1"),
+            ("mistral", "https://api.mistral.ai/v1"),
+            ("together", "https://api.together.xyz/v1"),
+            ("fireworks", "https://api.fireworks.ai/inference/v1"),
+            ("perplexity", "https://api.perplexity.ai"),
+            ("cohere", "https://api.cohere.ai/v1"),
+            ("nebius", "https://api.studio.nebius.ai/v1"),
+            ("sambanova", "https://api.sambanova.ai/v1"),
+            ("siliconflow", "https://api.siliconflow.com/v1"),
+            (
+                "alicode-intl",
+                "https://coding-intl.dashscope.aliyuncs.com/v1",
+            ),
+            ("venice", "https://api.venice.ai/api/v1"),
+            ("vercel-ai-gateway", "https://ai-gateway.vercel.sh/v1"),
+            ("glm", "https://api.z.ai/api/paas/v4"),
+            ("minimax", "https://api.minimax.io/v1"),
+            ("kimi", "https://api.moonshot.ai/v1"),
+            ("chutes", "https://llm.chutes.ai/v1"),
+            ("hyperbolic", "https://api.hyperbolic.xyz/v1"),
+        ];
+        for (provider, expected) in cases {
+            assert_eq!(
+                default_provider_base_url(provider),
+                Some(expected),
+                "unexpected default base URL for {provider}"
+            );
+        }
+        assert_eq!(default_provider_base_url("unknown-custom-provider"), None);
     }
 }

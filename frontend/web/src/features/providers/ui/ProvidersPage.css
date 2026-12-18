@@ -216,6 +216,43 @@
   font-size: 0.95rem;
 }
 
+.providers-page .provider-avatar.has-logo {
+  padding: 0.2rem;
+  overflow: hidden;
+}
+
+.providers-page .provider-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 0.35rem;
+  display: block;
+}
+
+.providers-page .show-all-providers-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px dashed rgba(120, 212, 255, 0.42);
+  border-radius: 0.65rem;
+  background: transparent;
+  color: var(--rx-accent);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.providers-page .show-all-providers-btn:hover {
+  border-color: var(--rx-accent);
+  background: rgba(120, 212, 255, 0.08);
+}
+
 .providers-page .provider-card-meta {
   min-width: 0;
 }

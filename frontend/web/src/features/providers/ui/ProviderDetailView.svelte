@@ -5,6 +5,7 @@
   import BulkSelectBar from '../../dashboard/components/BulkSelectBar.svelte';
   import AvailableModelsCard from './AvailableModelsCard.svelte';
   import ConnectionRow from './ConnectionRow.svelte';
+  import ProviderIcon from './ProviderIcon.svelte';
 
   interface Props {
     card: ProviderCardItem;
@@ -84,9 +85,14 @@
 
   <div class="detail-hero">
     <div class="provider-card-identity">
-      <span class="provider-avatar lg" class:custom={card.kind === 'custom'}>
-        {card.shortCode}
-      </span>
+      <ProviderIcon
+        providerId={card.iconId}
+        alt={card.name}
+        shortCode={card.shortCode}
+        color={card.color}
+        size="lg"
+        custom={card.kind === 'custom'}
+      />
       <div>
         <div class="detail-title-line">
           <h2>{card.name}</h2>

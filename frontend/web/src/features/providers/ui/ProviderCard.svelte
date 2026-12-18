@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ProviderCardItem } from '../logic/providers-pure';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
+  import ProviderIcon from './ProviderIcon.svelte';
 
   interface Props {
     card: ProviderCardItem;
@@ -26,9 +27,13 @@
 >
   <div class="provider-card-main">
     <div class="provider-card-identity">
-      <span class="provider-avatar" class:custom={card.kind === 'custom'}>
-        {card.shortCode}
-      </span>
+      <ProviderIcon
+        providerId={card.iconId}
+        alt={card.name}
+        shortCode={card.shortCode}
+        color={card.color}
+        custom={card.kind === 'custom'}
+      />
       <div class="provider-card-meta">
         <h3>{card.name}</h3>
         <div class="provider-card-status">
