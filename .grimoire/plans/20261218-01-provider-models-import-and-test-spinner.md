@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Provider `/models` Import Endpoint & Model Test Spinner
@@ -17,7 +17,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Upstream API key leakage in error responses: covered by T1 (assert error response omits secret key)
 - Unauthenticated access to decrypted connection credentials: covered by T1 (assert `401 Unauthorized` without session cookie)
 **Created:** 2026-12-18 14:32 (+07:00)
-**Updated:** 2026-12-18 14:46 (+07:00)
+**Updated:** 2026-12-18 14:49 (+07:00)
 
 ## Tasks
 
@@ -56,7 +56,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: none: manifest and matrix are static 1:1 tables validated by the corpus test.
 - Verify: `cargo test --manifest-path apps/server/Cargo.toml --test compatibility_corpus` -> passes with 0 failures.
 
-### [ ] T3. Show loading spinner on model test icon button in `AvailableModelsCard`
+### [x] T3. Show loading spinner on model test icon button in `AvailableModelsCard`
 
 - Waits on: none
 - Files:

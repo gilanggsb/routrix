@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Bot, CheckCircle2, Download, FlaskConical, Plus, Trash2, XCircle } from '@lucide/svelte';
+  import { Bot, CheckCircle2, Download, FlaskConical, LoaderCircle, Plus, Trash2, XCircle } from '@lucide/svelte';
   import type { ProviderConnection } from '../../../lib/api-client';
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import type { ProviderCardItem, ProviderModelRow } from '../logic/providers-pure';
@@ -108,6 +108,7 @@
     <div class="model-rows-list">
       {#each modelRows as row (row.fullModel)}
         {@const status = testStatuses[row.fullModel]}
+        {@const isTesting = testingModel === row.fullModel}
         <div
           class="model-row"
           class:status-ok={status === 'ok'}
@@ -142,12 +143,17 @@
                 <button
                   type="button"
                   class="rx-icon-btn small"
-                  title="Test model"
-                  aria-label={`Test ${row.fullModel}`}
-                  disabled={busy || testingModel === row.fullModel || !activeConnection}
+                  title={isTesting ? `Testing ${row.fullModel}...` : 'Test model'}
+                  aria-label={isTesting ? `Testing ${row.fullModel}` : `Test ${row.fullModel}`}
+                  aria-busy={isTesting}
+                  disabled={busy || testingModel !== null || !activeConnection}
                   onclick={() => void handleTest(row.fullModel)}
                 >
-                  <FlaskConical size={14} />
+                  {#if isTesting}
+                    <LoaderCircle size={14} class="rx-spin" aria-hidden="true" />
+                  {:else}
+                    <FlaskConical size={14} aria-hidden="true" />
+                  {/if}
                 </button>
               </div>
             </div>

@@ -3,28 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md (in-progress)
+Latest plan: .grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md (done)
 
-## Active: Provider /models import endpoint & model test spinner
+## Done: Provider /models import endpoint & model test spinner
 
-**Started:** 2026-12-18 14:35 +07:00
-**Goal:** Implement `GET /api/providers/{id}/models` and add a loading spinner on the per-model test button.
-**Plan:** `.grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md`
-**Next:** T3
+**Completed:** 2026-12-18 14:49 +07:00 | **Started:** 2026-12-18
+**Summary:** Implemented `GET /api/providers/{id}/models` (SSRF-guarded, Claude/OpenAI auth, node URL fallback), promoted it to `NativeVerified` in the compatibility corpus, and added a `LoaderCircle` loading spinner on the per-model test button.
 
-### Decisions
-
-- Executing T1–T3 sequentially via subagent (`Model: flash` / Hydrogen) so each task produces a clean per-task commit (2026-12-18)
-
-### Blockers
-
-- none
-
-### Log
-
-- 2026-12-18 14:35: Plan approved; created branch `feat/provider-models-import-and-test-spinner`; starting T1.
-- 2026-12-18 14:44: T1 verified (`cargo test --manifest-path apps/server/Cargo.toml provider_models_import` 1/1 pass after initial red run); moving to T2.
-- 2026-12-18 14:46: T2 verified (`cargo test --manifest-path apps/server/Cargo.toml --test compatibility_corpus` 2/2 pass); moving to T3.
+All 3 tasks committed on `feat/provider-models-import-and-test-spinner` via Hydrogen subagents (`012a0ed`, `53d0851`, T3).
 
 ## Done: Default password, forced change, reset
 
