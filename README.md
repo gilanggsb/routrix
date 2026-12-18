@@ -159,6 +159,8 @@ Settings for both local and Docker targets can live in `.env` (see `.env.example
 - [Request flow](docs/request-flow.md): what happens to a `/v1/*` request.
 - [API key limits and quotas](docs/api-keys.md)
 - [Usage API](docs/usage-api.md): periods, history and breakdown queries.
+- [Pricing resolution & catalog sync](docs/pricing-sync.md): 6-step cost fallback,
+  `models.dev` ETag sync flow, Settings controls and zero-cost backfill.
 - [Logging and diagnostics](docs/logging.md): log fields, `x-request-id`
   correlation, console-log filters, Docker logs.
 - [DESIGN.md](DESIGN.md): dashboard visual design notes.

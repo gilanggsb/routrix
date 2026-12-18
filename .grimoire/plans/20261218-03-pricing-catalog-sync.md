@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: 9router-Parity Pricing Engine, `models.dev` Catalog Sync & Settings Controls
@@ -63,7 +63,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Sync in progress (`busy`/`running`): disables `Sync Now` and shows loading state without double submission (test: `svelte-check` + `feature-logic.test.ts`)
 - Verify: `npm --prefix frontend/web run test:unit && npm --prefix frontend/web run check && npm --prefix frontend/web run build` -> all unit tests, `svelte-check` (0 errors), and production build pass.
 
-### [ ] T5. Update documentation and add Mermaid pricing sync flow diagram
+### [x] T5. Update documentation and add Mermaid pricing sync flow diagram
 
 - Waits on: T4
 - Files: `docs/pricing-sync.md` (new), `docs/usage-api.md` (edit), `README.md` (edit)
