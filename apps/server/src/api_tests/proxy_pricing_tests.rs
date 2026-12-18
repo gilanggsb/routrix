@@ -275,3 +275,231 @@ async fn proxy_pool_probe_gateway_proxy_tunnel_and_pricing_metering_work_end_to_
     db.close().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn pricing_sync_routes_settings_validation_and_etag_304() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use super::helpers::{auth_config, temp_test_dir};
+    use crate::{
+        api::{ManualClock, production_router_with_outbound_and_pricing_url},
+        auth::CookieTransport,
+        db::Database,
+        keys::{ExternalKeyProvider, InMemoryKeyProvider},
+        outbound::{OutboundClient, OutboundClientConfig, StaticDnsResolver},
+    };
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = hits.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((sock, _)) = listener.accept().await else {
+                break;
+            };
+            let hits_inner = hits_clone.clone();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(sock);
+                let mut line = String::new();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let mut if_none_match = None;
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).await.unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':')
+                        && k.trim().eq_ignore_ascii_case("if-none-match")
+                    {
+                        if_none_match = Some(v.trim().to_owned());
+                    }
+                }
+                let count = hits_inner.fetch_add(1, Ordering::SeqCst);
+                let mut sock = reader.into_inner();
+                let resp = if if_none_match.as_deref() == Some("\"v1-etag\"") {
+                    "HTTP/1.1 304 Not Modified\r\nETag: \"v1-etag\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                } else if count == 0 {
+                    let body = json!({
+                        "acme": {
+                            "models": {
+                                "acme-pro-1": { "cost": { "input": 1.5, "output": 4.5, "cache_read": 0.15 } }
+                            }
+                        }
+                    })
+                    .to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"v1-etag\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                } else {
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+                };
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let root = temp_test_dir("pricing-sync-api");
+    let db = Arc::new(Database::open(&root).await.unwrap());
+    let keys: Arc<dyn ExternalKeyProvider> =
+        Arc::new(InMemoryKeyProvider::single(1, [0x79u8; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
+    let resolver = Arc::new(StaticDnsResolver::new(vec![(
+        "models.example.test".to_owned(),
+        vec![localhost_entry("models.example.test").1],
+    )]));
+    let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+        resolver,
+        OutboundClientConfig::default(),
+        vec![port],
+    ));
+    let clock = Arc::new(ManualClock::new(1_765_400_000));
+    let router = production_router_with_outbound_and_pricing_url(
+        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Some(db.clone()),
+        Some(keys),
+        outbound,
+        clock.clone(),
+        format!("http://models.example.test:{port}/api.json"),
+    )
+    .layer(axum::extract::connect_info::MockConnectInfo(
+        "127.0.0.1:4320".parse::<std::net::SocketAddr>().unwrap(),
+    ));
+
+    // 1. Unauthenticated GET/POST rejected with 401.
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/pricing/sync")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let cookie = cookie_from(&login(&router, PASSWORD).await);
+    let csrf = csrf_for(&router, &cookie).await;
+
+    // Missing CSRF/Origin on POST /api/pricing/sync is rejected.
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/pricing/sync")
+                    .header(COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // 2. Settings validation rejects invalid interval & accepts valid sync settings.
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(authed_request(
+                Method::PATCH,
+                "/api/settings",
+                &cookie,
+                &csrf,
+                r#"{"pricingSyncIntervalHours":999}"#,
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(authed_request(
+                Method::PATCH,
+                "/api/settings",
+                &cookie,
+                &csrf,
+                r#"{"pricingSyncEnabled":true,"pricingSyncIntervalHours":12}"#,
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    // 3. First POST /api/pricing/sync fetches 200 OK and stores slim catalog.
+    let first_sync = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/pricing/sync",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(first_sync.status(), StatusCode::OK);
+    let first_json = response_json(first_sync).await;
+    assert_eq!(first_json["enabled"], true);
+    assert_eq!(first_json["intervalHours"], 12);
+    assert_eq!(first_json["modelCount"], 2);
+    assert!(first_json["lastError"].is_null());
+    let first_ts = first_json["lastSyncedAt"].as_str().unwrap().to_owned();
+
+    // 4. Second POST /api/pricing/sync sends If-None-Match -> 304 Not Modified, updates timestamp.
+    clock.set(1_765_400_005);
+    let second_sync = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/pricing/sync",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(second_sync.status(), StatusCode::OK);
+    let second_json = response_json(second_sync).await;
+    assert_eq!(second_json["modelCount"], 2);
+    assert!(second_json["lastError"].is_null());
+    assert_ne!(second_json["lastSyncedAt"].as_str().unwrap(), first_ts);
+
+    // 5. GET /api/pricing/sync reflects persisted status.
+    let status_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/pricing/sync")
+                .header(COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status_res.status(), StatusCode::OK);
+    let status_json = response_json(status_res).await;
+    assert_eq!(status_json["modelCount"], 2);
+    assert_eq!(status_json["running"], false);
+
+    server_task.abort();
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

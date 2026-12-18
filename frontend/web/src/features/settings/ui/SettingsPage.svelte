@@ -5,6 +5,7 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
+  import PricingSyncCard from './PricingSyncCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import './SettingsPage.css';
 
@@ -25,6 +26,16 @@
     loading={state.loading}
     busy={state.ui.busy}
     onsave={state.saveSettings}
+  />
+  <PricingSyncCard
+    initialValues={state.pricingSyncForm}
+    status={state.pricingSyncStatus}
+    loading={state.loading}
+    busy={state.ui.busy}
+    syncing={state.syncingPricing}
+    onsave={state.savePricingSync}
+    onreset={state.resetPricingSyncDefaults}
+    onsync={state.syncPricingNow}
   />
   <section class="rx-card" aria-labelledby="settings-password-heading">
     <div class="settings-card-header">

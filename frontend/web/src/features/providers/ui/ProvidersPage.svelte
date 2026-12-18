@@ -89,10 +89,12 @@
       catalog={state.catalog}
       loading={state.loading}
       busy={state.ui.busy}
+      showAllApiKey={state.showAllApiKey}
       onopenProvider={openProvider}
       onaddConnection={() => state.openAddConnectionModal(null)}
       onaddNode={state.openAddNodeModal}
       ontoggleProvider={(c, next) => void state.toggleProviderActive(c, next)}
+      ontoggleShowAllApiKey={state.toggleShowAllApiKey}
     />
   {/if}
 

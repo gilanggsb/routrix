@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 
@@ -8,7 +10,10 @@ use crate::shared::db_core::{
     sanitize_request_details_json,
 };
 
-use super::key_usage::add_key_usage;
+use super::{
+    key_usage::add_key_usage,
+    pricing::{compute_token_cost, resolve_pricing_rate_with_catalog},
+};
 
 pub(crate) struct RequestDetailFilters {
     pub provider: Option<String>,
@@ -312,6 +317,92 @@ impl Database {
             })
             .collect())
     }
+
+    /// Recomputes `cost` for historical `usageHistory` rows saved with `cost = 0.0`
+    /// and syncs affected `usageDaily` cost rollups. Idempotent: rows that already
+    /// have `cost > 0` or still resolve to `0` are left untouched.
+    pub async fn backfill_zero_usage_costs(&self) -> Result<usize, DbError> {
+        let overrides = self.load_pricing_overrides().await?;
+        let synced = self.load_synced_pricing_catalog().await?;
+        let rows = sqlx::query(
+            "SELECT id, substr(timestamp, 1, 10) AS dateKey, provider, model, promptTokens, completionTokens, cachedTokens FROM usageHistory WHERE cost = 0.0 AND (promptTokens > 0 OR completionTokens > 0)",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut updates: Vec<(i64, String, f64)> = Vec::new();
+        for row in rows {
+            let id: i64 = row.get("id");
+            let date_key: String = row.get("dateKey");
+            let provider: Option<String> = row.get("provider");
+            let model: Option<String> = row.get("model");
+            let prompt: i64 = row.get("promptTokens");
+            let completion: i64 = row.get("completionTokens");
+            let cached: i64 = row.get("cachedTokens");
+            let Some(rate) = resolve_pricing_rate_with_catalog(
+                &overrides,
+                &synced,
+                provider.as_deref().unwrap_or(""),
+                model.as_deref().unwrap_or(""),
+            ) else {
+                continue;
+            };
+            let cost = compute_token_cost(rate, prompt, completion, cached);
+            if cost.is_finite() && cost > 0.0 {
+                updates.push((id, date_key, cost));
+            }
+        }
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        let mut affected_days = BTreeSet::new();
+        let mut tx = self.pool.begin().await?;
+        for (id, date_key, cost) in &updates {
+            sqlx::query("UPDATE usageHistory SET cost = ? WHERE id = ? AND cost = 0.0")
+                .bind(*cost)
+                .bind(*id)
+                .execute(&mut *tx)
+                .await?;
+            affected_days.insert(date_key.clone());
+        }
+        recompute_daily_cost_rollups(&mut tx, &affected_days).await?;
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(updates.len())
+    }
+}
+
+async fn recompute_daily_cost_rollups(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    affected_days: &BTreeSet<String>,
+) -> Result<(), DbError> {
+    for date_key in affected_days {
+        let Some(raw) =
+            sqlx::query_scalar::<_, String>("SELECT data FROM usageDaily WHERE dateKey = ?")
+                .bind(date_key)
+                .fetch_optional(&mut **tx)
+                .await?
+        else {
+            continue;
+        };
+        let Ok(Value::Object(mut daily_map)) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let total_cost: f64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(cost), 0.0) FROM usageHistory WHERE substr(timestamp, 1, 10) = ?",
+        )
+        .bind(date_key)
+        .fetch_one(&mut **tx)
+        .await?;
+        daily_map.insert("cost".to_owned(), json!(total_cost));
+        let encoded =
+            serde_json::to_string(&Value::Object(daily_map)).map_err(|_| DbError::InvalidInput)?;
+        sqlx::query("UPDATE usageDaily SET data = ? WHERE dateKey = ?")
+            .bind(encoded)
+            .bind(date_key)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn upsert_daily_usage_rollup(

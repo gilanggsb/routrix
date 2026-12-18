@@ -4,8 +4,55 @@ export const MIN_BACKUP_PASSPHRASE_LENGTH = 12;
 
 export type DefaultFallbackStrategy = 'fallback' | 'round-robin';
 
+export type PricingSyncIntervalHours = 6 | 12 | 24 | 168;
+
+export const PRICING_SYNC_INTERVAL_OPTIONS: readonly PricingSyncIntervalHours[] = [6, 12, 24, 168];
+
+export interface PricingSyncFormValues {
+  pricingSyncEnabled: boolean;
+  pricingSyncIntervalHours: PricingSyncIntervalHours;
+}
+
+export const DEFAULT_PRICING_SYNC_VALUES: PricingSyncFormValues = {
+  pricingSyncEnabled: true,
+  pricingSyncIntervalHours: 24
+};
+
 export interface SettingsFormValues {
   fallbackStrategy: DefaultFallbackStrategy;
+}
+
+/** Validate that a value is one of the allowed pricing sync intervals in hours. */
+export function isValidPricingSyncInterval(value: unknown): value is PricingSyncIntervalHours {
+  return (
+    typeof value === 'number' &&
+    (PRICING_SYNC_INTERVAL_OPTIONS as readonly number[]).includes(value)
+  );
+}
+
+/** Extract pricing catalog sync settings with safe defaults. */
+export function extractPricingSyncValues(
+  settingsBody: Record<string, unknown>
+): PricingSyncFormValues {
+  const enabled =
+    typeof settingsBody.pricingSyncEnabled === 'boolean'
+      ? settingsBody.pricingSyncEnabled
+      : DEFAULT_PRICING_SYNC_VALUES.pricingSyncEnabled;
+  const interval = isValidPricingSyncInterval(settingsBody.pricingSyncIntervalHours)
+    ? settingsBody.pricingSyncIntervalHours
+    : DEFAULT_PRICING_SYNC_VALUES.pricingSyncIntervalHours;
+  return {
+    pricingSyncEnabled: enabled,
+    pricingSyncIntervalHours: interval
+  };
+}
+
+/** Build a settings PATCH payload for pricing catalog sync configuration. */
+export function buildPricingSyncPatch(values: PricingSyncFormValues): Record<string, unknown> {
+  return {
+    pricingSyncEnabled: values.pricingSyncEnabled,
+    pricingSyncIntervalHours: values.pricingSyncIntervalHours
+  };
 }
 
 export type ImportFormatKind = 'routrix-v1' | 'routrix-v2' | 'legacy-9router' | 'unknown';

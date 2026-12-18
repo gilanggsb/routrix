@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Plus, Puzzle, Server } from '@lucide/svelte';
+  import { ChevronDown, KeyRound, Plus, Puzzle, Sparkles } from '@lucide/svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
   import {
     filterProviderCards,
@@ -14,31 +14,61 @@
     catalog: ProviderCatalog;
     loading: boolean;
     busy: boolean;
+    showAllApiKey?: boolean;
     onopenProvider: (id: string) => void;
     onaddConnection: () => void;
     onaddNode: (nodeType: 'openai-compatible' | 'anthropic-compatible') => void;
     ontoggleProvider: (card: ProviderCardItem, nextActive: boolean) => void;
+    ontoggleShowAllApiKey?: () => void;
   }
 
   let {
     catalog,
     loading,
     busy,
+    showAllApiKey = false,
     onopenProvider,
     onaddConnection,
     onaddNode,
-    ontoggleProvider
+    ontoggleProvider,
+    ontoggleShowAllApiKey
   }: Props = $props();
+
+  const APIKEY_INITIAL_VISIBLE = 16;
 
   let searchQuery = $state('');
   let statusFilter: ProviderStatusFilter = $state('all');
+  let localShowAllApiKey = $state(false);
+  let effectiveShowAllApiKey = $derived(showAllApiKey || localShowAllApiKey);
 
+  let isFiltering = $derived(searchQuery.trim().length > 0 || statusFilter !== 'all');
   let filteredCustomCards = $derived(
     filterProviderCards(catalog.customCards, searchQuery, statusFilter)
   );
-  let filteredBuiltinCards = $derived(
-    filterProviderCards(catalog.builtinCards, searchQuery, statusFilter)
+  let filteredFreeTierCards = $derived(
+    filterProviderCards(catalog.freeTierCards, searchQuery, statusFilter)
   );
+  let filteredApiKeyCards = $derived(
+    filterProviderCards(catalog.apiKeyCards, searchQuery, statusFilter)
+  );
+  let visibleApiKeyCards = $derived(
+    isFiltering || effectiveShowAllApiKey
+      ? filteredApiKeyCards
+      : filteredApiKeyCards.slice(0, APIKEY_INITIAL_VISIBLE)
+  );
+  let hiddenApiKeyCount = $derived(
+    Math.max(0, filteredApiKeyCards.length - visibleApiKeyCards.length)
+  );
+
+  function handleShowAllClick(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (ontoggleShowAllApiKey) {
+      ontoggleShowAllApiKey();
+    } else {
+      localShowAllApiKey = true;
+    }
+  }
 </script>
 
 <SsrfTargetValidator {busy} />
@@ -128,21 +158,22 @@
     {/if}
   </section>
 
-  <section class="provider-section" aria-labelledby="core-providers-heading">
+  <section class="provider-section" aria-labelledby="free-tier-providers-heading">
     <div class="section-header">
       <div class="card-header-title">
-        <Server size={17} class="card-header-icon" />
-        <h2 id="core-providers-heading">Core Providers</h2>
+        <Sparkles size={17} class="card-header-icon" />
+        <h2 id="free-tier-providers-heading">Free Tier Providers</h2>
+        <span class="rx-badge">{filteredFreeTierCards.length}</span>
       </div>
     </div>
 
-    {#if filteredBuiltinCards.length === 0}
+    {#if filteredFreeTierCards.length === 0}
       <div class="empty-dashed-box">
-        <span class="rx-muted">No core providers match your search or status filter.</span>
+        <span class="rx-muted">No free tier providers match your search or status filter.</span>
       </div>
     {:else}
       <div class="providers-grid">
-        {#each filteredBuiltinCards as card (card.id)}
+        {#each filteredFreeTierCards as card (card.id)}
           <ProviderCard
             {card}
             {busy}
@@ -151,6 +182,43 @@
           />
         {/each}
       </div>
+    {/if}
+  </section>
+
+  <section class="provider-section" aria-labelledby="apikey-providers-heading">
+    <div class="section-header">
+      <div class="card-header-title">
+        <KeyRound size={17} class="card-header-icon" />
+        <h2 id="apikey-providers-heading">API Key Providers</h2>
+        <span class="rx-badge">{filteredApiKeyCards.length}</span>
+      </div>
+    </div>
+
+    {#if filteredApiKeyCards.length === 0}
+      <div class="empty-dashed-box">
+        <span class="rx-muted">No API key providers match your search or status filter.</span>
+      </div>
+    {:else}
+      <div class="providers-grid">
+        {#each visibleApiKeyCards as card (card.id)}
+          <ProviderCard
+            {card}
+            {busy}
+            onopen={onopenProvider}
+            {ontoggleProvider}
+          />
+        {/each}
+      </div>
+      {#if hiddenApiKeyCount > 0}
+        <button
+          type="button"
+          class="show-all-providers-btn"
+          onclick={handleShowAllClick}
+        >
+          <ChevronDown size={16} />
+          <span>Show all {filteredApiKeyCards.length} API key providers</span>
+        </button>
+      {/if}
     {/if}
   </section>
 {/if}

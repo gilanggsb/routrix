@@ -22,6 +22,7 @@ pub const SETTINGS_DATABASE: &str = "/api/settings/database";
 
 pub const PROVIDERS: &str = "/api/providers";
 pub const PROVIDER_BY_ID: &str = "/api/providers/{id}";
+pub const PROVIDER_MODELS_BY_ID: &str = "/api/providers/{id}/models";
 pub const PROVIDERS_VALIDATE: &str = "/api/providers/validate";
 
 pub const PROVIDER_NODES: &str = "/api/provider-nodes";
@@ -33,6 +34,7 @@ pub const PROXY_POOL_BY_ID: &str = "/api/proxy-pools/{id}";
 pub const PROXY_POOL_TEST: &str = "/api/proxy-pools/{id}/test";
 
 pub const PRICING: &str = "/api/pricing";
+pub const PRICING_SYNC: &str = "/api/pricing/sync";
 
 pub const USAGE: &str = "/api/usage";
 pub const USAGE_STATS: &str = "/api/usage/stats";

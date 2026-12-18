@@ -3,7 +3,32 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261215-01-default-password-change.md (done)
+Latest plan: .grimoire/plans/20261218-05-ci-cache.md (done)
+
+## Done: Percepat CI Routrix — Phase 1 dan 2
+
+**Completed:** 2026-12-18 21:45 +07:00 | **Started:** 2026-12-18 21:05 +07:00 | **Branch:** `ci/optimize-build-cache` | **Plan:** `.grimoire/plans/20261218-05-ci-cache.md`
+**Summary:** Recorded empirical GHA baseline & contract across PR (`n=6`, median wall `255.0s`, runner `626.5s`), `push` `development` (`n=3`), `release` (`n=1`), and cold runs in `.grimoire/evidence/ci-cache.md` (T1); pinned `taiki-e/install-action` (`v2.91.3` SHA `501bf35...`, `cargo-deny@0.22.3`, removed unused `rust-cache` in `supply-chain`) and enabled `npm ci --prefer-offline --no-audit` in `frontend`/`e2e` (T2); split `Dockerfile` Stage 2 with `cargo-chef` `v0.1.78` (`TARGETARCH`-verified SHA256, `/src/target` retained in image layer for `type=gha,mode=max`) (T4); evaluated Playwright Chromium cache (T3) and `e2e` Rust cache / `sccache` (T5) and retained baseline per the unmeasured-optional rule. All local Rust (`336` default + `337` `e2e-fixture`), `cargo deny check`, frontend (`check`, `78/78` unit, `build`, `npm audit`), and `make test-e2e` (`2/2` + `8/8` + `1/1`) checks passed. Unrun/unmeasured: `actionlint` (not installed), Docker `buildx`/`docker-smoke.sh` (OrbStack stopped; `docker-smoke.sh` CI-only), and 3x post-change GHA Linux runs (branch not pushed by agent).
+Rulings: executed T2 and T4 via parallel subagents (`ci-implementer`) with disjoint files and sequential coordinator commits (`d9365ea`, `0ae47f3`, `a74ffa2`, `57e0683`, T5) per user request (2026-12-18).
+
+## Done: Preserve tool `strict` flag across Chat and Responses translation
+
+**Completed:** 2026-12-18 19:22 +07:00 | **Started:** 2026-12-18 19:10 +07:00 | **Branch:** `subagent` | **Plan:** `.grimoire/plans/20261218-04-preserve-tool-strict.md`
+**Summary:** Merged latest `origin/development` (`f3556cf`), preserved `strict: Option<bool>` through `parse_tools` -> `NormalizedTool` -> Chat/Responses rendering (omitted when absent or targeting Claude; non-booleans ignored), updated `tool_schema_debug` normalized summary, and verified full Rust suites (336 default + 337 `e2e-fixture` tests passed, 0 clippy issues on touched files).
+Rulings: committed Stage 2-3 opt-in tracing/tests separately (`2e2aed6`) so T1 stays surgical; left historical `done` plans in `.grimoire/plans/` untouched to avoid out-of-scope bulk deletion.
+
+## Done: 9router-Parity Pricing Engine, `models.dev` Catalog Sync & Settings Controls
+
+**Completed:** 2026-12-18 15:40 +07:00 | **Started:** 2026-12-18 15:28 +07:00 | **Branch:** `feat/pricing-catalog-sync`
+**Plan:** `.grimoire/plans/20261218-03-pricing-catalog-sync.md`
+**Summary:** Implemented 9router-parity 6-step pricing resolution + `cached_tokens` math (T1), slim `models.dev` catalog parser/cache in SQLite `kv` with export exclusion and idempotent zero-cost backfill (T2), authenticated/CSRF `GET/POST /api/pricing/sync` + settings validation + low-overhead background scheduler (T3), Settings page `PricingSyncCard.svelte` controls + unit tests (T4), and `docs/pricing-sync.md` with Mermaid `flowchart TD` diagram + cross-links (T5). All 328 Rust tests, frontend unit tests, `svelte-check`, and `vite build` passed.
+
+## Done: Provider /models import endpoint & model test spinner
+
+**Completed:** 2026-12-18 14:49 +07:00 | **Started:** 2026-12-18
+**Summary:** Implemented `GET /api/providers/{id}/models` (SSRF-guarded, Claude/OpenAI auth, node URL fallback), promoted it to `NativeVerified` in the compatibility corpus, and added a `LoaderCircle` loading spinner on the per-model test button.
+
+All 3 tasks committed on `feat/provider-models-import-and-test-spinner` via Hydrogen subagents (`012a0ed`, `53d0851`, T3).
 
 ## Done: Default password, forced change, reset
 

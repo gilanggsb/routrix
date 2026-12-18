@@ -525,10 +525,13 @@ pub(crate) async fn usage_request_details_route(
 fn pricing_map_json(rates: &BTreeMap<String, PricingRate>) -> Value {
     let mut map = Map::new();
     for (model, rate) in rates {
-        map.insert(
-            model.clone(),
-            json!({ "input": rate.input, "output": rate.output }),
-        );
+        let mut obj = Map::new();
+        obj.insert("input".to_owned(), json!(rate.input));
+        obj.insert("output".to_owned(), json!(rate.output));
+        if let Some(cached) = rate.cached {
+            obj.insert("cached".to_owned(), json!(cached));
+        }
+        map.insert(model.clone(), Value::Object(obj));
     }
     Value::Object(map)
 }
@@ -642,4 +645,39 @@ pub(crate) async fn pricing_delete_route(
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+pub(crate) async fn pricing_sync_get_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    match state.pricing_sync.status(&db).await {
+        Ok(status) => (StatusCode::OK, Json(status)).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
+}
+
+pub(crate) async fn pricing_sync_post_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let (db, _) = match state.persistence() {
+        Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    let now = state.clock.now();
+    match state.pricing_sync.sync_now(&db, &state.outbound, now).await {
+        Ok(status) => (StatusCode::OK, Json(status)).into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
 }

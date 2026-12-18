@@ -9,6 +9,9 @@ mod sse_from_upstream;
 mod sse_to_client;
 #[cfg(test)]
 mod tests;
+mod tool_schema_debug;
+
+pub(super) use tool_schema_debug::SseToolArgsTraceAccumulator;
 
 use serde_json::Value;
 
@@ -85,6 +88,7 @@ pub struct NormalizedTool {
     pub name: String,
     pub description: Option<String>,
     pub parameters: Value,
+    pub strict: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -104,7 +108,9 @@ pub fn translate_request(
     body: &Value,
 ) -> Result<Value, TranslationError> {
     let normalized = parse_request(from, body)?;
-    Ok(render_request(to, &normalized))
+    let rendered = render_request(to, &normalized);
+    tool_schema_debug::maybe_emit_request_trace(from, to, body, &normalized, &rendered);
+    Ok(rendered)
 }
 
 pub fn translate_response(
@@ -113,7 +119,9 @@ pub fn translate_response(
     body: &Value,
 ) -> Result<Value, TranslationError> {
     let openai = response_to_openai(from, body)?;
-    Ok(openai_to_response(to, &openai))
+    let rendered = openai_to_response(to, &openai);
+    tool_schema_debug::maybe_emit_response_trace(from, to, body, &rendered);
+    Ok(rendered)
 }
 
 pub fn translate_sse_event(
@@ -162,13 +170,23 @@ pub fn aggregate_sse_to_client_json(
     } else {
         let mut state = StreamTranslatorState::default();
         let mut openai_frames = Vec::new();
+        let mut trace =
+            SseToolArgsTraceAccumulator::new_if_enabled(provider_fmt, FormatLabel::OpenAi);
         for frame in frames {
-            openai_frames.extend(translate_sse_event(
-                provider_fmt,
-                FormatLabel::OpenAi,
-                frame,
-                &mut state,
-            ));
+            if let Some(acc) = trace.as_mut() {
+                acc.observe_before(frame);
+            }
+            let translated =
+                translate_sse_event(provider_fmt, FormatLabel::OpenAi, frame, &mut state);
+            if let Some(acc) = trace.as_mut() {
+                for out_frame in &translated {
+                    acc.observe_after(out_frame);
+                }
+            }
+            openai_frames.extend(translated);
+        }
+        if let Some(acc) = trace {
+            acc.finish_and_emit();
         }
         aggregate_openai_sse_to_json(&openai_frames)?
     };

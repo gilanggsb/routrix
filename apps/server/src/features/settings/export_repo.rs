@@ -225,7 +225,7 @@ async fn export_combos(
 async fn export_kv(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
-        "SELECT scope, key, value FROM kv ORDER BY scope, key",
+        "SELECT scope, key, value FROM kv WHERE scope != 'pricing_catalog' ORDER BY scope, key",
         |row| {
             Ok(json!({
                 "scope": row.get::<String, _>("scope"),

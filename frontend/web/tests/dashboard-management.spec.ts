@@ -125,6 +125,15 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('button', { name: 'Validate Target' }).click();
   await expect(page.getByRole('alert')).toContainText(/Request rejected \(400\)/i);
 
+  // Verify Free Tier + API Key catalog sections and "Show all" expansion button.
+  await expect(page.locator('[data-provider-card="openrouter"]')).toBeVisible();
+  const showAllBtn = page.getByRole('button', { name: /Show all \d+ API key providers/i });
+  await expect(showAllBtn).toBeVisible();
+  await expect(page.locator('[data-provider-card="glm"]')).toHaveCount(0);
+  await showAllBtn.click();
+  await expect(page.locator('[data-provider-card="glm"]')).toBeVisible();
+  await expect(showAllBtn).toHaveCount(0);
+
   const providerSecret = 'sk-e2e-upstream-provider-secret';
   await page.locator('[data-provider-card="openai"]').click();
   await expect(page).toHaveURL(/\/dashboard\/providers\?provider=openai$/);
@@ -372,7 +381,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByText('Dashboard Login: Required')).toBeVisible();
   await page.locator('#settings-fallback-strategy').selectOption('round-robin');
   await page.getByRole('button', { name: 'Save Settings' }).click();
-  await expect(page.getByRole('status')).toContainText('Saved server settings.');
+  await expect(page.locator('.rx-banner[role="status"]')).toContainText('Saved server settings.');
 
   await page.getByRole('button', { name: 'Advanced JSON' }).click();
   await expect(page.locator('#settings-json')).toBeVisible();
@@ -496,7 +505,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByLabel('Import candidate summary')).toContainText('1 connections');
   await page.locator('#reauth-password').fill(password);
   await page.getByRole('button', { name: 'Import Database Atomically' }).click();
-  await expect(page.getByRole('status')).toContainText('Imported encrypted database snapshot atomically.');
+  await expect(page.locator('.rx-banner[role="status"]')).toContainText('Imported encrypted database snapshot atomically.');
 
   await page.goto('/dashboard/providers');
   const importedNodeCard = page.locator('[data-provider-card="openai-compatible-chat-5963"]');

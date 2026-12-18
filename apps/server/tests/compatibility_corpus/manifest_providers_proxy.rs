@@ -33,8 +33,8 @@ pub(super) const ENTRIES: &[(&str, RouteDisposition, &str)] = &[
     ),
     (
         "/api/providers/[id]/models",
-        RouteDisposition::DeferredOutOfCore,
-        "Upstream per-connection model discovery deferred outside MVP core",
+        RouteDisposition::NativeVerified,
+        "Rust native session+OutboundClient SSRF-guarded upstream /models discovery",
     ),
     (
         "/api/providers/[id]/overrides",
