@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Lengkapi Katalog Providers & Logo dari Referensi 9router
@@ -14,7 +14,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** OAuth browser/CLI login flow, Web Cookie provider, media-only provider (TTS/STT/Image/Video/Search), dan perubahan protokol translasi baru di `apps/server/src/features/gateway/translate/`.
 **Security:** Path traversal / injeksi URL gambar pada `ProviderIcon`: `resolveProviderIconId()` menormalkan ID ke `[a-z0-9-]` saja dan hanya membentuk path `/providers/${id}.png` yang lolos CSP `img-src 'self'` (covered by T2 & T5). Semua `defaultBaseUrl` menggunakan HTTPS publik yang valid terhadap SSRF guard (covered by T4).
 **Created:** 2026-12-18 14:06 (WIB)
-**Updated:** 2026-12-18 14:06 (WIB)
+**Updated:** 2026-12-18 20:00 (WIB)
 
 ## Tasks
 
@@ -58,7 +58,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: Koneksi orphan/legacy (provider ID tidak ada di `BUILTIN_PROVIDER_DEFS` maupun `nodes`) tetap muncul di `apiKeyCards`/`builtinCards` dengan fallback icon/shortCode; perubahan dropdown provider di mode Edit tidak menimpa `baseUrl` yang sudah tersimpan; dark theme & mobile layout (`<=640px`) tetap rapi sesuai `DESIGN.md`.
 - Verify: `npm --prefix frontend/web run check && npm --prefix frontend/web run test:unit && npm --prefix frontend/web run build` -> 0 error TypeScript/Svelte, semua unit test lulus, `frontend/web/build/providers/*.png` terbentuk
 
-### [ ] T4. Sinkronkan `default_provider_base_url()` di backend Rust
+### [x] T4. Sinkronkan `default_provider_base_url()` di backend Rust
 
 - Waits on: T3
 - Files: `apps/server/src/shared/db_core/models.rs` (edit)
