@@ -33,6 +33,24 @@ export async function fetchProjectedSettings(): Promise<{
   };
 }
 
+export interface PricingSyncStatus {
+  enabled: boolean;
+  intervalHours: number;
+  lastSyncedAt: string | null;
+  modelCount: number;
+  lastError: string | null;
+  running: boolean;
+  backfilledRows?: number;
+}
+
+export async function fetchPricingSyncStatus(): Promise<ApiCallResult<PricingSyncStatus>> {
+  return apiRequest<PricingSyncStatus>(API_ROUTES.pricingSync, { method: 'GET' });
+}
+
+export async function triggerPricingSync(): Promise<ApiCallResult<PricingSyncStatus>> {
+  return apiRequest<PricingSyncStatus>(API_ROUTES.pricingSync, { method: 'POST' });
+}
+
 export async function patchSettings(
   body: Record<string, unknown>
 ): Promise<ApiCallResult<Record<string, unknown>>> {

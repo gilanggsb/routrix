@@ -2,10 +2,13 @@ import { runApiAction, type ActionState } from '../../dashboard/logic/action-run
 import {
   exportDatabaseSnapshot,
   importDatabaseSnapshot,
-  patchSettings
+  patchSettings,
+  triggerPricingSync,
+  type PricingSyncStatus
 } from '../services/settings-api';
 import {
   buildExportSummary,
+  buildPricingSyncPatch,
   buildSettingsPatch,
   detectImportBundleFormat,
   isValidBackupPassphrase,
@@ -14,6 +17,7 @@ import {
   parseImportPayload,
   parseSettingsObject,
   summarizeImportCandidate,
+  type PricingSyncFormValues,
   type SettingsFormValues
 } from './settings-pure';
 
@@ -137,4 +141,42 @@ export async function loadImportJsonFile(ui: ActionState, file: File): Promise<s
         : 'Routrix export v1';
   ui.notice = `Loaded "${file.name}" (${label}). Enter dashboard password to import.`;
   return text;
+}
+
+/** Save pricing catalog sync settings and refresh state. */
+export async function savePricingSyncAction(
+  ui: ActionState,
+  values: PricingSyncFormValues,
+  onSuccess: () => Promise<void>,
+  successNotice = 'Saved pricing catalog sync settings.'
+): Promise<boolean> {
+  const result = await runApiAction(ui, () => patchSettings(buildPricingSyncPatch(values)), {
+    successNotice,
+    onSuccess
+  });
+  return result.ok;
+}
+
+/** Trigger an immediate pricing catalog sync from models.dev and backfill zero-cost rows. */
+export async function triggerPricingSyncAction(
+  ui: ActionState,
+  onSuccess: () => Promise<void>
+): Promise<PricingSyncStatus | null> {
+  const result = await runApiAction(ui, () => triggerPricingSync(), {
+    successNotice: 'Pricing catalog sync completed.',
+    onSuccess
+  });
+  if (!result.ok || !result.data) return null;
+  const status = result.data;
+  if (status.lastError) {
+    ui.notice = '';
+    ui.errorMsg = `Pricing sync failed: ${status.lastError}`;
+  } else {
+    const backfilled = status.backfilledRows ?? 0;
+    ui.notice =
+      backfilled > 0
+        ? `Synced ${status.modelCount.toLocaleString('en-US')} pricing entries and backfilled ${backfilled} usage rows.`
+        : `Synced ${status.modelCount.toLocaleString('en-US')} pricing entries.`;
+  }
+  return status;
 }

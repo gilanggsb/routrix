@@ -9,12 +9,13 @@ Latest plan: .grimoire/plans/20261218-03-pricing-catalog-sync.md (in-progress)
 
 **Started:** 2026-12-18 15:28 +07:00 | **Branch:** `feat/pricing-catalog-sync`
 **Plan:** `.grimoire/plans/20261218-03-pricing-catalog-sync.md`
-**Next:** T4 — Settings page Pricing Catalog Sync card (UI + unit tests)
+**Next:** T5 — Update documentation and add Mermaid pricing sync flow diagram
 
 ### Log
 - T1 done: 9router-parity pricing engine + `cached_tokens` math verified (`cargo test -p server pricing --offline --locked`: 5/5 passed).
 - T2 done: slim `models.dev` parser, SQLite `kv` cache, export exclusion, and idempotent zero-cost backfill verified (`cargo test -p server catalog_sync --offline --locked`: 1/1 passed).
 - T3 done: `GET/POST /api/pricing/sync`, settings validation, and background scheduler verified (`cargo test --workspace --offline --locked`: 328/328 passed).
+- T4 done: `PricingSyncCard.svelte` + Settings state/API/unit tests verified (`test:unit`, `svelte-check`, `vite build` all passed).
 
 ## Done: Provider /models import endpoint & model test spinner
 

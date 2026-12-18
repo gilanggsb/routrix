@@ -52,7 +52,7 @@ _Run or resume: read `references/plan-execute.md`._
   - `304 Not Modified`: updates `lastSyncedAt` without rewriting catalog rows (test: `pricing_sync_routes_settings_validation_and_etag_304`)
 - Verify: `cargo test --workspace --offline --locked` -> full Rust suite passes.
 
-### [ ] T4. Settings page Pricing Catalog Sync card (UI + unit tests)
+### [x] T4. Settings page Pricing Catalog Sync card (UI + unit tests)
 
 - Waits on: T3
 - Files: `DESIGN.md` (read/verify), `frontend/web/src/lib/routes.ts` (edit), `frontend/web/src/features/settings/logic/settings-pure.ts` (edit), `frontend/web/src/features/settings/services/settings-api.ts` (edit), `frontend/web/src/features/settings/state/settings-state.svelte.ts` (edit), `frontend/web/src/features/settings/ui/PricingSyncCard.svelte` (new), `frontend/web/src/features/settings/ui/SettingsPage.svelte` (edit), `frontend/web/tests/feature-logic.test.ts` (edit)

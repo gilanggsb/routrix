@@ -102,9 +102,13 @@ import {
 import { extractRequestDetailBlocks } from '../src/features/usage/logic/detail-blocks.ts';
 import {
   buildExportSummary,
+  buildPricingSyncPatch,
   buildSettingsPatch,
+  DEFAULT_PRICING_SYNC_VALUES,
   detectImportBundleFormat,
+  extractPricingSyncValues,
   isValidBackupPassphrase,
+  isValidPricingSyncInterval,
   extractSettingsFormValues,
   parseImportPayload,
   parseSettingsObject,
@@ -1718,5 +1722,28 @@ describe('shared user-timezone datetime helpers and detail blocks', () => {
     assert.ok(blocks.errorBodyText?.includes('Invalid API key'));
     assert.ok(blocks.requestSummary.includes('Fast → cx/gpt-6.1-sol'));
     assert.ok(blocks.responseSummary.includes('Error body captured'));
+  });
+});
+
+describe('pricing catalog sync settings helpers', () => {
+  it('extracts defaults, validates intervals, and builds reset-to-defaults patch', () => {
+    assert.deepEqual(extractPricingSyncValues({}), DEFAULT_PRICING_SYNC_VALUES);
+    assert.deepEqual(
+      extractPricingSyncValues({ pricingSyncEnabled: false, pricingSyncIntervalHours: 168 }),
+      { pricingSyncEnabled: false, pricingSyncIntervalHours: 168 }
+    );
+    assert.deepEqual(
+      extractPricingSyncValues({ pricingSyncEnabled: 'yes', pricingSyncIntervalHours: 999 }),
+      DEFAULT_PRICING_SYNC_VALUES
+    );
+    assert.equal(isValidPricingSyncInterval(6), true);
+    assert.equal(isValidPricingSyncInterval(12), true);
+    assert.equal(isValidPricingSyncInterval(24), true);
+    assert.equal(isValidPricingSyncInterval(168), true);
+    assert.equal(isValidPricingSyncInterval(48), false);
+    assert.deepEqual(buildPricingSyncPatch(DEFAULT_PRICING_SYNC_VALUES), {
+      pricingSyncEnabled: true,
+      pricingSyncIntervalHours: 24
+    });
   });
 });

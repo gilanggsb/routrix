@@ -42,6 +42,7 @@ export const API_ROUTES = {
   proxyPoolById: (id: string) => `/api/proxy-pools/${encodeURIComponent(id)}`,
   proxyPoolTestById: (id: string) => `/api/proxy-pools/${encodeURIComponent(id)}/test`,
   pricing: '/api/pricing',
+  pricingSync: '/api/pricing/sync',
   pricingByModel: (model: string) => `/api/pricing?model=${encodeURIComponent(model)}`,
   usageStats: '/api/usage/stats',
   usageStream: '/api/usage/stream',
