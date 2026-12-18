@@ -372,7 +372,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByText('Dashboard Login: Required')).toBeVisible();
   await page.locator('#settings-fallback-strategy').selectOption('round-robin');
   await page.getByRole('button', { name: 'Save Settings' }).click();
-  await expect(page.getByRole('status')).toContainText('Saved server settings.');
+  await expect(page.locator('.rx-banner[role="status"]')).toContainText('Saved server settings.');
 
   await page.getByRole('button', { name: 'Advanced JSON' }).click();
   await expect(page.locator('#settings-json')).toBeVisible();
@@ -496,7 +496,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByLabel('Import candidate summary')).toContainText('1 connections');
   await page.locator('#reauth-password').fill(password);
   await page.getByRole('button', { name: 'Import Database Atomically' }).click();
-  await expect(page.getByRole('status')).toContainText('Imported encrypted database snapshot atomically.');
+  await expect(page.locator('.rx-banner[role="status"]')).toContainText('Imported encrypted database snapshot atomically.');
 
   await page.goto('/dashboard/providers');
   const importedNodeCard = page.locator('[data-provider-card="openai-compatible-chat-5963"]');

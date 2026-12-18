@@ -140,7 +140,10 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
     .unwrap();
     let ssrf_direct = router
         .clone()
-        .oneshot(get_authed("/api/providers/conn-ssrf-direct/models", &cookie))
+        .oneshot(get_authed(
+            "/api/providers/conn-ssrf-direct/models",
+            &cookie,
+        ))
         .await
         .unwrap();
     assert_eq!(ssrf_direct.status(), StatusCode::BAD_REQUEST);
@@ -232,7 +235,10 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
     .unwrap();
     let res_openai_base = router
         .clone()
-        .oneshot(get_authed("/api/providers/conn-openai-base/models", &cookie))
+        .oneshot(get_authed(
+            "/api/providers/conn-openai-base/models",
+            &cookie,
+        ))
         .await
         .unwrap();
     assert_eq!(res_openai_base.status(), StatusCode::OK);
@@ -326,7 +332,10 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
     .unwrap();
     let res_claude = router
         .clone()
-        .oneshot(get_authed("/api/providers/conn-claude-node/models", &cookie))
+        .oneshot(get_authed(
+            "/api/providers/conn-claude-node/models",
+            &cookie,
+        ))
         .await
         .unwrap();
     assert_eq!(res_claude.status(), StatusCode::OK);
@@ -344,7 +353,10 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
     // 6. Upstream returns empty list {"data": []} -> 200 OK with {"models": []}
     let res_empty = router
         .clone()
-        .oneshot(get_authed("/api/providers/conn-openai-base/models", &cookie))
+        .oneshot(get_authed(
+            "/api/providers/conn-openai-base/models",
+            &cookie,
+        ))
         .await
         .unwrap();
     assert_eq!(res_empty.status(), StatusCode::OK);
@@ -354,7 +366,10 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
     for case in ["upstream-401", "upstream-500", "upstream-invalid-json"] {
         let res_err = router
             .clone()
-            .oneshot(get_authed("/api/providers/conn-openai-base/models", &cookie))
+            .oneshot(get_authed(
+                "/api/providers/conn-openai-base/models",
+                &cookie,
+            ))
             .await
             .unwrap();
         assert_eq!(
@@ -375,12 +390,18 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
     assert_eq!(reqs.len(), 7);
     let r0 = reqs[0].to_ascii_lowercase();
     assert!(r0.starts_with("get /v1/models "));
-    assert!(r0.contains(&format!("authorization: bearer {}", openai_key.to_ascii_lowercase())));
+    assert!(r0.contains(&format!(
+        "authorization: bearer {}",
+        openai_key.to_ascii_lowercase()
+    )));
 
     let r1 = reqs[1].to_ascii_lowercase();
     assert!(r1.starts_with("get /v1/models "));
     assert!(!r1.contains("/models/models"));
-    assert!(r1.contains(&format!("authorization: bearer {}", openai_key.to_ascii_lowercase())));
+    assert!(r1.contains(&format!(
+        "authorization: bearer {}",
+        openai_key.to_ascii_lowercase()
+    )));
 
     let r2 = reqs[2].to_ascii_lowercase();
     assert!(r2.starts_with("get /v1/models "));
