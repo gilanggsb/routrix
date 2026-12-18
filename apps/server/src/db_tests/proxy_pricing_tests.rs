@@ -304,3 +304,129 @@ async fn pricing_resolution_parity_cached_tokens_and_patterns() {
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn catalog_sync_slim_store_export_exclusion_and_zero_cost_backfill() {
+    use crate::db::UsageRecordInput;
+    use crate::features::usage::catalog_sync::{PricingCatalogMeta, parse_models_dev_catalog};
+
+    let root = unique_dir("catalog-sync-backfill");
+    let keys = InMemoryKeyProvider::single(1, [0x57u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+
+    // 1. Parse slim catalog from synthetic models.dev payload (skips malformed/negative entries).
+    let raw_catalog = json!({
+        "mistral": {
+            "models": {
+                "mistral-large-9": {
+                    "cost": { "input": 2.0, "output": 6.0, "cache_read": 0.2 }
+                },
+                "broken-negative": {
+                    "cost": { "input": -1.0, "output": 2.0 }
+                },
+                "no-cost": { "name": "Missing cost" }
+            }
+        }
+    })
+    .to_string();
+    let parsed = parse_models_dev_catalog(raw_catalog.as_bytes()).unwrap();
+    assert!(parsed.contains_key("mistral/mistral-large-9"));
+    assert!(parsed.contains_key("mistral-large-9"));
+    assert!(!parsed.contains_key("mistral/broken-negative"));
+    assert!(parse_models_dev_catalog(b"not-json").is_err());
+
+    let meta = PricingCatalogMeta {
+        etag: Some("\"etag-v1\"".to_owned()),
+        last_synced_at: Some("2026-12-18T08:00:00Z".to_owned()),
+        model_count: parsed.len(),
+        last_error: None,
+    };
+    db.save_pricing_catalog(&parsed, &meta).await.unwrap();
+    let loaded_meta = db.load_pricing_catalog_meta().await.unwrap();
+    assert_eq!(loaded_meta.etag.as_deref(), Some("\"etag-v1\""));
+    assert_eq!(loaded_meta.model_count, parsed.len());
+
+    // 2. Synced catalog resolves unknown family model cost (with cached tokens).
+    let mistral_cost = db
+        .calculate_usage_cost(
+            "custom-compat",
+            "mistral-large-9",
+            1_000_000,
+            500_000,
+            500_000,
+        )
+        .await
+        .unwrap();
+    // 0.5M * 2.0 + 0.5M * 0.2 + 0.5M * 6.0 = 1.0 + 0.1 + 3.0 = 4.1
+    assert!((mistral_cost - 4.1).abs() < 1e-9);
+
+    // 3. Database export excludes pricing_catalog cache while keeping user pricing overrides.
+    let mut overrides = Map::new();
+    overrides.insert(
+        "custom/override".to_owned(),
+        json!({ "input": 1.0, "output": 2.0 }),
+    );
+    db.patch_pricing(&overrides).await.unwrap();
+    let exported = db.export_database(&keys).await.unwrap();
+    let kv_rows = exported["kv"].as_array().unwrap();
+    assert!(kv_rows.iter().all(|row| row["scope"] != "pricing_catalog"));
+    assert!(
+        kv_rows
+            .iter()
+            .any(|row| row["scope"] == "pricing" && row["key"] == "custom/override")
+    );
+
+    // 4. Zero-cost backfill updates cost=0 rows & usageDaily without touching non-zero rows.
+    db.record_usage_and_detail(&UsageRecordInput {
+        timestamp: "2026-12-18T08:01:00Z".to_owned(),
+        date_key: "2026-12-18".to_owned(),
+        provider: Some("custom-compat".to_owned()),
+        model: Some("mistral-large-9".to_owned()),
+        connection_id: None,
+        api_key_id: None,
+        endpoint: Some("/v1/chat/completions".to_owned()),
+        prompt_tokens: 1_000_000,
+        completion_tokens: 500_000,
+        cached_tokens: 500_000,
+        cost: 0.0,
+        meta: None,
+        detail_id: "det-zero".to_owned(),
+        status: 200,
+        detail_data: json!({}),
+    })
+    .await
+    .unwrap();
+    db.record_usage_and_detail(&UsageRecordInput {
+        timestamp: "2026-12-18T08:02:00Z".to_owned(),
+        date_key: "2026-12-18".to_owned(),
+        provider: Some("custom-compat".to_owned()),
+        model: Some("mistral-large-9".to_owned()),
+        connection_id: None,
+        api_key_id: None,
+        endpoint: Some("/v1/chat/completions".to_owned()),
+        prompt_tokens: 1_000_000,
+        completion_tokens: 0,
+        cached_tokens: 0,
+        cost: 9.99,
+        meta: None,
+        detail_id: "det-nonzero".to_owned(),
+        status: 200,
+        detail_data: json!({}),
+    })
+    .await
+    .unwrap();
+
+    let updated = db.backfill_zero_usage_costs().await.unwrap();
+    assert_eq!(updated, 1);
+    let summary = db.query_usage_summary().await.unwrap();
+    assert!((summary.total_cost - 14.09).abs() < 1e-9);
+    let daily_cost = summary.daily[0].data["cost"].as_f64().unwrap();
+    assert!((daily_cost - 14.09).abs() < 1e-9);
+
+    // Idempotent second run updates 0 rows.
+    assert_eq!(db.backfill_zero_usage_costs().await.unwrap(), 0);
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}

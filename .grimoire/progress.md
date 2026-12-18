@@ -9,10 +9,11 @@ Latest plan: .grimoire/plans/20261218-03-pricing-catalog-sync.md (in-progress)
 
 **Started:** 2026-12-18 15:28 +07:00 | **Branch:** `feat/pricing-catalog-sync`
 **Plan:** `.grimoire/plans/20261218-03-pricing-catalog-sync.md`
-**Next:** T2 — Slim `models.dev` catalog syncer, SQLite `kv` cache, export exclusion, and zero-cost backfill
+**Next:** T3 — Pricing sync HTTP endpoints, settings validation, and background scheduler
 
 ### Log
 - T1 done: 9router-parity pricing engine + `cached_tokens` math verified (`cargo test -p server pricing --offline --locked`: 5/5 passed).
+- T2 done: slim `models.dev` parser, SQLite `kv` cache, export exclusion, and idempotent zero-cost backfill verified (`cargo test -p server catalog_sync --offline --locked`: 1/1 passed).
 
 ## Done: Provider /models import endpoint & model test spinner
 

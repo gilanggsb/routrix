@@ -30,7 +30,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Existing `/api/pricing` JSON without `cached` field: parses cleanly with `cached: None` (test: `pricing_overrides_cost_calculation_and_candidate_proxy_resolution`)
 - Verify: `cargo test -p server pricing --offline --locked` -> all pricing DB and API tests pass.
 
-### [ ] T2. Slim `models.dev` catalog syncer, SQLite `kv` cache, export exclusion, and zero-cost backfill
+### [x] T2. Slim `models.dev` catalog syncer, SQLite `kv` cache, export exclusion, and zero-cost backfill
 
 - Waits on: T1
 - Files: `apps/server/src/features/usage/catalog_sync.rs` (new), `apps/server/src/features/usage/repo.rs` (edit), `apps/server/src/features/usage/mod.rs` (edit), `apps/server/src/features/settings/export_repo.rs` (edit), `apps/server/src/db_tests/proxy_pricing_tests.rs` (edit)
