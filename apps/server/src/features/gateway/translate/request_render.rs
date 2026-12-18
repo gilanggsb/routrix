@@ -39,6 +39,9 @@ fn render_openai_request(req: &NormalizedChatRequest) -> Value {
                     func.insert("description".to_owned(), Value::String(desc.clone()));
                 }
                 func.insert("parameters".to_owned(), tool.parameters.clone());
+                if let Some(strict) = tool.strict {
+                    func.insert("strict".to_owned(), Value::Bool(strict));
+                }
                 json!({ "type": "function", "function": Value::Object(func) })
             })
             .collect();
@@ -187,6 +190,9 @@ fn render_responses_request(req: &NormalizedChatRequest) -> Value {
                     item.insert("description".to_owned(), Value::String(desc.clone()));
                 }
                 item.insert("parameters".to_owned(), tool.parameters.clone());
+                if let Some(strict) = tool.strict {
+                    item.insert("strict".to_owned(), Value::Bool(strict));
+                }
                 Value::Object(item)
             })
             .collect();

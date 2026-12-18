@@ -48,12 +48,16 @@ pub(crate) enum StrictStatus {
 }
 
 impl StrictStatus {
-    fn from_value(val: Option<&Value>) -> Self {
-        match val.and_then(Value::as_bool) {
+    fn from_option(val: Option<bool>) -> Self {
+        match val {
             Some(true) => Self::True,
             Some(false) => Self::False,
             None => Self::Absent,
         }
+    }
+
+    fn from_value(val: Option<&Value>) -> Self {
+        Self::from_option(val.and_then(Value::as_bool))
     }
 
     fn as_str(self) -> &'static str {
@@ -179,7 +183,11 @@ fn extract_normalized_tool_summaries(tools: &[NormalizedTool]) -> Vec<ToolSchema
     tools
         .iter()
         .filter_map(|tool| {
-            summarize_tool_schema(&tool.name, StrictStatus::Absent, &tool.parameters)
+            summarize_tool_schema(
+                &tool.name,
+                StrictStatus::from_option(tool.strict),
+                &tool.parameters,
+            )
         })
         .collect()
 }
@@ -714,10 +722,10 @@ mod tests {
         );
         assert_eq!(parsed["inbound"][0]["sessionID_pattern_present"], true);
 
-        assert_eq!(parsed["normalized"][0]["strict"], "absent");
+        assert_eq!(parsed["normalized"][0]["strict"], "false");
         assert_eq!(parsed["normalized"][0]["sessionID_pattern_present"], true);
 
-        assert_eq!(parsed["outbound"][0]["strict"], "absent");
+        assert_eq!(parsed["outbound"][0]["strict"], "false");
         assert_eq!(
             parsed["outbound"][0]["required"],
             json!(["agent", "description", "prompt"])

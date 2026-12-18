@@ -405,9 +405,8 @@ fn subagent_tool_parameters_preserved_across_chat_and_responses_matrix() {
     }
 }
 
-/// Separate translation-only characterization test for `strict` presence and value.
-/// Records pre-fix baseline: `NormalizedTool` does not carry `strict`, so `strict`
-/// is always absent in outbound Chat and Responses payloads regardless of input.
+/// Separate translation-only test for `strict` presence and value across all
+/// Chat and Responses directions (`None -> absent`, `Some(b) -> Some(b)`).
 #[test]
 fn subagent_tool_strict_presence_and_value_across_chat_and_responses_matrix() {
     for (from, to) in CHAT_RESPONSES_DIRECTIONS {
@@ -416,14 +415,99 @@ fn subagent_tool_strict_presence_and_value_across_chat_and_responses_matrix() {
             let outbound =
                 translate_request(from, to, &inbound).expect("subagent translation should succeed");
             let tool = rendered_tool_object(to, &outbound);
+            let expected = strict.map(Value::Bool);
 
-            // Baseline before any fix: `strict` is dropped when `Some(false)` or `Some(true)`,
-            // and remains absent when `None`.
             assert_eq!(
                 tool.get("strict"),
-                None,
-                "expected pre-fix strict absence for direction={from:?}->{to:?} strict={strict:?}"
+                expected.as_ref(),
+                "strict mismatch for direction={from:?}->{to:?} strict={strict:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn subagent_tool_strict_edge_cases_non_bool_nested_and_claude() {
+    let params = subagent_parameters_schema();
+
+    // Non-boolean `strict` values at the trust boundary must be ignored (omitted outbound).
+    for bad_strict in [Value::Null, json!("false"), json!(1)] {
+        let chat_in = json!({
+            "model": "gpt-4o",
+            "messages": [{ "role": "user", "content": "Inspect" }],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "subagent",
+                    "description": "Run subagent",
+                    "parameters": params,
+                    "strict": bad_strict
+                }
+            }]
+        });
+        for to in [FormatLabel::OpenAi, FormatLabel::OpenAiResponses] {
+            let out = translate_request(FormatLabel::OpenAi, to, &chat_in).unwrap();
+            assert_eq!(
+                rendered_tool_object(to, &out).get("strict"),
+                None,
+                "non-bool strict should be ignored for OpenAi->{to:?}"
+            );
+        }
+
+        let resp_in = json!({
+            "model": "gpt-4o",
+            "input": [{ "role": "user", "content": "Inspect" }],
+            "tools": [{
+                "type": "function",
+                "name": "subagent",
+                "description": "Run subagent",
+                "parameters": params,
+                "strict": bad_strict
+            }]
+        });
+        for to in [FormatLabel::OpenAi, FormatLabel::OpenAiResponses] {
+            let out = translate_request(FormatLabel::OpenAiResponses, to, &resp_in).unwrap();
+            assert_eq!(
+                rendered_tool_object(to, &out).get("strict"),
+                None,
+                "non-bool strict should be ignored for Responses->{to:?}"
+            );
+        }
+    }
+
+    // Responses nested `function` wrapper with `strict` preserves boolean across both targets.
+    for strict_val in [false, true] {
+        let nested_resp_in = json!({
+            "model": "gpt-4o",
+            "input": [{ "role": "user", "content": "Inspect" }],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "subagent",
+                    "description": "Run subagent",
+                    "parameters": params,
+                    "strict": strict_val
+                }
+            }]
+        });
+        for to in [FormatLabel::OpenAi, FormatLabel::OpenAiResponses] {
+            let out = translate_request(FormatLabel::OpenAiResponses, to, &nested_resp_in).unwrap();
+            assert_eq!(
+                rendered_tool_object(to, &out).get("strict"),
+                Some(&Value::Bool(strict_val)),
+                "nested Responses strict={strict_val} should be preserved for target={to:?}"
+            );
+        }
+    }
+
+    // Claude target omits OpenAI-specific `strict` while keeping `input_schema` intact.
+    for from in [FormatLabel::OpenAi, FormatLabel::OpenAiResponses] {
+        for strict in [Some(false), Some(true)] {
+            let inbound = build_subagent_request(from, strict);
+            let claude_out = translate_request(from, FormatLabel::Claude, &inbound).unwrap();
+            let tool = claude_out["tools"][0].as_object().expect("claude tool");
+            assert_eq!(tool.get("strict"), None);
+            assert_eq!(tool.get("input_schema"), Some(&params));
         }
     }
 }

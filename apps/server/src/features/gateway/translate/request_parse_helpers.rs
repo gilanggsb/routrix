@@ -106,6 +106,7 @@ pub(super) fn parse_tools(from: FormatLabel, raw: Option<&Vec<Value>>) -> Vec<No
                             .and_then(Value::as_str)
                             .map(str::to_owned),
                         parameters: func.get("parameters").cloned().unwrap_or_else(|| json!({})),
+                        strict: func.get("strict").and_then(Value::as_bool),
                     })
                 }
                 FormatLabel::Claude => Some(NormalizedTool {
@@ -118,6 +119,7 @@ pub(super) fn parse_tools(from: FormatLabel, raw: Option<&Vec<Value>>) -> Vec<No
                         .get("input_schema")
                         .cloned()
                         .unwrap_or_else(|| json!({})),
+                    strict: obj.get("strict").and_then(Value::as_bool),
                 }),
                 FormatLabel::OpenAiResponses => {
                     let src = obj
@@ -131,6 +133,10 @@ pub(super) fn parse_tools(from: FormatLabel, raw: Option<&Vec<Value>>) -> Vec<No
                             .and_then(Value::as_str)
                             .map(str::to_owned),
                         parameters: src.get("parameters").cloned().unwrap_or_else(|| json!({})),
+                        strict: src
+                            .get("strict")
+                            .or_else(|| obj.get("strict"))
+                            .and_then(Value::as_bool),
                     })
                 }
             }

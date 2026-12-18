@@ -88,6 +88,7 @@ pub struct NormalizedTool {
     pub name: String,
     pub description: Option<String>,
     pub parameters: Value,
+    pub strict: Option<bool>,
 }
 
 #[derive(Debug, Default)]
