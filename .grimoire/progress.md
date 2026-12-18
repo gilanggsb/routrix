@@ -3,7 +3,27 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261215-01-default-password-change.md (done)
+Latest plan: .grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md (in-progress)
+
+## Active: Provider /models import endpoint & model test spinner
+
+**Started:** 2026-12-18 14:35 +07:00
+**Goal:** Implement `GET /api/providers/{id}/models` and add a loading spinner on the per-model test button.
+**Plan:** `.grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md`
+**Next:** T2
+
+### Decisions
+
+- Executing T1–T3 sequentially via subagent (`Model: flash` / Hydrogen) so each task produces a clean per-task commit (2026-12-18)
+
+### Blockers
+
+- none
+
+### Log
+
+- 2026-12-18 14:35: Plan approved; created branch `feat/provider-models-import-and-test-spinner`; starting T1.
+- 2026-12-18 14:44: T1 verified (`cargo test --manifest-path apps/server/Cargo.toml provider_models_import` 1/1 pass after initial red run); moving to T2.
 
 ## Done: Default password, forced change, reset
 

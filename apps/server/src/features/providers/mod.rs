@@ -1,5 +1,6 @@
 pub(crate) mod handlers;
 pub(crate) mod legacy_9router;
+pub(crate) mod models_handlers;
 pub(crate) mod node_handlers;
 pub(crate) mod node_repo;
 pub(crate) mod repo;
@@ -11,6 +12,7 @@ pub(crate) use handlers::{
     providers_put_id_route,
 };
 pub(crate) use legacy_9router::{normalize_9router_connection, normalize_9router_node};
+pub(crate) use models_handlers::providers_models_get_id_route;
 pub(crate) use node_handlers::{
     provider_nodes_delete_id_route, provider_nodes_get_route, provider_nodes_post_route,
     provider_nodes_put_id_route,

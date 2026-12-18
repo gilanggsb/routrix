@@ -22,6 +22,7 @@ pub const SETTINGS_DATABASE: &str = "/api/settings/database";
 
 pub const PROVIDERS: &str = "/api/providers";
 pub const PROVIDER_BY_ID: &str = "/api/providers/{id}";
+pub const PROVIDER_MODELS_BY_ID: &str = "/api/providers/{id}/models";
 pub const PROVIDERS_VALIDATE: &str = "/api/providers/validate";
 
 pub const PROVIDER_NODES: &str = "/api/provider-nodes";
