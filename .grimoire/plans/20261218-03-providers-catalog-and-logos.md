@@ -27,7 +27,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: Provider custom node (`openai-compatible`, `anthropic-compatible`) menggunakan `oai-cc.png`, `oai-r.png`, atau `anthropic-m.png` agar tetap memiliki logo jelas.
 - Verify: `ls frontend/web/static/providers/*.png | wc -l` -> `33`
 
-### [ ] T2. Tambah utilitas `provider-icon.ts` dan komponen `ProviderIcon.svelte`
+### [x] T2. Tambah utilitas `provider-icon.ts` dan komponen `ProviderIcon.svelte`
 
 - Waits on: T1
 - Files: `frontend/web/src/features/providers/logic/provider-icon.ts` (new), `frontend/web/src/features/providers/ui/ProviderIcon.svelte` (new), `frontend/web/tests/feature-logic.test.ts` (edit)

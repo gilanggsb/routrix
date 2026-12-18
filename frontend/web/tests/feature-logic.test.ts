@@ -17,6 +17,12 @@ import {
   probeHealth
 } from '../src/features/dashboard/logic/shell.ts';
 import {
+  getProviderIconSrc,
+  markProviderIconMissing,
+  resetMissingProviderIcons,
+  resolveProviderIconId
+} from '../src/features/providers/logic/provider-icon.ts';
+import {
   appendModelsPathIfEligible,
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
@@ -1718,5 +1724,28 @@ describe('shared user-timezone datetime helpers and detail blocks', () => {
     assert.ok(blocks.errorBodyText?.includes('Invalid API key'));
     assert.ok(blocks.requestSummary.includes('Fast → cx/gpt-6.1-sol'));
     assert.ok(blocks.responseSummary.includes('Error body captured'));
+  });
+
+  it('resolves provider icon aliases, sanitizes unsafe IDs, and caches missing icons', () => {
+    resetMissingProviderIcons();
+    assert.equal(resolveProviderIconId('openai'), 'openai');
+    assert.equal(resolveProviderIconId('openai-compatible'), 'oai-cc');
+    assert.equal(resolveProviderIconId('openai-responses'), 'oai-r');
+    assert.equal(resolveProviderIconId('anthropic-compatible'), 'anthropic-m');
+    assert.equal(resolveProviderIconId('vercel-ai-gateway'), 'vercel');
+    assert.equal(resolveProviderIconId('  DeepSeek  '), 'deepseek');
+    assert.equal(getProviderIconSrc('openai-compatible'), '/providers/oai-cc.png');
+
+    // Path traversal or unsafe characters are rejected
+    assert.equal(resolveProviderIconId('../secret'), '');
+    assert.equal(getProviderIconSrc('foo/bar'), null);
+    assert.equal(getProviderIconSrc(''), null);
+
+    // Session cache remembers 404s for both original ID and its alias
+    markProviderIconMissing('vercel-ai-gateway');
+    assert.equal(getProviderIconSrc('vercel-ai-gateway'), null);
+    assert.equal(getProviderIconSrc('vercel'), null);
+    resetMissingProviderIcons();
+    assert.equal(getProviderIconSrc('vercel-ai-gateway'), '/providers/vercel.png');
   });
 });
