@@ -3,7 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261215-01-default-password-change.md (done)
+Latest plan: .grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md (done)
+
+## Done: Provider /models import endpoint & model test spinner
+
+**Completed:** 2026-12-18 14:49 +07:00 | **Started:** 2026-12-18
+**Summary:** Implemented `GET /api/providers/{id}/models` (SSRF-guarded, Claude/OpenAI auth, node URL fallback), promoted it to `NativeVerified` in the compatibility corpus, and added a `LoaderCircle` loading spinner on the per-model test button.
+
+All 3 tasks committed on `feat/provider-models-import-and-test-spinner` via Hydrogen subagents (`012a0ed`, `53d0851`, T3).
 
 ## Done: Default password, forced change, reset
 

@@ -69,7 +69,7 @@ fn compatibility_corpus_covers_all_177_routes_without_omissions() {
     assert_eq!(manifest_map.len(), 177);
 
     let counts = count_dispositions(&manifest_map);
-    assert_eq!(counts, (36, 9, 132));
+    assert_eq!(counts, (37, 9, 131));
     verify_matrix_parity(&manifest_map);
 }
 

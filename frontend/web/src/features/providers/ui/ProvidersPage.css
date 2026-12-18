@@ -598,3 +598,22 @@
     flex-shrink: 0;
   }
 }
+
+@keyframes rx-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.providers-page .rx-spin {
+  animation: rx-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .providers-page .rx-spin {
+    animation: none;
+  }
+}
