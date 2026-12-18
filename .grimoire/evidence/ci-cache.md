@@ -1,0 +1,82 @@
+# CI Build & Cache Optimization Evidence
+
+**Plan:** `.grimoire/plans/20261218-05-ci-cache.md`
+**Branch:** `ci/optimize-build-cache`
+**Baseline Runner (observed in Actions):** `ubuntu-latest` -> `ubuntu-26.04` (Ubuntu 26.04.1 LTS, Linux x64)
+
+---
+
+## T1. Baseline dan Kontrak CI
+
+### 1. Kontrak Workflow (`baseline-parity`)
+
+Diperiksa langsung pada `.github/workflows/ci.yml`, `.github/workflows/release.yml`, dan `Dockerfile`:
+
+| Skenario Event | Job yang Berjalan | Verifikasi Run / Kontrak |
+|---|---|---|
+| `pull_request` | `rust`, `supply-chain`, `frontend`, `e2e`, `docker-smoke` (5 job paralel) | Terkonfirmasi di run `50308082272`, `50303138793`, `50221529873`, `50220045355`, `50218610966`, `50206088358` |
+| `push` ke `development` | Hanya `rust` dan `frontend` (`supply-chain`, `e2e`, `docker-smoke` `skipped`) | Terkonfirmasi di run `50308934078`, `50304696470`, `50221492335` (pasca-`C1` `7652ac7`) |
+| `push` ke `main` (via `release.yml` job `gate`) | `gate` memanggil `ci.yml` (`github.event_name == 'push'`, `github.ref == 'refs/heads/main'`) -> seluruh 5 job CI jalan, dilanjutkan `version` -> `image` -> `release` | Terkonfirmasi di run `50225551052` |
+| `schedule` (`0 2 * * *`) | Hanya `supply-chain` (`rust`, `frontend`, `e2e`, `docker-smoke` memakai `if: github.event_name != 'schedule'`) | `gh run list --workflow ci.yml --event schedule` mengembalikan `[]` (0 sampel historis); kontrak diverifikasi dari kondisi `if:` di `.github/workflows/ci.yml` |
+
+### 2. Pengukuran Baseline `pull_request` (Pasca-`C1`, n = 6 run sukses)
+
+Run gagal (`50305933920`, `50300504568`, `50216673827`, `50216612180`, `49734195323`) tidak dimasukkan ke hitungan warm. Semua waktu berasal dari `gh run view <id> --json jobs` dan timestamp log GitHub Actions (`createdAt`..`updatedAt` untuk wall-clock PR; `startedAt`..`completedAt` per job termasuk `Set up job` dan `Post ...`).
+
+| Run ID | SHA (`headSha`) | Kategori Perubahan | Wall PR (s) | `rust` (s) | `supply-chain` (s) | `frontend` (s) | `e2e` (s) | `docker-smoke` (s) | Total Runner (s / m) |
+|---|---|---|---|---|---|---|---|---|---|
+| `50308082272` | `50e6bab` | Warm, Rust/FE source berubah | 263 | 118 | 27 | 37 | 255 | 227 | 664s (11.07m) |
+| `50303138793` | `3bb5502` | Warm, FE/test/Rust berubah | 266 | 104 | 19 | 33 | 246 | 243 | 645s (10.75m) |
+| `50221529873` | `93a724d` | Warm, Rust/CI berubah (PR dev->main) | 243 | 105 | 18 | 29 | 220 | 236 | 608s (10.13m) |
+| `50220045355` | `7652ac7` | Warm, CI-only (`.github/workflows/ci.yml`) | 217 | 107 | 17 | 31 | 210 | 102 | 467s (7.78m) |
+| `50218610966` | `3ef6221` | Warm, Rust source berubah | 320 | 136 | 23 | 31 | 205 | 299 | 694s (11.57m) |
+| `50206088358` | `bda0b4e` | Warm, Docs-only (`docs/*.md`) | 247 | 134 | 17 | 36 | 244 | 97 | 528s (8.80m) |
+| **Median (n = 6)** | — | **Semua PR sukses** | **255.0s** | **112.5s** | **18.5s** | **32.0s** | **232.0s** | **231.5s** | **626.5s (10.44m)** |
+
+Pemisahan skenario `docker-smoke` berdasarkan jenis perubahan:
+- **Perubahan source Rust (`n = 4`: `50308082272`, `50303138793`, `50221529873`, `50218610966`):** `Build the image` = `134s`, `143s`, `142s`, `145s` (median `142.5s`; step `cargo build --release --locked -p server --bins` mengompilasi ulang seluruh ~200+ crate dari nol selama `112s–115s`); total job `docker-smoke` = `227s`, `243s`, `236s`, `299s` (median **`239.5s`**).
+- **Perubahan non-source / docs-only / CI-only (`n = 2`, sampel < 3 dilaporkan terpisah: `50220045355`, `50206088358`):** `Build the image` = `4s`, `4s` (`CACHED` penuh); total job `docker-smoke` = `102s`, `97s` (median `99.5s`).
+
+### 3. Pengukuran Event Lain (Sampel Terpisah)
+
+#### a. `push` ke `development` (Pasca-`C1`, n = 3 run sukses)
+
+| Run ID | SHA | `rust` (s) | `frontend` (s) | `supply-chain` / `e2e` / `docker-smoke` | Wall (s) | Total Runner (s / m) |
+|---|---|---|---|---|---|---|
+| `50308934078` | `11263ed` | 139 | 38 | skipped | 146 | 177s (2.95m) |
+| `50304696470` | `b21b317` | 131 | 36 | skipped | 139 | 164s (2.73m) |
+| `50221492335` | `93a724d` | 82 | 40 | skipped | 88 | 122s (2.03m) |
+| **Median (n = 3)** | — | **131.0s** | **38.0s** | — | **139.0s** | **164.0s (2.73m)** |
+
+#### b. `push` ke `main` — `Release` workflow (Pasca-`C1`, n = 1 — sampel < 3)
+
+Run `50225551052` (`9a709e6`, wall `420s`, total runner `832s` / `13.87m`):
+- `gate / supply-chain`: `20s`, `gate / frontend`: `34s`, `gate / rust`: `141s`, `gate / docker-smoke`: `260s` (`Build the image` `163s`, `docker-smoke.sh` `78s`), `gate / e2e`: `267s` (`make test-e2e` `146s`, `cargo build` `35s + 35s`).
+- `version`: `6s`; `image`: `33s` (`docker/build-push-action` `14s`, memakai layer cache `routrix-image` dari `gate / docker-smoke`); `release`: `71s` (`cargo build --release --locked -p server --bins` `25s`, `npm run build` `10s`).
+
+#### c. Sampel Cold (Pra-`C1`, sampel < 3 — dilaporkan terpisah)
+
+Run warm tidak memperlihatkan biaya kompilasi awal karena cache `Swatinem/rust-cache@v2` telah terisi; sampel cold historis:
+- **`supply-chain` cold (`49734195323`, `bfdeda4a`, n = 1 — job `supply-chain` sukses meski job `e2e` gagal):** `Swatinem/rust-cache@v2` miss (restore `1s`, save `4s`); `cargo install --locked cargo-deny` membutuhkan **`173s`** (total job `196s`). Pada run warm, `cargo-deny v0.22.3` terpasang dari cache (`0s–1s`).
+- **`e2e` cold (`49739176834` `34ca77d` & `49736795715` `157fbc7`, n = 2):** `Swatinem/rust-cache@v2` miss (restore `1s`, save `5s`); `cargo build --release --locked --features server/e2e-fixture` = `179s` / `194s`; `cargo build --release --locked --bin server --bin provision_test_auth` = `50s` / `54s`; total job `e2e` = `443s` / `474s`.
+
+### 4. Ringkasan Cache Hit & Durasi per Step (Baseline Run `50308082272`, `50221529873`, `50220045355`)
+
+| Job | Step Cache / Install | Status Cache | Durasi Restore / Save | Durasi Step Kerja |
+|---|---|---|---|---|
+| `rust` | `Swatinem/rust-cache@v2` (`v0-rust-rust-Linux-x64-dc146b96-0987a1a9`) | Hit | Restore `3s–9s` / Save `0s` | `cargo test` default `41s–59s`, `e2e-fixture` `40s–58s` |
+| `supply-chain` | `Swatinem/rust-cache@v2` (`v0-rust-supply-chain-Linux-x64-0c0b627b-0987a1a9`) | Hit (`49734195323` miss: `173s`) | Restore `1s–3s` / Save `0s` (cold save `4s`) | `cargo install cargo-deny` `0s–1s` (cold `173s`), `cargo deny check` `1s–3s` (`cargo-deny 0.22.3`) |
+| `supply-chain` | `actions/setup-node@v4` (`node-cache-Linux-x64-npm-9ffec43f...`) | Hit | Restore integrated `4s–6s` / Post `0s` | `npm ci` `2s–4s`, `npm audit` `0s–1s` |
+| `frontend` | `actions/setup-node@v4` (`node-cache-Linux-x64-npm-9ffec43f...`) | Hit | Restore integrated `4s–7s` / Post `0s` | `npm ci` `2s–3s`, `check` `6s–9s`, `test:unit` `0s–1s`, `build` `10s–14s` |
+| `e2e` | `Swatinem/rust-cache@v2` (`v0-rust-e2e-Linux-x64-dc146b96-0987a1a9`, ~136 MB) | Hit (dependency crates; workspace `server` selalu compile ulang) | Restore `1s–8s` / Save `0s` (cold save `5s`) | `cargo fetch` `0s–1s`; `cargo build` x2 = `22s–35s` + `23s–35s` (cold `179s+50s` / `194s+54s`) |
+| `e2e` | `actions/setup-node@v4` (`node-cache-Linux-x64-npm-...`, ~44 MB) | Hit | Restore integrated `3s–8s` / Post `0s` | `npm ci` `2s–3s` |
+| `e2e` | `npx playwright install --with-deps chromium` (tanpa cache; ~327 MiB Chromium+FFmpeg+Headless Shell) | N/A | — | `17s–33s` (Run `50308082272`: apt-get ~8s, download ~8s, total `18s`) |
+| `e2e` | `make test-e2e` | N/A | — | `120s–146s` (termasuk `build-web` ~14s + rebuild `vite` oleh `playwright.config.ts` ~15s + 3 suite Playwright; `[WebServer]` cargo no-op `0.06s–0.09s`) |
+| `docker-smoke` | `docker/build-push-action@v6` (`type=gha,scope=routrix-image,mode=max`) | Layer `web` & `COPY Cargo.*`: Hit; `cargo build` di `server`: Miss saat `apps/server` berubah | Import/Export integrated (`Post` `1s–2s`) | `Build the image`: `134s–145s` saat source berubah (`cargo build` `112s–115s`), `4s` saat source tidak berubah; `docker-smoke.sh`: `77s–132s` |
+
+### 5. Temuan Awal Bottleneck untuk Phase 1 & 2
+1. **Critical path PR (wall time `217s–320s`, median `255.0s`):** dikendalikan oleh **`e2e` (`205s–255s`, median `232.0s`)** dan **`docker-smoke` (`227s–299s`, median `239.5s` saat source Rust berubah)**.
+2. **`docker-smoke` tidak mengekspor cache dependency Rust:** `--mount=type=cache,target=/src/target` tidak diekspor ke cache `type=gha` sehingga setiap perubahan file di `apps/server/` mengompilasi ulang seluruh crate dependency (~112s–115s).
+3. **`supply-chain` cold penalty (`173s`):** `cargo install --locked cargo-deny` mengompilasi dari source saat cache miss/invalidasi.
+4. **Chromium di `e2e` (`17s–33s`):** ~8s untuk `apt-get`, ~8–25s unduh ~327 MiB; butuh pengukuran nyata GHA sebelum memutuskan apakah cache GHA menghemat >=5% dibanding CDN Azure.
+5. **Rust di `e2e`:** `Swatinem/rust-cache@v2` sudah cache hit penuh pada dependency, tetapi mengompilasi ulang crate workspace `server` dua kali (`22s–35s` + `23s–35s`) untuk varian `e2e-fixture` dan production.

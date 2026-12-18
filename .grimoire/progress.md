@@ -3,7 +3,17 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-04-preserve-tool-strict.md (done)
+Latest plan: .grimoire/plans/20261218-05-ci-cache.md (in-progress)
+
+## Active: Percepat CI Routrix — Phase 1 dan 2
+
+**Started:** 2026-12-18 21:05 +07:00 | **Branch:** `ci/optimize-build-cache`
+**Plan:** `.grimoire/plans/20261218-05-ci-cache.md`
+**Next:** T2 and T4 in parallel via subagents (quick wins in `ci.yml` and `cargo-chef` layer split in `Dockerfile`).
+
+### Decisions
+
+- Ruling: Jalankan task independen secara paralel dengan subagent (T2 dan T4 setelah T1 selesai) sementara koordinator menggabungkan `.grimoire/evidence/ci-cache.md` dan membuat commit lokal terpisah (`T<n>: ...`) — mengikuti instruksi pengguna untuk paralelisasi subagent; mudah dibalik; biaya nol karena commit tetap per task (2026-12-18).
 
 ## Done: Preserve tool `strict` flag across Chat and Responses translation
 
