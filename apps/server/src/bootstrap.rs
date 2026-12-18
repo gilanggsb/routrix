@@ -342,14 +342,13 @@ pub fn apply_env_origin(
         return Ok((current, None));
     }
     let previous = current.canonical_origin().to_owned();
-    let rewritten = AuthConfig::rewrite_origin(path, keys, transport, &normalized).map_err(
-        |error| {
+    let rewritten =
+        AuthConfig::rewrite_origin(path, keys, transport, &normalized).map_err(|error| {
             format!(
                 "cannot change the origin in {} to {normalized}: {error}",
                 path.display()
             )
-        },
-    )?;
+        })?;
     Ok((rewritten, Some((previous, normalized))))
 }
 

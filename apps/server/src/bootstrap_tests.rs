@@ -283,7 +283,10 @@ fn env_origin_rewrites_the_origin_and_keeps_every_secret() {
     assert!(after.verify_password(b"my-own-long-password").is_ok());
     let token = fs::read(dir.join(CLI_TOKEN_FILE_NAME)).unwrap();
     assert!(after.verify_cli_token(&token).is_ok());
-    assert_eq!(after.password_change_required(), before.password_change_required());
+    assert_eq!(
+        after.password_change_required(),
+        before.password_change_required()
+    );
     let session = before.session_codec().issue(1).unwrap();
     assert!(after.session_codec().verify(&session, 2).is_ok());
 
@@ -312,7 +315,11 @@ fn env_origin_keeps_the_password_change_flag() {
 fn env_origin_that_is_invalid_fails_and_leaves_the_file_alone() {
     let dir = provision_for_origin_tests("origin-invalid", "https://routrix.example.com");
     let before = fs::read(dir.join("auth.json")).unwrap();
-    for bad in ["http://public.example.com", "ftp://x.example.com", "nonsense"] {
+    for bad in [
+        "http://public.example.com",
+        "ftp://x.example.com",
+        "nonsense",
+    ] {
         let error = apply(&dir, Some(bad)).unwrap_err();
         assert!(error.contains(ORIGIN_ENV), "{error}");
         assert_eq!(fs::read(dir.join("auth.json")).unwrap(), before);
@@ -323,7 +330,12 @@ fn env_origin_that_is_invalid_fails_and_leaves_the_file_alone() {
 fn env_origin_unset_or_equal_writes_nothing() {
     let dir = provision_for_origin_tests("origin-same", "https://routrix.example.com");
     let before = fs::read(dir.join("auth.json")).unwrap();
-    for env in [None, Some(""), Some("  "), Some("https://routrix.example.com/")] {
+    for env in [
+        None,
+        Some(""),
+        Some("  "),
+        Some("https://routrix.example.com/"),
+    ] {
         let (config, changed) = apply(&dir, env).unwrap();
         assert_eq!(changed, None);
         assert_eq!(config.canonical_origin(), "https://routrix.example.com");
