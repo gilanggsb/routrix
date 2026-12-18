@@ -29,7 +29,7 @@ use super::{
     admission::{self, Ownership},
     executor_io::{build_usage_meta, elapsed_ms},
     translate::{
-        FormatLabel, StreamTranslatorState, extract_sse_usage_tokens,
+        FormatLabel, SseToolArgsTraceAccumulator, StreamTranslatorState, extract_sse_usage_tokens,
         extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
         translate_sse_event,
     },
@@ -72,6 +72,7 @@ struct StreamRelayState {
     client_gone: bool,
     stream_error_status: Option<i64>,
     raw_json_buf: Vec<u8>,
+    tool_schema_trace: Option<SseToolArgsTraceAccumulator>,
 }
 
 impl Default for StreamRelayState {
@@ -87,6 +88,7 @@ impl Default for StreamRelayState {
             client_gone: false,
             stream_error_status: None,
             raw_json_buf: Vec::new(),
+            tool_schema_trace: None,
         }
     }
 }
@@ -100,10 +102,24 @@ pub(super) fn stream_gateway_response(
     let relay_owner = owner.clone();
     tokio::spawn(async move {
         let guard = ctx.active_guard.take();
-        let mut relay = StreamRelayState::default();
+        let mut relay = StreamRelayState {
+            tool_schema_trace: ctx
+                .upstream_is_sse
+                .then(|| {
+                    SseToolArgsTraceAccumulator::new_if_enabled(
+                        ctx.upstream_format,
+                        ctx.client_format,
+                    )
+                })
+                .flatten(),
+            ..StreamRelayState::default()
+        };
         relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
         if !relay.disconnected && relay.stream_error_status.is_none() {
             finalize_stream_tail(&tx, &ctx, &mut relay).await;
+        }
+        if let Some(acc) = relay.tool_schema_trace.take() {
+            acc.finish_and_emit();
         }
         upstream_stream.finish_cleanup().await;
         drop(relay_owner);
@@ -357,12 +373,18 @@ async fn emit_translated_sse_frames(
                 relay.cached_tokens = cached;
             }
         }
+        if let Some(acc) = relay.tool_schema_trace.as_mut() {
+            acc.observe_before(&frame);
+        }
         for out_frame in translate_sse_event(
             ctx.upstream_format,
             ctx.client_format,
             &frame,
             &mut relay.translator_state,
         ) {
+            if let Some(acc) = relay.tool_schema_trace.as_mut() {
+                acc.observe_after(&out_frame);
+            }
             if !out_frame.is_done()
                 && let Ok(val) = serde_json::from_str::<Value>(&out_frame.data)
             {
