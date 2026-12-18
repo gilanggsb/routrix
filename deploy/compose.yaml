@@ -14,8 +14,8 @@ services:
     image: ${ROUTRIX_IMAGE:-ghcr.io/gilanggsb/routrix}:${ROUTRIX_VERSION:-latest}
     restart: unless-stopped
     environment:
-      # Address the browser uses for the dashboard. Only read on the first
-      # start, when the data volume is empty.
+      # Address the browser uses for the dashboard. Applied on every start:
+      # if it differs from the stored address, the server updates it.
       ROUTRIX_ORIGIN: ${ROUTRIX_ORIGIN:?Set ROUTRIX_ORIGIN in .env (run ./setup.sh)}
       # Proxies whose X-Forwarded-For names the client for login lockout.
       # The default is the Caddy service below; nothing else holds that address.

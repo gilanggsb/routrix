@@ -209,8 +209,8 @@ make docker-run DOCKER_PUBLISH_PORT=8080
 # dashboard at http://127.0.0.1:8080, origin http://127.0.0.1:8080
 ```
 
-The origin is fixed when the volume is provisioned. To change it later, provision a
-new `auth.json` with the new origin and keep `master.key` and the database (see
+To change the origin later, set `ROUTRIX_ORIGIN` to the new value and restart. The
+server updates `auth.json` and keeps `master.key` and the database (see
 [Moving to another origin](#moving-to-another-origin)).
 
 Plain `http://` origins are accepted only for loopback hosts (`127.0.0.1`, `::1`,
@@ -275,26 +275,26 @@ database.
 
 ### Moving to another origin
 
-`make docker-provision` does nothing on a provisioned volume, so changing the origin
-is a manual step. The provisioning tool will not overwrite an existing file, so first
-move the old `auth.json` and `cli-token` aside (this needs a container with a shell,
-for example `busybox`), then provision a new auth config with the existing key:
+When `ROUTRIX_ORIGIN` is set, it always wins over the origin in `auth.json`. On every
+start the server checks it (`https://` for any host, `http://` only for loopback). If it
+differs from the stored origin, the server rewrites `auth.json` with the new origin and
+the matching cookie mode, then logs `origin changed from X to Y`. The password, master
+key, CLI token and database stay. Everyone is signed out, because sessions live in
+memory. An invalid origin stops the server and leaves `auth.json` unchanged.
+
+With the bundle, edit `ROUTRIX_ORIGIN` in `.env` (or run `make setup`), then run
+`make up`.
+
+With the image run directly, pass the new value and recreate the container:
 
 ```sh
-make docker-stop
-docker run --rm -v "$PWD/routrix-data":/data busybox \
-  sh -c 'mv /data/auth.json /data/auth.json.old && mv /data/cli-token /data/cli-token.old'
-printf '%s' 'your-long-password' | docker run --rm -i -v "$PWD/routrix-data":/data \
-  --entrypoint /app/provision_test_auth routrix:local \
-  /data/auth.json /dev/stdin --cli-token-file /data/cli-token \
-  --origin https://routrix.example.com --session-lifetime 900
-make docker-run
+docker rm -f routrix
+docker run -d --name routrix --restart unless-stopped \
+  -e ROUTRIX_ORIGIN=https://routrix.example.com \
+  -p 127.0.0.1:20127:20127 -v "$PWD/routrix-data":/data routrix:local
 ```
 
-Do not pass `--key-file` here: it would create a new master key, and the existing
-database could no longer be read. Without `--key-file` the new `auth.json` keeps a raw
-session key, and the server seals it with the existing `master.key` at its first
-start.
+If `ROUTRIX_ORIGIN` is not set, the stored origin is used and nothing changes.
 
 ### Without make
 

@@ -114,7 +114,7 @@ if [ "$choice" = 2 ]; then
 	echo "Open ports 80 and 443 in the server's firewall so Caddy can get a certificate."
 fi
 if command -v docker >/dev/null 2>&1 && docker volume inspect "$DATA_VOLUME" >/dev/null 2>&1; then
-	echo "Note: the volume $DATA_VOLUME already holds data, so its dashboard address stays as it"
-	echo "was set on the first start. README.md explains how to change it."
+	echo "Note: the volume $DATA_VOLUME already holds data. Routrix switches it to this dashboard"
+	echo "address at the next start; everyone signs in again."
 fi
 echo "Start Routrix with: make up   (or: docker compose up -d)"

@@ -26,6 +26,10 @@ The origin decides the cookie mode:
   `routrix_session` and `routrix_refresh`, because browsers do not send `Secure`
   cookies over plain HTTP.
 
+If `ROUTRIX_ORIGIN` is set, the server checks it on every start. When it differs from
+the stored origin, the server rewrites `auth.json` with the new origin and cookie mode
+before it listens. The variable always wins over `auth.json`.
+
 At startup the server loads `master.key`, opens `auth.json` with it, then opens and
 migrates the database. If any step fails it exits with `routrix: startup failed: …`.
 
@@ -36,7 +40,7 @@ sequenceDiagram
     participant B as Browser
     participant R as Routrix
     B->>R: POST /api/auth/login {"password": "..."}
-    Note over R: Origin must equal the provisioned origin<br/>Sec-Fetch-Site must be same-origin<br/>client not locked out
+    Note over R: Origin must equal the configured origin<br/>Sec-Fetch-Site must be same-origin<br/>client not locked out
     R->>R: verify the password (Argon2id)
     R-->>B: 200, session cookie + refresh cookie
     B->>R: GET /api/auth/csrf (session cookie)
