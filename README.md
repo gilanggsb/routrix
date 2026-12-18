@@ -150,6 +150,8 @@ Settings for both local and Docker targets can live in `.env` (see `.env.example
 - [Running with Docker](docs/docker.md): image, volume, ports and origin.
 - [Deploying on a server](docs/deployment.md): release binary, TLS reverse proxy,
   server flags, health check.
+- [CI and releases](docs/ci.md): what each workflow job checks, with diagrams of
+  the flow from a branch to a release.
 - [Releasing](docs/releasing.md): how a merge into `main` becomes a versioned
   release and image.
 - [Auth flow](docs/auth-flow.md): provisioning, login, forced password change,
