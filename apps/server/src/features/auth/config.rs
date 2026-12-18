@@ -107,6 +107,33 @@ impl AuthConfig {
         self
     }
 
+    /// The same config for another dashboard origin; the cookie transport
+    /// follows the origin scheme. Every other field is kept as is.
+    pub fn with_origin(
+        mut self,
+        transport: CookieTransport,
+        canonical_origin: &str,
+    ) -> Result<Self, AuthError> {
+        validate_origin(transport, canonical_origin)?;
+        self.transport = transport;
+        self.canonical_origin = canonical_origin.to_owned();
+        Ok(self)
+    }
+
+    /// Loads the config from disk, swaps its origin and writes it back
+    /// atomically (0600). The file is untouched when the origin is invalid or
+    /// the write fails. Returns the rewritten config, with a usable session key.
+    pub fn rewrite_origin(
+        path: &Path,
+        keys: &dyn ExternalKeyProvider,
+        transport: CookieTransport,
+        canonical_origin: &str,
+    ) -> Result<Self, AuthError> {
+        let config = Self::load_with_keys(path, keys)?.with_origin(transport, canonical_origin)?;
+        replace_private_file(path, &config.encode()).map_err(|_| AuthError::Io)?;
+        Ok(config)
+    }
+
     fn read_file(path: &Path) -> Result<Self, AuthError> {
         validate_private_path(path).map_err(|_| AuthError::Io)?;
         let mut file = open_config_file(path)?;

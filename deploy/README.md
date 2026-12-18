@@ -75,7 +75,7 @@ If you lose it before signing in, run `make reset-password`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ROUTRIX_ORIGIN` | required | The address you open the dashboard at, scheme and host (and port), no path. `http://` works only for `127.0.0.1`, `::1` or `localhost`; anything else needs `https://`. Read only on the first start. |
+| `ROUTRIX_ORIGIN` | required | The address you open the dashboard at, scheme and host (and port), no path. `http://` works only for `127.0.0.1`, `::1` or `localhost`; anything else needs `https://`. Applied on every start: it always wins over the stored address. |
 | `ROUTRIX_VERSION` | the bundle's version | Image tag. `latest` follows the newest release; the bundle pins its own version. |
 | `ROUTRIX_PUBLISH_IP` | `127.0.0.1` | Host address the Routrix port is published on. |
 | `ROUTRIX_PORT` | `20127` | Host port. |
@@ -159,21 +159,14 @@ docker compose up -d --wait
 
 ## Change the dashboard address
 
-The address is stored with the login settings on the first start, so changing
-`ROUTRIX_ORIGIN` later only prints a warning. To move to a new address, keep the
-master key and data and recreate the login settings with a password you choose:
+`ROUTRIX_ORIGIN` always wins over the address stored in the data volume. To move to a
+new address, change `ROUTRIX_ORIGIN` (and `ROUTRIX_DOMAIN` with Caddy) in `.env`, or
+run `make setup`, then run `make up`.
 
-```sh
-docker compose stop routrix
-docker run --rm -v routrix-data:/data debian:bookworm-slim \
-  sh -c 'cd /data && mv auth.json auth.json.old && mv cli-token cli-token.old'
-printf '%s' 'your-new-password' | docker compose run --rm -T --no-deps \
-  --entrypoint /app/provision_test_auth routrix /data/auth.json /dev/stdin \
-  --cli-token-file /data/cli-token --origin https://new.example.com --session-lifetime 900
-```
-
-Then set `ROUTRIX_ORIGIN` (and `ROUTRIX_DOMAIN` with Caddy) in `.env` and run
-`make up`.
+On start the server checks the new address (`https://` for any host, `http://` only for
+loopback). If it differs from the stored one, the server saves the new address and
+logs `origin changed from X to Y`. Your password, master key, CLI token and data stay.
+Everyone is signed out. An invalid address stops the server and changes nothing.
 
 ## Choose the first password yourself
 

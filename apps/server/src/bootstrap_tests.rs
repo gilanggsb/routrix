@@ -237,19 +237,125 @@ fn partial_state_is_reported_and_never_overwritten() {
     }
 }
 
+fn provision_for_origin_tests(label: &str, origin: &str) -> TempDir {
+    let dir = TempDir::new(label);
+    let password_file = dir.join("initial-password");
+    write_private(&password_file, b"my-own-long-password\n");
+    first_run(
+        &dir.join("auth.json"),
+        &dir.join("master.key"),
+        &settings(Some(origin), Some(password_file)),
+        &SystemRandom::new(),
+    )
+    .unwrap();
+    dir
+}
+
+fn apply(
+    dir: &TempDir,
+    env_origin: Option<&str>,
+) -> Result<(AuthConfig, Option<(String, String)>), String> {
+    let keys = FileExternalKeyProvider::load(&dir.join("master.key")).unwrap();
+    let current = load(dir);
+    apply_env_origin(&dir.join("auth.json"), &keys, current, env_origin)
+}
+
 #[test]
-fn origin_mismatch_warns_only_when_the_origin_differs() {
-    let configured = "https://routrix.example.com";
-    assert_eq!(origin_mismatch_warning(configured, None), None);
-    assert_eq!(origin_mismatch_warning(configured, Some("  ")), None);
+fn env_origin_rewrites_the_origin_and_keeps_every_secret() {
+    let dir = provision_for_origin_tests("origin-rewrite", "http://127.0.0.1:20127");
+    let before = load(&dir);
+    let (config, changed) = apply(&dir, Some(" https://routrix.example.com/ ")).unwrap();
     assert_eq!(
-        origin_mismatch_warning(configured, Some("https://routrix.example.com/")),
-        None
+        changed,
+        Some((
+            "http://127.0.0.1:20127".to_owned(),
+            "https://routrix.example.com".to_owned()
+        ))
     );
-    let warning = origin_mismatch_warning(configured, Some("https://new.example.com")).unwrap();
-    assert!(warning.contains("https://new.example.com"), "{warning}");
-    assert!(warning.contains(configured), "{warning}");
-    assert!(origin_mismatch_warning(configured, Some("http://new.example.com")).is_some());
+    assert_eq!(config.canonical_origin(), "https://routrix.example.com");
+    assert_eq!(config.cookie_transport(), CookieTransport::Https);
+
+    // The disk is the source of truth: a fresh load sees the new origin and
+    // the same secrets.
+    let after = load(&dir);
+    assert_eq!(after.canonical_origin(), "https://routrix.example.com");
+    assert_eq!(after.cookie_transport(), CookieTransport::Https);
+    assert!(after.verify_password(b"my-own-long-password").is_ok());
+    let token = fs::read(dir.join(CLI_TOKEN_FILE_NAME)).unwrap();
+    assert!(after.verify_cli_token(&token).is_ok());
+    assert_eq!(
+        after.password_change_required(),
+        before.password_change_required()
+    );
+    let session = before.session_codec().issue(1).unwrap();
+    assert!(after.session_codec().verify(&session, 2).is_ok());
+
+    // And back to loopback http flips the transport again.
+    let (_, changed) = apply(&dir, Some("http://localhost:20127")).unwrap();
+    assert!(changed.is_some());
+    assert_eq!(load(&dir).cookie_transport(), CookieTransport::LoopbackHttp);
+}
+
+#[test]
+fn env_origin_keeps_the_password_change_flag() {
+    let dir = TempDir::new("origin-flag");
+    first_run(
+        &dir.join("auth.json"),
+        &dir.join("master.key"),
+        &settings(Some("https://routrix.example.com"), None),
+        &SystemRandom::new(),
+    )
+    .unwrap();
+    assert!(load(&dir).password_change_required());
+    apply(&dir, Some("https://new.example.com")).unwrap();
+    assert!(load(&dir).password_change_required());
+}
+
+#[test]
+fn env_origin_that_is_invalid_fails_and_leaves_the_file_alone() {
+    let dir = provision_for_origin_tests("origin-invalid", "https://routrix.example.com");
+    let before = fs::read(dir.join("auth.json")).unwrap();
+    for bad in [
+        "http://public.example.com",
+        "ftp://x.example.com",
+        "nonsense",
+    ] {
+        let error = apply(&dir, Some(bad)).unwrap_err();
+        assert!(error.contains(ORIGIN_ENV), "{error}");
+        assert_eq!(fs::read(dir.join("auth.json")).unwrap(), before);
+    }
+}
+
+#[test]
+fn env_origin_unset_or_equal_writes_nothing() {
+    let dir = provision_for_origin_tests("origin-same", "https://routrix.example.com");
+    let before = fs::read(dir.join("auth.json")).unwrap();
+    for env in [
+        None,
+        Some(""),
+        Some("  "),
+        Some("https://routrix.example.com/"),
+    ] {
+        let (config, changed) = apply(&dir, env).unwrap();
+        assert_eq!(changed, None);
+        assert_eq!(config.canonical_origin(), "https://routrix.example.com");
+        assert_eq!(fs::read(dir.join("auth.json")).unwrap(), before);
+    }
+}
+
+#[test]
+fn password_change_after_an_origin_rewrite_keeps_the_new_origin() {
+    let dir = provision_for_origin_tests("origin-then-password", "http://127.0.0.1:20127");
+    let (live, _) = apply(&dir, Some("https://routrix.example.com")).unwrap();
+    let changed = AuthConfig::change_password(
+        &dir.join("auth.json"),
+        b"another-long-password",
+        &SystemRandom::new(),
+    )
+    .unwrap()
+    .with_session_key_from(&live);
+    assert_eq!(changed.canonical_origin(), "https://routrix.example.com");
+    assert_eq!(changed.cookie_transport(), CookieTransport::Https);
 }
 
 #[test]

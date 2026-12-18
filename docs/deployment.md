@@ -107,7 +107,7 @@ Started with none of them, it runs but warns that login and every API route answ
 | `--static-dir DIR` | `ROUTRIX_STATIC_DIR` | the checkout's `frontend/web/build/` if it exists, else `web/` next to the binary | Dashboard assets. A directory given here must contain `index.html`. |
 | `--trust-cf-connecting-ip` (no value) | `ROUTRIX_TRUST_CF_CONNECTING_IP=1` | off | Read the client IP for login lockout from `CF-Connecting-IP`. See [Login lockout behind a proxy](#login-lockout-behind-a-proxy). |
 | `--trusted-proxy LIST` | `ROUTRIX_TRUSTED_PROXY` | none | Addresses or CIDR ranges of reverse proxies, separated by commas or spaces, whose `X-Forwarded-For` header names the client for login lockout. See [Login lockout behind a proxy](#login-lockout-behind-a-proxy). |
-| | `ROUTRIX_ORIGIN` | none | Dashboard origin for [first-run setup](#first-run-setup). Ignored once `auth.json` exists. |
+| | `ROUTRIX_ORIGIN` | none | Dashboard origin. Used for [first-run setup](#first-run-setup) and applied to `auth.json` on every start; it always wins over the stored origin. |
 | | `ROUTRIX_INITIAL_PASSWORD_FILE` | none | File with the first dashboard password for [first-run setup](#first-run-setup). Without it a random password is printed. |
 
 Flags win over environment variables. If the auth config, key file, database,
@@ -120,7 +120,7 @@ non-loopback address with a loopback-only origin.
 their path.
 
 When `ROUTRIX_ORIGIN` is set and differs from the origin stored in `auth.json`, the
-server prints a warning and keeps the stored origin; see
+server updates `auth.json` to the new origin; see
 [Moving to another origin](#moving-to-another-origin).
 
 ### First-run setup
@@ -260,9 +260,23 @@ dashboard password again, or the CLI token (see [Auth flow](auth-flow.md)).
 
 ### Moving to another origin
 
-The origin is part of `auth.json`. To change it, stop the server, move the old
-`auth.json` (and `cli-token`) aside, and provision a new one **without**
-`--key-file`, so the existing master key and database stay valid:
+When `ROUTRIX_ORIGIN` is set, it always wins over the origin in `auth.json`. To change
+the origin, set `ROUTRIX_ORIGIN` to the new value and restart the server:
+
+```sh
+ROUTRIX_ORIGIN=https://new-host.example.com
+```
+
+On start the server checks the value (`https://` for any host, `http://` only for
+loopback). If it differs from the stored origin, it rewrites `auth.json` atomically with
+the new origin and the matching cookie mode, before it listens, and logs
+`origin changed from X to Y`. The password, master key and CLI token stay. Everyone is
+signed out, because sessions live in memory. An invalid origin stops the server and
+leaves `auth.json` unchanged. Without `ROUTRIX_ORIGIN` nothing changes.
+
+If you cannot set the variable, stop the server, move the old `auth.json` (and
+`cli-token`) aside, and provision a new one **without** `--key-file`, so the existing
+master key and database stay valid:
 
 ```sh
 mv /var/lib/routrix/auth.json /var/lib/routrix/auth.json.old
