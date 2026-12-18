@@ -44,10 +44,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # cargo-deny only reads Cargo.lock; stable avoids MSRV problems when installing it.
+      # cargo-deny invokes cargo metadata; install-action fetches a verified prebuilt binary.
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo install --locked cargo-deny
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3
       - run: cargo deny check
       - uses: actions/setup-node@v4
         with:
@@ -69,7 +70,7 @@ jobs:
           node-version: 22.17
           cache: npm
           cache-dependency-path: frontend/web/package-lock.json
-      - run: npm ci
+      - run: npm ci --prefer-offline --no-audit
         working-directory: frontend/web
       - run: npm run check
         working-directory: frontend/web
@@ -90,7 +91,7 @@ jobs:
           node-version: 22.17
           cache: npm
           cache-dependency-path: frontend/web/package-lock.json
-      - run: npm ci
+      - run: npm ci --prefer-offline --no-audit
         working-directory: frontend/web
       - run: npx playwright install --with-deps chromium
         working-directory: frontend/web

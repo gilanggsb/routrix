@@ -3,7 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-04-preserve-tool-strict.md (done)
+Latest plan: .grimoire/plans/20261218-05-ci-cache.md (done)
+
+## Done: Percepat CI Routrix — Phase 1 dan 2
+
+**Completed:** 2026-12-18 21:45 +07:00 | **Started:** 2026-12-18 21:05 +07:00 | **Branch:** `ci/optimize-build-cache` | **Plan:** `.grimoire/plans/20261218-05-ci-cache.md`
+**Summary:** Recorded empirical GHA baseline & contract across PR (`n=6`, median wall `255.0s`, runner `626.5s`), `push` `development` (`n=3`), `release` (`n=1`), and cold runs in `.grimoire/evidence/ci-cache.md` (T1); pinned `taiki-e/install-action` (`v2.91.3` SHA `501bf35...`, `cargo-deny@0.22.3`, removed unused `rust-cache` in `supply-chain`) and enabled `npm ci --prefer-offline --no-audit` in `frontend`/`e2e` (T2); split `Dockerfile` Stage 2 with `cargo-chef` `v0.1.78` (`TARGETARCH`-verified SHA256, `/src/target` retained in image layer for `type=gha,mode=max`) (T4); evaluated Playwright Chromium cache (T3) and `e2e` Rust cache / `sccache` (T5) and retained baseline per the unmeasured-optional rule. All local Rust (`336` default + `337` `e2e-fixture`), `cargo deny check`, frontend (`check`, `78/78` unit, `build`, `npm audit`), and `make test-e2e` (`2/2` + `8/8` + `1/1`) checks passed. Unrun/unmeasured: `actionlint` (not installed), Docker `buildx`/`docker-smoke.sh` (OrbStack stopped; `docker-smoke.sh` CI-only), and 3x post-change GHA Linux runs (branch not pushed by agent).
+Rulings: executed T2 and T4 via parallel subagents (`ci-implementer`) with disjoint files and sequential coordinator commits (`d9365ea`, `0ae47f3`, `a74ffa2`, `57e0683`, T5) per user request (2026-12-18).
 
 ## Done: Preserve tool `strict` flag across Chat and Responses translation
 
