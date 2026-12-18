@@ -106,3 +106,25 @@ Run warm tidak memperlihatkan biaya kompilasi awal karena cache `Swatinem/rust-c
 | `npm audit --omit=dev --audit-level=high` (`BypassSandbox: true` untuk registry) | Lulus (`found 0 vulnerabilities`) | Audit eksplisit tetap aktif |
 | Pengukuran sesudah di GHA (`3` sampel Linux) | **Belum terukur** | Branch belum di-push ke GitHub (agent tidak melakukan push) |
 
+---
+
+## T4. Pisahkan Layer Dependency Rust dari Source Aplikasi (`Dockerfile`)
+
+### Perubahan
+- **`Dockerfile` (`Stage 2`):**
+  - Menambahkan stage `chef` (`FROM rust:1-slim-bookworm AS chef`, `WORKDIR /src`) yang mengunduh `cargo-chef` versi terkunci `v0.1.78` dari rilis resmi `LukeMathWalker/cargo-chef` berdasarkan `TARGETARCH` (`amd64` -> `x86_64-unknown-linux-musl` sha256 `aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d`; `arm64` -> `aarch64-unknown-linux-musl` sha256 `cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d`), memverifikasi checksum via `sha256sum -c -` (fail-closed untuk arsitektur tak didukung atau checksum mismatch), memasang ke `/usr/local/cargo/bin/cargo-chef`, dan memverifikasi `cargo chef --version`.
+  - Menambahkan stage `planner` (`FROM chef AS planner`) yang menyalin `Cargo.toml`, `Cargo.lock`, dan `apps/server` lalu menjalankan `cargo chef prepare --recipe-path recipe.json`.
+  - Memisahkan kompilasi dependency pada stage `server` (`FROM chef AS server`): menyalin `/src/recipe.json` dan menjalankan `cargo chef cook --release --locked -p server --bins --recipe-path recipe.json` **tanpa** `--mount=type=cache,target=/src/target` agar `/src/target` tersimpan pada layer normal image dan ikut diekspor oleh `cache-to: type=gha,scope=routrix-image,mode=max`.
+  - Menyalin `Cargo.toml`, `Cargo.lock`, dan `apps/server` setelah `cook`, lalu menjalankan `cargo build --release --locked -p server --bins` dan menyalin serta men-strip ketiga binary (`server`, `provision_test_auth`, `reset_password`) ke `/out/` + membuat `/out/data`.
+  - Stage 1 (`web`) dan Stage 3 (`gcr.io/distroless/cc-debian12:nonroot`, `/app/` binaries, `/app/web`, `--chown=65532:65532 --chmod=700 /out/data /data`, `ENV`, `EXPOSE 20127`, `VOLUME ["/data"]`, `ENTRYPOINT`, `CMD`) dipertahankan identik.
+
+### Verifikasi Lokal (`docker-invalidation`)
+| Pemeriksaan | Hasil | Catatan |
+|---|---|---|
+| Pemeriksaan source workspace (`apps/server/src/bin/`, `Cargo.lock`) | Lulus | 3 binary (`server`, `provision_test_auth`, `reset_password`); seluruh crate di `Cargo.lock` berasal dari `crates.io-index` |
+| Validasi sintaks shell `RUN` block `chef` (`sh -n`) | Lulus (`exit 0`) | Diuji pada skrip instalasi `cargo-chef` `v0.1.78` |
+| `docker info` (`BypassSandbox: true`) | Gagal (`daemon` tidak berjalan) | `/Users/gilangbudi/.orbstack/run/docker.sock` tidak ada (`orbctl status`: `Stopped`) |
+| `docker buildx build --progress=plain --load -t routrix:smoke .` (lintas builder) | **Belum dijalankan** | Daemon Docker/OrbStack lokal berhenti; perlu dijalankan saat daemon aktif atau lewat GHA |
+| `scripts/ci/docker-smoke.sh routrix:smoke` & konfirmasi GHA | **Belum dijalankan** | `docker-smoke.sh` mensyaratkan `GITHUB_ACTIONS`; branch belum di-push |
+
+

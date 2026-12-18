@@ -8,13 +8,52 @@ RUN npm ci
 COPY frontend/web/ ./
 RUN npm run build
 
-# Stage 2: build the Rust server and its admin tools.
-FROM rust:1-slim-bookworm AS server
+# Stage 2: build the Rust server and its admin tools with cached dependencies.
+FROM rust:1-slim-bookworm AS chef
 WORKDIR /src
+ARG TARGETARCH
+RUN set -eu; \
+    case "${TARGETARCH:-}" in \
+        amd64) \
+            target="x86_64-unknown-linux-musl"; \
+            sha256="aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d"; \
+            ;; \
+        arm64) \
+            target="aarch64-unknown-linux-musl"; \
+            sha256="cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d"; \
+            ;; \
+        *) \
+            printf 'Unsupported TARGETARCH: %s\n' "${TARGETARCH:-unset}" >&2; \
+            exit 1; \
+            ;; \
+    esac; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl xz-utils; \
+    rm -rf /var/lib/apt/lists/*; \
+    tmpdir="$(mktemp -d)"; \
+    archive="cargo-chef-${target}.tar.xz"; \
+    curl -fsSL "https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/${archive}" -o "${tmpdir}/${archive}"; \
+    printf '%s  %s\n' "${sha256}" "${tmpdir}/${archive}" | sha256sum -c -; \
+    tar -xJf "${tmpdir}/${archive}" -C "${tmpdir}"; \
+    bin="$(find "${tmpdir}" -type f -name cargo-chef | head -n 1)"; \
+    test -n "${bin}"; \
+    install -m 0755 "${bin}" /usr/local/cargo/bin/cargo-chef; \
+    rm -rf "${tmpdir}"; \
+    cargo chef --version
+
+FROM chef AS planner
+COPY Cargo.toml Cargo.lock ./
+COPY apps/server apps/server
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS server
+COPY --from=planner /src/recipe.json recipe.json
+# Keep /src/target in the image layer so BuildKit type=gha,mode=max exports it.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo chef cook --release --locked -p server --bins --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY apps/server apps/server
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
     cargo build --release --locked -p server --bins \
  && mkdir -p /out/data \
  && cp target/release/server target/release/provision_test_auth target/release/reset_password /out/ \
