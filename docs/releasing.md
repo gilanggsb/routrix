@@ -6,6 +6,8 @@ Day-to-day work goes into `development`. A release is a pull request from
 the image, and publishes a GitHub release. Nothing reaches `main` without becoming a
 public release, so merge into it only when you mean to ship.
 
+[CI and releases](ci.md) shows each workflow's jobs and the whole flow as diagrams.
+
 ## Versions
 
 Versions follow [semantic versioning](https://semver.org) and stay below `1.0.0`
