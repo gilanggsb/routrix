@@ -9,7 +9,7 @@ Latest plan: .grimoire/plans/20261218-05-ci-cache.md (in-progress)
 
 **Started:** 2026-12-18 21:05 +07:00 | **Branch:** `ci/optimize-build-cache`
 **Plan:** `.grimoire/plans/20261218-05-ci-cache.md`
-**Next:** Evaluate T3 (`Chromium` cache decision) and T5 (`e2e` Rust cache measurement & local E2E parity verification).
+**Next:** Record T5 (`e2e` Rust cache evaluation & comparison with T1), run final full checks and diff review, and finalize plan.
 
 ### Decisions
 

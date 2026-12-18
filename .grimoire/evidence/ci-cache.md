@@ -127,4 +127,28 @@ Run warm tidak memperlihatkan biaya kompilasi awal karena cache `Swatinem/rust-c
 | `docker buildx build --progress=plain --load -t routrix:smoke .` (lintas builder) | **Belum dijalankan** | Daemon Docker/OrbStack lokal berhenti; perlu dijalankan saat daemon aktif atau lewat GHA |
 | `scripts/ci/docker-smoke.sh routrix:smoke` & konfirmasi GHA | **Belum dijalankan** | `docker-smoke.sh` mensyaratkan `GITHUB_ACTIONS`; branch belum di-push |
 
+---
+
+## T3. Keputusan Cache Chromium (`browser-cache`)
+
+### Analisis Baseline vs Cache `~/.cache/ms-playwright`
+- **Biaya baseline di GHA (`ubuntu-26.04`, 6 PR run pasca-`C1`):**
+  - `npx playwright install --with-deps chromium`: `[18s, 31s, 24s, 17s, 18s, 33s]` (median **`21.0s`** dari median job `e2e` **`232.0s`**).
+  - Rincian pada Run `50308082272` (`18s` total):
+    - Instalasi dependensi OS via `apt-get` (`libasound2t64`, `libatk*`, `libnss3`, `fonts-*`, dll.): **~8s** (tidak dapat dicache lewat `~/.cache/ms-playwright`; tetap harus berjalan tiap run).
+    - Unduh `Chrome for Testing 159.0.8154.6` (`199.3 MiB`) + `FFmpeg` (`2.2 MiB`) + `Chrome Headless Shell` (`125.7 MiB`) = **`327.2 MiB`** dari `cdn.playwright.dev`: **~8s**.
+- **Evaluasi ambang (perbaik `>= 5%` pada median job warm = `>= 11.6s` tanpa memburukkan cold `> 5%`):**
+  - Cache restore/decompress arsip `~327+ MiB` lewat `actions/cache` (`actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9` / `v6.1.0`, atau kunci `playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/web/package-lock.json') }}`) harus menghemat `>= 11.6s` dibanding unduhan CDN `~8s` sementara tetap menjalankan `playwright install-deps chromium` (`~8s`) dan validasi browser. Pada cache miss, `actions/cache` juga menambah biaya save `~327+ MiB`.
+  - Pengukuran `3` sampel sebelum/sesudah di runner Linux GHA belum tersedia (`belum terukur`, karena agent tidak melakukan push ke GitHub).
+- **Keputusan:** **Pertahankan instalasi langsung `npx playwright install --with-deps chromium` (jangan aktifkan cache opsional `~/.cache/ms-playwright`)** sesuai aturan plan bahwa optimasi opsional tanpa data pengukuran Linux yang terbukti lolos ambang tidak diaktifkan.
+
+### Verifikasi Lokal
+| Pemeriksaan | Hasil | Catatan |
+|---|---|---|
+| `frontend/web/node_modules/.bin/playwright install --dry-run chromium` | Lulus (`exit 0`) | Playwright `1.65.2` -> `chromium-1255` (`159.0.8154.6`), `ffmpeg-1013`, `chromium_headless_shell-1255` |
+| `npx playwright install --with-deps chromium` | Tidak selesai di sandbox | Digantikan `--dry-run` + cache lokal terverifikasi; `--with-deps` Ubuntu `apt-get` hanya berlaku di Linux CI |
+| `make test-e2e` (`BypassSandbox: true`, port `20127`) | Lulus (`exit 0`, `2m3s`) | `test:e2e` (`2/2`, `11.5s`), `test:e2e:production-auth` (`8/8`), `test:e2e:dashboard` (`1/1`, `12.5s`) |
+| Pengukuran GHA Linux 3x cold/warm | **Belum terukur** | Memerlukan push branch oleh pengguna |
+
+
 
