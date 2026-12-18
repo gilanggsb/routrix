@@ -3,9 +3,9 @@
 Cross-checked against `audit/API_ROUTE_APPENDIX.md` (176 routes) and machine-verified by `apps/server/tests/compatibility_corpus.rs`.
 
 - **Posture:** `CORE_RUST_READY_WITH_EXPLICIT_DEVIATIONS` (`NOT_READY_FOR_FULL_LEGACY_CUTOVER` for deferred subsystems)
-- **NATIVE_VERIFIED:** 35 routes (runtime-verified in Rust server tests + `compatibility_corpus.rs`)
+- **NATIVE_VERIFIED:** 36 routes (runtime-verified in Rust server tests + `compatibility_corpus.rs`)
 - **INTENTIONAL_SECURITY_CHANGE:** 9 routes (explicitly superseded/closed per T0.3/T0.4/T0.6/T0.7/T0.9/T0.10)
-- **DEFERRED_OUT_OF_CORE:** 132 routes (explicitly excluded outside MVP core: CLI tools, OAuth browser/import, pxpipe, headroom, tunnel, SaaS deploys, MCP, media/embeddings/video/search/SSO)
+- **DEFERRED_OUT_OF_CORE:** 131 routes (explicitly excluded outside MVP core: CLI tools, OAuth browser/import, pxpipe, headroom, tunnel, SaaS deploys, MCP, media/embeddings/video/search/SSO)
 - **Total historical appendix coverage:** 176 / 176 routes
 
 | # | Historical Route | Methods (Legacy) | Disposition | Verification / Evidence | Rationale / Cutover Notes |
@@ -104,7 +104,7 @@ Cross-checked against `audit/API_ROUTE_APPENDIX.md` (176 routes) and machine-ver
 | 92 | /api/provider-nodes/validate | POST | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native session+CSRF+OutboundClient SSRF-guarded node validator (P3) |
 | 93 | /api/providers | GET,POST | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native AES-GCM encrypted POST + redacted GET provider connections (P5) |
 | 94 | /api/providers/[id] | GET,PUT,DELETE | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native redacted GET/PUT/DELETE provider connection by id (P5) |
-| 95 | /api/providers/[id]/models | GET | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Upstream per-connection model discovery deferred outside MVP core |
+| 95 | /api/providers/[id]/models | GET | `NATIVE_VERIFIED` | `tests/compatibility_corpus.rs`, `api::tests` | Rust native session+OutboundClient SSRF-guarded upstream /models discovery |
 | 96 | /api/providers/[id]/overrides | GET,PUT | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Per-provider header/model override map deferred outside MVP core |
 | 97 | /api/providers/[id]/test | POST | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Stored-connection probe deferred; validate endpoint covers SSRF-guarded check |
 | 98 | /api/providers/[id]/test-models | POST | `DEFERRED_OUT_OF_CORE` | `tests/compatibility_corpus.rs` (manifest disposition lock) | Per-model batch test deferred outside MVP core |

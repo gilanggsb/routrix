@@ -17,7 +17,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Upstream API key leakage in error responses: covered by T1 (assert error response omits secret key)
 - Unauthenticated access to decrypted connection credentials: covered by T1 (assert `401 Unauthorized` without session cookie)
 **Created:** 2026-12-18 14:32 (+07:00)
-**Updated:** 2026-12-18 14:44 (+07:00)
+**Updated:** 2026-12-18 14:46 (+07:00)
 
 ## Tasks
 
@@ -44,7 +44,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Upstream returns empty array: `200 OK` with `{"models": []}` (test: `provider_models_import_enforces_auth_ssrf_and_parses_upstream_models`)
 - Verify: `cargo test --manifest-path apps/server/Cargo.toml provider_models_import` -> all tests in `provider_models_import_tests` pass.
 
-### [ ] T2. Update compatibility corpus and cutover matrix for `/api/providers/[id]/models`
+### [x] T2. Update compatibility corpus and cutover matrix for `/api/providers/[id]/models`
 
 - Waits on: T1
 - Files:

@@ -10,7 +10,7 @@ Latest plan: .grimoire/plans/20261218-01-provider-models-import-and-test-spinner
 **Started:** 2026-12-18 14:35 +07:00
 **Goal:** Implement `GET /api/providers/{id}/models` and add a loading spinner on the per-model test button.
 **Plan:** `.grimoire/plans/20261218-01-provider-models-import-and-test-spinner.md`
-**Next:** T2
+**Next:** T3
 
 ### Decisions
 
@@ -24,6 +24,7 @@ Latest plan: .grimoire/plans/20261218-01-provider-models-import-and-test-spinner
 
 - 2026-12-18 14:35: Plan approved; created branch `feat/provider-models-import-and-test-spinner`; starting T1.
 - 2026-12-18 14:44: T1 verified (`cargo test --manifest-path apps/server/Cargo.toml provider_models_import` 1/1 pass after initial red run); moving to T2.
+- 2026-12-18 14:46: T2 verified (`cargo test --manifest-path apps/server/Cargo.toml --test compatibility_corpus` 2/2 pass); moving to T3.
 
 ## Done: Default password, forced change, reset
 
