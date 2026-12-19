@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Dashboard Overview V2
@@ -56,7 +56,7 @@ Paths `dashboard/` di bawah ini relatif ke `frontend/web/src/features/`.
 - Test/edge cases: stream putus → label reconnect/disconnected, bukan Live atau Active Requests `0`; reconnect → tidak menduplikasi entri; keluar halaman → subscription dibersihkan. Jangan tampilkan kuota provider/reset time tanpa data akurat. Tidak ada alert → panel tidak dirender.
 - Verify: `cd frontend/web && npm run check` → lulus; kirim request via client biasa, putus-sambung stream dan navigasi keluar → feed/status sesuai, tanpa payload atau identitas rahasia.
 
-### [ ] T5. Verifikasi integrasi dan responsive
+### [x] T5. Verifikasi integrasi dan responsive
 - Waits on: T4.
 - Files: overview UI/CSS dan hasil verifikasi di task log.
 - Interface: `/dashboard` tetap dapat digunakan dengan keyboard, tanpa scroll horizontal pada 390 px, dan link detail menuju halaman yang tepat.

@@ -7,7 +7,7 @@ const week = { totalRequests: 20, totalPromptTokens: 100, totalCompletionTokens:
 const breakdown = { models: { items: [5, 15].map((requests, index) => ({ id: `model-${index}`, label: index ? 'model-b' : 'model-a', missing: false, requests, promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0 })), truncated: false } };
 const connections = [{ provider: 'alpha', isActive: true }, { provider: 'alpha', isActive: false }, { provider: 'beta', isActive: false }];
 
-type Options = { providers?: typeof connections | null; fail?: string; truncated?: boolean };
+type Options = { providers?: typeof connections | null; fail?: string; truncated?: boolean; empty?: boolean; longModel?: string; waitForUsage?: Promise<void> };
 
 async function fixture(page: Page, options: Options = {}) {
   await page.addInitScript(() => {
@@ -25,6 +25,8 @@ async function fixture(page: Page, options: Options = {}) {
   });
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
+    const modelLabel = options.longModel ?? 'model-b';
+    if (url.pathname.startsWith('/api/usage/')) await options.waitForUsage;
     const key = url.pathname + url.search;
     if (options.fail === key || (url.pathname === '/api/providers' && options.providers === null)) {
       await route.fulfill({ status: 503, json: { error: 'Unavailable' } });
@@ -38,10 +40,10 @@ async function fixture(page: Page, options: Options = {}) {
       '/api/usage/history': { history: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 0 } },
       '/api/usage/request-details': { details: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 0 } },
       '/api/usage/request-details/options': { providers: [], models: [] }, '/api/pricing': { rates: {}, overrides: {} },
-      '/api/usage/breakdown': { providers: { items: [], truncated: false }, models: { ...breakdown.models, truncated: options.truncated ?? false }, accounts: { items: [], truncated: false }, apiKeys: { items: [], truncated: false } }
+      '/api/usage/breakdown': { providers: { items: [], truncated: false }, models: { ...breakdown.models, items: options.empty ? [] : breakdown.models.items.map((item, index) => index === 1 ? { ...item, label: modelLabel } : item), truncated: options.truncated ?? false }, accounts: { items: [], truncated: false }, apiKeys: { items: [], truncated: false } }
     };
     if (url.pathname === '/api/health') return route.fulfill({ status: 204 });
-    if (url.pathname === '/api/usage/stats') return route.fulfill({ json: url.searchParams.get('period') === '7d' ? week : today });
+    if (url.pathname === '/api/usage/stats') return route.fulfill({ json: options.empty ? { ...today, totalRequests: 0, totalPromptTokens: 0, totalCompletionTokens: 0, totalCost: 0 } : url.searchParams.get('period') === '7d' ? week : today });
     if (!(url.pathname in payloads)) throw new Error(`Unexpected fixture route ${url.pathname}`);
     return route.fulfill({ json: payloads[url.pathname] });
   });
@@ -155,8 +157,55 @@ test('no alert for enabled or unknown providers; partial usage and truncated bre
   await expect(page.locator('.overview-chart li')).toHaveCount(2);
 });
 
-test('provider fetch failure does not invent provider alerts', async ({ page }) => {
+test('provider fetch failure does not invent provider alerts or onboarding', async ({ page }) => {
   await fixture(page, { providers: null });
   await expect(page.getByText('Provider connections are unavailable.')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Needs Attention' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Complete your configuration' })).toHaveCount(0);
+});
+
+test('empty usage and detail links remain usable', async ({ page }) => {
+  await fixture(page, { empty: true });
+  await expect(page.getByText('No usage recorded today.')).toBeVisible();
+  await expect(page.getByRole('region', { name: /Usage Overview/ }).getByText('No usage recorded in this period.')).toHaveCount(2);
+  await expect(page.getByRole('link', { name: 'Manage providers →' }).first()).toHaveAttribute('href', '/dashboard/providers');
+  await expect(page.getByRole('link', { name: 'View Usage →' })).toHaveAttribute('href', '/dashboard/usage');
+  await page.locator('#overview-api-path').focus();
+  await page.keyboard.press('Tab');
+  const button = page.getByRole('button', { name: 'Copy path' });
+  await expect(button).toBeFocused();
+  expect(await button.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+  const focusStyle = await button.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { outline: style.outlineStyle, shadow: style.boxShadow };
+  });
+  expect(focusStyle.outline !== 'none' || focusStyle.shadow !== 'none').toBe(true);
+  await page.setViewportSize({ width: 390, height: 900 });
+  const dimensions = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+  expect(dimensions).toEqual({ scrollWidth: 390, clientWidth: 390 });
+  expect(await page.locator('.overview-models').count()).toBe(0);
+});
+
+test('loading state is distinct before usage responses arrive', async ({ page }) => {
+  let release!: () => void;
+  const usagePending = new Promise<void>((resolve) => { release = resolve; });
+  await fixture(page, { waitForUsage: usagePending });
+  await expect(page.getByText('Loading usage…')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Complete your configuration' })).toHaveCount(0);
+  release();
+  await expect(page.getByText('$0.2500')).toBeVisible();
+});
+
+test('long provider and model names fit at mobile and desktop widths', async ({ page }) => {
+  const provider = 'provider-with-a-deliberately-long-name-that-must-wrap-without-overflow';
+  const model = 'model-with-a-deliberately-long-name-that-must-wrap-without-overflow';
+  await fixture(page, { providers: [{ provider, isActive: true }], longModel: model });
+  await expect(page.getByRole('region', { name: 'Provider Overview' })).toContainText(provider);
+  await expect(page.locator('.overview-models')).toContainText(model);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const dimensions = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+    console.log(`long names viewport ${width}: scrollWidth=${dimensions.scrollWidth} clientWidth=${dimensions.clientWidth}`);
+    expect(dimensions).toEqual({ scrollWidth: width, clientWidth: width });
+  }
 });

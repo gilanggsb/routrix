@@ -3,14 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (active)
+Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (done)
 
-## Active: Dashboard Overview V2
+## Done: Dashboard Overview V2
 
 **Started:** 2026-12-19 15:51 +07:00
 **Goal:** Menetapkan aturan UI/urutan baca untuk Overview V2 lalu mengimplementasikan dashboard tanpa data simulasi produksi.
 **Plan:** `.grimoire/plans/20261219-01-dashboard-overview.md`
-**Next:** Independent T4 review, then T5 integration/responsive verification.
+**Next:** Handoff T5 verification; changes remain unstaged and uncommitted.
 
 ### Spec
 
@@ -38,6 +38,8 @@ Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (active)
 - 2026-12-19: Dedicated T4 completion: reused EventSource lifecycle; active count is unknown until a valid snapshot and after disconnect; snapshots replace the feed, limited to five; subscription closes on navigation. Controlled actual-app browser fixtures verified reconnection, replacement without duplicate entries, cleanup, enabled/disabled/unknown provider alerts, T3 today and 7d data, partial/truncated usage, and viewport 390/390 and 1440/1440 scrollWidth/clientWidth. Pool alerts remain omitted: editable `testStatus` does not verify a last-test failure. No real provider was used; independent review and T5 remain.
 
 - 2026-12-19: T4 independent review returned NEEDS_CHANGES: malformed stream snapshots could be normalized into fabricated success values. Fix round 1 adds whole-snapshot field validation against server-emitted active/recent/top-level shapes and avoids normalization coercion. Tests-first controlled browser run failed on malformed recent status before wiring validation; unit and browser validation cover malformed entries, absent fields, nullable server fields, and recovery. Independent re-review remains pending.
+
+- 2026-12-19: T5 verification of actual `/dashboard` with sanitized intercepted API fixtures and controlled EventSource, not mockup or live provider: 390 and 1440 widths measured 390/390 and 1440/1440 including long names; keyboard Tab reached visible focus, provider and Usage links had correct paths, loading and empty usage shown, failed provider fetch did not trigger onboarding. Existing fixture asserts today 12 requests/150 tokens/$0.2500, daily 5/15, model ranking 15/5, partial/truncated failures, and stream reconnect/replacement/cleanup. `npm run check` 0 errors/warnings; `npm run build` passed; `npm run test:unit` 86 passed; overview Playwright 7 passed; `git diff --check` passed before tracking update. No live provider, real SSE backend, or production browser integration tested. T4 independent review approval supplied by handoff.
 
 ## Done: Percepat CI Routrix — Phase 1 dan 2
 
