@@ -3,7 +3,30 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-05-ci-cache.md (done)
+Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (active)
+
+## Active: Dashboard Overview V2
+
+**Started:** 2026-12-19 15:51 +07:00
+**Goal:** Menetapkan aturan UI/urutan baca untuk Overview V2 lalu mengimplementasikan dashboard tanpa data simulasi produksi.
+**Plan:** `.grimoire/plans/20261219-01-dashboard-overview.md`
+**Next:** T2. Gateway, resource counts, dan onboarding
+
+### Spec
+
+- Handoff T2–T5 wajib memuat cuplikan hasil `check`/`build`/`test` yang aman, hash/subject `git log` hanya commit task, pengukuran `scrollWidth` vs `clientWidth` pada viewport 390 dan 1440, serta membedakan web app aktual dari mockup.
+- Jangan restart atau menduplikasi pekerjaan; jangan ubah Serve, SSH, source backend/API contract di luar scope plan, atau menyalin data simulasi mockup ke produksi.
+- T2 menunggu T1; T3 menunggu T2; T4 menunggu T3; T5 menunggu T4. Unknown/error harus tetap unknown, bukan nol atau onboarding palsu; status health/SSE harus jujur dan data sensitif tidak dirender.
+
+### Decisions
+
+- T1 approved lalu in-progress pada branch `feat/dashboard-overview`, baseline `898408147deeb7d67c5efa179cc8a58499668fac`; T1 memakai `DESIGN.md`, token `--rx-*`, shell existing, dan mockup V2 hanya sebagai referensi visual (2026-12-19).
+- T1 mempertahankan hierarki Gateway → alerts terverifikasi → Quick Stats → Provider/Usage → Live Activity → Resources; tidak menambah style global atau menyalin angka simulasi/quota/host metrics dari mockup (2026-12-19).
+
+### Log
+
+- 2026-12-19 15:51: Read plan, DESIGN.md, UI/code-rules, existing dashboard token/component sources, and offline V2 reference assets; recorded T1 decisions and handoff evidence requirements.
+- 2026-12-19 15:51: T1 design verification: mockup V2 compared against `DESIGN.md`; existing shell/tokens and mobile stacking selected; no source UI edits.
 
 ## Done: Percepat CI Routrix — Phase 1 dan 2
 
