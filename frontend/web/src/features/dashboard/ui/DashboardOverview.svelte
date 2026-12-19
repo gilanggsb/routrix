@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { APP_ROUTES } from '../../../lib/routes';
-  import { configurationChecklist, copyApiPath } from '../logic/overview-pure';
+  import { configurationChecklist, copyApiPath, overviewCost, topModels } from '../logic/overview-pure';
+  import { dailyUsage, dailyBarWidths } from '../../usage/logic/daily-usage';
   import { dashboardSession } from '../state/dashboard-session.svelte';
   import { OverviewState } from '../state/overview-state.svelte';
   import StatusBanner from './StatusBanner.svelte';
@@ -11,6 +12,9 @@
   let copyStatus = $state('');
   const checklist = $derived(configurationChecklist(overview.metrics.providers, overview.metrics.keys));
   const count = (value: number | null) => overview.loading ? '…' : value ?? '—';
+  const days = $derived(dailyUsage(overview.week?.daily));
+  const widths = $derived(dailyBarWidths(days, 'requests'));
+  const models = $derived(topModels(overview.models ?? []));
 
   async function copyPath() {
     copyStatus = await copyApiPath('/v1', navigator.clipboard)
@@ -53,6 +57,51 @@
     </ul>
   </section>
 {/if}
+
+<section class="overview-resources" aria-labelledby="quick-stats-heading">
+  <h2 id="quick-stats-heading">Quick Stats <small>Today (UTC)</small></h2>
+  {#if overview.usageLoading}<p role="status">Loading usage…</p>
+  {:else if !overview.today}<p role="status">Today's usage is unavailable.</p>
+  {:else}
+    {#if overview.today.totalRequests === 0}<p class="rx-muted">No usage recorded today.</p>{/if}
+    <div class="rx-grid cols-3 overview-metrics">
+      <div class="rx-card metric-card"><span>Requests</span><strong>{overview.today.totalRequests.toLocaleString()}</strong></div>
+      <div class="rx-card metric-card"><span>Total Tokens (input + output)</span><strong>{(overview.today.totalPromptTokens + overview.today.totalCompletionTokens).toLocaleString()}</strong></div>
+      <div class="rx-card metric-card"><span>Estimated Cost</span><strong>{overviewCost(overview.today.totalCost, overview.today.totalRequests)}</strong><span class="rx-muted">Pricing may be incomplete.</span></div>
+    </div>
+  {/if}
+</section>
+
+<section class="rx-card overview-usage" aria-labelledby="overview-usage-heading">
+  <h2 id="overview-usage-heading">Usage Overview <small>Last 7 days (UTC)</small></h2>
+  <a href={APP_ROUTES.usage}>View Usage &rarr;</a>
+  <div class="overview-usage-grid">
+    <div>
+      <h3>Daily requests</h3>
+      {#if overview.usageLoading}<p>Loading…</p>
+      {:else if !overview.week}<p>Daily usage is unavailable.</p>
+      {:else if overview.week.totalRequests === 0}<p>No usage recorded in this period.</p>
+      {:else if days.length === 0}<p>Daily usage is unavailable.</p>
+      {:else}
+        <ul class="overview-chart">
+          {#each days as day, index}
+            <li><span>{day.dateKey}</span><span class="overview-bar-track"><span class="overview-bar" style:width="{widths[index]}%"></span></span><strong>{day.requests ?? '—'}</strong></li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+    <div>
+      <h3>Models by requests</h3>
+      {#if overview.usageLoading}<p>Loading…</p>
+      {:else if !overview.models}<p>Model breakdown is unavailable.</p>
+      {:else if overview.models.length === 0}<p>No usage recorded in this period.</p>
+      {:else if overview.modelsTruncated}<p>Request ranking unavailable: the model breakdown is truncated. See Usage for details.</p>
+      {:else}
+        <ol class="overview-models">{#each models as model}<li><span>{model.label}</span><strong>{model.requests.toLocaleString()} requests</strong></li>{/each}</ol>
+      {/if}
+    </div>
+  </div>
+</section>
 
 <section class="overview-resources" aria-labelledby="overview-resources-heading">
   <h2 id="overview-resources-heading">Resources</h2>

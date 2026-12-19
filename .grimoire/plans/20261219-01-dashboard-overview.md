@@ -39,7 +39,9 @@ Paths `dashboard/` di bawah ini relatif ke `frontend/web/src/features/`.
 - Test/edge cases: setup baru → checklist provider, key, dan test request; setup siap → ringkasan normal; API gagal → nilai `—`, bukan `0` atau onboarding palsu; clipboard gagal → URL tetap dapat dipilih manual.
 - Verify: `cd frontend/web && npm run check` → lulus; uji `/dashboard` dengan gateway sehat, health gagal, fresh install, dan satu API konfigurasi gagal.
 
-### [ ] T3. Quick Stats historis dan Usage Overview
+### [x] T3. Quick Stats historis dan Usage Overview
+
+**T3 ruling:** Overview calls the existing stats endpoint with explicit `today` and `7d` periods and the existing breakdown endpoint for the same 7-day period; it does not add a backend contract. Cost is labeled estimated and displayed unknown when non-zero requests have zero cost. A truncated model response is explicitly not presented as a global ranking. Partial fetches keep each usage block independently readable.
 - Waits on: T2.
 - Files: overview API/state/UI/CSS di T2; reuse komponen/helper Usage bila cocok.
 - Interface: `/api/usage/stats?period=today` untuk Requests, Total Tokens (input + output), Est. Cost; `period=7d` untuk daily chart dan breakdown top models menurut request pada periode sama. Gunakan label estimated; link ke Usage. Active Requests dikerjakan di T4.

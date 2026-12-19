@@ -59,3 +59,16 @@
 .overview-metrics .metric-card a:hover {
   text-decoration: underline;
 }
+
+.overview-resources h2 small,
+.overview-usage h2 small { color: var(--rx-text-muted); font-size: 0.8rem; }
+.overview-usage { min-width: 0; }
+.overview-usage a { color: var(--rx-accent); }
+.overview-usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1.5rem; }
+.overview-usage-grid > div { min-width: 0; }
+.overview-chart, .overview-models { padding: 0; list-style: none; }
+.overview-chart li, .overview-models li { display: flex; align-items: center; gap: 0.6rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+.overview-chart li > span:first-child { flex: 0 0 auto; }
+.overview-models li span { flex: 1; min-width: 0; }
+.overview-bar-track { flex: 1; min-width: 1rem; background: var(--rx-surface-muted); }
+.overview-bar { display: block; height: 0.55rem; background: var(--rx-accent); }

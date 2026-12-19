@@ -1,5 +1,23 @@
-import { apiRequest, type UsageStatsResponse } from '../../../lib/api-client';
+import { apiRequest, type UsageBreakdownItem, type UsageStatsResponse } from '../../../lib/api-client';
 import { API_ROUTES } from '../../../lib/routes';
+import { fetchUsageBreakdown, fetchUsageSummary } from '../../usage/services/usage-api';
+
+export async function fetchOverviewUsage(): Promise<{
+  today: UsageStatsResponse | null;
+  week: UsageStatsResponse | null;
+  models: UsageBreakdownItem[] | null;
+  modelsTruncated: boolean;
+}> {
+  const [today, week, breakdown] = await Promise.all([
+    fetchUsageSummary('today'), fetchUsageSummary('7d'), fetchUsageBreakdown('7d', 50)
+  ]);
+  return {
+    today: today.ok ? today.data : null,
+    week: week.ok ? week.data : null,
+    models: breakdown.ok ? breakdown.data.models.items : null,
+    modelsTruncated: breakdown.ok && breakdown.data.models.truncated
+  };
+}
 
 export interface OverviewMetrics {
   providers: number | null;

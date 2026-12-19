@@ -1,6 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { configurationChecklist, copyApiPath } from '../src/features/dashboard/logic/overview-pure.ts';
+import { configurationChecklist, copyApiPath, overviewCost, topModels } from '../src/features/dashboard/logic/overview-pure.ts';
+
+it('keeps ambiguous pricing unknown and ranks truncated models by requests', () => {
+  assert.equal(overviewCost(0, 2), '—');
+  assert.equal(overviewCost(0, 0), '$0.0000');
+  assert.equal(overviewCost(0.5, 2), '$0.5000');
+  const items = [{ label: 'b', requests: 2 }, { label: 'a', requests: 8 }];
+  assert.deepEqual(topModels(items), [items[1], items[0]]);
+  assert.deepEqual(topModels([]), []);
+});
 
 describe('dashboard overview', () => {
 
