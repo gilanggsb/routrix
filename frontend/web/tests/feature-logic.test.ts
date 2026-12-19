@@ -1,5 +1,23 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { configurationChecklist, copyApiPath } from '../src/features/dashboard/logic/overview-pure.ts';
+
+describe('dashboard overview', () => {
+
+  it('shows configuration checklist only with known incomplete counts', () => {
+    assert.deepEqual(configurationChecklist(0, 0), { providers: true, keys: true });
+    assert.deepEqual(configurationChecklist(1, 0), { providers: false, keys: true });
+    assert.equal(configurationChecklist(1, 1), null);
+    assert.equal(configurationChecklist(null, 0), null);
+    assert.equal(configurationChecklist(0, null), null);
+  });
+
+  it('reports clipboard failure instead of pretending success', async () => {
+    assert.equal(await copyApiPath('/v1', { writeText: async () => {} }), true);
+    assert.equal(await copyApiPath('/v1', { writeText: async () => { throw new Error('denied'); } }), false);
+    assert.equal(await copyApiPath('/v1', undefined), false);
+  });
+});
 
 import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
 import { buildTopologyLayout, deduplicateTopologyProviders, formatRelativeAge, normalizeLiveSnapshot } from '../src/features/usage/logic/topology.ts';

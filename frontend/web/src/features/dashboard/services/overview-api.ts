@@ -2,14 +2,14 @@ import { apiRequest, type UsageStatsResponse } from '../../../lib/api-client';
 import { API_ROUTES } from '../../../lib/routes';
 
 export interface OverviewMetrics {
-  providers: number;
-  nodes: number;
-  keys: number;
-  aliases: number;
-  combos: number;
-  proxyPools: number;
-  totalRequests: number;
-  totalTokens: number;
+  providers: number | null;
+  nodes: number | null;
+  keys: number | null;
+  aliases: number | null;
+  combos: number | null;
+  proxyPools: number | null;
+  totalRequests: number | null;
+  totalTokens: number | null;
 }
 
 export async function fetchOverviewMetrics(): Promise<{
@@ -26,22 +26,18 @@ export async function fetchOverviewMetrics(): Promise<{
     apiRequest<UsageStatsResponse>(API_ROUTES.usageStats)
   ]);
 
-  const failed = [prov, nodes, keys, models, combos, pools, usage].find((r) => !r.ok);
-  const error = failed && !failed.ok ? failed.error : '';
-
+  const failed = [prov, nodes, keys, models, combos, pools, usage].some((r) => !r.ok);
   return {
-    error,
+    error: failed ? 'Some overview data could not be loaded. Refresh the page to try again.' : '',
     metrics: {
-      providers: prov.ok ? prov.data.connections.length : 0,
-      nodes: nodes.ok ? nodes.data.nodes.length : 0,
-      keys: keys.ok ? keys.data.apiKeys.length : 0,
-      aliases: models.ok ? Object.keys(models.data.aliases).length : 0,
-      combos: combos.ok ? combos.data.combos.length : 0,
-      proxyPools: pools.ok ? pools.data.proxyPools.length : 0,
-      totalRequests: usage.ok ? usage.data.totalRequests : 0,
-      totalTokens: usage.ok
-        ? usage.data.totalPromptTokens + usage.data.totalCompletionTokens
-        : 0
+      providers: prov.ok ? prov.data.connections.length : null,
+      nodes: nodes.ok ? nodes.data.nodes.length : null,
+      keys: keys.ok ? keys.data.apiKeys.length : null,
+      aliases: models.ok ? Object.keys(models.data.aliases).length : null,
+      combos: combos.ok ? combos.data.combos.length : null,
+      proxyPools: pools.ok ? pools.data.proxyPools.length : null,
+      totalRequests: usage.ok ? usage.data.totalRequests : null,
+      totalTokens: usage.ok ? usage.data.totalPromptTokens + usage.data.totalCompletionTokens : null
     }
   };
 }

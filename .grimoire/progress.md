@@ -10,7 +10,7 @@ Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (active)
 **Started:** 2026-12-19 15:51 +07:00
 **Goal:** Menetapkan aturan UI/urutan baca untuk Overview V2 lalu mengimplementasikan dashboard tanpa data simulasi produksi.
 **Plan:** `.grimoire/plans/20261219-01-dashboard-overview.md`
-**Next:** T2. Gateway, resource counts, dan onboarding
+**Next:** T3. Quick Stats historis dan Usage Overview
 
 ### Spec
 
@@ -22,11 +22,14 @@ Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (active)
 
 - T1 approved lalu in-progress pada branch `feat/dashboard-overview`, baseline `898408147deeb7d67c5efa179cc8a58499668fac`; T1 memakai `DESIGN.md`, token `--rx-*`, shell existing, dan mockup V2 hanya sebagai referensi visual (2026-12-19).
 - T1 mempertahankan hierarki Gateway → alerts terverifikasi → Quick Stats → Provider/Usage → Live Activity → Resources; tidak menambah style global atau menyalin angka simulasi/quota/host metrics dari mockup (2026-12-19).
+- T2 ruling: tanpa resolver deployment otoritatif, tampilkan `/v1` sebagai API path, bukan URL; copy dan pilihan manual tersedia, base URL ditandai unknown. Reversibel jika resolver tersedia (2026-12-19).
+- T2 ruling: checklist menggambarkan konfigurasi saat ini, hanya bila fetch provider dan key berhasil dan setidaknya satu kosong; Local Chat adalah CTA uji, bukan status selesai. Ini menghindari klaim fresh install tanpa sinyal otoritatif (2026-12-19).
 
 ### Log
 
 - 2026-12-19 15:51: Read plan, DESIGN.md, UI/code-rules, existing dashboard token/component sources, and offline V2 reference assets; recorded T1 decisions and handoff evidence requirements.
 - 2026-12-19 15:51: T1 design verification: mockup V2 compared against `DESIGN.md`; existing shell/tokens and mobile stacking selected; no source UI edits.
+- 2026-12-19 16:20: T2 implemented: health is API reachability, resource/API failures remain `—`, relative `/v1` is explicitly an API path with clipboard/manual fallback, Local Chat is the test-request CTA, and checklist appears only for successful incomplete provider/key configuration. `npm run test:unit` passed 83 tests; `npm run check` passed with 0 errors/warnings; `npm run build` passed. Sanitized browser fixture verified healthy/failed health, fresh/partial configuration, failed provider/pool fetches, clipboard fallback, correct links, and app overflow at 390/1440 (`scrollWidth === clientWidth`).
 
 ## Done: Percepat CI Routrix — Phase 1 dan 2
 

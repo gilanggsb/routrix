@@ -1,48 +1,91 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { APP_ROUTES } from '../../../lib/routes';
+  import { configurationChecklist, copyApiPath } from '../logic/overview-pure';
+  import { dashboardSession } from '../state/dashboard-session.svelte';
   import { OverviewState } from '../state/overview-state.svelte';
   import StatusBanner from './StatusBanner.svelte';
   import './DashboardOverview.css';
 
-  const state = new OverviewState();
+  const overview = new OverviewState();
+  let copyStatus = $state('');
+  const checklist = $derived(configurationChecklist(overview.metrics.providers, overview.metrics.keys));
+  const count = (value: number | null) => overview.loading ? '…' : value ?? '—';
+
+  async function copyPath() {
+    copyStatus = await copyApiPath('/v1', navigator.clipboard)
+      ? 'API path copied.' : 'Could not copy. Select the API path and copy it manually.';
+  }
 
   onMount(() => {
-    void state.load();
+    void overview.load();
   });
 </script>
 
-<StatusBanner errorMsg={state.errorMsg} />
+<section class="rx-card overview-gateway" aria-labelledby="gateway-heading">
+  <div>
+    <h2 id="gateway-heading">Gateway</h2>
+    <p role="status">API reachability: {dashboardSession.healthOk === null ? 'Checking…' : dashboardSession.healthOk ? 'Reachable' : 'Unreachable'}</p>
+    <p class="rx-muted">This checks API reachability, not provider readiness.</p>
+  </div>
+  <div class="overview-endpoint">
+    <label for="overview-api-path">API path</label>
+    <div class="overview-path-row">
+      <input id="overview-api-path" value="/v1" readonly />
+      <button type="button" class="rx-btn secondary" onclick={copyPath}>Copy path</button>
+    </div>
+    <p class="rx-muted">Deployment base URL is unknown. Add this path to your deployment's client base URL.</p>
+    {#if copyStatus}<p role="status">{copyStatus}</p>{/if}
+  </div>
+  <a href={APP_ROUTES.chat}>Open Local Chat &rarr;</a>
+</section>
 
-<section class="rx-grid cols-3 overview-metrics" aria-label="Gateway summary">
-  <div class="rx-card metric-card">
-    <span class="rx-muted">Provider Connections</span>
-    <strong>{state.loading ? '…' : state.metrics.providers}</strong>
-    <a href={APP_ROUTES.providers}>Manage providers &rarr;</a>
-  </div>
-  <div class="rx-card metric-card">
-    <span class="rx-muted">Provider Nodes</span>
-    <strong>{state.loading ? '…' : state.metrics.nodes}</strong>
-    <a href={APP_ROUTES.providers}>Configure nodes &rarr;</a>
-  </div>
-  <div class="rx-card metric-card">
-    <span class="rx-muted">Client API Keys</span>
-    <strong>{state.loading ? '…' : state.metrics.keys}</strong>
-    <a href={APP_ROUTES.keys}>Manage keys &rarr;</a>
-  </div>
-  <div class="rx-card metric-card">
-    <span class="rx-muted">Aliases / Combos</span>
-    <strong>{state.loading ? '…' : `${state.metrics.aliases} / ${state.metrics.combos}`}</strong>
-    <a href={APP_ROUTES.models}>Routing rules &rarr;</a>
-  </div>
-  <div class="rx-card metric-card">
-    <span class="rx-muted">Proxy Pools</span>
-    <strong>{state.loading ? '…' : state.metrics.proxyPools}</strong>
-    <a href={APP_ROUTES.proxyPools}>Manage pools &rarr;</a>
-  </div>
-  <div class="rx-card metric-card">
-    <span class="rx-muted">Metered Requests (Tokens)</span>
-    <strong>{state.loading ? '…' : `${state.metrics.totalRequests} (${state.metrics.totalTokens})`}</strong>
-    <a href={APP_ROUTES.usage}>Inspect usage &rarr;</a>
+<StatusBanner errorMsg={overview.errorMsg} />
+
+{#if checklist}
+  <section class="rx-card overview-checklist" aria-labelledby="overview-setup-heading">
+    <h2 id="overview-setup-heading">Complete your configuration</h2>
+    <p class="rx-muted">These steps reflect your current configuration.</p>
+    <ul>
+      {#if checklist.providers}<li><a href={APP_ROUTES.providers}>Add a provider connection</a></li>{/if}
+      {#if checklist.keys}<li><a href={APP_ROUTES.keys}>Create a client API key</a></li>{/if}
+      <li><a href={APP_ROUTES.chat}>Try a request in Local Chat</a></li>
+    </ul>
+  </section>
+{/if}
+
+<section class="overview-resources" aria-labelledby="overview-resources-heading">
+  <h2 id="overview-resources-heading">Resources</h2>
+  <div class="rx-grid cols-3 overview-metrics">
+    <div class="rx-card metric-card">
+      <span class="rx-muted">Provider Connections</span>
+      <strong>{count(overview.metrics.providers)}</strong>
+      <a href={APP_ROUTES.providers}>Manage providers &rarr;</a>
+    </div>
+    <div class="rx-card metric-card">
+      <span class="rx-muted">Provider Nodes</span>
+      <strong>{count(overview.metrics.nodes)}</strong>
+      <a href={APP_ROUTES.providers}>Configure nodes &rarr;</a>
+    </div>
+    <div class="rx-card metric-card">
+      <span class="rx-muted">Client API Keys</span>
+      <strong>{count(overview.metrics.keys)}</strong>
+      <a href={APP_ROUTES.keys}>Manage keys &rarr;</a>
+    </div>
+    <div class="rx-card metric-card">
+      <span class="rx-muted">Aliases / Combos</span>
+      <strong>{count(overview.metrics.aliases)} / {count(overview.metrics.combos)}</strong>
+      <a href={APP_ROUTES.models}>Routing rules &rarr;</a>
+    </div>
+    <div class="rx-card metric-card">
+      <span class="rx-muted">Proxy Pools</span>
+      <strong>{count(overview.metrics.proxyPools)}</strong>
+      <a href={APP_ROUTES.proxyPools}>Manage pools &rarr;</a>
+    </div>
+    <div class="rx-card metric-card">
+      <span class="rx-muted">Metered Requests (Tokens)</span>
+      <strong>{count(overview.metrics.totalRequests)} ({count(overview.metrics.totalTokens)})</strong>
+      <a href={APP_ROUTES.usage}>Inspect usage &rarr;</a>
+    </div>
   </div>
 </section>

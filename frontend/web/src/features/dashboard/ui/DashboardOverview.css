@@ -1,4 +1,45 @@
+.overview-gateway,
+.overview-endpoint,
+.overview-resources {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.overview-gateway p,
+.overview-checklist p {
+  margin: 0.25rem 0 0;
+}
+
+.overview-gateway a,
+.overview-checklist a {
+  color: var(--rx-accent);
+}
+
+.overview-path-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.overview-path-row input {
+  min-width: 0;
+  flex: 1 1 12rem;
+  padding: 0.6rem;
+  color: var(--rx-text);
+  background: var(--rx-input-bg);
+  border: 1px solid var(--rx-border-strong);
+  border-radius: 0.5rem;
+}
+
+.overview-checklist ul {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+}
+
 .overview-metrics .metric-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: grid;
   gap: 0.4rem;
 }

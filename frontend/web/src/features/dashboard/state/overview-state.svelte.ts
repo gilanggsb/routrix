@@ -5,14 +5,14 @@ export class OverviewState {
   loading = $state(true);
   errorMsg = $state('');
   metrics = $state<OverviewMetrics>({
-    providers: 0,
-    nodes: 0,
-    keys: 0,
-    aliases: 0,
-    combos: 0,
-    proxyPools: 0,
-    totalRequests: 0,
-    totalTokens: 0
+    providers: null,
+    nodes: null,
+    keys: null,
+    aliases: null,
+    combos: null,
+    proxyPools: null,
+    totalRequests: null,
+    totalTokens: null
   });
 
   load = async (): Promise<void> => {

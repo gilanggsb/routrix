@@ -14,7 +14,9 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** endpoint baru, perubahan schema/auth, actual provider quota/reset time, latency/uptime historis, host metrics, halaman Live Monitor terpisah, dan perubahan Serve.
 **Security:** T2/T4 memastikan UI hanya memakai field yang dibutuhkan dari API dashboard existing; jangan render payload, prompt, credential, atau API key. Endpoint publik klien yang bisa disalin tidak boleh menyertakan query, fragment, atau userinfo.
 **Created:** 2026-12-19 15:41 WIB
-**Updated:** 2026-12-19 15:52 WIB
+**Updated:** 2026-12-19 16:20 WIB
+
+**T2 rulings:** When no authoritative deployment resolver is available, show relative `/v1` as an API path (not a URL), with a copy action, manual selection fallback, and an unknown deployment-base hint; never infer the dashboard origin. Onboarding is a current configuration checklist shown only when provider and key fetches both succeed and at least one collection is empty; API errors/unknown values never trigger it. Local Chat is the test-request CTA, not completion state.
 
 ## Tasks
 
@@ -30,7 +32,7 @@ Paths `dashboard/` di bawah ini relatif ke `frontend/web/src/features/`.
 - Status memakai teks dan warna token bersama, bukan warna saja: health berarti jangkauan API, provider enabled/total bukan healthy, SSE menampilkan keadaan koneksi yang sebenarnya; unknown/gagal tidak menjadi nol. Gunakan spacing shell `gap: 1.5rem`, konten kartu ringkas dan tautan detail; pertahankan fokus terlihat dan hindari overflow untuk nama panjang.
 - Mockup menampilkan angka simulasi, quota, host metrics, dan onboarding terpisah dari shell; jangan salin itu. Onboarding tetap memakai shell dan checklist provider, key, test request sesuai T2; Resources adalah hitungan konfigurasi existing, bukan memory/disk/queue. Tidak ada perubahan `DESIGN.md` atau style global.
 
-### [ ] T2. Gateway, resource counts, dan onboarding
+### [x] T2. Gateway, resource counts, dan onboarding
 - Waits on: T1.
 - Files: `dashboard/services/overview-api.ts`, `dashboard/state/overview-state.svelte.ts`, `dashboard/ui/DashboardOverview.svelte`, `dashboard/ui/DashboardOverview.css`.
 - Interface: pertahankan API konfigurasi dan health existing; health menunjukkan jangkauan API, bukan provider readiness. Tampilkan base URL klien dari resolver deployment yang benar; bila tidak dapat ditentukan, jangan tebak dari origin dashboard. Tambahkan copy serta link Local Chat/halaman pengelolaan sesuai route existing.
