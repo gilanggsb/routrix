@@ -104,6 +104,66 @@ test('live topology renders active edge without feTurbulence and updates recent 
   await expect(recentFeedPanel(page)).toContainText('45↓');
 });
 
+test('recent requests feed is bounded, scrollable, and keeps its header visible', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const recentRequests = Array.from({ length: 20 }, (_, index) => ({
+    timestamp: '2026-01-01T00:00:00Z', provider: 'openai', model: `model-${index}`,
+    promptTokens: 120, completionTokens: 45, cachedTokens: 0, status: 200
+  }));
+  await mockApi(page, { sseBody: `data: ${JSON.stringify({ activeRequests: [], recentRequests, lastProvider: null, errorProvider: null })}\n\n` });
+  await page.goto('/tests/usage-harness.html');
+  await expect(recentFeedPanel(page).locator('tbody tr')).toHaveCount(20);
+  const feed = recentFeedPanel(page).locator('.recent-feed-scroll');
+  const layout = await page.evaluate(() => {
+    const grid = document.querySelector('.usage-live-grid')!;
+    const topology = document.querySelector('.topology-card')!;
+    const feed = document.querySelector('.recent-feed-card')!;
+    const scroll = document.querySelector('.recent-feed-scroll')!;
+    const table = document.querySelector('.recent-feed-table')!;
+    const header = table.querySelector('th')!;
+    const wrapper = document.querySelector('.breakdown-table-card .rx-table-wrap')!;
+    const totals = document.querySelector('.usage-kpi-grid')!;
+    return {
+      stacked: feed.getBoundingClientRect().top >= topology.getBoundingClientRect().bottom,
+      gridWidth: grid.clientWidth,
+      feedWidth: feed.clientWidth,
+      feedHeight: feed.getBoundingClientRect().height,
+      scrollHeight: scroll.scrollHeight,
+      clientHeight: scroll.clientHeight,
+      overflowY: getComputedStyle(scroll).overflowY,
+      scrollbarWidth: getComputedStyle(scroll).scrollbarWidth,
+      headerPosition: getComputedStyle(header).position,
+      overflowX: getComputedStyle(wrapper).overflowX,
+      wrapperWidth: wrapper.clientWidth,
+      tableWidth: wrapper.scrollWidth,
+      kpiColumns: getComputedStyle(totals).gridTemplateColumns.split(' ').length
+    };
+  });
+  expect(layout.stacked).toBe(true);
+  expect(layout.feedWidth).toBeGreaterThan(layout.gridWidth - 4);
+  expect(layout.feedHeight).toBeCloseTo(440, 0);
+  expect(layout.scrollHeight).toBeGreaterThan(layout.clientHeight);
+  expect(layout.overflowY).toBe('auto');
+  expect(layout.scrollbarWidth).toBe('none');
+  expect(layout.headerPosition).toBe('sticky');
+  expect(layout.overflowX).toBe('auto');
+  expect(layout.tableWidth).toBeGreaterThan(layout.wrapperWidth);
+  expect(layout.kpiColumns).toBeLessThan(5);
+
+  await feed.evaluate((element) => { element.scrollTop = 0; });
+  await feed.hover();
+  await page.mouse.wheel(0, 240);
+  await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  await feed.evaluate((element) => { element.scrollTop = 0; });
+  await feed.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  await page.setViewportSize({ width: 980, height: 900 });
+  await expect.poll(() => recentFeedPanel(page).evaluate((element) => element.getBoundingClientRect().height)).toBeCloseTo(320, 0);
+});
+
 test('loading, empty history and refresh use the seven-column table', async ({ page }) => {
   let release!: () => void;
   const wait = new Promise<void>((resolve) => { release = resolve; });
