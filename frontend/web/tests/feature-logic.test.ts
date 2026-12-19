@@ -11,6 +11,31 @@ it('keeps ambiguous pricing unknown and ranks truncated models by requests', () 
   assert.deepEqual(topModels([]), []);
 });
 
+import { providerOverview, displayRequestModel, recentOverviewRequests, validateLiveSnapshot } from '../src/features/dashboard/logic/overview-live.ts';
+
+it('summarizes enabled connections and limits snapshot activity without inventing model routes', () => {
+  assert.deepEqual(providerOverview([{ provider: 'a', isActive: true }, { provider: 'a', isActive: false }, { provider: 'b', isActive: false }]), [
+    { provider: 'a', enabled: 1, total: 2 }, { provider: 'b', enabled: 0, total: 1 }
+  ]);
+  assert.equal(displayRequestModel('alias', 'model'), 'alias → model');
+  assert.equal(displayRequestModel('model', 'model'), 'model');
+  assert.equal(displayRequestModel('alias', null), 'alias');
+  const entries = Array.from({ length: 7 }, (_, i) => ({ timestamp: String(i), provider: null, model: 'm', status: 200, promptTokens: 0, completionTokens: 0, cachedTokens: 0 }));
+  assert.deepEqual(recentOverviewRequests(entries), entries.slice(0, 5));
+});
+
+it('validates every required stream field without rejecting nullable server fields', () => {
+  const active = { provider: '', model: '', requestedModel: null, startedAt: 0 };
+  const recent = { timestamp: '', provider: null, model: null, requestedModel: null, promptTokens: 0, completionTokens: 0, cachedTokens: 0, status: 0 };
+  const valid = { activeRequests: [active], recentRequests: [recent], lastProvider: null, errorProvider: null };
+  assert.equal(validateLiveSnapshot(valid), true);
+  for (const key of Object.keys(active)) assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(recent)) assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(valid)) assert.equal(validateLiveSnapshot({ ...valid, [key]: undefined }), false, key);
+  assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, status: NaN }] }), false);
+  assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, startedAt: Infinity }] }), false);
+});
+
 describe('dashboard overview', () => {
 
   it('shows configuration checklist only with known incomplete counts', () => {

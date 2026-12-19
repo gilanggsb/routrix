@@ -10,7 +10,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Branch:** `feat/dashboard-overview` (checkout ini).
 **Commits:** satu lokal per task (`T<n>: <summary>`), tanpa push atau merge.
 **Approach:** adaptasi mockup V2 dengan API dan komponen yang sudah ada. Alternatif menambah backend observability sekarang ditunda agar Overview bisa dikirim tanpa kontrak baru atau angka simulasi di produksi.
-**Assumptions:** Today mengikuti UTC seperti API; chart dan top models memakai 7 hari terakhir; Active Requests tidak ikut periode. Provider Overview menyebut enabled/total, bukan healthy/available. Error terbaru hanya indikasi aktivitas, bukan status kesehatan provider.
+**Assumptions:** Today mengikuti UTC seperti API; chart dan top models memakai 7 hari terakhir; Active Requests tidak ikut periode. Provider Overview menyebut enabled/total, bukan healthy/available. Error terbaru hanya indikasi aktivitas, bukan status kesehatan provider. Pool `testStatus` dapat diedit pengguna dan tidak membuktikan kegagalan tes terakhir; alert pool dihilangkan sampai ada sinyal terverifikasi.
 **Out of scope:** endpoint baru, perubahan schema/auth, actual provider quota/reset time, latency/uptime historis, host metrics, halaman Live Monitor terpisah, dan perubahan Serve.
 **Security:** T2/T4 memastikan UI hanya memakai field yang dibutuhkan dari API dashboard existing; jangan render payload, prompt, credential, atau API key. Endpoint publik klien yang bisa disalin tidak boleh menyertakan query, fragment, atau userinfo.
 **Created:** 2026-12-19 15:41 WIB
@@ -48,7 +48,8 @@ Paths `dashboard/` di bawah ini relatif ke `frontend/web/src/features/`.
 - Test/edge cases: data kosong → label belum ada penggunaan; harga tidak diketahui → jangan klaim biaya nol bila API tidak mendukung penentuan itu; salah satu fetch gagal → blok lain tetap terbaca; ranking terpotong → jangan klaim persentase global tanpa denominator valid.
 - Verify: `cd frontend/web && npm run check` → lulus; bandingkan angka chart, total, dan ranking dengan respons API untuk periode identik.
 
-### [ ] T4. Provider Overview, Live Activity, dan Needs Attention
+### [x] T4. Provider Overview, Live Activity, dan Needs Attention
+- Implemented and fixture-verified; pool `testStatus` is user-editable and cannot verify a last-test failure, so no pool alert is inferred from it. Independent review remains a separate step.
 - Waits on: T3.
 - Files: overview API/state/UI/CSS di T2; gunakan client SSE existing jika lifecycle bisa dipertahankan.
 - Interface: tampilkan enabled/total per provider dan maksimal lima request terbaru; pakai `requestedModel → model` hanya bila berbeda dan tersedia. `/api/usage/stream` mengisi Active Requests dan status koneksi. Alerts hanya untuk kondisi yang terverifikasi seperti pool gagal tes terakhir atau provider tanpa connection enabled.

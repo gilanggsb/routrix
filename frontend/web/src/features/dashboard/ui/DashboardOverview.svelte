@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { APP_ROUTES } from '../../../lib/routes';
   import { configurationChecklist, copyApiPath, overviewCost, topModels } from '../logic/overview-pure';
+  import { displayRequestModel, recentOverviewRequests } from '../logic/overview-live';
   import { dailyUsage, dailyBarWidths } from '../../usage/logic/daily-usage';
   import { dashboardSession } from '../state/dashboard-session.svelte';
   import { OverviewState } from '../state/overview-state.svelte';
@@ -15,6 +16,8 @@
   const days = $derived(dailyUsage(overview.week?.daily));
   const widths = $derived(dailyBarWidths(days, 'requests'));
   const models = $derived(topModels(overview.models ?? []));
+  const inactiveProviders = $derived((overview.providers ?? []).filter((item) => item.enabled === 0));
+  const recent = $derived(recentOverviewRequests(overview.snapshot?.recentRequests ?? []));
 
   async function copyPath() {
     copyStatus = await copyApiPath('/v1', navigator.clipboard)
@@ -23,6 +26,7 @@
 
   onMount(() => {
     void overview.load();
+    return overview.connectStream();
   });
 </script>
 
@@ -46,6 +50,13 @@
 
 <StatusBanner errorMsg={overview.errorMsg} />
 
+{#if overview.providers && inactiveProviders.length > 0}
+  <section class="rx-card overview-alerts" aria-labelledby="overview-alerts-heading">
+    <h2 id="overview-alerts-heading">Needs Attention</h2>
+    <ul>{#each inactiveProviders as item}<li>{item.provider} has no enabled connection.</li>{/each}</ul>
+  </section>
+{/if}
+
 {#if checklist}
   <section class="rx-card overview-checklist" aria-labelledby="overview-setup-heading">
     <h2 id="overview-setup-heading">Complete your configuration</h2>
@@ -60,6 +71,7 @@
 
 <section class="overview-resources" aria-labelledby="quick-stats-heading">
   <h2 id="quick-stats-heading">Quick Stats <small>Today (UTC)</small></h2>
+  <div class="rx-card metric-card overview-active"><span>Active Requests</span><strong>{overview.streamStatus === 'live' ? overview.snapshot?.activeRequests.length : '—'}</strong><span class="rx-muted">Current, not period-based</span></div>
   {#if overview.usageLoading}<p role="status">Loading usage…</p>
   {:else if !overview.today}<p role="status">Today's usage is unavailable.</p>
   {:else}
@@ -70,6 +82,15 @@
       <div class="rx-card metric-card"><span>Estimated Cost</span><strong>{overviewCost(overview.today.totalCost, overview.today.totalRequests)}</strong><span class="rx-muted">Pricing may be incomplete.</span></div>
     </div>
   {/if}
+</section>
+
+<section class="rx-card overview-providers" aria-labelledby="overview-providers-heading">
+  <h2 id="overview-providers-heading">Provider Overview</h2>
+  <a href={APP_ROUTES.providers}>Manage providers &rarr;</a>
+  {#if overview.loading}<p>Loading providers…</p>
+  {:else if !overview.providers}<p>Provider connections are unavailable.</p>
+  {:else if overview.providers.length === 0}<p>No provider connections configured.</p>
+  {:else}<ul>{#each overview.providers as item}<li><span>{item.provider}</span><strong>{item.enabled} / {item.total} enabled</strong></li>{/each}</ul>{/if}
 </section>
 
 <section class="rx-card overview-usage" aria-labelledby="overview-usage-heading">
@@ -101,6 +122,12 @@
       {/if}
     </div>
   </div>
+</section>
+
+<section class="rx-card overview-live" aria-labelledby="overview-live-heading">
+  <h2 id="overview-live-heading">Live Activity</h2>
+  <p role="status">Connection: {overview.streamStatus === 'live' ? 'Live' : overview.streamStatus === 'reconnecting' ? 'Reconnecting' : 'Connecting'}</p>
+  {#if recent.length === 0}<p class="rx-muted">No recent requests received.</p>{:else}<ul>{#each recent as request}<li><span>{request.provider ?? 'Unknown provider'}</span><strong>{displayRequestModel(request.requestedModel, request.model)}</strong><span class="rx-muted">{request.status}</span></li>{/each}</ul>{/if}
 </section>
 
 <section class="overview-resources" aria-labelledby="overview-resources-heading">

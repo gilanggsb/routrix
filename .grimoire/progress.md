@@ -10,7 +10,7 @@ Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (active)
 **Started:** 2026-12-19 15:51 +07:00
 **Goal:** Menetapkan aturan UI/urutan baca untuk Overview V2 lalu mengimplementasikan dashboard tanpa data simulasi produksi.
 **Plan:** `.grimoire/plans/20261219-01-dashboard-overview.md`
-**Next:** T3 handoff and independent review; T4 remains pending.
+**Next:** Independent T4 review, then T5 integration/responsive verification.
 
 ### Spec
 
@@ -32,6 +32,12 @@ Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (active)
 - 2026-12-19 16:20: T2 implemented: health is API reachability, resource/API failures remain `—`, relative `/v1` is explicitly an API path with clipboard/manual fallback, Local Chat is the test-request CTA, and checklist appears only for successful incomplete provider/key configuration. `npm run test:unit` passed 83 tests; `npm run check` passed with 0 errors/warnings; `npm run build` passed. Sanitized browser fixture verified healthy/failed health, fresh/partial configuration, failed provider/pool fetches, clipboard fallback, correct links, and app overflow at 390/1440 (`scrollWidth === clientWidth`).
 - 2026-12-19: T3 implemented against existing usage stats/breakdown clients: today quick stats, explicit 7-day daily request bars, model request breakdown, Usage link, independent partial-failure states, empty usage messaging, estimated-cost unknown handling, and truncated-ranking guard. Tests-first evidence: initial unit run failed because new helpers were absent; after implementation `npm run test:unit` passed 84 tests, `npm run check` passed with 0 errors/0 warnings, and `npm run build` passed. No backend/schema/dependency/Serve changes.
 - 2026-12-19: T3 sanitized browser harness verified the actual `/dashboard` web app with identical mocked API fixtures: requests `12`, tokens `150`, estimated cost `$0.2500`; 7d daily requests `5, 15`; model request order `model-b=15`, `model-a=5`; requests were confirmed as `/api/usage/stats?period=today`, `/api/usage/stats?period=7d`, and `/api/usage/breakdown?period=7d&limit=50`. Browser measurements: viewport 390 `scrollWidth=390/clientWidth=390`; viewport 1440 `scrollWidth=1440/clientWidth=1440`. Partial today/week/breakdown failures left unaffected blocks readable; empty usage displayed no-usage messages; zero cost with requests displayed `—`; truncated breakdown withheld ranking while daily usage remained visible. Touched-file identifier scan found no unused names.
+
+- 2026-12-19: T4 partial implementation: provider enabled/total, provider-without-enabled alerts, snapshot activity and stream state. Tests-first unit run failed on missing helper module; subsequent unit run passed 85 tests and `npm run check` reported 0 errors/warnings. Pool `testStatus` is editable by users, so it is not proof of a last-test failure; pool alerts are omitted. T4 remains incomplete: stream lifecycle and UI edge cases lack tests/browser verification; do not mark approved.
+
+- 2026-12-19: Dedicated T4 completion: reused EventSource lifecycle; active count is unknown until a valid snapshot and after disconnect; snapshots replace the feed, limited to five; subscription closes on navigation. Controlled actual-app browser fixtures verified reconnection, replacement without duplicate entries, cleanup, enabled/disabled/unknown provider alerts, T3 today and 7d data, partial/truncated usage, and viewport 390/390 and 1440/1440 scrollWidth/clientWidth. Pool alerts remain omitted: editable `testStatus` does not verify a last-test failure. No real provider was used; independent review and T5 remain.
+
+- 2026-12-19: T4 independent review returned NEEDS_CHANGES: malformed stream snapshots could be normalized into fabricated success values. Fix round 1 adds whole-snapshot field validation against server-emitted active/recent/top-level shapes and avoids normalization coercion. Tests-first controlled browser run failed on malformed recent status before wiring validation; unit and browser validation cover malformed entries, absent fields, nullable server fields, and recovery. Independent re-review remains pending.
 
 ## Done: Percepat CI Routrix — Phase 1 dan 2
 

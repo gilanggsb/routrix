@@ -72,3 +72,9 @@
 .overview-models li span { flex: 1; min-width: 0; }
 .overview-bar-track { flex: 1; min-width: 1rem; background: var(--rx-surface-muted); }
 .overview-bar { display: block; height: 0.55rem; background: var(--rx-accent); }
+.overview-active { display: grid; gap: 0.4rem; }
+.overview-active strong { font-size: 1.85rem; }
+.overview-providers, .overview-live, .overview-alerts { min-width: 0; overflow-wrap: anywhere; }
+.overview-providers a { color: var(--rx-accent); }
+.overview-providers ul, .overview-live ul { list-style: none; padding: 0; }
+.overview-providers li, .overview-live li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.6rem; margin: 0.5rem 0; }
