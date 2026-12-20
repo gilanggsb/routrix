@@ -73,9 +73,9 @@ pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 /// are routinely far above the 64 KB management limit. The body is read only
 /// after the API key or dashboard session has been checked.
 pub const MAX_GATEWAY_BODY_BYTES: usize = 32 * 1024 * 1024;
-/// Large enough for a base64 v2 backup envelope (about 4/3 of the bundle) of a
-/// realistic database. Export refuses to produce a backup above this size.
-pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 16 * 1024 * 1024;
+/// Matches nginx `client_max_body_size 32m;`. Export compresses bundles with
+/// gzip before encryption and refuses envelopes above this size.
+pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
 /// Concurrent password hash jobs. Each Argon2id hash uses about 19 MiB, so this
 /// caps hashing memory near 76 MiB.
@@ -103,6 +103,7 @@ pub enum ApiError {
     PassphraseRequired,
     PassphraseInvalid,
     TooLarge,
+    BackupTooLarge,
     Limited,
     NotFound,
     BadGateway,
@@ -119,7 +120,7 @@ impl ApiError {
             Self::InvalidInput | Self::PassphraseRequired | Self::PassphraseInvalid => {
                 StatusCode::BAD_REQUEST
             }
-            Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::TooLarge | Self::BackupTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Limited => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadGateway => StatusCode::BAD_GATEWAY,
@@ -140,6 +141,7 @@ impl IntoResponse for ApiError {
             Self::PassphraseRequired => "backup passphrase of at least 12 characters is required",
             Self::PassphraseInvalid => "backup passphrase is wrong or the backup is damaged",
             Self::TooLarge => "request too large",
+            Self::BackupTooLarge => "backup exceeds the 32 MiB size limit",
             Self::Limited => "request limited",
             Self::NotFound => "alias not found",
             Self::BadGateway => "upstream request failed",

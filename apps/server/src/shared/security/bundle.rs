@@ -5,7 +5,10 @@
 //! KDF parameters, salt, nonce) is authenticated as AAD, so changing any header
 //! field makes opening fail.
 
+use std::io::{Read, Write};
+
 use argon2::{Algorithm, Argon2, Params, Version};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use ring::{aead, rand::SecureRandom};
 use serde_json::{Map, Value, json};
 
@@ -27,6 +30,15 @@ const MAX_P_COST: u32 = 4;
 const SALT_LEN: usize = 16;
 const KDF_ALG: &str = "argon2id";
 const CIPHER: &str = "aes-256-gcm";
+const COMPRESSION_GZIP: &str = "gzip";
+/// Cap decompressed v2 backup size to guard against gzip bombs on import.
+const MAX_DECOMPRESSED_BUNDLE_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BundleCompression {
+    None,
+    Gzip,
+}
 
 /// True when the payload names the v2 envelope format.
 pub fn is_bundle_v2(payload: &Value) -> bool {
@@ -65,15 +77,17 @@ pub fn wrap_bundle(
         p: BUNDLE_P_COST,
         salt: salt.to_vec(),
     };
+    let compressed = gzip_compress(plaintext)?;
     let mut key = derive_key(passphrase, &kdf)?;
-    let aad = build_aad(schema_version, &kdf, &nonce);
-    let sealed = seal(&key, &nonce, &aad, plaintext);
+    let aad = build_aad(schema_version, &kdf, &nonce, BundleCompression::Gzip);
+    let sealed = seal(&key, &nonce, &aad, &compressed);
     super::zeroize_bytes(&mut key);
     let ciphertext = sealed?;
 
     Ok(json!({
         "format": BUNDLE_FORMAT_V2,
         "schemaVersion": schema_version,
+        "compression": COMPRESSION_GZIP,
         "kdf": {
             "alg": KDF_ALG,
             "version": 19,
@@ -105,6 +119,7 @@ pub fn unwrap_bundle(passphrase: &str, envelope: &Value) -> Result<Vec<u8>, Secu
         .get("schemaVersion")
         .and_then(Value::as_i64)
         .ok_or(SecurityError::InvalidInput)?;
+    let compression = parse_compression(object)?;
     let kdf = parse_kdf(object)?;
     let nonce: [u8; aead::NONCE_LEN] = b64_field(object, "nonce")?
         .try_into()
@@ -115,10 +130,14 @@ pub fn unwrap_bundle(passphrase: &str, envelope: &Value) -> Result<Vec<u8>, Secu
     }
 
     let mut key = derive_key(passphrase, &kdf)?;
-    let aad = build_aad(schema_version, &kdf, &nonce);
+    let aad = build_aad(schema_version, &kdf, &nonce, compression);
     let opened = open(&key, &nonce, &aad, ciphertext);
     super::zeroize_bytes(&mut key);
-    opened
+    let payload = opened?;
+    match compression {
+        BundleCompression::None => Ok(payload),
+        BundleCompression::Gzip => gzip_decompress(&payload, MAX_DECOMPRESSED_BUNDLE_BYTES),
+    }
 }
 
 struct Kdf {
@@ -167,7 +186,41 @@ fn derive_key(passphrase: &str, kdf: &Kdf) -> Result<[u8; 32], SecurityError> {
     Ok(key)
 }
 
-fn build_aad(schema_version: i64, kdf: &Kdf, nonce: &[u8]) -> Vec<u8> {
+fn parse_compression(object: &Map<String, Value>) -> Result<BundleCompression, SecurityError> {
+    match object.get("compression") {
+        None => Ok(BundleCompression::None),
+        Some(value) if value.as_str() == Some(COMPRESSION_GZIP) => Ok(BundleCompression::Gzip),
+        Some(_) => Err(SecurityError::InvalidInput),
+    }
+}
+
+fn gzip_compress(plaintext: &[u8]) -> Result<Vec<u8>, SecurityError> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(plaintext)
+        .map_err(|_| SecurityError::Io)?;
+    encoder.finish().map_err(|_| SecurityError::Io)
+}
+
+fn gzip_decompress(compressed: &[u8], max_bytes: usize) -> Result<Vec<u8>, SecurityError> {
+    let decoder = GzDecoder::new(compressed);
+    let mut out = Vec::new();
+    decoder
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| SecurityError::InvalidInput)?;
+    if out.len() > max_bytes {
+        return Err(SecurityError::InvalidInput);
+    }
+    Ok(out)
+}
+
+fn build_aad(
+    schema_version: i64,
+    kdf: &Kdf,
+    nonce: &[u8],
+    compression: BundleCompression,
+) -> Vec<u8> {
     let mut aad = Vec::new();
     aad.extend_from_slice(BUNDLE_FORMAT_V2.as_bytes());
     aad.push(0);
@@ -179,6 +232,11 @@ fn build_aad(schema_version: i64, kdf: &Kdf, nonce: &[u8]) -> Vec<u8> {
     aad.extend_from_slice(&kdf.p.to_be_bytes());
     aad.extend_from_slice(&kdf.salt);
     aad.extend_from_slice(nonce);
+    // Keep uncompressed envelopes' AAD byte-identical for backward compatibility.
+    if compression == BundleCompression::Gzip {
+        aad.push(0);
+        aad.extend_from_slice(COMPRESSION_GZIP.as_bytes());
+    }
     aad
 }
 
@@ -346,5 +404,85 @@ mod tests {
             unwrap_bundle(PASSPHRASE, &envelope),
             Err(SecurityError::InvalidInput)
         );
+    }
+
+    #[test]
+    fn gzip_compresses_large_repetitive_bundle_and_round_trips() {
+        let mut payload = Vec::with_capacity(14 * 1024 * 1024);
+        payload.extend_from_slice(b"[");
+        let row = br#"{"provider":"openai","model":"gpt-4o","headers":{"content-type":"application/json"}},"#;
+        while payload.len() < 14 * 1024 * 1024 {
+            payload.extend_from_slice(row);
+        }
+        payload.extend_from_slice(b"{}]");
+
+        let envelope = wrap_bundle(PASSPHRASE, &payload, 7, json!({})).unwrap();
+        assert_eq!(envelope["compression"], COMPRESSION_GZIP);
+        let serialized_len = serde_json::to_vec(&envelope).unwrap().len();
+        assert!(
+            serialized_len < 1024 * 1024,
+            "expected compressed envelope < 1 MiB, got {serialized_len}"
+        );
+        let opened = unwrap_bundle(PASSPHRASE, &envelope).unwrap();
+        assert_eq!(opened, payload);
+    }
+
+    #[test]
+    fn legacy_uncompressed_v2_envelope_still_unwraps() {
+        let kdf = Kdf {
+            m: 1024,
+            t: 1,
+            p: 1,
+            salt: vec![1u8; SALT_LEN],
+        };
+        let nonce = [2u8; aead::NONCE_LEN];
+        let key = derive_key(PASSPHRASE, &kdf).unwrap();
+        let aad = build_aad(7, &kdf, &nonce, BundleCompression::None);
+        let plaintext = b"{\"legacy\":true}";
+        let ciphertext = seal(&key, &nonce, &aad, plaintext).unwrap();
+        let envelope = json!({
+            "format": BUNDLE_FORMAT_V2,
+            "schemaVersion": 7,
+            "kdf": {
+                "alg": KDF_ALG,
+                "version": 19,
+                "m": kdf.m,
+                "t": kdf.t,
+                "p": kdf.p,
+                "salt": b64_encode(&kdf.salt),
+            },
+            "cipher": CIPHER,
+            "nonce": b64_encode(&nonce),
+            "summary": {},
+            "ciphertext": b64_encode(&ciphertext),
+        });
+        assert_eq!(unwrap_bundle(PASSPHRASE, &envelope).unwrap(), plaintext);
+    }
+
+    #[test]
+    fn compression_header_tampering_and_unknown_values_fail() {
+        let mut stripped = wrap_bundle(PASSPHRASE, b"payload", 7, json!({})).unwrap();
+        stripped.as_object_mut().unwrap().remove("compression");
+        assert_eq!(
+            unwrap_bundle(PASSPHRASE, &stripped),
+            Err(SecurityError::AuthenticationFailed)
+        );
+
+        let mut unknown = wrap_bundle(PASSPHRASE, b"payload", 7, json!({})).unwrap();
+        unknown["compression"] = json!("zstd");
+        assert_eq!(
+            unwrap_bundle(PASSPHRASE, &unknown),
+            Err(SecurityError::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn gzip_decompression_rejects_output_over_limit() {
+        let compressed = gzip_compress(&vec![b'a'; 1024]).unwrap();
+        assert_eq!(
+            gzip_decompress(&compressed, 512),
+            Err(SecurityError::InvalidInput)
+        );
+        assert_eq!(gzip_decompress(&compressed, 1024).unwrap().len(), 1024);
     }
 }
