@@ -896,12 +896,11 @@
   font-size: 1.38rem;
   margin-top: 0.15rem;
   font-variant-numeric: tabular-nums;
-  text-transform: capitalize;
 }
 
-.metric-card strong.healthy { color: var(--rx-success); }
-.metric-card strong.warning { color: var(--rx-warning); }
-.metric-card strong.degraded { color: var(--rx-danger); }
+.metric-card strong.healthy { color: var(--rx-success); text-transform: capitalize; }
+.metric-card strong.warning { color: var(--rx-warning); text-transform: capitalize; }
+.metric-card strong.degraded { color: var(--rx-danger); text-transform: capitalize; }
 
 .empty-state,
 .empty-detail {
