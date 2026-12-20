@@ -39,6 +39,7 @@ pub const PRICING_SYNC: &str = "/api/pricing/sync";
 pub const USAGE: &str = "/api/usage";
 pub const USAGE_STATS: &str = "/api/usage/stats";
 pub const USAGE_STREAM: &str = "/api/usage/stream";
+pub const MONITORING_STREAM: &str = "/api/monitoring/stream";
 pub const USAGE_HISTORY: &str = "/api/usage/history";
 pub const USAGE_BREAKDOWN: &str = "/api/usage/breakdown";
 pub const USAGE_REQUEST_DETAILS: &str = "/api/usage/request-details";
@@ -97,6 +98,10 @@ pub const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
     ("/dashboard/models", "dashboard/models.html"),
     ("/dashboard/proxy-pools", "dashboard/proxy-pools.html"),
     ("/dashboard/usage", "dashboard/usage.html"),
+    (
+        "/dashboard/live-monitoring",
+        "dashboard/live-monitoring.html",
+    ),
     ("/dashboard/console-log", "dashboard/console-log.html"),
     ("/dashboard/settings", "dashboard/settings.html"),
 ];

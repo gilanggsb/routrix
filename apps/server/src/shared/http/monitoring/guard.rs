@@ -7,7 +7,8 @@ use crate::db::ExecutionCandidate;
 
 use super::{
     super::monitoring_metadata::{ActiveStage, RequestLifecycle, StageEvent},
-    ApiKeyLabel, MonitoringTracker, RequestOutcome, RequestSnapshot, estimate_context_breakdown,
+    ApiKeyLabel, MonitoringTracker, RequestOutcome, RequestSnapshot, bucket_at,
+    estimate_context_breakdown, now_ms,
 };
 
 const MAX_JOURNEY_STAGES: usize = 32;
@@ -113,7 +114,13 @@ impl MonitoringGuard {
         if let Some((tracker, id)) = &self.tracked {
             let mut state = tracker.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(item) = state.active.iter_mut().find(|item| item.id == *id) {
+                let starting = item.telemetry.response_chunks.is_none();
                 update(item);
+                if starting && item.telemetry.response_chunks.is_some() {
+                    state.buckets.start(bucket_at(now_ms()));
+                }
+                drop(state);
+                tracker.notify();
             }
         }
     }

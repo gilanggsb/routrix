@@ -1,11 +1,20 @@
+mod buckets;
 mod guard;
+mod metrics;
+
+use buckets::ConcurrencyWindow;
 pub use guard::MonitoringGuard;
+use metrics::MonitoringMetrics;
+
+use crate::features::monitoring::GatewayHealth;
 
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+
+use tokio::sync::broadcast;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,15 +55,15 @@ pub struct MonitoringSnapshot {
     pub active_requests: Vec<RequestSnapshot>,
     #[serde(rename = "recentRequests")]
     pub recent_requests: Vec<RequestSnapshot>,
-    pub metrics: Value,
-    pub health: Value,
+    pub metrics: MonitoringMetrics,
+    pub health: Option<GatewayHealth>,
 }
 
 #[derive(Default)]
 struct TrackerState {
     active: Vec<RequestSnapshot>,
     recent: VecDeque<RequestSnapshot>,
-    buckets: VecDeque<(u64, u32)>,
+    buckets: ConcurrencyWindow,
     fingerprints: VecDeque<String>,
     next_token: u64,
 }
@@ -62,6 +71,7 @@ struct TrackerState {
 #[derive(Clone)]
 pub struct MonitoringTracker {
     state: Arc<Mutex<TrackerState>>,
+    updates: broadcast::Sender<()>,
 }
 
 impl Default for MonitoringTracker {
@@ -73,18 +83,34 @@ impl MonitoringTracker {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(TrackerState::default())),
+            updates: broadcast::channel(16).0,
         }
     }
+
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.updates.subscribe()
+    }
+
+    pub(crate) fn notify(&self) {
+        // Sending with no listeners is routine; the collector is still up to date.
+        let _ = self.updates.send(());
+    }
+
     pub fn snapshot(&self) -> MonitoringSnapshot {
-        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let server_time_ms = now_ms();
+        let window_buckets = state.buckets.snapshot(bucket_at(server_time_ms));
+        let active_requests = state.active.clone();
+        let recent_requests = state.recent.iter().cloned().collect();
+        drop(state);
+        let metrics = MonitoringMetrics::from_active(&active_requests);
         MonitoringSnapshot {
-            server_time_ms: now_ms(),
-            window_buckets: state.buckets.iter().map(|(_, n)| *n).collect(),
-            active_requests: state.active.clone(),
-            recent_requests: state.recent.iter().cloned().collect(),
-            metrics: serde_json::json!({}),
-            // T3 wires sampled gateway health into snapshots.
-            health: serde_json::json!({}),
+            server_time_ms,
+            window_buckets,
+            active_requests,
+            recent_requests,
+            metrics,
+            health: None,
         }
     }
     pub fn begin(&self, request: MonitoringRequest) -> MonitoringGuard {
@@ -104,16 +130,8 @@ impl MonitoringTracker {
                 ..Default::default()
             },
         });
-        let bucket = now_secs() / CONCURRENCY_BUCKET_SECS;
-        if state.buckets.back().map(|(key, _)| *key) != Some(bucket) {
-            state.buckets.push_back((bucket, 0));
-        }
-        if let Some((_, count)) = state.buckets.back_mut() {
-            *count = count.saturating_add(1);
-        }
-        while state.buckets.len() > MAX_BUCKETS {
-            state.buckets.pop_front();
-        }
+        drop(state);
+        self.notify();
         MonitoringGuard::new(Some((self.clone(), id)), received_at)
     }
     fn finish(&self, id: u64, outcome: RequestOutcome) {
@@ -122,6 +140,9 @@ impl MonitoringTracker {
             return;
         };
         let mut item = state.active.remove(pos);
+        if item.telemetry.response_chunks.is_some() {
+            state.buckets.finish(bucket_at(now_ms()));
+        }
         item.lifecycle = RequestLifecycle::finished(outcome);
         item.telemetry.stages.push(match outcome {
             RequestOutcome::Completed => StageEvent::Completed,
@@ -132,16 +153,14 @@ impl MonitoringTracker {
         while state.recent.len() > MAX_RECENT_REQUESTS {
             state.recent.pop_front();
         }
+        drop(state);
+        self.notify();
     }
     #[cfg(test)]
     pub(crate) fn record_bucket_for_test(&self, bucket: u64) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.buckets.back().map(|(key, _)| *key) != Some(bucket) {
-            state.buckets.push_back((bucket, 1));
-        }
-        while state.buckets.len() > MAX_BUCKETS {
-            state.buckets.pop_front();
-        }
+        state.buckets.start(bucket);
+        state.buckets.finish(bucket);
     }
 
     pub fn record_loop(&self, label: &ApiKeyLabel, model: &str, body: &Value) -> LoopSignal {
@@ -201,6 +220,6 @@ fn now_ms() -> u128 {
         .unwrap_or_default()
         .as_millis()
 }
-fn now_secs() -> u64 {
-    now_ms() as u64 / 1000
+fn bucket_at(time_ms: u128) -> u64 {
+    (time_ms / (1000 * u128::from(CONCURRENCY_BUCKET_SECS))) as u64
 }

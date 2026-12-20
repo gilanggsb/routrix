@@ -38,6 +38,7 @@ use crate::{
             production_alias_delete_route, production_alias_get_route, production_alias_put_route,
             v1_models_info_route, v1_models_route, v1beta_models_route,
         },
+        monitoring::monitoring_stream_route,
         providers::{
             provider_nodes_delete_id_route, provider_nodes_get_route, provider_nodes_post_route,
             provider_nodes_put_id_route, provider_nodes_validate_route, providers_delete_id_route,
@@ -85,6 +86,7 @@ fn production_router_from_state(state: ProductionState) -> Router {
             .merge(provider_and_pool_routes())
             .merge(gateway_v1_routes())
             .merge(usage_combo_key_routes())
+            .route(routes::MONITORING_STREAM, get(monitoring_stream_route))
             .with_state(state),
     )
 }

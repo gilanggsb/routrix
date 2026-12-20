@@ -3,6 +3,7 @@ use std::{
     net::IpAddr,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, Weak},
+    time::Instant,
 };
 
 use tokio::sync::Semaphore;
@@ -11,6 +12,7 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
+        monitoring::HealthProbe,
         usage::PricingSyncCoordinator,
     },
     shared::{
@@ -76,10 +78,10 @@ pub(crate) struct ProductionState {
     pub(crate) peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     pub(crate) blocking: Arc<Semaphore>,
     pub(crate) live_usage: Arc<UsageLiveTracker>,
-    // T1 provides the tracker; T2 wires it into the gateway request lifecycle.
-    // T3 adds the startup Instant to this state when wiring health snapshots.
-    #[allow(dead_code)]
+    pub(crate) monitoring_started: Instant,
     pub(crate) monitoring: Arc<MonitoringTracker>,
+    pub(crate) monitoring_sse_clients: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) monitoring_health_probe: Arc<HealthProbe>,
     pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
     pub(crate) trust_cf_connecting_ip: bool,
@@ -319,6 +321,7 @@ pub(crate) fn production_state_with_outbound_and_limiter(
     clock: Arc<dyn Clock>,
     key_limiter: Arc<dyn Limiter>,
 ) -> ProductionState {
+    let monitoring_started = Instant::now();
     // The change-password gate: a flagged config (generated first-run password)
     // or one that still uses the public default password.
     let default_password = config.as_ref().is_some_and(|cfg| {
@@ -343,7 +346,10 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
         live_usage: Arc::new(UsageLiveTracker::new()),
+        monitoring_started,
         monitoring: Arc::new(MonitoringTracker::new()),
+        monitoring_sse_clients: Arc::default(),
+        monitoring_health_probe: Arc::default(),
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),
