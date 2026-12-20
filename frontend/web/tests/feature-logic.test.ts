@@ -1,5 +1,71 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { clientBaseUrl, configurationChecklist, copyApiPath, overviewCost, topModels } from '../src/features/dashboard/logic/overview-pure.ts';
+
+it('keeps ambiguous pricing unknown and ranks truncated models by requests', () => {
+  assert.equal(overviewCost(0, 2), '—');
+  assert.equal(overviewCost(0, 0), '$0.0000');
+  assert.equal(overviewCost(0.5, 2), '$0.5000');
+  const items = [{ label: 'b', requests: 2 }, { label: 'a', requests: 8 }];
+  assert.deepEqual(topModels(items), [items[1], items[0]]);
+  assert.deepEqual(topModels([]), []);
+});
+
+import { providerOverview, displayProvider, displayRequestModel, recentOverviewRequests, validateLiveSnapshot } from '../src/features/dashboard/logic/overview-live.ts';
+
+it('summarizes enabled connections and limits snapshot activity without inventing model routes', () => {
+  assert.deepEqual(providerOverview([{ provider: 'a', isActive: true }, { provider: 'a', isActive: false }, { provider: 'b', isActive: false }]), [
+    { provider: 'a', enabled: 1, total: 2 }, { provider: 'b', enabled: 0, total: 1 }
+  ]);
+  assert.equal(displayRequestModel('alias', 'model'), 'alias → model');
+  assert.equal(displayRequestModel('model', 'model'), 'model');
+  assert.equal(displayRequestModel('alias', null), 'alias');
+  assert.equal(displayRequestModel(null, null), 'Unknown model');
+  assert.equal(displayRequestModel('alias', 'raw-id', [{ model: 'raw-id', requestedModel: 'alias' }]), 'alias → raw-id');
+  assert.equal(displayProvider('ALPHA', { alpha: 'Alpha Connection' }), 'Alpha Connection');
+  assert.equal(displayProvider('unknown', { alpha: 'Alpha Connection' }), 'unknown');
+  assert.equal(displayProvider('alpha', { ALPHA: 42, alpha: '  ' }), 'alpha');
+  assert.equal(displayProvider(null), 'Unknown provider');
+  const entries = Array.from({ length: 7 }, (_, i) => ({ timestamp: String(i), provider: null, model: 'm', status: 200, promptTokens: 0, completionTokens: 0, cachedTokens: 0 }));
+  assert.deepEqual(recentOverviewRequests(entries), entries.slice(0, 5));
+});
+
+it('validates every required stream field without rejecting nullable server fields', () => {
+  const active = { provider: '', model: '', requestedModel: null, startedAt: 0 };
+  const recent = { timestamp: '', provider: null, model: null, requestedModel: null, promptTokens: 0, completionTokens: 0, cachedTokens: 0, status: 0 };
+  const valid = { activeRequests: [active], recentRequests: [recent], lastProvider: null, errorProvider: null };
+  assert.equal(validateLiveSnapshot(valid), true);
+  for (const key of Object.keys(active)) assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(recent)) assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(valid)) assert.equal(validateLiveSnapshot({ ...valid, [key]: undefined }), false, key);
+  assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, status: NaN }] }), false);
+  assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, startedAt: Infinity }] }), false);
+});
+
+describe('dashboard overview', () => {
+
+  it('shows configuration checklist only with known incomplete counts', () => {
+    assert.deepEqual(configurationChecklist(0, 0), { providers: true, keys: true });
+    assert.deepEqual(configurationChecklist(1, 0), { providers: false, keys: true });
+    assert.equal(configurationChecklist(1, 1), null);
+    assert.equal(configurationChecklist(null, 0), null);
+    assert.equal(configurationChecklist(0, null), null);
+  });
+
+  it('reports clipboard failure instead of pretending success', async () => {
+    assert.equal(await copyApiPath('/v1', { writeText: async () => {} }), true);
+    assert.equal(await copyApiPath('/v1', { writeText: async () => { throw new Error('denied'); } }), false);
+    assert.equal(await copyApiPath('/v1', undefined), false);
+  });
+
+  it('derives Base URL only from pure http/https origins and falls back to /v1', () => {
+    assert.deepEqual(clientBaseUrl('https://routrix.example.com'), { label: 'Base URL', value: 'https://routrix.example.com/v1' });
+    assert.deepEqual(clientBaseUrl('http://127.0.0.1:20127/'), { label: 'Base URL', value: 'http://127.0.0.1:20127/v1' });
+    for (const invalid of [null, undefined, '', 'not-a-url', 'ftp://routrix.example.com', 'https://routrix.example.com/api', 'https://user:pass@routrix.example.com', 'https://routrix.example.com?x=1', 'https://routrix.example.com#hash']) {
+      assert.deepEqual(clientBaseUrl(invalid), { label: 'API Path', value: '/v1' }, String(invalid));
+    }
+  });
+});
 
 import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
 import { buildTopologyLayout, deduplicateTopologyProviders, formatRelativeAge, normalizeLiveSnapshot } from '../src/features/usage/logic/topology.ts';

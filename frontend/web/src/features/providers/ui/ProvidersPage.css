@@ -1,3 +1,7 @@
+.provider-target-highlight { scroll-margin-top: 1rem; animation: provider-target-highlight 900ms ease-out; }
+@keyframes provider-target-highlight { 0% { outline: 2px solid var(--rx-accent); outline-offset: 0.35rem; } 100% { outline: 2px solid transparent; outline-offset: 0.35rem; } }
+@media (prefers-reduced-motion: reduce) { .provider-target-highlight { animation: none; outline: 2px solid var(--rx-accent); } }
+
 .providers-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

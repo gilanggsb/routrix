@@ -1,3 +1,7 @@
+.usage-target-highlight { animation: usage-target-highlight 900ms ease-out; scroll-margin-top: 1rem; }
+@keyframes usage-target-highlight { 0% { outline: 2px solid var(--rx-accent); outline-offset: 0.35rem; } 100% { outline: 2px solid transparent; outline-offset: 0.35rem; } }
+@media (prefers-reduced-motion: reduce) { .usage-target-highlight { animation: none; outline: 2px solid var(--rx-accent); } }
+
 .usage-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

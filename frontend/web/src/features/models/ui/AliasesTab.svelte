@@ -13,6 +13,7 @@
     onedit: (entry: AliasEntry) => void;
     ondelete: (alias: string) => void;
     ondeleteSelected: (aliases: string[]) => void;
+    highlightedAlias?: string | null;
   }
 
   let {
@@ -22,7 +23,8 @@
     oncreate,
     onedit,
     ondelete,
-    ondeleteSelected
+    ondeleteSelected,
+    highlightedAlias = null
   }: Props = $props();
 
   let searchQuery = $state('');
@@ -119,6 +121,7 @@
       {#each filteredAliases as entry (entry.alias)}
         <AliasRow
           {entry}
+          highlighted={highlightedAlias === entry.alias}
           selected={visibleSelectedNames.includes(entry.alias)}
           {busy}
           ontoggleSelect={toggleSelectOne}

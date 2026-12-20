@@ -3,7 +3,43 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-05-ci-cache.md (done)
+Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (done)
+
+## Done: Dashboard Overview V2
+
+**Started:** 2026-12-19 15:51 +07:00
+**Goal:** Menetapkan aturan UI/urutan baca untuk Overview V2 lalu mengimplementasikan dashboard tanpa data simulasi produksi.
+**Plan:** `.grimoire/plans/20261219-01-dashboard-overview.md`
+**Next:** Handoff T5 verification; changes remain unstaged and uncommitted.
+
+### Spec
+
+- Handoff T2–T5 wajib memuat cuplikan hasil `check`/`build`/`test` yang aman, hash/subject `git log` hanya commit task, pengukuran `scrollWidth` vs `clientWidth` pada viewport 390 dan 1440, serta membedakan web app aktual dari mockup.
+- Jangan restart atau menduplikasi pekerjaan; jangan ubah Serve, SSH, source backend/API contract di luar scope plan, atau menyalin data simulasi mockup ke produksi.
+- T2 menunggu T1; T3 menunggu T2; T4 menunggu T3; T5 menunggu T4. Unknown/error harus tetap unknown, bukan nol atau onboarding palsu; status health/SSE harus jujur dan data sensitif tidak dirender.
+
+### Decisions
+
+- T1 approved lalu in-progress pada branch `feat/dashboard-overview`, baseline `898408147deeb7d67c5efa179cc8a58499668fac`; T1 memakai `DESIGN.md`, token `--rx-*`, shell existing, dan mockup V2 hanya sebagai referensi visual (2026-12-19).
+- T1 mempertahankan hierarki Gateway → alerts terverifikasi → Quick Stats → Provider/Usage → Live Activity → Resources; tidak menambah style global atau menyalin angka simulasi/quota/host metrics dari mockup (2026-12-19).
+- T2 ruling: tanpa resolver deployment otoritatif, tampilkan `/v1` sebagai API path, bukan URL; copy dan pilihan manual tersedia, base URL ditandai unknown. Reversibel jika resolver tersedia (2026-12-19).
+- T2 ruling: checklist menggambarkan konfigurasi saat ini, hanya bila fetch provider dan key berhasil dan setidaknya satu kosong; Local Chat adalah CTA uji, bukan status selesai. Ini menghindari klaim fresh install tanpa sinyal otoritatif (2026-12-19).
+
+### Log
+
+- 2026-12-19 15:51: Read plan, DESIGN.md, UI/code-rules, existing dashboard token/component sources, and offline V2 reference assets; recorded T1 decisions and handoff evidence requirements.
+- 2026-12-19 15:51: T1 design verification: mockup V2 compared against `DESIGN.md`; existing shell/tokens and mobile stacking selected; no source UI edits.
+- 2026-12-19 16:20: T2 implemented: health is API reachability, resource/API failures remain `—`, relative `/v1` is explicitly an API path with clipboard/manual fallback, Local Chat is the test-request CTA, and checklist appears only for successful incomplete provider/key configuration. `npm run test:unit` passed 83 tests; `npm run check` passed with 0 errors/warnings; `npm run build` passed. Sanitized browser fixture verified healthy/failed health, fresh/partial configuration, failed provider/pool fetches, clipboard fallback, correct links, and app overflow at 390/1440 (`scrollWidth === clientWidth`).
+- 2026-12-19: T3 implemented against existing usage stats/breakdown clients: today quick stats, explicit 7-day daily request bars, model request breakdown, Usage link, independent partial-failure states, empty usage messaging, estimated-cost unknown handling, and truncated-ranking guard. Tests-first evidence: initial unit run failed because new helpers were absent; after implementation `npm run test:unit` passed 84 tests, `npm run check` passed with 0 errors/0 warnings, and `npm run build` passed. No backend/schema/dependency/Serve changes.
+- 2026-12-19: T3 sanitized browser harness verified the actual `/dashboard` web app with identical mocked API fixtures: requests `12`, tokens `150`, estimated cost `$0.2500`; 7d daily requests `5, 15`; model request order `model-b=15`, `model-a=5`; requests were confirmed as `/api/usage/stats?period=today`, `/api/usage/stats?period=7d`, and `/api/usage/breakdown?period=7d&limit=50`. Browser measurements: viewport 390 `scrollWidth=390/clientWidth=390`; viewport 1440 `scrollWidth=1440/clientWidth=1440`. Partial today/week/breakdown failures left unaffected blocks readable; empty usage displayed no-usage messages; zero cost with requests displayed `—`; truncated breakdown withheld ranking while daily usage remained visible. Touched-file identifier scan found no unused names.
+
+- 2026-12-19: T4 partial implementation: provider enabled/total, provider-without-enabled alerts, snapshot activity and stream state. Tests-first unit run failed on missing helper module; subsequent unit run passed 85 tests and `npm run check` reported 0 errors/warnings. Pool `testStatus` is editable by users, so it is not proof of a last-test failure; pool alerts are omitted. T4 remains incomplete: stream lifecycle and UI edge cases lack tests/browser verification; do not mark approved.
+
+- 2026-12-19: Dedicated T4 completion: reused EventSource lifecycle; active count is unknown until a valid snapshot and after disconnect; snapshots replace the feed, limited to five; subscription closes on navigation. Controlled actual-app browser fixtures verified reconnection, replacement without duplicate entries, cleanup, enabled/disabled/unknown provider alerts, T3 today and 7d data, partial/truncated usage, and viewport 390/390 and 1440/1440 scrollWidth/clientWidth. Pool alerts remain omitted: editable `testStatus` does not verify a last-test failure. No real provider was used; independent review and T5 remain.
+
+- 2026-12-19: T4 independent review returned NEEDS_CHANGES: malformed stream snapshots could be normalized into fabricated success values. Fix round 1 adds whole-snapshot field validation against server-emitted active/recent/top-level shapes and avoids normalization coercion. Tests-first controlled browser run failed on malformed recent status before wiring validation; unit and browser validation cover malformed entries, absent fields, nullable server fields, and recovery. Independent re-review remains pending.
+
+- 2026-12-19: T5 verification of actual `/dashboard` with sanitized intercepted API fixtures and controlled EventSource, not mockup or live provider: 390 and 1440 widths measured 390/390 and 1440/1440 including long names; keyboard Tab reached visible focus, provider and Usage links had correct paths, loading and empty usage shown, failed provider fetch did not trigger onboarding. Existing fixture asserts today 12 requests/150 tokens/$0.2500, daily 5/15, model ranking 15/5, partial/truncated failures, and stream reconnect/replacement/cleanup. `npm run check` 0 errors/warnings; `npm run build` passed; `npm run test:unit` 86 passed; overview Playwright 7 passed; `git diff --check` passed before tracking update. No live provider, real SSE backend, or production browser integration tested. T4 independent review approval supplied by handoff.
 
 ## Done: Percepat CI Routrix — Phase 1 dan 2
 
