@@ -55,14 +55,26 @@ impl MonitoringMetrics {
             (lo as f64 + hi as f64) / 2.0
         });
 
-        let provider_health = compute_provider_health(active, recent, fallbacks);
+        let (recent_count, recent_errors) =
+            recent
+                .iter()
+                .filter(|row| !row.restored)
+                .fold((0, 0), |(count, errors), row| {
+                    (
+                        count + 1,
+                        errors
+                            + usize::from(row.lifecycle.outcome() == Some(RequestOutcome::Error)),
+                    )
+                });
+        let provider_health =
+            compute_provider_health(active.len(), recent_count, recent_errors, fallbacks);
         Self {
             active_requests: active.len(),
             active_streams,
             median_ttft_ms,
             output_tokens_per_second,
             queue_depth: None,
-            retries: (!active.is_empty() || !recent.is_empty()).then_some(retries),
+            retries: (!active.is_empty() || recent_count > 0).then_some(retries),
             fallbacks,
             provider_health,
             rate_limit_percent: None,
@@ -71,23 +83,20 @@ impl MonitoringMetrics {
 }
 
 fn compute_provider_health(
-    active: &[RequestSnapshot],
-    recent: &[RequestSnapshot],
+    active_count: usize,
+    recent_count: usize,
+    recent_errors: usize,
     active_fallbacks: usize,
 ) -> Option<&'static str> {
-    if active.is_empty() && recent.is_empty() {
+    if active_count == 0 && recent_count == 0 {
         return None;
     }
-    let recent_errors = recent
-        .iter()
-        .filter(|r| matches!(r.lifecycle.outcome(), Some(RequestOutcome::Error)))
-        .count();
-    let error_ratio = if recent.is_empty() {
+    let error_ratio = if recent_count == 0 {
         0.0
     } else {
-        recent_errors as f64 / recent.len() as f64
+        recent_errors as f64 / recent_count as f64
     };
-    if error_ratio >= 0.25 || (!active.is_empty() && active_fallbacks * 2 >= active.len()) {
+    if error_ratio >= 0.25 || (active_count > 0 && active_fallbacks * 2 >= active_count) {
         Some("degraded")
     } else if active_fallbacks > 0 || recent_errors > 0 {
         Some("warning")

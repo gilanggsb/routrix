@@ -191,7 +191,7 @@ pub(super) fn known_model(model: &str) -> Option<(&'static str, u64)> {
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestOutcome {
     Completed,
@@ -203,6 +203,12 @@ pub enum RequestOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequestSnapshot {
     pub(super) id: u64,
+    #[serde(skip)]
+    pub(super) completed_at_ms: Option<u64>,
+    #[serde(skip)]
+    pub(super) stream_bucket_key: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) restored: bool,
     #[serde(flatten)]
     pub(super) metadata: MonitoringRequest,
     #[serde(flatten)]
@@ -273,11 +279,20 @@ pub(super) enum StageEvent {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum FallbackReason {
     UpstreamStatus(u16),
     Transport,
+}
+
+impl FallbackReason {
+    pub(super) fn valid(self) -> bool {
+        match self {
+            Self::UpstreamStatus(code) => StatusCode::from_u16(code).is_ok(),
+            Self::Transport => true,
+        }
+    }
 }
 
 impl From<Option<StatusCode>> for FallbackReason {

@@ -11,7 +11,7 @@ use super::{
     estimate_context_breakdown, now_ms,
 };
 
-const MAX_JOURNEY_STAGES: usize = 32;
+pub(super) const MAX_JOURNEY_STAGES: usize = 32;
 
 pub struct MonitoringGuard {
     tracked: Option<(MonitoringTracker, u64)>,
@@ -133,12 +133,14 @@ impl MonitoringGuard {
     fn update(&self, update: impl FnOnce(&mut RequestSnapshot)) {
         if let Some((tracker, id)) = &self.tracked {
             let mut state = tracker.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(item) = state.active.iter_mut().find(|item| item.id == *id) {
+            if let Some(index) = state.active.iter().position(|item| item.id == *id) {
+                let item = &mut state.active[index];
                 let starting = item.telemetry.response_chunks.is_none();
                 update(item);
                 if starting && item.telemetry.response_chunks.is_some() {
                     let model_key = item.metadata.model_bucket_key().to_owned();
-                    state.buckets.start(bucket_at(now_ms()), &model_key);
+                    let key = state.buckets.start(bucket_at(now_ms()), &model_key);
+                    state.active[index].stream_bucket_key = Some(key);
                 }
                 drop(state);
                 tracker.notify();

@@ -1,13 +1,85 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::MAX_BUCKETS;
+use super::{MAX_ACTIVE_REQUESTS, MAX_BUCKETS, known_model};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct BucketHistory {
+    pub(super) first_epoch: u64,
+    pub(super) peaks: Vec<u32>,
+    pub(super) models: Vec<ModelConcurrencySeries>,
+    pub(super) gaps: Vec<bool>,
+}
+
+impl BucketHistory {
+    pub(super) fn valid(&self, current_epoch: u64) -> bool {
+        let len = self.peaks.len();
+        let valid_count = |count: &u32| *count <= MAX_ACTIVE_REQUESTS as u32;
+        len <= MAX_BUCKETS
+            && self.first_epoch <= current_epoch
+            && (len == 0 || self.first_epoch.checked_add(len as u64 - 1) == Some(current_epoch))
+            && self.gaps.len() == len
+            && self.peaks.iter().all(valid_count)
+            && self.models.len() <= MAX_MODEL_SERIES + 1
+            && self
+                .models
+                .iter()
+                .filter(|s| s.model != OTHER_MODEL_KEY)
+                .count()
+                <= MAX_MODEL_SERIES
+            && self.models.windows(2).all(|w| w[0].model < w[1].model)
+            && self.models.iter().all(|s| {
+                (s.model == OTHER_MODEL_KEY || known_model(&s.model).is_some())
+                    && s.counts.len() == len
+                    && s.counts
+                        .iter()
+                        .zip(&self.peaks)
+                        .all(|(model, total)| model <= total)
+            })
+            && self
+                .peaks
+                .iter()
+                .zip(&self.gaps)
+                .all(|(&peak, &gap)| !gap || peak == 0)
+    }
+
+    pub(super) fn trim_bytes(&mut self, excess: &mut usize) {
+        let len = self.peaks.len();
+        let mut removed = 0;
+        while *excess > 0 && removed < len {
+            let comma = usize::from(removed + 1 < len);
+            let before = self.first_epoch + removed as u64;
+            let after = self.first_epoch + (removed + 1).min(len - 1) as u64;
+            let epoch_growth =
+                after.checked_ilog10().unwrap_or(0) - before.checked_ilog10().unwrap_or(0);
+            let mut bytes = count_bytes(self.peaks[removed]) + comma;
+            bytes += if self.gaps[removed] { 4 } else { 5 } + comma;
+            for series in &self.models {
+                bytes += count_bytes(series.counts[removed]) + comma;
+            }
+            *excess = excess.saturating_sub(bytes - epoch_growth as usize);
+            removed += 1;
+        }
+        self.first_epoch += removed.min(len.saturating_sub(1)) as u64;
+        self.peaks.drain(..removed);
+        self.gaps.drain(..removed);
+        for series in &mut self.models {
+            series.counts.drain(..removed);
+        }
+    }
+}
+
+fn count_bytes(value: u32) -> usize {
+    value.checked_ilog10().unwrap_or(0) as usize + 1
+}
 
 pub(super) const MAX_MODEL_SERIES: usize = 6;
 pub(super) const OTHER_MODEL_KEY: &str = "other";
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ModelConcurrencySeries {
     pub model: String,
     pub counts: Vec<u32>,
@@ -19,6 +91,7 @@ pub struct ModelConcurrencySeries {
 pub(super) struct ConcurrencyWindow {
     peaks: VecDeque<u32>,
     latest: Option<u64>,
+    gaps: VecDeque<bool>,
     active_streams: u32,
     models: BTreeMap<String, ModelWindow>,
 }
@@ -30,32 +103,32 @@ struct ModelWindow {
 }
 
 impl ConcurrencyWindow {
-    pub(super) fn start(&mut self, bucket: u64, model_key: &str) {
+    pub(super) fn start(&mut self, bucket: u64, model_key: &str) -> String {
         self.advance(bucket);
         self.active_streams += 1;
         if let Some(peak) = self.peaks.back_mut() {
             *peak = (*peak).max(self.active_streams);
         }
         let key = self.resolve_bucket_key(model_key);
-        let series = self.models.entry(key).or_insert_with(|| ModelWindow {
-            peaks: VecDeque::from(vec![0; self.peaks.len()]),
-            active: 0,
-        });
+        let series = self
+            .models
+            .entry(key.clone())
+            .or_insert_with(|| ModelWindow {
+                peaks: VecDeque::from(vec![0; self.peaks.len()]),
+                active: 0,
+            });
         series.active += 1;
         if let Some(peak) = series.peaks.back_mut() {
             *peak = (*peak).max(series.active);
         }
+        key
     }
 
+    // Use the key assigned at start: a dedicated column may become available mid-stream.
     pub(super) fn finish(&mut self, bucket: u64, model_key: &str) {
         self.advance(bucket);
         self.active_streams = self.active_streams.saturating_sub(1);
-        let target_key = if self.models.contains_key(model_key) {
-            model_key
-        } else {
-            OTHER_MODEL_KEY
-        };
-        if let Some(series) = self.models.get_mut(target_key) {
+        if let Some(series) = self.models.get_mut(model_key) {
             series.active = series.active.saturating_sub(1);
         }
     }
@@ -75,8 +148,88 @@ impl ConcurrencyWindow {
         (total, per_model)
     }
 
+    pub(super) fn gaps(&self) -> Vec<bool> {
+        if self.gaps.iter().any(|&gap| gap) {
+            self.gaps.iter().copied().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn history(&mut self, bucket: u64) -> BucketHistory {
+        self.advance(bucket);
+        let skipped = self.latest.unwrap_or(bucket).saturating_sub(bucket) as usize;
+        let end = self.peaks.len().saturating_sub(skipped);
+        let len = end.min(bucket.saturating_add(1) as usize);
+        let start = end - len;
+        BucketHistory {
+            first_epoch: bucket.saturating_sub(len.saturating_sub(1) as u64),
+            peaks: self.peaks.iter().copied().skip(start).take(len).collect(),
+            models: self
+                .models
+                .iter()
+                .map(|(model, series)| ModelConcurrencySeries {
+                    model: model.clone(),
+                    counts: series.peaks.iter().copied().skip(start).take(len).collect(),
+                })
+                .collect(),
+            gaps: self.gaps.iter().copied().skip(start).take(len).collect(),
+        }
+    }
+
+    pub(super) fn restore(&mut self, saved: BucketHistory, bucket: u64, rolled_back: bool) {
+        // Restore is a bootstrap operation: don't replace already tracked streams.
+        if self.latest.is_some() {
+            return;
+        }
+        let len = ((bucket + 1).min(MAX_BUCKETS as u64)) as usize;
+        let first = bucket + 1 - len as u64;
+        self.peaks = VecDeque::from(vec![0; len]);
+        self.gaps = VecDeque::from(vec![true; len]);
+        self.latest = Some(bucket);
+        for (index, gap) in self.gaps.iter_mut().enumerate() {
+            let Some(source) = (first + index as u64)
+                .checked_sub(saved.first_epoch)
+                .map(|n| n as usize)
+            else {
+                continue;
+            };
+            if rolled_back && index == len - 1 {
+                continue;
+            }
+            if let Some(peak) = saved.peaks.get(source) {
+                self.peaks[index] = *peak;
+                *gap = saved.gaps[source];
+                for series in &saved.models {
+                    let item =
+                        self.models
+                            .entry(series.model.clone())
+                            .or_insert_with(|| ModelWindow {
+                                peaks: VecDeque::from(vec![0; len]),
+                                active: 0,
+                            });
+                    item.peaks[index] = series.counts[source];
+                }
+            }
+        }
+        // The currently open bucket can now receive observations from this process.
+        if let Some(gap) = self.gaps.back_mut() {
+            *gap = false;
+        }
+    }
+
     fn resolve_bucket_key(&self, model_key: &str) -> String {
-        if self.models.contains_key(model_key) || self.models.len() < MAX_MODEL_SERIES {
+        if known_model(model_key).is_none() {
+            return OTHER_MODEL_KEY.to_owned();
+        }
+        if self.models.contains_key(model_key)
+            || self
+                .models
+                .keys()
+                .filter(|key| key.as_str() != OTHER_MODEL_KEY)
+                .count()
+                < MAX_MODEL_SERIES
+        {
             model_key.to_owned()
         } else {
             OTHER_MODEL_KEY.to_owned()
@@ -91,6 +244,7 @@ impl ConcurrencyWindow {
             return;
         }
         Self::push_steps(&mut self.peaks, self.active_streams, steps);
+        Self::push_steps(&mut self.gaps, false, steps);
         for series in self.models.values_mut() {
             Self::push_steps(&mut series.peaks, series.active, steps);
         }
@@ -99,7 +253,7 @@ impl ConcurrencyWindow {
         self.latest = Some(bucket);
     }
 
-    fn push_steps(deque: &mut VecDeque<u32>, fill: u32, steps: usize) {
+    fn push_steps<T: Copy>(deque: &mut VecDeque<T>, fill: T, steps: usize) {
         deque.drain(..(deque.len() + steps).saturating_sub(MAX_BUCKETS));
         deque.extend(std::iter::repeat_n(fill, steps));
     }

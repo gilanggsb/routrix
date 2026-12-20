@@ -1,4 +1,5 @@
 mod buckets;
+pub(crate) mod checkpoint;
 mod guard;
 mod metrics;
 
@@ -55,6 +56,8 @@ pub struct MonitoringSnapshot {
     pub window_buckets: Vec<u32>,
     #[serde(rename = "modelBuckets")]
     pub model_buckets: Vec<ModelConcurrencySeries>,
+    #[serde(rename = "bucketGaps", skip_serializing_if = "Vec::is_empty")]
+    pub bucket_gaps: Vec<bool>,
     #[serde(rename = "activeRequests")]
     pub active_requests: Vec<RequestSnapshot>,
     #[serde(rename = "recentRequests")]
@@ -70,6 +73,31 @@ struct TrackerState {
     buckets: ConcurrencyWindow,
     fingerprints: VecDeque<String>,
     next_token: u64,
+    recent_ttl_ms: Option<u64>,
+}
+
+const DEFAULT_RECENT_TTL_MS: u64 = 86_400_000;
+
+fn recent_at(completed_at_ms: u64, now_ms: u64, ttl_ms: u64) -> bool {
+    now_ms
+        .checked_sub(completed_at_ms)
+        .is_some_and(|age| age < ttl_ms)
+}
+
+impl TrackerState {
+    fn allocate_id(&mut self) -> u64 {
+        let id = self.next_token;
+        self.next_token = id.checked_add(1).expect("monitoring ID space exhausted");
+        id
+    }
+
+    fn prune_recent(&mut self, now_ms: u64, ttl_ms: u64) {
+        // An as-of cutoff may have been obtained before this lock was acquired.
+        self.recent.retain(|row| {
+            row.completed_at_ms
+                .is_some_and(|ms| ms > now_ms || recent_at(ms, now_ms, ttl_ms))
+        });
+    }
 }
 
 #[derive(Clone)]
@@ -100,18 +128,53 @@ impl MonitoringTracker {
         let _ = self.updates.send(());
     }
 
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, TrackerState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub(crate) fn prune_recent(&self, now_ms: u64, ttl_ms: u64) {
+        let mut state = self.lock_state();
+        state.recent_ttl_ms = Some(ttl_ms);
+        state.prune_recent(now_ms, ttl_ms);
+    }
+
     pub fn snapshot(&self) -> MonitoringSnapshot {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let server_time_ms = now_ms();
-        let (window_buckets, model_buckets) = state.buckets.snapshot(bucket_at(server_time_ms));
+        let mut state = self.lock_state();
+        let observed_ms = now_ms() as u64;
+        state
+            .recent
+            .retain(|row| row.completed_at_ms.is_some_and(|ms| ms <= observed_ms));
+        Self::snapshot_locked(state, observed_ms)
+    }
+
+    #[cfg(test)]
+    fn snapshot_at(&self, server_time_ms: u64) -> MonitoringSnapshot {
+        Self::snapshot_locked(self.lock_state(), server_time_ms)
+    }
+
+    fn snapshot_locked(
+        mut state: std::sync::MutexGuard<'_, TrackerState>,
+        server_time_ms: u64,
+    ) -> MonitoringSnapshot {
+        let ttl_ms = state.recent_ttl_ms.unwrap_or(DEFAULT_RECENT_TTL_MS);
+        state.prune_recent(server_time_ms, ttl_ms);
+        let (window_buckets, model_buckets) =
+            state.buckets.snapshot(bucket_at(server_time_ms.into()));
+        let bucket_gaps = state.buckets.gaps();
         let active_requests = state.active.clone();
-        let recent_requests: Vec<_> = state.recent.iter().cloned().collect();
+        let recent_requests: Vec<_> = state
+            .recent
+            .iter()
+            .filter(|row| row.completed_at_ms.is_some_and(|ms| ms <= server_time_ms))
+            .cloned()
+            .collect();
         drop(state);
         let metrics = MonitoringMetrics::from_requests(&active_requests, &recent_requests);
         MonitoringSnapshot {
-            server_time_ms,
+            server_time_ms: server_time_ms.into(),
             window_buckets,
             model_buckets,
+            bucket_gaps,
             active_requests,
             recent_requests,
             metrics,
@@ -124,10 +187,12 @@ impl MonitoringTracker {
         if state.active.len() >= MAX_ACTIVE_REQUESTS {
             return MonitoringGuard::new(None, received_at);
         }
-        let id = state.next_token;
-        state.next_token = state.next_token.wrapping_add(1);
+        let id = state.allocate_id();
         state.active.push(RequestSnapshot {
             id,
+            completed_at_ms: None,
+            stream_bucket_key: None,
+            restored: false,
             metadata: request,
             lifecycle: RequestLifecycle::active(),
             telemetry: RequestTelemetry {
@@ -140,16 +205,34 @@ impl MonitoringTracker {
         MonitoringGuard::new(Some((self.clone(), id)), received_at)
     }
     fn finish(&self, id: u64, outcome: RequestOutcome, elapsed_ms: u64) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self.lock_state();
+        self.finish_locked(state, id, outcome, elapsed_ms, now_ms() as u64);
+    }
+
+    #[cfg(test)]
+    fn finish_at(&self, id: u64, outcome: RequestOutcome, elapsed_ms: u64, completed_at_ms: u64) {
+        self.finish_locked(self.lock_state(), id, outcome, elapsed_ms, completed_at_ms);
+    }
+
+    fn finish_locked(
+        &self,
+        mut state: std::sync::MutexGuard<'_, TrackerState>,
+        id: u64,
+        outcome: RequestOutcome,
+        elapsed_ms: u64,
+        completed_at_ms: u64,
+    ) {
         let Some(pos) = state.active.iter().position(|item| item.id == id) else {
             return;
         };
         let mut item = state.active.remove(pos);
-        if item.telemetry.response_chunks.is_some() {
-            let model_key = item.metadata.model_bucket_key().to_owned();
-            state.buckets.finish(bucket_at(now_ms()), &model_key);
+        if let Some(model_key) = item.stream_bucket_key.take() {
+            state
+                .buckets
+                .finish(bucket_at(completed_at_ms.into()), &model_key);
         }
         item.lifecycle = RequestLifecycle::finished(outcome);
+        item.completed_at_ms = Some(completed_at_ms);
         item.push_stage(
             match outcome {
                 RequestOutcome::Completed => StageEvent::Completed,

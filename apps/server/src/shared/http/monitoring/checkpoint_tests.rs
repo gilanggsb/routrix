@@ -1,0 +1,355 @@
+use super::*;
+use crate::{db::ExecutionCandidate, features::gateway::translate::FormatLabel};
+use serde_json::{Value, json};
+
+const NOW: u64 = 1_800_000_000_000;
+const TTL: u64 = 86_400_000;
+
+fn complete_at(tracker: &MonitoringTracker, outcome: RequestOutcome, at: u64) {
+    let _guard = tracker.begin(MonitoringRequest::default());
+    let id = tracker.lock_state().active.last().unwrap().id;
+    tracker.finish_at(id, outcome, 50, at);
+}
+
+#[test]
+fn checkpoint_privacy() {
+    let tracker = MonitoringTracker::new();
+    let health = HealthProbe::default();
+    let label = super::super::ApiKeyLabel::default();
+    let _guard = tracker.begin(MonitoringRequest::new(label.clone()).with_model("gpt-4"));
+    _guard.describe_request(
+        &label,
+        &json!({"model":"gpt-4","messages":[{"content":"fixture-private-text"}]}),
+    );
+    _guard.attempt(&ExecutionCandidate {
+        connection_id: "fixture-connection".into(),
+        provider: "fixture-provider-id".into(),
+        provider_name: Some("fixture-provider-display".into()),
+        upstream_model: "gpt-4".into(),
+        base_url: "https://example.invalid".into(),
+        api_key: None,
+        format: FormatLabel::OpenAi,
+        proxy: None,
+    });
+    _guard.fallback(Some(axum::http::StatusCode::TOO_MANY_REQUESTS));
+    let elapsed = tracker.lock_state().active[0]
+        .telemetry
+        .stages
+        .last()
+        .unwrap()
+        .elapsed_ms;
+    tracker.finish_at(0, RequestOutcome::Completed, elapsed, NOW);
+    let encoded = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL)
+        .encode()
+        .unwrap();
+    let value: Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(value["recent"][0]["model"], "gpt-4");
+    assert_eq!(value["recent"][0]["outcome"], "completed");
+    assert_eq!(value["recent"][0]["loopRepeats"], 1);
+    assert_eq!(
+        value["recent"][0]["stages"][2]["event"]["fallback"]["upstreamStatus"],
+        429
+    );
+    for forbidden in [
+        "fixture-",
+        "fingerprint",
+        "note",
+        "requestHeaderBytes",
+        "apiKeyLabel",
+        "provider",
+        "contextBreakdown",
+        "activeRequests",
+    ] {
+        assert!(!encoded.contains(forbidden));
+    }
+    assert!(MonitoringCheckpointV1::decode(&encoded).is_ok());
+    for (pointer, invalid) in [
+        ("/recent/0/model", json!("fixture-arbitrary-model")),
+        ("/recent/0/stages/2/event", json!("fixture-stage")),
+        (
+            "/recent/0/stages/2/event/fallback/upstreamStatus",
+            json!(99),
+        ),
+        ("/recent/0/loopRepeats", json!(258)),
+    ] {
+        let mut bad = value.clone();
+        *bad.pointer_mut(pointer).unwrap() = invalid;
+        assert_eq!(
+            MonitoringCheckpointV1::decode(&bad.to_string()).unwrap_err(),
+            CheckpointError::Invalid
+        );
+    }
+    let mut bad = value;
+    bad["recent"][0]["apiKeyLabel"] = json!("fixture-label");
+    assert!(MonitoringCheckpointV1::decode(&bad.to_string()).is_err());
+}
+
+#[test]
+fn checkpoint_bounds_utf8() {
+    let mut exact = MonitoringCheckpointV1::capture(
+        &MonitoringTracker::new(),
+        &HealthProbe::default(),
+        NOW,
+        TTL,
+    )
+    .encode()
+    .unwrap();
+    exact.extend(std::iter::repeat_n(' ', MAX_CHECKPOINT_BYTES - exact.len()));
+    assert_eq!(exact.len(), MAX_CHECKPOINT_BYTES);
+    assert!(MonitoringCheckpointV1::decode(&exact).is_ok());
+    exact.truncate(MAX_CHECKPOINT_BYTES - 1);
+    exact.push('é');
+    assert_eq!(exact.chars().count(), MAX_CHECKPOINT_BYTES);
+    assert_eq!(exact.len(), MAX_CHECKPOINT_BYTES + 1);
+    assert_eq!(
+        MonitoringCheckpointV1::decode(&exact).unwrap_err(),
+        CheckpointError::Oversize
+    );
+}
+
+fn sample(timestamp_ms: u64) -> HealthHistorySample {
+    HealthHistorySample {
+        timestamp_ms,
+        cpu_percent: Some(92.5),
+        rss_bytes: Some(65536),
+        network_bytes_per_sec: Some(1024.0),
+    }
+}
+
+#[test]
+fn checkpoint_bounds_full_fixture() {
+    let tracker = MonitoringTracker::new();
+    let health = HealthProbe::default();
+    for index in 0..105 {
+        let _guard = tracker.begin(MonitoringRequest::default());
+        for stage in 0..40 {
+            let mut state = tracker.lock_state();
+            state.active[0].push_stage(StageEvent::Routing, stage);
+        }
+        tracker.finish_at(index, RequestOutcome::Completed, 40, NOW - 105 + index);
+    }
+    health.restore_history((0..65).map(|i| sample(NOW - 65 + i)).collect(), NOW);
+    let epoch = bucket_at(NOW.into());
+    for i in epoch - 179..=epoch {
+        let mut state = tracker.lock_state();
+        for model in [
+            "gpt-4",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "gpt-4.1",
+            "o1",
+            "o3",
+            "o4-mini",
+        ] {
+            let key = state.buckets.start(i, model);
+            state.buckets.finish(i, &key);
+        }
+    }
+    let full = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL);
+    assert_eq!(full.recent.len(), 100);
+    assert_eq!(full.recent[0].completed_at_ms, NOW - 100);
+    assert_eq!(full.recent[0].stages.len(), MAX_JOURNEY_STAGES - 1);
+    assert!(
+        full.recent.iter().all(
+            |row| row.stages.last().unwrap().event.outcome() == Some(RequestOutcome::Completed)
+        )
+    );
+    assert_eq!(full.health.len(), 60);
+    assert_eq!(full.health[0].timestamp_ms, NOW - 60);
+    assert_eq!(full.buckets.peaks.len(), 180);
+    assert_eq!(full.buckets.models.len(), 7);
+    assert!(full.buckets.models.iter().any(|s| s.model == "other"));
+    let before = json(&full).unwrap().len();
+    let production = full.clone().encode().unwrap();
+    assert_eq!(production.len(), before);
+    let mut incomplete = full.clone();
+    incomplete.buckets.models[0].counts.pop();
+    assert!(incomplete.encode().is_err());
+    let recent_trim =
+        MonitoringCheckpointV1::decode(&full.clone().encode_bounded(before - 10).unwrap()).unwrap();
+    assert_eq!(recent_trim.recent.len(), 99);
+    assert_eq!(recent_trim.recent[0].completed_at_ms, NOW - 99);
+    assert_eq!(recent_trim.health, full.health);
+    assert_eq!(recent_trim.buckets.peaks, full.buckets.peaks);
+    let mut without_rows = full.clone();
+    without_rows.recent.clear();
+    let health_limit = json(&without_rows).unwrap().len() - 10;
+    let health_trim =
+        MonitoringCheckpointV1::decode(&full.clone().encode_bounded(health_limit).unwrap())
+            .unwrap();
+    assert!(health_trim.recent.is_empty());
+    assert_eq!(health_trim.health, full.health[1..]);
+    assert_eq!(health_trim.buckets.peaks, full.buckets.peaks);
+    without_rows.health.clear();
+    let bucket_limit = json(&without_rows).unwrap().len() - 10;
+    let trimmed = full.clone().encode_bounded(bucket_limit).unwrap();
+    let after = MonitoringCheckpointV1::decode(&trimmed).unwrap();
+    assert!(after.recent.is_empty());
+    assert!(after.health.is_empty());
+    assert_eq!(after.buckets.first_epoch, full.buckets.first_epoch + 1);
+    assert_eq!(after.buckets.peaks, full.buckets.peaks[1..]);
+    assert_eq!(after.buckets.gaps, full.buckets.gaps[1..]);
+    for (after, before) in after.buckets.models.iter().zip(&full.buckets.models) {
+        assert_eq!(after.counts, before.counts[1..]);
+    }
+    eprintln!(
+        "checkpoint fixture bytes: full={before}, production={}, reduced-cap={} (limit={bucket_limit})",
+        production.len(),
+        trimmed.len()
+    );
+}
+
+#[test]
+fn checkpoint_restore() {
+    let tracker = MonitoringTracker::new();
+    let health = HealthProbe::default();
+    let label = super::super::ApiKeyLabel::default();
+    let body = json!({"messages":[{"content":"fixture-text"}]});
+    assert_eq!(tracker.record_loop(&label, "", &body).repeats, 1);
+    complete_at(&tracker, RequestOutcome::Error, NOW);
+    let _old_active = tracker.begin(MonitoringRequest::default());
+    tracker.record_bucket_for_test(bucket_at(NOW.into()));
+    health.restore_history(vec![sample(NOW - 105_000), sample(NOW)], NOW);
+    let encoded = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL)
+        .encode()
+        .unwrap();
+    let fresh = MonitoringTracker::new();
+    let _fresh_active = fresh.begin(MonitoringRequest::default());
+    let fresh_health = HealthProbe::default();
+    MonitoringCheckpointV1::decode(&encoded).unwrap().restore(
+        &fresh,
+        &fresh_health,
+        NOW + 15_000,
+        TTL,
+    );
+    let snapshot = fresh.snapshot_at(NOW + 15_000);
+    assert_eq!(snapshot.active_requests.len(), 1);
+    assert_eq!(snapshot.recent_requests.len(), 1);
+    assert!(snapshot.recent_requests[0].restored);
+    assert_ne!(
+        snapshot.recent_requests[0].id,
+        snapshot.active_requests[0].id
+    );
+    assert_eq!(&snapshot.bucket_gaps[176..], &[false, true, true, false]);
+    assert_eq!(&snapshot.window_buckets[176..], &[1, 0, 0, 0]);
+    assert_eq!(&snapshot.model_buckets[0].counts[176..], &[1, 0, 0, 0]);
+    let metrics = serde_json::to_value(snapshot.metrics).unwrap();
+    assert_eq!(metrics["activeStreams"], 0);
+    assert_eq!(metrics["providerHealth"], "healthy");
+    assert_eq!(fresh.record_loop(&label, "", &body).repeats, 1);
+    assert_eq!(fresh_health.history(NOW + 15_000), vec![sample(NOW)]);
+    let live_health = fresh_health.sample(std::time::Instant::now(), None, 0, None);
+    assert_eq!(live_health.sse_connections, 0);
+    assert_eq!(live_health.cpu_percent, None);
+    assert!(live_health.network.is_none());
+}
+
+#[test]
+fn checkpoint_exact_ttl_and_rollback() {
+    let tracker = MonitoringTracker::new();
+    let health = HealthProbe::default();
+    complete_at(&tracker, RequestOutcome::Completed, NOW - TTL);
+    complete_at(&tracker, RequestOutcome::Completed, NOW - TTL + 1);
+    complete_at(&tracker, RequestOutcome::Completed, NOW + 1);
+    health.restore_history(
+        vec![
+            sample(NOW - 120_000),
+            sample(NOW - 119_999),
+            sample(NOW + 1),
+        ],
+        NOW,
+    );
+    let next_epoch = bucket_at(NOW.into()) + 1;
+    tracker.record_bucket_for_test(next_epoch);
+    let saved = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL);
+    assert_eq!(saved.recent.len(), 1);
+    assert_eq!(saved.recent[0].completed_at_ms, NOW - TTL + 1);
+    assert_eq!(saved.health, vec![sample(NOW - 119_999)]);
+    assert!(saved.buckets.peaks.iter().all(|&count| count == 0));
+    assert_eq!(*tracker.snapshot_at(NOW).window_buckets.last().unwrap(), 1);
+    assert_eq!(
+        *tracker
+            .snapshot_at(NOW + 5000)
+            .window_buckets
+            .last()
+            .unwrap(),
+        1
+    );
+    let fresh = MonitoringTracker::new();
+    saved
+        .clone()
+        .restore(&fresh, &HealthProbe::default(), NOW + 1, TTL);
+    assert!(fresh.snapshot_at(NOW + 1).recent_requests.is_empty());
+    let rolled_back = MonitoringTracker::new();
+    saved.restore(&rolled_back, &HealthProbe::default(), NOW - TTL, TTL);
+    assert!(rolled_back.snapshot_at(NOW).recent_requests.is_empty());
+    tracker.prune_recent(NOW, 1);
+    tracker.prune_recent(NOW, TTL);
+    assert!(tracker.snapshot_at(NOW).recent_requests.is_empty());
+}
+
+#[test]
+fn checkpoint_stale_cutoff_preserves_live_rows_but_rollback_restore_drops_future() {
+    let tracker = MonitoringTracker::new();
+    let health = HealthProbe::default();
+    complete_at(&tracker, RequestOutcome::Completed, NOW + 1);
+    health.restore_history(vec![sample(NOW + 1)], NOW + 1);
+    assert!(tracker.snapshot_at(NOW).recent_requests.is_empty());
+    let stale = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL);
+    assert!(stale.recent.is_empty());
+    assert!(stale.health.is_empty());
+    let later = MonitoringCheckpointV1::capture(&tracker, &health, NOW + 1, TTL);
+    assert_eq!(later.recent.len(), 1);
+    assert_eq!(later.health, vec![sample(NOW + 1)]);
+    let rolled_back = MonitoringTracker::new();
+    let rolled_back_health = HealthProbe::default();
+    later.restore(&rolled_back, &rolled_back_health, NOW, TTL);
+    assert!(rolled_back.snapshot_at(NOW + 1).recent_requests.is_empty());
+    assert!(rolled_back_health.history(NOW + 1).is_empty());
+}
+
+#[test]
+fn checkpoint_other_peak_tracks_overlap_and_disjoint_streams() {
+    let tracker = MonitoringTracker::new();
+    let health = HealthProbe::default();
+    let epoch = bucket_at(NOW.into());
+    {
+        let mut state = tracker.lock_state();
+        let buckets = &mut state.buckets;
+        let a = buckets.start(epoch - 2, "fixture-resolved-a");
+        let b = buckets.start(epoch - 2, "fixture-resolved-b");
+        buckets.finish(epoch - 2, &a);
+        buckets.finish(epoch - 2, &b);
+        let a = buckets.start(epoch - 1, "fixture-resolved-a");
+        buckets.finish(epoch - 1, &a);
+        let b = buckets.start(epoch - 1, "fixture-resolved-b");
+        buckets.finish(epoch - 1, &b);
+        for model in ["gpt-4", "gpt-4o", "gpt-4o-mini", "gpt-4.1", "o1", "o3"] {
+            buckets.start(epoch, model);
+        }
+        buckets.start(epoch, "o4-mini");
+        buckets.start(epoch, "fixture-resolved-a");
+    }
+    let encoded = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL)
+        .encode()
+        .unwrap();
+    assert!(!encoded.contains("fixture-resolved"));
+    let saved = MonitoringCheckpointV1::decode(&encoded).unwrap();
+    let other = saved
+        .buckets
+        .models
+        .iter()
+        .find(|s| s.model == "other")
+        .unwrap();
+    assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[2, 1, 2]);
+    assert_eq!(saved.buckets.models.len(), 7);
+    let restored = MonitoringTracker::new();
+    saved.restore(&restored, &HealthProbe::default(), NOW, TTL);
+    let restored = restored.snapshot_at(NOW);
+    let other = restored
+        .model_buckets
+        .iter()
+        .find(|s| s.model == "other")
+        .unwrap();
+    assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[2, 1, 2]);
+}

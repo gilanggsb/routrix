@@ -10,6 +10,7 @@ use std::{
 use super::os_probe::{OsHealthProbe, platform_probe};
 
 pub const MAX_HEALTH_HISTORY: usize = 60;
+const MAX_HISTORY_AGE_MS: u64 = 120_000;
 const PROBE_INTERVAL: Duration = Duration::from_secs(5);
 const HISTORY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -37,12 +38,26 @@ pub struct NetworkHealth {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HealthHistorySample {
     pub timestamp_ms: u64,
     pub cpu_percent: Option<f64>,
     pub rss_bytes: Option<u64>,
     pub network_bytes_per_sec: Option<f64>,
+}
+
+impl HealthHistorySample {
+    pub(crate) fn valid_at(&self, now_ms: u64) -> bool {
+        now_ms
+            .checked_sub(self.timestamp_ms)
+            .is_some_and(|age| age < MAX_HISTORY_AGE_MS)
+            && self
+                .cpu_percent
+                .is_none_or(|cpu| (0.0..=100.0).contains(&cpu))
+            && self
+                .network_bytes_per_sec
+                .is_none_or(|rate| rate.is_finite() && rate >= 0.0)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -75,6 +90,15 @@ struct HealthState {
     history: VecDeque<HealthHistorySample>,
 }
 
+impl HealthState {
+    fn prune_history(&mut self, now_ms: u64) {
+        self.history
+            .retain(|sample| sample.timestamp_ms > now_ms || sample.valid_at(now_ms));
+        let excess = self.history.len().saturating_sub(MAX_HEALTH_HISTORY);
+        self.history.drain(..excess);
+    }
+}
+
 impl Default for HealthState {
     fn default() -> Self {
         Self {
@@ -100,6 +124,26 @@ impl Default for HealthProbe {
 }
 
 impl HealthProbe {
+    pub(crate) fn history(&self, now_ms: u64) -> Vec<HealthHistorySample> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.prune_history(now_ms);
+        state
+            .history
+            .iter()
+            .filter(|sample| sample.valid_at(now_ms))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn restore_history(&self, mut history: Vec<HealthHistorySample>, now_ms: u64) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        history.retain(|sample| sample.valid_at(now_ms));
+        history.extend(state.history.drain(..));
+        history.sort_by_key(|sample| sample.timestamp_ms);
+        state.history = history.into();
+        state.prune_history(now_ms);
+    }
+
     pub(crate) fn with_probe(probe: Box<dyn OsHealthProbe>) -> Self {
         Self {
             probe,
@@ -153,6 +197,12 @@ impl HealthProbe {
         if should_sample_history {
             self.record_history_sample(&mut state, now, probes.rss_bytes);
         }
+
+        let observed_ms = now_ms();
+        state
+            .history
+            .retain(|sample| sample.timestamp_ms <= observed_ms);
+        state.prune_history(observed_ms);
 
         let processes = vec![
             ComponentHealth {
