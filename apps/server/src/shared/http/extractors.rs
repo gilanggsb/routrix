@@ -33,7 +33,13 @@ pub(crate) async fn request_json_limited(
     require_json(request.headers())?;
     let bytes = to_bytes(request.into_body(), max_bytes)
         .await
-        .map_err(|_| ApiError::InvalidInput)?;
+        .map_err(|error| {
+            if error.into_inner().is::<http_body_util::LengthLimitError>() {
+                ApiError::TooLarge
+            } else {
+                ApiError::InvalidInput
+            }
+        })?;
     serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidInput)
 }
 

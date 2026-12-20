@@ -499,3 +499,43 @@ async fn export_v2_moves_provider_keys_between_machines_and_rejects_bad_passphra
     let _ = std::fs::remove_dir_all(&root_a);
     let _ = std::fs::remove_dir_all(&root_b);
 }
+
+#[tokio::test]
+async fn database_import_over_limit_returns_413_backup_error() {
+    let root = temp_test_dir("api-db-too-large");
+    let db = Arc::new(Database::open(&root).await.unwrap());
+    let keys = Arc::new(InMemoryKeyProvider::single(1, [9u8; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
+    let router = production_router_with_persistence_and_mock_peer(
+        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Some(db.clone()),
+        Some(keys.clone()),
+        Arc::new(ManualClock::new(10_000)),
+        "127.0.0.1:3010".parse().unwrap(),
+    );
+    let login_res = login(&router, PASSWORD).await;
+    let cookie = cookie_from(&login_res);
+    let csrf = csrf_for(&router, &cookie).await;
+
+    let oversized = format!(
+        r#"{{"ciphertext":"{}"}}"#,
+        "a".repeat(crate::shared::http::MAX_DATABASE_IMPORT_BYTES)
+    );
+    let mut request = authed_request(
+        Method::POST,
+        "/api/settings/database",
+        &cookie,
+        &csrf,
+        &oversized,
+    );
+    request
+        .headers_mut()
+        .insert(REAUTH_PASSWORD_HEADER, PASSWORD.parse().unwrap());
+    let res = router.oneshot(request).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body = response_json(res).await;
+    assert_eq!(body["error"], "backup exceeds the 32 MiB size limit");
+
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
