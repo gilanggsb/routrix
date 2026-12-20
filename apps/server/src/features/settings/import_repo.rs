@@ -66,30 +66,48 @@ impl Database {
         payload: &Value,
         trusted_plaintext: bool,
     ) -> Result<(), DbError> {
-        let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
-        let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
-        let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
-        let object = normalized_payload
-            .as_object()
-            .ok_or(DbError::InvalidInput)?;
-        let validated = validate_import_bundle(object, key_provider, allow_legacy_plaintext)?;
-
         let mut tx = self.pool.begin().await?;
-        let existing_mitm = load_existing_mitm_sudo(&mut tx).await?;
-        for &statement in DELETE_ALL_TABLES {
-            sqlx::query(statement).execute(&mut *tx).await?;
-        }
-        // T3/T4 will coordinate successful-import checkpoint invalidation.
-        sqlx::query("DELETE FROM kv WHERE scope != ?")
-            .bind(CHECKPOINT_SCOPE)
-            .execute(&mut *tx)
-            .await?;
-        insert_settings_preserving_mitm(&mut tx, validated.settings, existing_mitm).await?;
-        insert_validated_entities(&mut tx, &validated).await?;
+        import_payload_in(
+            &mut tx,
+            key_provider,
+            payload,
+            trusted_plaintext,
+            |_| Ok(()),
+        )
+        .await?;
         tx.commit().await?;
         self.enforce_sidecar_modes()?;
         Ok(())
     }
+}
+
+pub(crate) async fn import_payload_in<T>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+    payload: &Value,
+    trusted_plaintext: bool,
+    policy: impl FnOnce(&Map<String, Value>) -> Result<T, DbError> + Send,
+) -> Result<T, DbError> {
+    let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
+    let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
+    let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
+    let object = normalized_payload
+        .as_object()
+        .ok_or(DbError::InvalidInput)?;
+    let validated = validate_import_bundle(object, key_provider, allow_legacy_plaintext)?;
+
+    let policy = policy(validated.settings)?;
+    let existing_mitm = load_existing_mitm_sudo(tx).await?;
+    for &statement in DELETE_ALL_TABLES {
+        sqlx::query(statement).execute(&mut **tx).await?;
+    }
+    sqlx::query("DELETE FROM kv WHERE scope != ?")
+        .bind(CHECKPOINT_SCOPE)
+        .execute(&mut **tx)
+        .await?;
+    insert_settings_preserving_mitm(tx, validated.settings, existing_mitm).await?;
+    insert_validated_entities(tx, &validated).await?;
+    Ok(policy)
 }
 
 fn resolve_import_payload<'a>(

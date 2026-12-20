@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{MAX_ACTIVE_REQUESTS, MAX_BUCKETS, known_model};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct BucketHistory {
     pub(super) first_epoch: u64,
@@ -14,6 +14,27 @@ pub(super) struct BucketHistory {
 }
 
 impl BucketHistory {
+    pub(super) fn observations(&self) -> impl Iterator<Item = (u64, u32, bool)> + '_ {
+        self.peaks
+            .iter()
+            .zip(&self.gaps)
+            .enumerate()
+            .filter_map(|(index, (&peak, &gap))| {
+                (peak != 0 || gap).then_some((self.first_epoch + index as u64, peak, gap))
+            })
+    }
+
+    pub(super) fn model_observations(&self, model: &str) -> impl Iterator<Item = (u64, u32)> + '_ {
+        self.models
+            .iter()
+            .find(|series| series.model == model)
+            .into_iter()
+            .flat_map(|series| series.counts.iter().enumerate())
+            .filter_map(|(index, &peak)| {
+                (peak != 0).then_some((self.first_epoch + index as u64, peak))
+            })
+    }
+
     pub(super) fn valid(&self, current_epoch: u64) -> bool {
         let len = self.peaks.len();
         let valid_count = |count: &u32| *count <= MAX_ACTIVE_REQUESTS as u32;
@@ -148,6 +169,19 @@ impl ConcurrencyWindow {
         (total, per_model)
     }
 
+    pub(super) fn clear_history(&mut self, bucket: u64) {
+        self.peaks.clear();
+        self.gaps.clear();
+        self.latest = Some(self.latest.map_or(bucket, |latest| latest.max(bucket)));
+        self.peaks.push_back(self.active_streams);
+        self.gaps.push_back(false);
+        self.models.retain(|_, series| series.active > 0);
+        for series in self.models.values_mut() {
+            series.peaks.clear();
+            series.peaks.push_back(series.active);
+        }
+    }
+
     pub(super) fn gaps(&self) -> Vec<bool> {
         if self.gaps.iter().any(|&gap| gap) {
             self.gaps.iter().copied().collect()
@@ -236,7 +270,7 @@ impl ConcurrencyWindow {
         }
     }
 
-    fn advance(&mut self, bucket: u64) {
+    pub(super) fn advance(&mut self, bucket: u64) {
         let steps = self.latest.map_or(MAX_BUCKETS as u64, |latest| {
             bucket.saturating_sub(latest).min(MAX_BUCKETS as u64)
         }) as usize;

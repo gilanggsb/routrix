@@ -10,9 +10,15 @@ Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md 
 **Started:** 2026-12-20 18:27 +07:00
 **Goal:** Restore bounded recent dashboard history after restart; the previous dashboard entry below is historical context for the same work.
 **Plan:** .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md
-**Next:** T3 — serialized checkpoint worker, expiry, and clear. T2 independently approved after the actual legacy file import regression; 16 checkpoint and 22 import tests passed, as did formatting and tracked diff checks.
+**Next:** T4 — authenticated monitoring settings, storage status, history and clear endpoints. T3 independently approved; persistence filter 7/7 and checkpoint filter 22/22 passed, with formatting and diff checks.
+
+### Decisions
+
+- 2026-12-20: T3 owns the reversible private coordinator with injected DB, tracker, health and time; T4 adapts authenticated endpoints and T5 wires the launcher. Narrow transaction helpers keep settings/import and checkpoint at one commit point. If the interface changes, only T3 tests and the private T4/T5 adapters need rework.
 
 ### Log
+
+- 2026-12-20 20:22: T3 revised ruling recorded: private coordinator owns injected DB/tracker/health/clock, bounded serialized command queue, and T4/T5 adapters remain downstream. Test-first compile-red was private-symbol scaffolding only; meaningful assertion-red then failed `checkpoint_missed_ticks_and_interval_write_count` (0 bytes after elapsed interval), followed by green focused persistence tests (6/6) and checkpoint suite (22/22). Final `cargo fmt --check` and `git diff --check` passed. No commit/staging; T3 remains unchecked. Caveat: production launcher and authenticated endpoint wiring are intentionally not implemented in T3.
 
 - 2026-12-20 18:27: Parent recorded explicit user approval for Phase 1 T1–T7 on `feat/live-monitoring-dashboard` at `d0e57de3f0dec7ba22616f741f5014e9169b4292`. Tracked baseline clean; pre-existing untracked plan and five mockup files (preserve mockups). This execution covers T1 only; no staging or commit.
 - 2026-12-20 18:27: Confirmed `DESIGN.md`, `frontend/web/src/app.css` and `SettingsPage.svelte` card and feedback patterns as T6 basis; no UI changes in T1.

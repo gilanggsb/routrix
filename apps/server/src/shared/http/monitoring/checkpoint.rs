@@ -17,7 +17,7 @@ use super::{
 
 pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1_048_576;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MonitoringCheckpointV1 {
     version: u8,
@@ -27,7 +27,7 @@ pub(crate) struct MonitoringCheckpointV1 {
     health: Vec<HealthHistorySample>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SavedRecent {
     model: Option<String>,
@@ -37,7 +37,7 @@ struct SavedRecent {
     loop_repeats: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SavedStage {
     event: SavedEvent,
@@ -46,7 +46,7 @@ struct SavedStage {
 }
 
 // Neither user-authored key/provider labels nor free-form notes belong on disk.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum SavedEvent {
     Received,
@@ -96,6 +96,40 @@ impl MonitoringCheckpointV1 {
             buckets,
             health: health.history(now_ms),
         }
+    }
+
+    pub(crate) fn saved_at_ms(&self) -> u64 {
+        self.saved_at_ms
+    }
+
+    pub(crate) fn prune_recent(&mut self, now_ms: u64, ttl_ms: u64) -> bool {
+        let before = self.recent.len();
+        self.recent
+            .retain(|row| recent_at(row.completed_at_ms, now_ms, ttl_ms));
+        self.recent.len() != before
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.recent.is_empty()
+            && self.health.is_empty()
+            && self.buckets.observations().next().is_none()
+    }
+
+    pub(crate) fn same_history(&self, other: &Self) -> bool {
+        self.recent == other.recent
+            && self.health == other.health
+            && self.buckets.observations().eq(other.buckets.observations())
+            && self
+                .buckets
+                .models
+                .iter()
+                .map(|s| &s.model)
+                .chain(other.buckets.models.iter().map(|s| &s.model))
+                .all(|model| {
+                    self.buckets
+                        .model_observations(model)
+                        .eq(other.buckets.model_observations(model))
+                })
     }
 
     pub(crate) fn encode(self) -> Result<String, CheckpointError> {

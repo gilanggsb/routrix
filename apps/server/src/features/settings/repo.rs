@@ -28,31 +28,11 @@ impl Database {
     }
 
     pub async fn patch_settings(&self, patch: &Map<String, Value>) -> Result<Value, DbError> {
-        if patch.contains_key("mitmSudoEncrypted")
-            || patch.contains_key("mitmSudoConfigured")
-            || patch.contains_key("password")
-            || patch.contains_key("oidcClientSecret")
-        {
-            return Err(DbError::InvalidInput);
-        }
-        crate::features::usage::catalog_sync::validate_pricing_sync_settings_patch(patch)?;
         let mut tx = self.pool.begin().await?;
-        let raw: Option<String> = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
-            .fetch_optional(&mut *tx)
-            .await?;
-        let mut current = parse_settings_map(raw.as_deref())?;
-        for (key, value) in patch {
-            current.insert(key.clone(), value.clone());
-        }
-        let encoded =
-            serde_json::to_string(&Value::Object(current)).map_err(|_| DbError::InvalidInput)?;
-        sqlx::query("INSERT OR REPLACE INTO settings (id, data) VALUES (1, ?)")
-            .bind(&encoded)
-            .execute(&mut *tx)
-            .await?;
+        let projected = patch_settings_in(&mut tx, patch).await?;
         tx.commit().await?;
         self.enforce_sidecar_modes()?;
-        Ok(project_settings_json(Some(&encoded))?)
+        Ok(projected)
     }
 
     pub async fn set_mitm_sudo_encrypted_for_test(&self, ciphertext: &str) -> Result<(), DbError> {
@@ -193,6 +173,34 @@ impl Database {
         let payload = exported?;
         self.import_database(key_provider, &payload).await
     }
+}
+
+pub(crate) async fn patch_settings_in(
+    conn: &mut sqlx::SqliteConnection,
+    patch: &Map<String, Value>,
+) -> Result<Value, DbError> {
+    if patch.contains_key("mitmSudoEncrypted")
+        || patch.contains_key("mitmSudoConfigured")
+        || patch.contains_key("password")
+        || patch.contains_key("oidcClientSecret")
+    {
+        return Err(DbError::InvalidInput);
+    }
+    crate::features::usage::catalog_sync::validate_pricing_sync_settings_patch(patch)?;
+    let raw: Option<String> = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
+        .fetch_optional(&mut *conn)
+        .await?;
+    let mut current = parse_settings_map(raw.as_deref())?;
+    for (key, value) in patch {
+        current.insert(key.clone(), value.clone());
+    }
+    let encoded =
+        serde_json::to_string(&Value::Object(current)).map_err(|_| DbError::InvalidInput)?;
+    sqlx::query("INSERT OR REPLACE INTO settings (id, data) VALUES (1, ?)")
+        .bind(&encoded)
+        .execute(&mut *conn)
+        .await?;
+    Ok(project_settings_json(Some(&encoded))?)
 }
 
 fn parse_settings_map(raw: Option<&str>) -> Result<Map<String, Value>, DbError> {

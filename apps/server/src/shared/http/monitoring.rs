@@ -138,6 +138,20 @@ impl MonitoringTracker {
         state.prune_recent(now_ms, ttl_ms);
     }
 
+    pub(crate) fn sweep(&self, now_ms: u64, ttl_ms: u64) {
+        let mut state = self.lock_state();
+        state.recent_ttl_ms = Some(ttl_ms);
+        state.prune_recent(now_ms, ttl_ms);
+        state.buckets.advance(bucket_at(now_ms.into()));
+    }
+
+    pub(crate) fn clear_history(&self, now_ms: u64) {
+        let mut state = self.lock_state();
+        state.recent.clear();
+        state.fingerprints.clear();
+        state.buckets.clear_history(bucket_at(now_ms.into()));
+    }
+
     pub fn snapshot(&self) -> MonitoringSnapshot {
         let mut state = self.lock_state();
         let observed_ms = now_ms() as u64;
@@ -148,7 +162,7 @@ impl MonitoringTracker {
     }
 
     #[cfg(test)]
-    fn snapshot_at(&self, server_time_ms: u64) -> MonitoringSnapshot {
+    pub(crate) fn snapshot_at(&self, server_time_ms: u64) -> MonitoringSnapshot {
         Self::snapshot_locked(self.lock_state(), server_time_ms)
     }
 
@@ -207,6 +221,13 @@ impl MonitoringTracker {
     fn finish(&self, id: u64, outcome: RequestOutcome, elapsed_ms: u64) {
         let state = self.lock_state();
         self.finish_locked(state, id, outcome, elapsed_ms, now_ms() as u64);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn complete_for_checkpoint_test(&self, at: u64) {
+        let _guard = self.begin(MonitoringRequest::default());
+        let id = self.lock_state().active.last().unwrap().id;
+        self.finish_at(id, RequestOutcome::Completed, 0, at);
     }
 
     #[cfg(test)]

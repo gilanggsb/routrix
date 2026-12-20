@@ -135,6 +135,21 @@ impl HealthProbe {
             .collect()
     }
 
+    pub(crate) fn prune_history(&self, now_ms: u64) {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .prune_history(now_ms);
+    }
+
+    pub(crate) fn clear_history(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .history
+            .clear();
+    }
+
     pub(crate) fn restore_history(&self, mut history: Vec<HealthHistorySample>, now_ms: u64) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         history.retain(|sample| sample.valid_at(now_ms));

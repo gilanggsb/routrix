@@ -11,11 +11,12 @@ _Run or resume: read `references/plan-execute.md`._
 **Commits:** Satu commit lokal per task (`T<n>: <summary>`), tanpa push/merge. Pertahankan `mockup/` untracked. Jangan menimpa log dashboard lama yang masih bertanda in-progress; konfirmasi transisi sebelum eksekusi.
 **Approach:** Satu row `kv(scope='monitoring', key='checkpoint.v1')` dengan atomic UPSERT pada PK `(scope,key)`. Tidak perlu migrasi. Append-only perlu pruning, tabel time-series memberi query historis yang belum diperlukan. Simpan kebijakan di settings, bukan di checkpoint.
 **Assumptions:** Satu proses writer per DB. Default flush 5 menit, recent TTL 24 jam. Hard cap 1 MiB = 1,048,576 byte UTF-8 untuk value, bukan ukuran file DB/WAL. Crash bisa kehilangan data sejak flush sukses terakhir. Sampel yang lebih pendek dari interval flush mungkin seluruhnya kedaluwarsa saat crash. UI dan dokumentasi harus menjelaskan ini.
+**T3 ruling (2026-12-20):** T3 owns the private coordinator and test injection points. T4 adapts authenticated endpoints and T5 owns launcher wiring. Transaction helpers are allowed so checkpoint and settings/import share a commit point; if the private interface needs adjustment, the cost is confined to the T4/T5 adapters and T3 tests, with no public or schema change.
 **Approval gates:** Persetujuan implementasi mencakup kontrak API T4 dan fitur `signal` pada Tokio yang sudah dipakai (T5, termasuk perubahan lockfile transitif yang diperlukan). Tidak ada dependency langsung baru atau perubahan schema. Jika resolusi offline gagal, laporkan sebelum mengambil dependency.
 **Out of scope:** Pruning usage/billing/requestDetails, VACUUM otomatis, tuning WAL, migrasi, backup fisik, multi-writer, perubahan pengukuran OS, cache serialisasi SSE dan mengubah refresh 2 detik.
 **Security:** Kebocoran data di disk/backup → T1/T2 `checkpoint_privacy`, `checkpoint_backup`; checkpoint rusak/besar → T2 `checkpoint_invalid`; clear/patch tanpa otorisasi atau stale write setelah hapus → T3/T4 `checkpoint_ordering`, `monitoring_settings_auth`.
 **Created:** 2026-12-20 18:07 (+07:00)
-**Updated:** 2026-12-20 20:02 (+07:00)
+**Updated:** 2026-12-20 20:20 (+07:00)
 
 ## Tasks
 
@@ -41,7 +42,7 @@ Path relatif: `S = apps/server/src`, `W = frontend/web`, `F = W/src/features`. U
 - Test: `checkpoint_invalid`, `checkpoint_backup`, `checkpoint_upsert`: 1000 overwrite → ≤1 row dan ≤1 MiB; kegagalan transaksi mempertahankan value terakhir; clear idempoten, KV lain dan tabel usage tidak berubah. Ukur logical bytes terpisah dari ukuran DB/WAL, tanpa menjanjikan penyusutan fisik.
 - Verify: `cargo test --workspace --offline --locked checkpoint` dan `cargo test --workspace --offline --locked import` → lulus termasuk rollback.
 
-### [ ] T3. Satu worker untuk flush, cleanup dan clear
+### [x] T3. Satu worker untuk flush, cleanup dan clear (revised)
 
 - Waits on: T1, T2
 - Files: baru `S/features/monitoring/{persistence,persistence_tests}.rs`; edit `S/features/monitoring/mod.rs`, `S/shared/http/{state,monitoring}.rs`, `S/features/monitoring/{health,stream}.rs`.

@@ -108,37 +108,15 @@ impl Database {
         &self,
         checkpoint: MonitoringCheckpointV1,
     ) -> Result<(), DbError> {
-        let value = checkpoint.encode().map_err(|_| DbError::InvalidInput)?;
         let mut tx = self.pool.begin().await?;
-        // Read and write share a transaction: query errors abort the write and
-        // a retry must check the current row again, not reuse an earlier result.
-        match Stored::read(&mut tx).await? {
-            Stored::Foreign | Stored::Oversized => return Err(DbError::UnsupportedVersion),
-            Stored::Invalid => return Err(DbError::InvalidInput),
-            Stored::Missing | Stored::V1 { .. } => {}
-        }
-        sqlx::query(
-            "INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) \
-             ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value",
-        )
-        .bind(CHECKPOINT_SCOPE)
-        .bind(CHECKPOINT_KEY)
-        .bind(value)
-        .execute(&mut *tx)
-        .await?;
+        write_checkpoint(&mut tx, checkpoint).await?;
         tx.commit().await?;
         Ok(())
     }
 
     pub(crate) async fn delete_monitoring_checkpoint(&self) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
-        if matches!(
-            Stored::read(&mut tx).await?,
-            Stored::Foreign | Stored::Oversized | Stored::Missing
-        ) {
-            return Ok(false);
-        }
-        let deleted = delete_row(&mut tx).await?;
+        let deleted = delete_checkpoint(&mut tx).await?;
         tx.commit().await?;
         Ok(deleted)
     }
@@ -152,6 +130,62 @@ impl Database {
         .fetch_optional(&self.pool)
         .await?;
         usize::try_from(bytes.unwrap_or(0)).map_err(|_| DbError::Internal)
+    }
+}
+
+pub(super) async fn write_checkpoint(
+    conn: &mut SqliteConnection,
+    checkpoint: MonitoringCheckpointV1,
+) -> Result<(), DbError> {
+    match Stored::read(conn).await? {
+        Stored::Foreign | Stored::Oversized => return Err(DbError::UnsupportedVersion),
+        Stored::Invalid => return Err(DbError::InvalidInput),
+        Stored::Missing | Stored::V1 { .. } => {}
+    }
+    write_value(conn, checkpoint).await
+}
+
+async fn write_value(
+    conn: &mut SqliteConnection,
+    checkpoint: MonitoringCheckpointV1,
+) -> Result<(), DbError> {
+    let value = checkpoint.encode().map_err(|_| DbError::InvalidInput)?;
+    sqlx::query(
+        "INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) \
+         ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(CHECKPOINT_SCOPE)
+    .bind(CHECKPOINT_KEY)
+    .bind(value)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn delete_checkpoint(conn: &mut SqliteConnection) -> Result<bool, DbError> {
+    match Stored::read(conn).await? {
+        Stored::Foreign | Stored::Oversized | Stored::Missing => Ok(false),
+        _ => delete_row(conn).await,
+    }
+}
+
+pub(super) async fn prune_checkpoint(
+    conn: &mut SqliteConnection,
+    now_ms: u64,
+    ttl_ms: u64,
+) -> Result<Option<MonitoringCheckpointV1>, DbError> {
+    match Stored::read(conn).await? {
+        Stored::V1 { mut checkpoint, .. } => {
+            if checkpoint.prune_recent(now_ms, ttl_ms) {
+                write_value(conn, checkpoint.clone()).await?;
+            }
+            Ok(Some(checkpoint))
+        }
+        Stored::Invalid => {
+            delete_row(conn).await?;
+            Ok(None)
+        }
+        _ => Ok(None),
     }
 }
 
