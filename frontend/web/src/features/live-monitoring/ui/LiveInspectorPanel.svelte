@@ -1,23 +1,145 @@
 <script lang="ts">
-  import type { MonitoringRequest, MonitoringFilter } from '../logic/types.ts';
-  import { formatBytes, formatDuration, formatContextWindowMax, matchesFilters } from '../logic/monitoring-pure.ts';
-  import CardInfoButton from './CardInfoButton.svelte';
-  let { requests, initialRequestId }: { requests: MonitoringRequest[]; initialRequestId?: number | null } = $props();
+  import type { MonitoringFilter, MonitoringRequest } from '../logic/types.ts';
+  import { formatDuration, matchesFilters } from '../logic/monitoring-pure.ts';
+  import RequestTraceDetail from './RequestTraceDetail.svelte';
+
+  let {
+    requests,
+    initialRequestId
+  }: {
+    requests: MonitoringRequest[];
+    initialRequestId?: number | null;
+  } = $props();
+
   let filter = $state<MonitoringFilter>({});
-  let selected = $state<MonitoringRequest | null>(null);
-  $effect(() => { if (initialRequestId !== null && initialRequestId !== undefined) selected = requests.find((request) => request.id === initialRequestId) ?? null; });
+  let selectedId = $state<number | null>(null);
+
+  $effect(() => {
+    if (initialRequestId !== null && initialRequestId !== undefined) {
+      selectedId = initialRequestId;
+    }
+  });
+
+  const providers = $derived([...new Set(requests.map((r) => r.provider).filter((v): v is string => Boolean(v)))].sort());
+  const keys = $derived([...new Set(requests.map((r) => r.apiKeyLabel).filter(Boolean))].sort());
   const filtered = $derived(requests.filter((request) => matchesFilters(request, filter)));
-  function set(key: keyof MonitoringFilter, value: string) { filter = { ...filter, [key]: value || undefined }; }
-  function reset() { filter = {}; }
-  const breakdown = (request: MonitoringRequest) => request.contextBreakdown ? ['system', 'history', 'tools', 'results', 'input'].map((key) => ({ key, value: request.contextBreakdown?.[key as keyof typeof request.contextBreakdown] as number })) : [];
+  const hasActiveFilter = $derived(Boolean(filter.search || filter.provider || filter.apiKeyLabel || filter.status));
+  const selected = $derived(
+    selectedId !== null ? requests.find((request) => request.id === selectedId) ?? null : null
+  );
+
+  function setFilter(key: keyof MonitoringFilter, value: string) {
+    filter = { ...filter, [key]: value || undefined };
+  }
+
+  function reset() {
+    filter = {};
+  }
 </script>
 
-<section class="inspector-layout">
-  <aside class="monitor-card request-rail" aria-label="Requests">
-    <header class="card-heading"><div><h3>Requests <span class="count">{requests.length}</span></h3><p>{filtered.length} of {requests.length}</p></div><button class="text-button" type="button" onclick={reset}>Reset</button></header>
-    <input id="ins-search" type="search" placeholder="Search ID, model, client, key…" aria-label="Search requests" value={filter.search ?? ''} oninput={(event) => set('search', event.currentTarget.value)} />
-    <div class="select-row"><select aria-label="Provider" value={filter.provider ?? ''} onchange={(event) => set('provider', event.currentTarget.value)}><option value="">Provider</option>{#each [...new Set(requests.map((r) => r.provider).filter(Boolean))] as provider}<option value={provider}>{provider}</option>{/each}</select><select aria-label="Key" value={filter.apiKeyLabel ?? ''} onchange={(event) => set('apiKeyLabel', event.currentTarget.value)}><option value="">Key</option>{#each [...new Set(requests.map((r) => r.apiKeyLabel).filter(Boolean))] as key}<option value={key}>{key}</option>{/each}</select><select aria-label="Status" value={filter.status ?? ''} onchange={(event) => set('status', event.currentTarget.value)}><option value="">Status</option><option value="active">Active</option><option value="completed">Completed</option><option value="error">Error</option><option value="loop">Loop / warn</option></select></div>
-    <div class="request-scroll">{#each filtered as request}<button class:selected={selected?.id === request.id} class="request-row" type="button" onclick={() => (selected = request)}><strong>#{request.id} {request.model ?? 'Unknown'}</strong><span>{request.provider ?? 'Unknown'} · {request.status}</span></button>{:else}<div class="empty-state">No matching requests.<button class="text-button" type="button" onclick={reset}>Reset filters</button></div>{/each}</div>
+<div class="section-heading">
+  <div>
+    <h2>Live Inspector</h2>
+    <p>Read-only metadata for the selected request. Prompts, tool payloads, and secret API key values are never shown.</p>
+  </div>
+  <span class="time-label">METADATA ONLY</span>
+</div>
+
+<section class="inspector-split">
+  <aside class="monitor-card inspector-list" aria-label="Requests">
+    <div class="rail-head">
+      <div class="rail-title">
+        <h3>Requests <span class="count-badge">{requests.length}</span></h3>
+        <span class="rail-meta" role="status">{filtered.length} of {requests.length}</span>
+      </div>
+      {#if hasActiveFilter}
+        <button class="rail-reset-btn" type="button" onclick={reset}>Reset</button>
+      {/if}
+    </div>
+
+    <div class="rail-filters" role="search" aria-label="Filter requests">
+      <label class="sr-only" for="ins-search">Search requests</label>
+      <input
+        id="ins-search"
+        type="search"
+        placeholder="Search ID, model, client, key…"
+        aria-label="Search requests"
+        autocomplete="off"
+        value={filter.search ?? ''}
+        oninput={(event) => setFilter('search', event.currentTarget.value)}
+      />
+      <div class="rail-select-row">
+        <select aria-label="Provider" value={filter.provider ?? ''} onchange={(event) => setFilter('provider', event.currentTarget.value)}>
+          <option value="">Provider</option>
+          {#each providers as provider}
+            <option value={provider}>{provider}</option>
+          {/each}
+        </select>
+        <select aria-label="Key" value={filter.apiKeyLabel ?? ''} onchange={(event) => setFilter('apiKeyLabel', event.currentTarget.value)}>
+          <option value="">Key</option>
+          {#each keys as key}
+            <option value={key}>{key}</option>
+          {/each}
+        </select>
+        <select aria-label="Status" value={filter.status ?? ''} onchange={(event) => setFilter('status', event.currentTarget.value)}>
+          <option value="">Status</option>
+          <option value="active">Active</option>
+          <option value="streaming">Streaming</option>
+          <option value="completed">Completed</option>
+          <option value="error">Error</option>
+          <option value="loop">Loop / warn</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="inspector-request-scroll" aria-label="Request list">
+      {#each filtered as request (request.id)}
+        <button
+          class="inspector-row"
+          class:selected={selected?.id === request.id}
+          type="button"
+          onclick={() => (selectedId = request.id)}
+        >
+          <div class="request-row-top">
+            <div class="request-model">
+              <span class={`status-indicator ${request.stage}`} aria-hidden="true"></span>
+              <strong>{request.model ?? 'Unknown'}</strong>
+            </div>
+            <b>#{request.id}</b>
+          </div>
+          <div class="request-row-bottom">
+            <span class="request-meta-text">
+              {request.provider ?? 'Unknown'} · {request.apiKeyLabel}{request.ttftMs !== null ? ` · ${formatDuration(request.ttftMs)}` : ''}
+            </span>
+            <span class="request-row-badges">
+              {#if request.agentLoop && request.agentLoop.level !== 'normal'}
+                <span class="loop-mini-badge" class:warn={request.agentLoop.level === 'warn'}>
+                  {request.agentLoop.level === 'danger' ? 'Loop' : 'Watch'}
+                </span>
+              {/if}
+              <span class={`request-state ${request.stage}`}>{request.status}</span>
+            </span>
+          </div>
+        </button>
+      {:else}
+        <div class="empty-state">
+          <p>{requests.length === 0 ? 'No requests recorded yet.' : 'No matching requests.'}</p>
+          {#if hasActiveFilter}
+            <button class="filter-reset-btn" type="button" onclick={reset}>Reset filters</button>
+          {/if}
+        </div>
+      {/each}
+    </div>
   </aside>
-  <div class="monitor-card trace-panel">{#if selected}<header class="card-heading"><div><h3>Request #{selected.id}</h3><p>{selected.provider ?? 'Unknown'} · {selected.model ?? 'Unknown'} · {selected.apiKeyLabel}</p></div><CardInfoButton text="Metadata only. Prompt and tool payloads are never displayed." /></header><div class="trace-body"><article><h4>Routing journey</h4>{#each selected.stages as stage}<div class="trace-step"><span class="trace-dot"></span><div><strong>{stage.stage}</strong><small>{stage.provider ?? 'Gateway'}{stage.warning ? ` · ${stage.warning}` : ''}</small></div></div>{:else}<p>No routing stages yet.</p>{/each}</article><article><h4>Context window</h4><strong class="context-total">{selected.contextBreakdown?.total ?? 0}</strong> / {formatContextWindowMax(selected.contextBreakdown?.contextWindowMax ?? null)}<h4>Context breakdown</h4><div class="breakdown-bars">{#each breakdown(selected) as item}<div class="breakdown-row"><span>{item.key}</span><svg viewBox="0 0 320 12" preserveAspectRatio="none" aria-label={`${item.key} context tokens`}><rect width="320" height="12" rx="6" /><rect width={selected.contextBreakdown?.total ? 320 * item.value / selected.contextBreakdown.total : 0} height="12" rx="6" class="breakdown-fill" /></svg><b>{item.value}</b></div>{/each}</div><h4>Traffic I/O</h4><dl><div><dt>Response</dt><dd>{formatBytes(selected.responseBytes)}</dd></div><div><dt>TTFT</dt><dd>{formatDuration(selected.ttftMs)}</dd></div><div><dt>Chunks</dt><dd>{selected.responseChunks ?? 'Unknown'}</dd></div></dl><h4>Agent loop detection</h4><span class="status-pill">{selected.agentLoop?.level ?? 'normal'}</span></article></div>{:else}<div class="empty-detail"><h3>Select a request</h3><p>Choose a live request to inspect its routing and context metadata.</p></div>{/if}</div>
+
+  <div class="monitor-card trace-panel has-info">
+    {#if selected}
+      <RequestTraceDetail request={selected} />
+    {:else}
+      <div class="empty-detail">
+        <h3>Select a request</h3>
+        <p>Choose a live or recent request from the left rail to inspect its routing journey, context breakdown, and traffic metadata.</p>
+      </div>
+    {/if}
+  </div>
 </section>

@@ -1,37 +1,379 @@
 <script lang="ts">
-  import { steppedPath, formatClockTime } from '../logic/monitoring-pure.ts';
+  import type { MonitoringRequest, MonitoringSnapshot } from '../logic/types.ts';
+  import {
+    formatAxisTicks,
+    formatClockTime,
+    formatDuration,
+    steppedPath,
+    windowBucketCount,
+    windowLabel
+  } from '../logic/monitoring-pure.ts';
   import CardInfoButton from './CardInfoButton.svelte';
-  import type { MonitoringSnapshot } from '../logic/types.ts';
-  let { snapshot, onInspect }: { snapshot: MonitoringSnapshot | null; onInspect?: (requestId: number | null) => void } = $props();
+
+  let {
+    snapshot,
+    onInspect
+  }: {
+    snapshot: MonitoringSnapshot | null;
+    onInspect?: (requestId: number | null) => void;
+  } = $props();
+
+  const SVG_W = 760;
+  const SVG_H = 256;
+  const PAD_LEFT = 36;
+  const PAD_RIGHT = 14;
+  const PAD_TOP = 18;
+  const PAD_BOTTOM = 30;
+  const PLOT_W = SVG_W - PAD_LEFT - PAD_RIGHT;
+  const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
+  const BASELINE_Y = SVG_H - PAD_BOTTOM;
+  const MODEL_COLORS = ['#78d4ff', '#c49bff', '#7ce8b4', '#f6c86b', '#5eead4', '#ff8f9c'];
+
   let windowSize = $state(1);
-  let pinned = $state(false);
-  let hovered = $state<number | null>(null);
-  let pinnedPointData = $state<{ value: number; x: number; y: number } | null>(null);
+  let hiddenModels = $state<Record<string, boolean>>({});
+  let hoveredIndex = $state<number | null>(null);
+  let pinnedIndex = $state<number | null>(null);
+  let pinnedTimeMs = $state<number | null>(null);
+  let pinnedCounts = $state<Array<{ model: string; count: number; colorIndex: number }>>([]);
+  let pinnedX = $state<number | null>(null);
   let pinnedRequestId = $state<number | null>(null);
-  const points = $derived((snapshot?.windowBuckets ?? []).slice(-windowSize * 12).map((value, index, list) => ({ value, x: list.length === 1 ? 0 : index * 740 / (list.length - 1), y: 218 - Math.min(190, value * 28) })));
-  const path = $derived(steppedPath(points));
-  const last = $derived(snapshot?.serverTimeMs ?? Date.now());
-  // Chart points are aggregate concurrency samples; pinning explicitly captures the first request visible in that snapshot as the inspect target.
-  function pin(index: number) { pinned = true; pinnedPointData = { ...points[index] }; pinnedRequestId = snapshot?.activeRequests[0]?.id ?? null; hovered = index; }
-  function clearPinned() { pinned = false; pinnedPointData = null; pinnedRequestId = null; hovered = null; }
-  function inspect() { onInspect?.(pinnedRequestId); }
-  function handleKeydown(event: KeyboardEvent) { if (event.key === 'Escape') clearPinned(); }
-  $effect(() => { window.addEventListener('keydown', handleKeydown); return () => window.removeEventListener('keydown', handleKeydown); });
+
+  const bucketCount = $derived(windowBucketCount(windowSize));
+  const endMs = $derived(snapshot?.serverTimeMs ?? Date.now());
+  const rawSeries = $derived.by(() => {
+    const perModel = snapshot?.modelBuckets ?? [];
+    if (perModel.length > 0) {
+      return perModel.slice(0, 6).map((item, colorIndex) => ({
+        model: item.model,
+        colorIndex,
+        counts: item.counts.slice(-bucketCount)
+      }));
+    }
+    const fallback = (snapshot?.windowBuckets ?? []).slice(-bucketCount);
+    return fallback.length > 0
+      ? [{ model: 'Active streams', colorIndex: 0, counts: fallback }]
+      : [];
+  });
+
+  const visibleSeries = $derived(rawSeries.filter((item) => !hiddenModels[item.model]));
+  const sampleCount = $derived(
+    visibleSeries.reduce((max, item) => Math.max(max, item.counts.length), rawSeries[0]?.counts.length ?? 0)
+  );
+  const maxY = $derived.by(() => {
+    let peak = 2;
+    for (const item of visibleSeries) {
+      for (const value of item.counts) peak = Math.max(peak, value);
+    }
+    return Math.ceil(peak);
+  });
+
+  const yTicks = $derived.by(() => {
+    const steps = maxY <= 4 ? maxY : 4;
+    return Array.from({ length: steps + 1 }, (_, i) => {
+      const value = Math.round((maxY * i) / steps);
+      return { value, y: BASELINE_Y - (value / maxY) * PLOT_H };
+    });
+  });
+
+  const xTicks = $derived(formatAxisTicks(endMs, windowSize, 5, PAD_LEFT, PLOT_W));
+
+  function pointX(idx: number): number {
+    return sampleCount <= 1 ? PAD_LEFT : PAD_LEFT + (idx / (sampleCount - 1)) * PLOT_W;
+  }
+
+  function pointY(value: number): number {
+    return BASELINE_Y - (Math.min(maxY, Math.max(0, value)) / maxY) * PLOT_H;
+  }
+
+  function seriesPath(counts: number[]): string {
+    return steppedPath(counts.map((value, idx) => ({ x: pointX(idx), y: pointY(value) })));
+  }
+
+  function seriesArea(counts: number[]): string {
+    const line = seriesPath(counts);
+    if (!line || counts.length === 0) return '';
+    return `${line} V ${BASELINE_Y.toFixed(1)} H ${pointX(0).toFixed(1)} Z`;
+  }
+
+  function sampleEpoch(idx: number): number {
+    const spanMs = windowSize * 60_000;
+    const ratio = sampleCount <= 1 ? 1 : idx / (sampleCount - 1);
+    return Math.max(0, endMs - (1 - ratio) * spanMs);
+  }
+
+  function sampleSnapshotAt(idx: number) {
+    return visibleSeries.map((item) => ({
+      model: item.model,
+      colorIndex: item.colorIndex,
+      count: item.counts[idx] ?? 0
+    }));
+  }
+
+  function toggleModel(model: string) {
+    hiddenModels = { ...hiddenModels, [model]: !hiddenModels[model] };
+  }
+
+  function pinSample(idx: number) {
+    pinnedIndex = idx;
+    pinnedTimeMs = sampleEpoch(idx);
+    pinnedCounts = sampleSnapshotAt(idx);
+    pinnedX = pointX(idx);
+    pinnedRequestId = snapshot?.activeRequests[0]?.id ?? null;
+    hoveredIndex = idx;
+  }
+
+  function clearPinned() {
+    pinnedIndex = null;
+    pinnedTimeMs = null;
+    pinnedCounts = [];
+    pinnedX = null;
+    pinnedRequestId = null;
+    hoveredIndex = null;
+  }
+
+  const activeData = $derived.by(() => {
+    if (pinnedIndex !== null && pinnedTimeMs !== null && pinnedX !== null) {
+      return {
+        isPinned: true,
+        timeMs: pinnedTimeMs,
+        x: pinnedX,
+        rows: pinnedCounts,
+        total: pinnedCounts.reduce((sum, row) => sum + row.count, 0)
+      };
+    }
+    if (hoveredIndex !== null && hoveredIndex < sampleCount) {
+      const rows = sampleSnapshotAt(hoveredIndex);
+      return {
+        isPinned: false,
+        timeMs: sampleEpoch(hoveredIndex),
+        x: pointX(hoveredIndex),
+        rows,
+        total: rows.reduce((sum, row) => sum + row.count, 0)
+      };
+    }
+    return null;
+  });
+
+  function requestsForModel(model: string): MonitoringRequest[] {
+    const active = snapshot?.activeRequests ?? [];
+    if (model === 'Active streams' || model === 'other') return active.slice(0, 4);
+    return active.filter((req) => (req.model ?? 'other') === model).slice(0, 4);
+  }
+
+  $effect(() => {
+    function handleKeydown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && pinnedIndex !== null) clearPinned();
+    }
+    window.addEventListener('keydown', handleKeydown);
+    return () => window.removeEventListener('keydown', handleKeydown);
+  });
 </script>
 
-<section class="monitor-card chart-card">
-  <header class="card-heading"><div><h3>Active streams <span class="count">{snapshot?.metrics.activeStreams ?? 0}</span></h3><p>Active request concurrency over time</p></div><CardInfoButton text="Stepped lines show active streams by model over the selected window." /></header>
-  <div class="window-toggle" role="group" aria-label="Time window">
-    {#each [1, 5, 15] as size}<button class:chosen={windowSize === size} type="button" aria-pressed={windowSize === size} onclick={() => (windowSize = size)}>{size}m</button>{/each}
+<div class="section-heading">
+  <div>
+    <h2>Active streams <span class="count-badge">{snapshot?.metrics.activeStreams ?? 0}</span></h2>
+    <p>Tracked in-flight requests by model over time</p>
   </div>
-  <div class="chart-readout">{pinned ? 'Pinned stream snapshot' : 'Hover, focus, or click a point to inspect details.'} {#if pinned}<button class="text-button" type="button" onclick={clearPinned}>Clear</button><button class="text-button" type="button" onclick={inspect}>Inspect</button>{/if}</div>
-  <svg class="stream-chart" viewBox="0 0 760 256" role="img" aria-label="Active streams over time">
-    <defs><linearGradient id="stream-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--rx-accent)" stop-opacity=".24" /><stop offset="1" stop-color="var(--rx-accent)" stop-opacity="0" /></linearGradient></defs>
-    {#each [40, 100, 160, 220] as y}<line x1="0" x2="760" y1={y} y2={y} class="grid-line" />{/each}
-    {#if path}<path d={`${path} V 240 H 0 Z`} fill="url(#stream-fill)" /><path d={path} class="stream-line" />{/if}
-    {#each points as point, index}<circle class="chart-point" cx={point.x} cy={point.y} r="6" tabindex="0" role="button" aria-label={`${point.value} active streams`} onmouseenter={() => { if (!pinned) hovered = index; }} onmouseleave={() => { if (!pinned) hovered = null; }} onclick={() => pin(index)} onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pin(index); } }} onfocus={() => { if (!pinned) hovered = index; }} onblur={() => { if (!pinned) hovered = null; }} />{/each}
-    {#if (pinnedPointData ?? (hovered !== null ? points[hovered] : null))}{@const tooltipPoint = pinnedPointData ?? points[hovered as number]}<g class="chart-tooltip" transform={`translate(${Math.min(650, tooltipPoint.x + 8)} ${Math.max(24, tooltipPoint.y - 38)})`}><rect width="102" height="30" rx="4" /><text x="8" y="19">{tooltipPoint.value} active streams</text></g>{/if}
-    <text x="0" y="252">{formatClockTime(last - 60000, false)}</text><text x="700" y="252">{formatClockTime(last, false)}</text>
-  </svg>
-  <div class="legend"><span class="legend-dot"></span>Active requests</div>
+  <span class="time-label">{windowLabel(windowSize)}</span>
+</div>
+
+<div class="window-toolbar">
+  <div class="window-group" role="group" aria-label="Time window">
+    <span>Window</span>
+    {#each [1, 5, 15] as size}
+      <button
+        class="window-btn"
+        class:chosen={windowSize === size}
+        type="button"
+        aria-pressed={windowSize === size}
+        onclick={() => { windowSize = size; clearPinned(); }}
+      >
+        {size}m
+      </button>
+    {/each}
+  </div>
+</div>
+
+<section class="monitor-card stream-chart-card chart-card has-info">
+  <header class="card-head">
+    <div class="card-head-title">
+      <h3>Stream concurrency</h3>
+      <span class="card-head-meta">Discrete in-flight counts</span>
+    </div>
+    <CardInfoButton text="Stepped lines show active streams by model over the selected window. Hover to preview in the floating tooltip, or click a point to pin model details." />
+  </header>
+
+  <div class="chart-readout" role="status" aria-live="polite">
+    {#if activeData}
+      <span class="readout-time">{formatClockTime(activeData.timeMs, true)}</span>
+      <span class="readout-total">Total {activeData.total}</span>
+      {#if activeData.isPinned}
+        <span class="readout-pinned-badge">Pinned</span>
+      {/if}
+      {#each activeData.rows as row}
+        <span class="readout-series">
+          <i class={`legend-swatch model-${row.colorIndex}`} aria-hidden="true"></i>
+          {row.model}: <strong>{row.count}</strong>
+        </span>
+      {/each}
+      {#if activeData.isPinned}
+        <span class="readout-actions">
+          <button class="text-button" type="button" onclick={() => onInspect?.(pinnedRequestId)}>Inspect</button>
+          <button class="filter-reset-btn" type="button" onclick={clearPinned}>Clear</button>
+        </span>
+      {/if}
+    {:else}
+      <span class="readout-muted">Hover, focus, or click a point to inspect per-model details.</span>
+    {/if}
+  </div>
+
+  <div class="streams-chart-wrap">
+    <svg class="streams-chart stream-chart" viewBox={`0 0 ${SVG_W} ${SVG_H}`} role="img" aria-label="Active stream count by model over time">
+      <defs>
+        {#each MODEL_COLORS as color, idx}
+          <linearGradient id={`stream-grad-${idx}`} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stop-color={color} stop-opacity="0.22" />
+            <stop offset="100%" stop-color={color} stop-opacity="0" />
+          </linearGradient>
+        {/each}
+      </defs>
+
+      {#each yTicks as tick}
+        <line x1={PAD_LEFT} x2={SVG_W - PAD_RIGHT} y1={tick.y} y2={tick.y} class="grid-line" class:baseline={tick.value === 0} />
+        <text class="stream-axis-text" x={PAD_LEFT - 8} y={tick.y + 4} text-anchor="end">{tick.value}</text>
+      {/each}
+
+      {#each visibleSeries as item}
+        {@const area = seriesArea(item.counts)}
+        {@const line = seriesPath(item.counts)}
+        {#if area}<path d={area} fill={`url(#stream-grad-${item.colorIndex})`} />{/if}
+        {#if line}<path d={line} class={`stream-line model-${item.colorIndex}`} />{/if}
+      {/each}
+
+      {#if activeData}
+        <line class="crosshair-line" x1={activeData.x} x2={activeData.x} y1={PAD_TOP} y2={BASELINE_Y} />
+        {#each activeData.rows as row}
+          <circle class={`active-dot model-${row.colorIndex}`} cx={activeData.x} cy={pointY(row.count)} r="4" />
+          {#if activeData.isPinned}
+            <circle class="pinned-dot-ring" cx={activeData.x} cy={pointY(row.count)} r="7" />
+          {/if}
+        {/each}
+      {/if}
+
+      {#each xTicks as tick, idx}
+        <text
+          class="stream-axis-text"
+          x={tick.x}
+          y={SVG_H - 8}
+          text-anchor={idx === 0 ? 'start' : idx === xTicks.length - 1 ? 'end' : 'middle'}
+        >
+          {tick.label}
+        </text>
+      {/each}
+
+      {#each Array.from({ length: sampleCount }, (_, idx) => idx) as idx}
+        {@const cx = pointX(idx)}
+        {@const hitW = sampleCount <= 1 ? PLOT_W : Math.max(10, PLOT_W / sampleCount)}
+        {@const firstY = pointY(visibleSeries[0]?.counts[idx] ?? 0)}
+        <rect
+          x={Math.max(PAD_LEFT, cx - hitW / 2)}
+          y={PAD_TOP}
+          width={hitW}
+          height={PLOT_H}
+          class="chart-point"
+          tabindex="0"
+          role="button"
+          aria-label={`${formatClockTime(sampleEpoch(idx), true)}: ${sampleSnapshotAt(idx).reduce((s, r) => s + r.count, 0)} active streams`}
+          onmouseenter={() => { if (pinnedIndex === null) hoveredIndex = idx; }}
+          onmouseleave={() => { if (pinnedIndex === null) hoveredIndex = null; }}
+          onfocus={() => { if (pinnedIndex === null) hoveredIndex = idx; }}
+          onblur={() => { if (pinnedIndex === null) hoveredIndex = null; }}
+          onclick={() => pinSample(idx)}
+          onkeydown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              pinSample(idx);
+            }
+          }}
+        />
+        <circle cx={cx} cy={firstY} r="0" aria-hidden="true" />
+      {/each}
+
+      {#if activeData}
+        {@const tipW = 164}
+        {@const tipH = 38 + Math.max(1, activeData.rows.length) * 15}
+        {@const tipX = activeData.x + 12 + tipW > SVG_W - PAD_RIGHT ? activeData.x - tipW - 12 : activeData.x + 12}
+        {@const tipY = PAD_TOP + 6}
+        <g class="chart-tooltip" transform={`translate(${Math.max(PAD_LEFT, tipX)} ${tipY})`}>
+          <rect width={tipW} height={tipH} rx="6" />
+          <text class="float-tip-title" x="10" y="16">{formatClockTime(activeData.timeMs, true)}</text>
+          <text class="float-tip-total" x={tipW - 10} y="16" text-anchor="end">Total {activeData.total}</text>
+          {#each activeData.rows as row, idx}
+            <text class="float-tip-row" x="10" y={34 + idx * 15}>
+              {row.model.slice(0, 18)}: {row.count}
+            </text>
+          {/each}
+        </g>
+      {/if}
+    </svg>
+
+    {#if rawSeries.length > 0}
+      <div class="model-legend" role="group" aria-label="Model visibility">
+        {#each rawSeries as item}
+          <button
+            type="button"
+            class="legend-toggle"
+            aria-pressed={!hiddenModels[item.model]}
+            onclick={() => toggleModel(item.model)}
+          >
+            <i class={`legend-swatch model-${item.colorIndex}`} aria-hidden="true"></i>
+            <span>{item.model}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if activeData?.isPinned}
+      <div class="chart-selection-detail" aria-live="polite">
+        <div class="chart-detail-head">
+          <div class="chart-detail-title">
+            <span class="readout-pinned-badge">Pinned stream snapshot</span>
+            <strong>{formatClockTime(activeData.timeMs, true)}</strong>
+            <span>{activeData.total} active</span>
+          </div>
+          <div class="readout-actions">
+            <button type="button" class="text-button" onclick={() => onInspect?.(pinnedRequestId)}>Inspect</button>
+            <button type="button" class="filter-reset-btn" onclick={clearPinned}>Clear</button>
+          </div>
+        </div>
+        <div class="chart-detail-grid">
+          {#each activeData.rows as row}
+            {@const reqs = requestsForModel(row.model)}
+            <div class="chart-model-card">
+              <div class="chart-model-head">
+                <span class="chart-model-name">
+                  <i class={`legend-swatch model-${row.colorIndex}`} aria-hidden="true"></i>
+                  <strong>{row.model}</strong>
+                </span>
+                <span class="chart-model-count">{row.count}</span>
+              </div>
+              {#if reqs.length > 0}
+                <ul class="chart-req-list">
+                  {#each reqs as req (req.id)}
+                    <li class="chart-req-item">
+                      <span class="chart-req-info">
+                        <span>#{req.id} · {req.apiKeyLabel}</span>
+                        <small>{req.provider ?? 'Unknown'} · TTFT {formatDuration(req.ttftMs)}</small>
+                      </span>
+                      <button type="button" class="text-button" onclick={() => onInspect?.(req.id)}>Inspect</button>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+  </div>
 </section>
