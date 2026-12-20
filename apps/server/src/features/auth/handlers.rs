@@ -228,7 +228,19 @@ pub(crate) async fn session_route(
     headers: HeaderMap,
 ) -> Response {
     match authenticate_production_allowing_default(&state, &headers) {
-        Ok(_) => (StatusCode::OK, Json(json!({"authenticated": true}))).into_response(),
+        Ok(_) => {
+            let Ok(config) = state.config() else {
+                return ApiError::Unavailable.into_response();
+            };
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "authenticated": true,
+                    "origin": config.canonical_origin()
+                })),
+            )
+                .into_response()
+        }
         Err(error) => clear_cookie_on_denied(&state, &headers, error),
     }
 }
