@@ -81,6 +81,7 @@ pub(crate) struct ProductionState {
     pub(crate) monitoring_started: Instant,
     pub(crate) monitoring: Arc<MonitoringTracker>,
     pub(crate) monitoring_sse_clients: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) monitoring_active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub(crate) monitoring_health_probe: Arc<HealthProbe>,
     pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
@@ -124,6 +125,14 @@ impl ProductionState {
 
     pub(crate) fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
         self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
+    pub(crate) fn with_active_connections(
+        mut self,
+        counter: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Self {
+        self.monitoring_active_connections = Some(counter);
         self
     }
 
@@ -349,7 +358,12 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         monitoring_started,
         monitoring: Arc::new(MonitoringTracker::new()),
         monitoring_sse_clients: Arc::default(),
-        monitoring_health_probe: Arc::default(),
+        monitoring_active_connections: None,
+        monitoring_health_probe: {
+            let probe = Arc::new(HealthProbe::default());
+            probe.prime_baseline();
+            probe
+        },
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),

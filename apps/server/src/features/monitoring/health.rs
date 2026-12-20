@@ -107,11 +107,27 @@ impl HealthProbe {
         }
     }
 
+    /// Capture an initial CPU/network baseline at server startup so the first
+    /// dashboard snapshot taken >= 1s after boot already reports real rates.
+    pub(crate) fn prime_baseline(&self) {
+        let now = Instant::now();
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.rate_baseline.is_some() {
+            return;
+        }
+        state.rate_baseline = Some(RateBaseline {
+            sampled_at: now,
+            cpu_time_ns: self.probe.sample_cpu_time_ns(),
+            network_bytes: self.probe.sample_network_bytes(),
+        });
+    }
+
     pub(crate) fn sample(
         &self,
         started: Instant,
         db_path: Option<&Path>,
         sse_count: usize,
+        active_connections: Option<usize>,
     ) -> GatewayHealth {
         let now = Instant::now();
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -162,7 +178,7 @@ impl HealthProbe {
             uptime_seconds: now.duration_since(started).as_secs(),
             db_size_bytes: probes.db_size_bytes,
             rss_bytes: probes.rss_bytes,
-            active_connections: None,
+            active_connections,
             sse_connections: sse_count,
             cpu_percent: state.last_cpu_percent,
             network: state.last_network.clone(),
@@ -283,7 +299,7 @@ mod tests {
             cpus: 2,
             has_counters: false,
         }));
-        let health = probe.sample(Instant::now() - Duration::from_secs(3), None, 2);
+        let health = probe.sample(Instant::now() - Duration::from_secs(3), None, 2, None);
         assert!(health.uptime_seconds >= 3);
         assert_eq!(health.db_size_bytes, None);
         assert_eq!(health.sse_connections, 2);
@@ -327,9 +343,21 @@ mod tests {
 
     #[test]
     fn platform_probe_reports_positive_rss_on_supported_os() {
-        let health =
-            HealthProbe::default().sample(Instant::now() - Duration::from_secs(1), None, 1);
+        let health = HealthProbe::default().sample(
+            Instant::now() - Duration::from_secs(1),
+            None,
+            1,
+            Some(4),
+        );
+        assert_eq!(health.active_connections, Some(4));
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(health.rss_bytes.is_some_and(|bytes| bytes > 0));
+    }
+
+    #[test]
+    fn platform_probe_reads_network_counters_on_linux_and_macos() {
+        let probe = platform_probe();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(probe.sample_network_bytes().is_some());
     }
 }

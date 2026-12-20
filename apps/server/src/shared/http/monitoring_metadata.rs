@@ -25,7 +25,7 @@ impl ApiKeyLabel {
 #[serde(rename_all = "camelCase")]
 pub struct MonitoringRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<&'static str>,
+    model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     provider: Option<String>,
     #[serde(serialize_with = "serialize_label")]
@@ -51,18 +51,18 @@ impl MonitoringRequest {
         self.ingress.as_ref().map(|ingress| ingress.received_at)
     }
 
-    pub(super) fn model_bucket_key(&self) -> &'static str {
-        self.model.unwrap_or("other")
+    pub(super) fn model_bucket_key(&self) -> &str {
+        self.model.as_deref().unwrap_or("other")
     }
 
     pub fn with_model(mut self, requested_model: &str) -> Self {
-        // Gateway input is not a trusted catalog entry, even after candidate resolution.
-        self.model = known_model(requested_model).map(|(name, _)| name);
+        // Gateway input is not a trusted catalog entry before candidate resolution.
+        self.model = known_model(requested_model).map(|(name, _)| name.to_owned());
         self
     }
 
-    /// The candidate's provider ID comes from the stored connection, not the request.
-    /// Do not copy its URL, upstream model, or credentials.
+    /// The candidate's provider display name and upstream model come from the
+    /// stored DB connection, never from arbitrary request headers or credentials.
     #[cfg(test)]
     pub fn with_resolved_provider(mut self, candidate: &ExecutionCandidate) -> Self {
         self.set_provider(candidate);
@@ -70,14 +70,15 @@ impl MonitoringRequest {
     }
 
     pub(super) fn set_provider(&mut self, candidate: &ExecutionCandidate) -> Option<String> {
-        let id = candidate.provider.as_str();
-        self.provider = (!id.is_empty()
-            && id.len() <= 64
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
-        .then(|| id.to_owned());
+        let display = candidate.provider_display_name();
+        self.provider = bounded_display_text(&display);
         self.provider.clone()
+    }
+
+    pub(super) fn set_resolved_model(&mut self, candidate: &ExecutionCandidate) {
+        if let Some(model) = safe_model_display_name(&candidate.upstream_model) {
+            self.model = Some(model);
+        }
     }
 }
 
@@ -139,6 +140,17 @@ fn bounded_display_text(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty() && text.len() <= 64 && !text.chars().any(char::is_control))
         .then(|| text.to_owned())
+}
+
+fn safe_model_display_name(text: &str) -> Option<String> {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    (!text.is_empty()
+        && text.len() <= 96
+        && !text.chars().any(|c| c.is_control() || c.is_whitespace())
+        && !lower.starts_with("sk-")
+        && !lower.starts_with("bearer"))
+    .then(|| text.to_owned())
 }
 
 fn serialize_label<S: serde::Serializer>(

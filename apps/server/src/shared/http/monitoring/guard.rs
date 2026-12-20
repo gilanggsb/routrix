@@ -54,6 +54,7 @@ impl MonitoringGuard {
         let elapsed_ms = self.elapsed_ms();
         self.update(|item| {
             let provider = item.metadata.set_provider(candidate);
+            item.metadata.set_resolved_model(candidate);
             item.record_stage(
                 ActiveStage::Attempt,
                 StageEvent::Attempt {
@@ -136,8 +137,8 @@ impl MonitoringGuard {
                 let starting = item.telemetry.response_chunks.is_none();
                 update(item);
                 if starting && item.telemetry.response_chunks.is_some() {
-                    let model_key = item.metadata.model_bucket_key();
-                    state.buckets.start(bucket_at(now_ms()), model_key);
+                    let model_key = item.metadata.model_bucket_key().to_owned();
+                    state.buckets.start(bucket_at(now_ms()), &model_key);
                 }
                 drop(state);
                 tracker.notify();

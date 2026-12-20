@@ -74,10 +74,15 @@ pub(crate) async fn monitoring_stream_route(
 
 fn snapshot_event(state: &ProductionState, clients: &ClientCountGuard) -> Option<SseEvent> {
     let mut snapshot = state.monitoring.snapshot();
+    let active_connections = state
+        .monitoring_active_connections
+        .as_ref()
+        .map(|counter| counter.load(Ordering::Relaxed));
     snapshot.health = Some(state.monitoring_health_probe.sample(
         state.monitoring_started,
         state.db.as_ref().map(|db| db.db_path()),
         clients.count(),
+        active_connections,
     ));
     serde_json::to_string(&snapshot).ok().map(SseEvent::data)
 }

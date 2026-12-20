@@ -146,13 +146,34 @@ fn trusted_named_labels_and_valid_identifiers_survive_both_snapshots() {
     for request in [&active.active_requests[0], &recent.recent_requests[0]] {
         let row = serde_json::to_value(request).unwrap();
         assert_eq!(row["model"], "gpt-4");
-        assert_eq!(row["provider"], "openai-compatible-chat-1234");
+        assert_eq!(row["provider"], "openai-c");
         assert_eq!(row["apiKeyLabel"], "Build team");
     }
     assert_eq!(
         ApiKeyLabel::from_authenticated_key(None),
         ApiKeyLabel::default()
     );
+}
+
+#[test]
+fn attempt_records_provider_display_name_and_resolved_model_name() {
+    let tracker = MonitoringTracker::new();
+    let mut resolved = candidate("openai-compatible-chat-12345678-aaaa-bbbb-cccc-ddddeeeeffff");
+    resolved.provider_name = Some("OpenRouter Prod".into());
+    resolved.upstream_model = "deepseek/deepseek-r1".into();
+    let guard = tracker.begin(MonitoringRequest::default());
+    guard.attempt(&resolved);
+    let snap = serde_json::to_value(tracker.snapshot()).unwrap();
+    let row = &snap["activeRequests"][0];
+    assert_eq!(row["provider"], "OpenRouter Prod");
+    assert_eq!(row["model"], "deepseek/deepseek-r1");
+    assert_eq!(row["stages"][1]["provider"], "OpenRouter Prod");
+    assert!(
+        !snap
+            .to_string()
+            .contains("12345678-aaaa-bbbb-cccc-ddddeeeeffff")
+    );
+    guard.complete(RequestOutcome::Completed);
 }
 
 fn access_record(name: &str) -> ApiKeyAccessRecord {

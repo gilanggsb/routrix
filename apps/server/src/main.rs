@@ -1,9 +1,11 @@
+mod counting_listener;
+
 use std::{
     ffi::OsString,
     net::SocketAddr,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicUsize},
 };
 
 use axum::{Router, http::StatusCode, routing::get};
@@ -285,6 +287,7 @@ pub fn app_with_persistence_and_path(
         db,
         keys,
         &ClientIpPolicy::default(),
+        None,
     )
 }
 
@@ -295,13 +298,14 @@ fn production_app(
     db: Option<Arc<Database>>,
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     client_ip: &ClientIpPolicy,
+    active_connections: Option<Arc<AtomicUsize>>,
 ) -> Router {
     let readiness = Readiness {
         configured: config.is_some(),
         db: db.clone(),
     };
     with_static(
-        api::production_router_with_client_ip_policy(
+        api::production_router_with_client_ip_policy_and_connections(
             config,
             auth_config_path,
             db,
@@ -309,6 +313,7 @@ fn production_app(
             Arc::new(SystemClock),
             client_ip.trust_cf_connecting_ip,
             client_ip.trusted_proxies.clone(),
+            active_connections,
         ),
         frontend,
         Some(readiness),
@@ -608,7 +613,12 @@ async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, Stri
     })
 }
 
-fn loaded_app(frontend: &Path, loaded: LoadedProduction, client_ip: &ClientIpPolicy) -> Router {
+fn loaded_app(
+    frontend: &Path,
+    loaded: LoadedProduction,
+    client_ip: &ClientIpPolicy,
+    active_connections: Option<Arc<AtomicUsize>>,
+) -> Router {
     let (db, keys) = match loaded.persistence {
         Some((db, keys)) => (Some(db), Some(keys)),
         None => (None, None),
@@ -620,6 +630,7 @@ fn loaded_app(frontend: &Path, loaded: LoadedProduction, client_ip: &ClientIpPol
         db,
         keys,
         client_ip,
+        active_connections,
     )
 }
 
@@ -649,6 +660,7 @@ async fn app_from_args(args: &[String]) -> Router {
                     .flatten()
                     .unwrap_or_default(),
             },
+            None,
         ),
         Err(_) => app_with_config(None),
     }
@@ -705,6 +717,7 @@ async fn run(args: &[String]) -> Result<(), String> {
         std::env::var_os(bootstrap::INITIAL_PASSWORD_FILE_ENV),
     )?;
 
+    let active_connections = Arc::new(AtomicUsize::new(0));
     let (app, warnings) = match &parsed.production {
         None => (
             app_in(&frontend),
@@ -739,7 +752,15 @@ async fn run(args: &[String]) -> Result<(), String> {
             if let Some((db, _)) = &loaded.persistence {
                 api::spawn_pricing_sync_scheduler(db.clone(), Arc::new(SystemClock));
             }
-            (loaded_app(&frontend, loaded, &client_ip), warnings)
+            (
+                loaded_app(
+                    &frontend,
+                    loaded,
+                    &client_ip,
+                    Some(Arc::clone(&active_connections)),
+                ),
+                warnings,
+            )
         }
     };
     for warning in warnings {
@@ -752,17 +773,15 @@ async fn run(args: &[String]) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .map_err(|error| format!("cannot listen on {address}: {error}"))?;
+    let listener = counting_listener::CountingListener::new(listener, active_connections);
     console_log().push(LogEntry::info(
         "startup",
         format!("Routrix listening on http://{address}"),
     ));
     println!("Routrix listening on http://{address}");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
-    .map_err(|error| format!("server stopped: {error}"))
+    axum::serve(listener, counting_listener::CountingMakeService::new(app))
+        .await
+        .map_err(|error| format!("server stopped: {error}"))
 }
 
 async fn not_found() -> (StatusCode, &'static str) {

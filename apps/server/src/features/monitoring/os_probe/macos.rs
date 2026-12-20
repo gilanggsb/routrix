@@ -44,7 +44,36 @@ impl OsHealthProbe for MacOsProbe {
     }
 
     fn sample_network_bytes(&self) -> Option<(u64, u64)> {
-        // Host/process NIC byte counters require additional OS bindings beyond std/libc.
-        None
+        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+        // SAFETY: getifaddrs allocates a linked list freed by freeifaddrs before return.
+        if unsafe { libc::getifaddrs(&mut head) } != 0 || head.is_null() {
+            return None;
+        }
+        let mut rx_total = 0u64;
+        let mut tx_total = 0u64;
+        let mut found = false;
+        let mut cur = head;
+        while !cur.is_null() {
+            // SAFETY: cur points to a valid node in the list returned by getifaddrs.
+            unsafe {
+                let flags = (*cur).ifa_flags as libc::c_int;
+                let addr = (*cur).ifa_addr;
+                let data = (*cur).ifa_data;
+                if (flags & libc::IFF_LOOPBACK) == 0
+                    && !addr.is_null()
+                    && (*addr).sa_family as libc::c_int == libc::AF_LINK
+                    && !data.is_null()
+                {
+                    let stats = data as *const libc::if_data;
+                    rx_total = rx_total.saturating_add(u64::from((*stats).ifi_ibytes));
+                    tx_total = tx_total.saturating_add(u64::from((*stats).ifi_obytes));
+                    found = true;
+                }
+                cur = (*cur).ifa_next;
+            }
+        }
+        // SAFETY: frees the list allocated by getifaddrs exactly once.
+        unsafe { libc::freeifaddrs(head) };
+        found.then_some((rx_total, tx_total))
     }
 }

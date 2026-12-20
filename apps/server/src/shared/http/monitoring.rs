@@ -146,8 +146,8 @@ impl MonitoringTracker {
         };
         let mut item = state.active.remove(pos);
         if item.telemetry.response_chunks.is_some() {
-            let model_key = item.metadata.model_bucket_key();
-            state.buckets.finish(bucket_at(now_ms()), model_key);
+            let model_key = item.metadata.model_bucket_key().to_owned();
+            state.buckets.finish(bucket_at(now_ms()), &model_key);
         }
         item.lifecycle = RequestLifecycle::finished(outcome);
         item.push_stage(

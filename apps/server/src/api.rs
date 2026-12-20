@@ -299,9 +299,35 @@ pub fn production_router_with_client_ip_policy(
     trust_cf_connecting_ip: bool,
     trusted_proxies: crate::shared::http::TrustedProxies,
 ) -> Router {
+    production_router_with_client_ip_policy_and_connections(
+        config,
+        auth_config_path,
+        db,
+        keys,
+        clock,
+        trust_cf_connecting_ip,
+        trusted_proxies,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn production_router_with_client_ip_policy_and_connections(
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    trust_cf_connecting_ip: bool,
+    trusted_proxies: crate::shared::http::TrustedProxies,
+    active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
+) -> Router {
     let mut state = production_state_with_persistence(config, db, keys, clock)
         .with_trust_cf_connecting_ip(trust_cf_connecting_ip)
         .with_trusted_proxies(trusted_proxies);
+    if let Some(counter) = active_connections {
+        state = state.with_active_connections(counter);
+    }
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);
     }
