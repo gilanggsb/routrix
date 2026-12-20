@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import {
+  buildStackedSegments,
+  formatAxisTicks,
   formatBytes,
   formatClockTime,
   formatContextWindowMax,
   formatDuration,
+  formatRate,
+  formatStageReason,
+  formatThroughput,
+  formatTokensCompact,
+  formatUptime,
   matchesFilters,
   smoothPath,
-  steppedPath
+  steppedPath,
+  windowBucketCount,
+  windowLabel
 } from '../src/features/live-monitoring/logic/monitoring-pure.ts';
 import type { MonitoringRequest, MonitoringSnapshot } from '../src/features/live-monitoring/logic/types.ts';
 import { createMonitoringStream } from '../src/features/live-monitoring/services/monitoring-stream.ts';
@@ -84,6 +93,52 @@ it('formats missing byte counts as unknown', () => {
 
 it('formats missing durations as unknown', () => {
   assert.equal(formatDuration(null), 'Unknown');
+});
+
+it('formats uptime, token rates, throughput, stage reasons, and compact tokens', () => {
+  assert.equal(formatUptime(null), 'Unavailable');
+  assert.equal(formatUptime(65), '1m 05s');
+  assert.equal(formatUptime(3665), '1h 01m');
+  assert.equal(formatUptime(90061), '1d 01h 01m');
+  assert.equal(formatRate(null), 'Unknown');
+  assert.equal(formatRate(71.4), '71 tok/s');
+  assert.equal(formatThroughput(null), 'Unavailable');
+  assert.equal(formatThroughput(2048), '2.0 KB/s');
+  assert.equal(formatThroughput(2 * 1024 * 1024), '2.00 MB/s');
+  assert.equal(formatBytes(2 * 1024 * 1024 * 1024), '2.00 GB');
+  assert.equal(formatStageReason({ upstreamStatus: 429 }), 'HTTP 429');
+  assert.equal(formatStageReason({ transport: null }), 'transport error');
+  assert.equal(formatStageReason('timeout'), 'timeout');
+  assert.equal(formatTokensCompact(950), '950');
+  assert.equal(formatTokensCompact(12400), '12.4k');
+  assert.equal(formatTokensCompact(128000), '128k');
+});
+
+it('computes window axis ticks and stacked breakdown segments without NaN', () => {
+  assert.equal(windowBucketCount(1), 12);
+  assert.equal(windowBucketCount(15), 180);
+  assert.equal(windowLabel(1), '60 SECOND WINDOW');
+  assert.equal(windowLabel(5), '5 MINUTE WINDOW');
+  const end = new Date(2026, 11, 20, 12, 15, 0).getTime();
+  const ticks15 = formatAxisTicks(end, 15, 4);
+  assert.equal(ticks15.length, 4);
+  assert.equal(ticks15[0].label, '12:00');
+  assert.equal(ticks15[3].label, '12:15');
+  assert.ok(ticks15.every((tick) => !tick.label.includes('-')));
+
+  const segments = buildStackedSegments({
+    system: 10, history: 50, tools: 20, results: 10, input: 10, total: 100, contextWindowMax: 200
+  });
+  assert.equal(segments.length, 5);
+  assert.equal(segments[0].x, 0);
+  assert.equal(segments[0].width, 32);
+  assert.equal(segments[1].x, 32);
+  assert.equal(segments[1].width, 160);
+  assert.equal(segments[4].x + segments[4].width, 320);
+
+  const empty = buildStackedSegments(null);
+  assert.equal(empty.length, 5);
+  assert.ok(empty.every((segment) => segment.width === 0 && segment.percent === 0));
 });
 
 it('filters combine and search only allowlisted metadata as literal text', () => {

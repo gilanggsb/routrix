@@ -1,4 +1,4 @@
-import type { MonitoringFilter, MonitoringRequest } from './types.ts';
+import type { ContextBreakdown, MonitoringFilter, MonitoringRequest, StageEvent } from './types.ts';
 
 type Point = { x: number; y: number };
 function validPoint(point: Point): boolean { return Number.isFinite(point.x) && Number.isFinite(point.y); }
@@ -38,17 +38,128 @@ export function formatClockTime(epochMs: number, includeSeconds = true): string 
   if (includeSeconds) time.push(String(date.getSeconds()).padStart(2, '0'));
   return time.join(':');
 }
-export function formatBytes(bytes: number | null): string {
-  if (bytes === null || !Number.isFinite(bytes)) return 'Unknown';
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return 'Unknown';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${Math.round(Math.max(0, bytes))} B`;
 }
-export function formatDuration(milliseconds: number | null): string {
-  if (milliseconds === null || !Number.isFinite(milliseconds)) return 'Unknown';
+
+export function formatDuration(milliseconds: number | null | undefined): string {
+  if (milliseconds === null || milliseconds === undefined || !Number.isFinite(milliseconds)) return 'Unknown';
   return milliseconds < 1000 ? `${Math.max(0, Math.round(milliseconds))} ms` : `${(milliseconds / 1000).toFixed(1)} s`;
 }
-export function formatContextWindowMax(value: number | null): string { return value === null ? 'Unknown' : value.toLocaleString('en-US'); }
+
+export function formatUptime(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return 'Unavailable';
+  const total = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `${days}d ${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m`;
+  if (hours > 0) return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  return `${minutes}m ${String(secs).padStart(2, '0')}s`;
+}
+
+export function formatRate(tokensPerSecond: number | null | undefined): string {
+  if (tokensPerSecond === null || tokensPerSecond === undefined || !Number.isFinite(tokensPerSecond)) return 'Unknown';
+  return `${Math.round(Math.max(0, tokensPerSecond))} tok/s`;
+}
+
+export function formatThroughput(bytesPerSec: number | null | undefined): string {
+  if (bytesPerSec === null || bytesPerSec === undefined || !Number.isFinite(bytesPerSec)) return 'Unavailable';
+  if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+  if (bytesPerSec >= 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+  return `${Math.round(Math.max(0, bytesPerSec))} B/s`;
+}
+
+export function formatContextWindowMax(value: number | null): string {
+  return value === null ? 'Unknown' : value.toLocaleString('en-US');
+}
+
+export function formatStageReason(value: StageEvent['warning']): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value.upstreamStatus === 'number') return `HTTP ${value.upstreamStatus}`;
+  if ('transport' in value) return 'transport error';
+  return '';
+}
+
+export function windowBucketCount(windowMinutes: number): number {
+  return Math.max(12, Math.round(windowMinutes * 12));
+}
+
+export function windowLabel(windowMinutes: number): string {
+  if (windowMinutes === 1) return '60 SECOND WINDOW';
+  return `${windowMinutes} MINUTE WINDOW`;
+}
+
+export function formatAxisTicks(
+  serverTimeMs: number,
+  windowMinutes: number,
+  tickCount = 5,
+  padLeft = 36,
+  plotWidth = 710
+): Array<{ x: number; label: string }> {
+  const safeEnd = Number.isFinite(serverTimeMs) ? Math.max(0, serverTimeMs) : 0;
+  const spanMs = Math.max(1, windowMinutes) * 60_000;
+  const safeTicks = Math.max(2, tickCount);
+  const includeSeconds = windowMinutes <= 1;
+  return Array.from({ length: safeTicks }, (_, idx) => {
+    const ratio = idx / (safeTicks - 1);
+    const epoch = Math.max(0, safeEnd - (1 - ratio) * spanMs);
+    return {
+      x: padLeft + ratio * plotWidth,
+      label: formatClockTime(epoch, includeSeconds)
+    };
+  });
+}
+
+export interface StackedSegment {
+  key: 'system' | 'history' | 'tools' | 'results' | 'input';
+  label: string;
+  value: number;
+  percent: number;
+  x: number;
+  width: number;
+}
+
+const BREAKDOWN_META: Array<{ key: StackedSegment['key']; label: string }> = [
+  { key: 'system', label: 'System' },
+  { key: 'history', label: 'History' },
+  { key: 'tools', label: 'Tools' },
+  { key: 'results', label: 'Results' },
+  { key: 'input', label: 'Input' }
+];
+
+export function buildStackedSegments(breakdown: ContextBreakdown | null, totalWidth = 320): StackedSegment[] {
+  const safeTotal = Math.max(0, breakdown?.total ?? 0);
+  let cursor = 0;
+  return BREAKDOWN_META.map(({ key, label }) => {
+    const value = Math.max(0, breakdown?.[key] ?? 0);
+    const ratio = safeTotal > 0 ? Math.min(1, value / safeTotal) : 0;
+    const width = ratio * totalWidth;
+    const segment: StackedSegment = {
+      key,
+      label,
+      value,
+      percent: Math.round(ratio * 100),
+      x: cursor,
+      width
+    };
+    cursor += width;
+    return segment;
+  });
+}
+
+export function formatTokensCompact(tokens: number | null | undefined): string {
+  if (tokens === null || tokens === undefined || !Number.isFinite(tokens)) return '0';
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(tokens >= 100_000 ? 0 : 1)}k`;
+  return String(Math.round(Math.max(0, tokens)));
+}
 
 export function matchesFilters(request: MonitoringRequest, filters: MonitoringFilter): boolean {
   if (filters.provider && request.provider !== filters.provider) return false;
