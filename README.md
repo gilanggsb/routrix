@@ -22,7 +22,7 @@ manage upstream providers, API keys, routing and usage from a single dashboard.
 - **Usage tracking:** stats, history, breakdowns, request details and a live request
   stream, plus a live console log.
 - **Dashboard:** chat, providers, API keys, combos and aliases, proxy pools, usage,
-  console log and settings (SvelteKit).
+  live monitoring, console log and settings (SvelteKit).
 - **Secure by default:** listens on loopback only, cookie sessions with CSRF and
   origin checks, Argon2id password hashing, provider secrets sealed with AES-256-GCM
   under a master key kept outside the database, and encrypted database backups.
@@ -91,8 +91,7 @@ hot reload, the state directory and tests.
 
 ### First login
 
-Open <http://127.0.0.1:20127/dashboard> and sign in with the default password
-`routrix-password`. Routrix makes you change it first: until you do, every data route
+Open <http://127.0.0.1:20127/dashboard> and sign in with the default password `routrix-password`. Live gateway telemetry is available at `/dashboard/live-monitoring`. Routrix makes you change it first: until you do, every data route
 answers `403 password_change_required`. Forgot the password? `make reset-password`
 sets it back to the default and keeps your data; `make docker-reset-password` prints a
 new random password instead.

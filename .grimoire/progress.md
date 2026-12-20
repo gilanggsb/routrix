@@ -479,6 +479,12 @@ Latest plan: .grimoire/plans/20261211-01-9router-db-import-and-prefix-routing.md
 
 - 2026-12-07 (WIB): Lima dokumen keputusan P1 selesai; review independen sebelumnya **BLOCKED** dan tidak diklaim lulus; plan status draft -> in-progress; task T0.1/T0.2/T0.3/T0.9/T0.10 ditandai selesai; T0.11 dan P2/P3 belum dieksekusi sehingga MVP-0 belum selesai.
 
+## T6: Live monitoring interaction and E2E scope expanded
+
+**Status:** In progress (2026-12-20)
+
+Implemented the approved T6 interaction behaviors on top of T5: chart hover/focus tooltip and pin controls, Inspect/Clear/Escape handling, context breakdown bars, Option A rail search/filter layout, CardInfoButton keyboard behavior, pause/resume, System Health, and responsive overflow coverage in the draft Playwright test. README now names `/dashboard/live-monitoring` literally. `mockup/` remains untouched. Expanded ruling: live SSE snapshots must replace data without moving focus or clearing the active filter; pinned state is explicitly user-cleared or escaped. Inspect now explicitly selects the request represented by the pinned snapshot when jumping to Live Inspector; aggregate chart points retain a copied tooltip value/coordinates and a deterministic request association across SSE replacement.
+
 ## Done: Catat scope MVP yang disetujui
 
 **Completed:** 2026-12-06 | **Started:** 2026-12-06
