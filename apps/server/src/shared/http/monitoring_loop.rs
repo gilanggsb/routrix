@@ -13,21 +13,23 @@ pub struct LoopSignal {
     pub note: String,
 }
 
-pub(super) fn detect_agent_loop_inner(
-    fingerprints: &mut VecDeque<String>,
-    label: &ApiKeyLabel,
-    model: &str,
-    body: &Value,
-) -> LoopSignal {
+// Compute the fingerprint before locking shared tracker state; request bodies can be large.
+pub(super) fn fingerprint_request(label: &ApiKeyLabel, model: &str, body: &Value) -> String {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(label.as_str().as_bytes());
     bytes.extend_from_slice(model.as_bytes());
     bytes.extend_from_slice(body.to_string().as_bytes());
-    let fingerprint = digest(&SHA256, &bytes)
+    digest(&SHA256, &bytes)
         .as_ref()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+        .collect()
+}
+
+pub(super) fn record_fingerprint(
+    fingerprints: &mut VecDeque<String>,
+    fingerprint: String,
+) -> LoopSignal {
     let repeats = fingerprints
         .iter()
         .filter(|item| *item == &fingerprint)
@@ -53,5 +55,8 @@ pub(super) fn detect_agent_loop_inner(
 
 #[allow(dead_code)]
 pub fn detect_agent_loop(label: &ApiKeyLabel, model: &str, body: &Value) -> LoopSignal {
-    detect_agent_loop_inner(&mut VecDeque::new(), label, model, body)
+    record_fingerprint(
+        &mut VecDeque::new(),
+        fingerprint_request(label, model, body),
+    )
 }

@@ -4,6 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use axum::{
     Json,
+    body::HttpBody,
     http::{StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
@@ -14,7 +15,10 @@ use crate::{
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
     shared::{
         console_log::{LogEntry, console_log, format_duration_ms},
-        http::{ActiveRequestGuard, ApiError, headers_to_json, map_outbound_error, next_detail_id},
+        http::{
+            ActiveRequestGuard, ApiError, headers_to_json, map_outbound_error,
+            monitoring::MonitoringGuard, next_detail_id,
+        },
         security::{scrub_inline_error_secrets, scrub_inline_secrets_in_value},
     },
     stream::collect_sse_frames,
@@ -23,6 +27,7 @@ use crate::{
 use super::{
     admission,
     executor::ExecutionContext,
+    monitoring::output_tokens,
     streaming::{StreamResponseContext, stream_gateway_response},
     translate::{
         FormatLabel, aggregate_sse_to_client_json, extract_usage_tokens_with_cached,
@@ -192,6 +197,7 @@ pub(super) fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn finish_successful_candidate(
     ctx: &ExecutionContext<'_>,
     candidate: ExecutionCandidate,
@@ -199,6 +205,7 @@ pub(super) async fn finish_successful_candidate(
     guard: ActiveRequestGuard,
     client_wants_stream: bool,
     permit: Option<admission::Ownership>,
+    monitoring: &mut Option<MonitoringGuard>,
 ) -> Response {
     let upstream_is_sse = byte_stream
         .headers
@@ -208,6 +215,9 @@ pub(super) async fn finish_successful_candidate(
     let resp_headers_json = headers_to_json(&byte_stream.headers);
 
     if client_wants_stream {
+        if let Some(guard) = monitoring.as_ref() {
+            guard.start_stream();
+        }
         let response = stream_gateway_response(
             byte_stream,
             permit,
@@ -215,6 +225,7 @@ pub(super) async fn finish_successful_candidate(
                 db: Arc::clone(ctx.db),
                 live_usage: Arc::clone(&ctx.state.live_usage),
                 active_guard: Some(guard),
+                monitoring: monitoring.take(),
                 client_format: ctx.client_format,
                 upstream_format: candidate.format,
                 provider_name: candidate.provider_display_name(),
@@ -238,7 +249,7 @@ pub(super) async fn finish_successful_candidate(
         return response;
     }
 
-    let client_json = match decode_non_streaming_response(
+    let (client_json, output_tokens) = match decode_non_streaming_response(
         byte_stream,
         candidate.format,
         ctx.client_format,
@@ -315,6 +326,12 @@ pub(super) async fn finish_successful_candidate(
         .duration_ms(duration_ms),
     );
     let response = (StatusCode::OK, Json(client_json)).into_response();
+    if let Some(monitoring) = monitoring.as_ref() {
+        monitoring.response_size(response.body().size_hint().exact());
+        if let Some(tokens) = output_tokens {
+            monitoring.stream_usage(tokens, None);
+        }
+    }
     match permit {
         Some(owner) => admission::attach(response, owner),
         None => response,
@@ -377,16 +394,27 @@ async fn decode_non_streaming_response(
     upstream_format: FormatLabel,
     client_format: FormatLabel,
     upstream_is_sse: bool,
-) -> Result<Value, ()> {
+) -> Result<(Value, Option<u64>), ()> {
     if upstream_is_sse {
         let frames = collect_sse_frames(byte_stream).await.map_err(|_| ())?;
-        aggregate_sse_to_client_json(upstream_format, client_format, &frames).map_err(|_| ())
+        // Translated/aggregated usage can contain default zeros; use only upstream reports.
+        let tokens = frames
+            .iter()
+            .rev()
+            .filter_map(|frame| serde_json::from_str::<Value>(&frame.data).ok())
+            .find_map(|value| output_tokens(upstream_format, &value));
+        let json = aggregate_sse_to_client_json(upstream_format, client_format, &frames)
+            .map_err(|_| ())?;
+        Ok((json, tokens))
     } else {
         let raw_body = collect_stream_bytes(byte_stream, 4 * 1024 * 1024)
             .await
             .map_err(|_| ())?;
         let upstream_json = serde_json::from_slice::<Value>(&raw_body).map_err(|_| ())?;
-        translate_response(upstream_format, client_format, &upstream_json).map_err(|_| ())
+        let tokens = output_tokens(upstream_format, &upstream_json);
+        let json =
+            translate_response(upstream_format, client_format, &upstream_json).map_err(|_| ())?;
+        Ok((json, tokens))
     }
 }
 

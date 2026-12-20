@@ -20,7 +20,11 @@ use crate::{
     outbound::{OutboundByteStream, OutboundError},
     shared::{
         console_log::{LogEntry, console_log, format_duration_ms},
-        http::{ActiveRequestGuard, UsageLiveTracker, next_detail_id},
+        http::{
+            ActiveRequestGuard, UsageLiveTracker,
+            monitoring::{MonitoringGuard, RequestOutcome},
+            next_detail_id,
+        },
     },
     stream::{SseFrame, SseLineParser},
 };
@@ -28,6 +32,7 @@ use crate::{
 use super::{
     admission::{self, Ownership},
     executor_io::{build_usage_meta, elapsed_ms},
+    monitoring::{has_content, is_upstream_failure, output_tokens},
     translate::{
         FormatLabel, SseToolArgsTraceAccumulator, StreamTranslatorState, extract_sse_usage_tokens,
         extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
@@ -39,6 +44,7 @@ pub(crate) struct StreamResponseContext {
     pub(crate) db: Arc<Database>,
     pub(crate) live_usage: Arc<UsageLiveTracker>,
     pub(crate) active_guard: Option<ActiveRequestGuard>,
+    pub(super) monitoring: Option<MonitoringGuard>,
     pub(crate) client_format: FormatLabel,
     pub(crate) upstream_format: FormatLabel,
     pub(crate) provider: String,
@@ -65,12 +71,14 @@ struct StreamRelayState {
     prompt_tokens: i64,
     completion_tokens: i64,
     cached_tokens: i64,
+    first_content_at: Option<Instant>,
     disconnected: bool,
     /// The `[DONE]` frame was forwarded to the client. A later client close is not an error.
     done_forwarded: bool,
     /// Client closed after `[DONE]`; keep draining upstream (usage) without sending.
     client_gone: bool,
     stream_error_status: Option<i64>,
+    monitoring_application_failed: bool,
     raw_json_buf: Vec<u8>,
     tool_schema_trace: Option<SseToolArgsTraceAccumulator>,
 }
@@ -83,10 +91,12 @@ impl Default for StreamRelayState {
             prompt_tokens: 0,
             completion_tokens: 0,
             cached_tokens: 0,
+            first_content_at: None,
             disconnected: false,
             done_forwarded: false,
             client_gone: false,
             stream_error_status: None,
+            monitoring_application_failed: false,
             raw_json_buf: Vec::new(),
             tool_schema_trace: None,
         }
@@ -139,11 +149,9 @@ pub(super) fn stream_gateway_response(
                 .duration_ms(elapsed_ms(ctx.started)),
             );
             if !relay.disconnected {
-                let _ = tx
-                    .send(Ok(Bytes::from_static(
-                        b"event: error\ndata: {\"error\":\"usage accounting persistence failed\",\"code\":\"usage_persistence_failed\"}\n\n",
-                    )))
-                    .await;
+                let _ = send_frame(&tx, &ctx, &mut relay, Bytes::from_static(
+                    b"event: error\ndata: {\"error\":\"usage accounting persistence failed\",\"code\":\"usage_persistence_failed\"}\n\n",
+                ), false).await;
             }
         }
         let stream_ok =
@@ -185,6 +193,17 @@ pub(super) fn stream_gateway_response(
                 .requested_model(ctx.requested_model.clone())
                 .duration_ms(duration_ms),
         );
+        if let Some(monitoring) = ctx.monitoring.take() {
+            monitoring.complete(if relay.monitoring_application_failed {
+                RequestOutcome::Error
+            } else if relay.disconnected {
+                RequestOutcome::Cancelled
+            } else if stream_ok {
+                RequestOutcome::Completed
+            } else {
+                RequestOutcome::Error
+            });
+        }
         if let Some(guard) = guard {
             if stream_ok {
                 guard.finish_success();
@@ -284,18 +303,25 @@ async fn finalize_stream_tail(
             translate_response(ctx.upstream_format, ctx.client_format, &up_json)
     {
         let (p, c, cached) = extract_usage_tokens_with_cached(ctx.client_format, &client_json);
+        let reported = output_tokens(ctx.upstream_format, &up_json);
         relay.prompt_tokens = p;
         relay.completion_tokens = c;
         relay.cached_tokens = cached;
         for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
-            if tx
-                .send(Ok(Bytes::from(frame.to_sse_bytes())))
-                .await
-                .is_err()
-            {
+            let content = ctx.monitoring.is_some()
+                && serde_json::from_str::<Value>(&frame.data)
+                    .ok()
+                    .is_some_and(|value| {
+                        has_content(ctx.client_format, frame.event.as_deref(), &value)
+                    });
+            if !send_frame(tx, ctx, relay, Bytes::from(frame.to_sse_bytes()), content).await {
                 relay.disconnected = true;
                 break;
             }
+        }
+        // Relaying synthesized frames does not measure the upstream's generation time.
+        if let (Some(monitoring), Some(tokens)) = (&ctx.monitoring, reported) {
+            monitoring.stream_usage(tokens, None);
         }
     } else {
         relay.stream_error_status = Some(502);
@@ -359,10 +385,20 @@ async fn emit_translated_sse_frames(
 ) -> bool {
     for frame in frames {
         let upstream_done = frame.is_done();
-        if !frame.is_done()
-            && let Ok(up_val) = serde_json::from_str::<Value>(&frame.data)
-        {
-            let (p, c, cached) = extract_sse_usage_tokens(ctx.upstream_format, &up_val);
+        let upstream_json = (!upstream_done)
+            .then(|| serde_json::from_str::<Value>(&frame.data).ok())
+            .flatten();
+        if ctx.monitoring.is_some() {
+            // Keep application failures separate from transport and usage status.
+            relay.monitoring_application_failed |= is_upstream_failure(
+                ctx.upstream_format,
+                frame.event.as_deref(),
+                upstream_json.as_ref(),
+            );
+        }
+        if let Some(up_val) = upstream_json.as_ref() {
+            observe_usage(ctx, relay, output_tokens(ctx.upstream_format, up_val));
+            let (p, c, cached) = extract_sse_usage_tokens(ctx.upstream_format, up_val);
             if p > 0 {
                 relay.prompt_tokens = p;
             }
@@ -385,9 +421,12 @@ async fn emit_translated_sse_frames(
             if let Some(acc) = relay.tool_schema_trace.as_mut() {
                 acc.observe_after(&out_frame);
             }
+            let mut content = false;
             if !out_frame.is_done()
                 && let Ok(val) = serde_json::from_str::<Value>(&out_frame.data)
             {
+                content = ctx.monitoring.is_some()
+                    && has_content(ctx.client_format, out_frame.event.as_deref(), &val);
                 let (p, c, cached) = extract_sse_usage_tokens(ctx.client_format, &val);
                 if p > 0 {
                     relay.prompt_tokens = p;
@@ -402,10 +441,14 @@ async fn emit_translated_sse_frames(
             if relay.client_gone {
                 continue;
             }
-            if tx
-                .send(Ok(Bytes::from(out_frame.to_sse_bytes())))
-                .await
-                .is_err()
+            if !send_frame(
+                tx,
+                ctx,
+                relay,
+                Bytes::from(out_frame.to_sse_bytes()),
+                content,
+            )
+            .await
             {
                 if !relay.done_forwarded {
                     return false;
@@ -417,6 +460,32 @@ async fn emit_translated_sse_frames(
             relay.done_forwarded = true;
         }
     }
+    true
+}
+
+fn observe_usage(ctx: &StreamResponseContext, relay: &StreamRelayState, reported: Option<u64>) {
+    if let (Some(monitoring), Some(tokens)) = (&ctx.monitoring, reported) {
+        monitoring.stream_usage(tokens, relay.first_content_at.map(|first| first.elapsed()));
+    }
+}
+
+async fn send_frame(
+    tx: &Sender<Result<Bytes, std::convert::Infallible>>,
+    ctx: &StreamResponseContext,
+    relay: &mut StreamRelayState,
+    bytes: Bytes,
+    content: bool,
+) -> bool {
+    let Ok(permit) = tx.reserve().await else {
+        return false;
+    };
+    if let Some(monitoring) = &ctx.monitoring {
+        if content {
+            relay.first_content_at.get_or_insert_with(Instant::now);
+        }
+        monitoring.stream_progress(bytes.len(), content);
+    }
+    permit.send(Ok(bytes));
     true
 }
 
@@ -462,6 +531,8 @@ mod tests {
 
     fn start_stream(
         h: &Harness,
+        format: FormatLabel,
+        monitoring: Option<MonitoringGuard>,
     ) -> (
         mpsc::Sender<Result<Bytes, OutboundError>>,
         impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
@@ -484,8 +555,9 @@ mod tests {
                 db: Arc::clone(&h.db),
                 live_usage,
                 active_guard: Some(guard),
-                client_format: FormatLabel::OpenAi,
-                upstream_format: FormatLabel::OpenAi,
+                monitoring,
+                client_format: format,
+                upstream_format: format,
                 provider: "prov-1".to_owned(),
                 provider_name: "Prov".to_owned(),
                 upstream_model: "m".to_owned(),
@@ -539,7 +611,7 @@ mod tests {
     #[tokio::test]
     async fn client_close_after_done_is_success() {
         let h = harness("after-done").await;
-        let (up_tx, mut body) = start_stream(&h);
+        let (up_tx, mut body) = start_stream(&h, FormatLabel::OpenAi, None);
         up_tx.send(Ok(Bytes::from(CHUNK))).await.unwrap();
         up_tx.send(Ok(Bytes::from(USAGE))).await.unwrap();
         up_tx
@@ -570,7 +642,7 @@ mod tests {
     #[tokio::test]
     async fn client_close_before_done_is_warn_with_499() {
         let h = harness("before-done").await;
-        let (up_tx, mut body) = start_stream(&h);
+        let (up_tx, mut body) = start_stream(&h, FormatLabel::OpenAi, None);
         up_tx.send(Ok(Bytes::from(CHUNK))).await.unwrap();
         up_tx.send(Ok(Bytes::from(USAGE))).await.unwrap();
         let _ = body.next().await.unwrap().unwrap();
@@ -581,5 +653,74 @@ mod tests {
         assert_eq!(usage_status(&h).await.0, 499);
         drop(up_tx);
         let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn gateway_monitoring_hooks_sse_application_failure_at_clean_eof() {
+        use crate::shared::http::monitoring::{MonitoringRequest, MonitoringTracker};
+
+        for (name, format, payload, expected_status) in [
+            (
+                "data-only-error-envelope",
+                FormatLabel::OpenAi,
+                "data: {\"error\":{\"message\":\"private application failure\"}}",
+                "error",
+            ),
+            (
+                "data-only-null-error",
+                FormatLabel::OpenAi,
+                "data: {\"error\":null}",
+                "completed",
+            ),
+            (
+                "named-error",
+                FormatLabel::OpenAi,
+                "event: error\ndata: private application failure",
+                "error",
+            ),
+            (
+                "typed-error",
+                FormatLabel::Claude,
+                "data: {\"type\":\"error\",\"error\":{\"message\":\"private application failure\"}}",
+                "error",
+            ),
+            (
+                "named-failed",
+                FormatLabel::OpenAiResponses,
+                "event: response.failed\ndata: {\"response\":{\"error\":\"private application failure\"}}",
+                "error",
+            ),
+            (
+                "typed-failed",
+                FormatLabel::OpenAiResponses,
+                "data: {\"type\":\"response.failed\",\"response\":{\"error\":\"private application failure\"}}",
+                "error",
+            ),
+        ] {
+            let h = harness(name).await;
+            let monitoring = MonitoringTracker::new();
+            let guard = monitoring.begin(MonitoringRequest::default());
+            let (up_tx, mut body) = start_stream(&h, format, Some(guard));
+            up_tx
+                .send(Ok(Bytes::from_static(payload.as_bytes())))
+                .await
+                .unwrap();
+            drop(up_tx);
+            let mut returned = Vec::new();
+            while let Some(frame) = body.next().await {
+                returned.extend_from_slice(&frame.unwrap());
+            }
+            assert_eq!(returned, format!("{payload}\n\n").into_bytes());
+            assert_eq!(usage_status(&h).await, (200, 0));
+            let snapshot = serde_json::to_value(monitoring.snapshot()).unwrap();
+            assert_eq!(snapshot["activeRequests"], json!([]));
+            assert!(!snapshot.to_string().contains("private application failure"));
+            let recent = snapshot["recentRequests"].as_array().unwrap();
+            assert_eq!(recent.len(), 1, "{name}");
+            assert_eq!(recent[0]["status"], expected_status, "{name}");
+            assert_eq!(recent[0]["stage"], expected_status, "{name}");
+            h.db.close().await;
+            std::fs::remove_dir_all(&h.root).unwrap();
+        }
     }
 }

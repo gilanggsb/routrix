@@ -57,10 +57,11 @@ fn active_snapshot_excludes_untrusted_plain_metadata() {
     let _guard = tracker.begin(request_from_plain_metadata());
     let row = serde_json::to_value(&tracker.snapshot().active_requests[0]).unwrap();
     assert_plain_metadata_absent(&row);
-    assert_eq!(
-        row,
-        json!({"id": 0, "apiKeyLabel": "anonymous", "stage": "received", "status": "active"})
-    );
+    assert_eq!(row["id"], 0);
+    assert_eq!(row["apiKeyLabel"], "anonymous");
+    assert_eq!(row["stage"], "received");
+    assert_eq!(row["status"], "active");
+    assert_eq!(row["stages"], json!([{ "stage": "received" }]));
 }
 
 #[test]
@@ -71,9 +72,13 @@ fn recent_snapshot_excludes_untrusted_plain_metadata() {
         .complete(RequestOutcome::Completed);
     let row = serde_json::to_value(&tracker.snapshot().recent_requests[0]).unwrap();
     assert_plain_metadata_absent(&row);
+    assert_eq!(row["id"], 0);
+    assert_eq!(row["apiKeyLabel"], "anonymous");
+    assert_eq!(row["stage"], "completed");
+    assert_eq!(row["status"], "completed");
     assert_eq!(
-        row,
-        json!({"id": 0, "apiKeyLabel": "anonymous", "stage": "completed", "status": "completed"})
+        row["stages"],
+        json!([{ "stage": "received" }, { "stage": "completed" }])
     );
 }
 

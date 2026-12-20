@@ -1,18 +1,21 @@
+mod guard;
+pub use guard::MonitoringGuard;
+
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use super::monitoring_metadata::{
-    ApiKeyLabel, MonitoringRequest, RequestOutcome, RequestSnapshot,
+    ApiKeyLabel, IngressMetadata, MonitoringRequest, RequestOutcome, RequestSnapshot,
 };
 use super::{
-    monitoring_loop::{LoopSignal, detect_agent_loop_inner},
-    monitoring_metadata::{RequestLifecycle, known_model},
+    monitoring_loop::{LoopSignal, fingerprint_request, record_fingerprint},
+    monitoring_metadata::{RequestLifecycle, RequestTelemetry, StageEvent, known_model},
 };
 
 pub const MAX_RECENT_REQUESTS: usize = 100;
@@ -85,9 +88,10 @@ impl MonitoringTracker {
         }
     }
     pub fn begin(&self, request: MonitoringRequest) -> MonitoringGuard {
+        let received_at = request.received_at().unwrap_or_else(Instant::now);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.active.len() >= MAX_ACTIVE_REQUESTS {
-            return MonitoringGuard { tracked: None };
+            return MonitoringGuard::new(None, received_at);
         }
         let id = state.next_token;
         state.next_token = state.next_token.wrapping_add(1);
@@ -95,6 +99,10 @@ impl MonitoringTracker {
             id,
             metadata: request,
             lifecycle: RequestLifecycle::active(),
+            telemetry: RequestTelemetry {
+                stages: vec![StageEvent::Received],
+                ..Default::default()
+            },
         });
         let bucket = now_secs() / CONCURRENCY_BUCKET_SECS;
         if state.buckets.back().map(|(key, _)| *key) != Some(bucket) {
@@ -106,9 +114,7 @@ impl MonitoringTracker {
         while state.buckets.len() > MAX_BUCKETS {
             state.buckets.pop_front();
         }
-        MonitoringGuard {
-            tracked: Some((self.clone(), id)),
-        }
+        MonitoringGuard::new(Some((self.clone(), id)), received_at)
     }
     fn finish(&self, id: u64, outcome: RequestOutcome) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -117,6 +123,11 @@ impl MonitoringTracker {
         };
         let mut item = state.active.remove(pos);
         item.lifecycle = RequestLifecycle::finished(outcome);
+        item.telemetry.stages.push(match outcome {
+            RequestOutcome::Completed => StageEvent::Completed,
+            RequestOutcome::Error => StageEvent::Error,
+            RequestOutcome::Cancelled => StageEvent::Cancelled,
+        });
         state.recent.push_back(item);
         while state.recent.len() > MAX_RECENT_REQUESTS {
             state.recent.pop_front();
@@ -134,38 +145,15 @@ impl MonitoringTracker {
     }
 
     pub fn record_loop(&self, label: &ApiKeyLabel, model: &str, body: &Value) -> LoopSignal {
-        detect_agent_loop_inner(
+        let fingerprint = fingerprint_request(label, model, body);
+        record_fingerprint(
             &mut self
                 .state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .fingerprints,
-            label,
-            model,
-            body,
+            fingerprint,
         )
-    }
-}
-
-pub struct MonitoringGuard {
-    tracked: Option<(MonitoringTracker, u64)>,
-}
-
-impl MonitoringGuard {
-    pub fn complete(mut self, outcome: RequestOutcome) {
-        self.finish(outcome);
-    }
-
-    fn finish(&mut self, outcome: RequestOutcome) {
-        if let Some((tracker, id)) = self.tracked.take() {
-            tracker.finish(id, outcome);
-        }
-    }
-}
-
-impl Drop for MonitoringGuard {
-    fn drop(&mut self) {
-        self.finish(RequestOutcome::Cancelled);
     }
 }
 

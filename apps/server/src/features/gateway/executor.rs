@@ -4,6 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use axum::{
     Json,
+    body::HttpBody,
     http::{HeaderMap, HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
 };
@@ -17,7 +18,11 @@ use crate::{
     shared::console_log::{LogEntry, LogLevel, console_log, format_duration_ms},
     shared::http::{
         ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc, headers_to_json,
-        map_db_error, map_outbound_error, next_detail_id,
+        map_db_error, map_outbound_error,
+        monitoring::{
+            ApiKeyLabel, IngressMetadata, MonitoringGuard, MonitoringRequest, RequestOutcome,
+        },
+        next_detail_id,
     },
 };
 
@@ -60,8 +65,57 @@ pub(crate) async fn execute_gateway_chat(
     api_key: Option<&ApiKeyAccessRecord>,
     client_format: FormatLabel,
     client_headers: &HeaderMap,
+    ingress: IngressMetadata,
     request_body: Value,
     endpoint: &'static str,
+) -> Response {
+    let label = ApiKeyLabel::from_authenticated_key(api_key);
+    let model = request_body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let guard = state.monitoring.begin(
+        MonitoringRequest::new(label.clone())
+            .with_model(model)
+            .with_ingress(ingress),
+    );
+    guard.describe_request(&label, &request_body);
+    let mut monitoring = Some(guard);
+    let response = execute_monitored_chat(
+        state,
+        db,
+        keys,
+        api_key,
+        client_format,
+        client_headers,
+        request_body,
+        endpoint,
+        &mut monitoring,
+    )
+    .await;
+    if let Some(guard) = monitoring {
+        guard.response_size(response.body().size_hint().exact());
+        guard.complete(if response.status().is_success() {
+            RequestOutcome::Completed
+        } else {
+            RequestOutcome::Error
+        });
+    }
+    response
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_monitored_chat(
+    state: &ProductionState,
+    db: &Arc<Database>,
+    keys: &dyn ExternalKeyProvider,
+    api_key: Option<&ApiKeyAccessRecord>,
+    client_format: FormatLabel,
+    client_headers: &HeaderMap,
+    request_body: Value,
+    endpoint: &'static str,
+    monitoring: &mut Option<MonitoringGuard>,
 ) -> Response {
     let Some((requested_model, client_wants_stream)) =
         validate_chat_request(api_key, client_format, &request_body)
@@ -69,6 +123,9 @@ pub(crate) async fn execute_gateway_chat(
         return validate_chat_error(api_key, client_format, &request_body);
     };
 
+    if let Some(guard) = monitoring.as_ref() {
+        guard.routing();
+    }
     let candidates = match db
         .resolve_execution_candidates(keys, &requested_model)
         .await
@@ -121,6 +178,7 @@ pub(crate) async fn execute_gateway_chat(
         &request_body,
         client_wants_stream,
         permit.clone(),
+        monitoring,
     )
     .await;
     match permit {
@@ -185,12 +243,16 @@ async fn run_candidate_loop(
     request_body: &Value,
     client_wants_stream: bool,
     permit: Option<admission::Ownership>,
+    monitoring: &mut Option<MonitoringGuard>,
 ) -> Response {
     let mut saw_rate_limit = false;
     let mut last_upstream_rejection: Option<StatusCode> = None;
 
     let total = candidates.len();
     for (index, candidate) in candidates.into_iter().enumerate() {
+        if let Some(guard) = monitoring.as_ref() {
+            guard.attempt(&candidate);
+        }
         match dispatch_candidate(
             ctx,
             &candidate,
@@ -203,6 +265,9 @@ async fn run_candidate_loop(
         {
             AttemptControl::RetryNext(status, detail) => {
                 let has_next = index + 1 < total;
+                if has_next && let Some(guard) = monitoring.as_ref() {
+                    guard.fallback(status);
+                }
                 log_retry(ctx, &candidate, status, has_next, detail);
                 continue;
             }
@@ -215,6 +280,7 @@ async fn run_candidate_loop(
                     guard,
                     client_wants_stream,
                     permit,
+                    monitoring,
                 )
                 .await;
             }
