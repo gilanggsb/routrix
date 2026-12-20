@@ -28,7 +28,7 @@ use crate::shared::http::{
 };
 
 const MIN_UPDATE_INTERVAL: Duration = Duration::from_millis(500);
-const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 struct ClientCountGuard(Arc<AtomicUsize>);
 impl ClientCountGuard {

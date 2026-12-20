@@ -163,10 +163,7 @@ test('authenticated live monitoring matches mockup interactions and stays usable
   await page.keyboard.press('Escape');
   await expect(page.locator('.info-popover')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Pause updates' }).click();
-  await expect(page.getByRole('button', { name: 'Resume updates' })).toBeVisible();
-  await page.getByRole('button', { name: 'Resume updates' }).click();
-  await expect(page.getByRole('button', { name: 'Pause updates' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause updates' })).toHaveCount(0);
 
   const search = page.getByRole('searchbox', { name: 'Search requests' });
   await search.focus();

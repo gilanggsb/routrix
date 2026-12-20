@@ -46,9 +46,6 @@
         <span class="status-dot" aria-hidden="true"></span>
         {monitorState.status}
       </span>
-      <button class="rx-btn secondary" type="button" aria-pressed={monitorState.paused} onclick={monitorState.togglePause}>
-        {monitorState.paused ? 'Resume updates' : 'Pause updates'}
-      </button>
     </div>
   </div>
 

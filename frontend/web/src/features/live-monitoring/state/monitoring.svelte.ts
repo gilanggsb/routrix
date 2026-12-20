@@ -5,20 +5,33 @@ export class MonitoringState {
   snapshot = $state<MonitoringSnapshot | null>(null);
   status = $state<StreamStatus>('connecting');
   error = $state<string | null>(null);
-  paused = $state(false);
   private stream: MonitoringStream | null = null;
+  private removeVisibilityListener: (() => void) | null = null;
 
   mount = (): (() => void) => {
     this.stream = createMonitoringStream((view) => {
       this.snapshot = view.snapshot;
       this.status = view.status;
       this.error = view.error;
-      this.paused = view.status === 'paused';
     });
+    if (typeof document !== 'undefined') {
+      const handleVisibility = () => {
+        if (document.hidden) this.stream?.pause();
+        else this.stream?.resume();
+      };
+      if (document.hidden) this.stream.pause();
+      document.addEventListener('visibilitychange', handleVisibility);
+      this.removeVisibilityListener = () => {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      };
+    }
     return () => this.dispose();
   };
-  pause = (): void => { this.stream?.pause(); this.paused = true; };
-  resume = (): void => { this.stream?.resume(); this.paused = false; };
-  togglePause = (): void => { if (this.paused) this.resume(); else this.pause(); };
-  dispose = (): void => { this.stream?.dispose(); this.stream = null; };
+
+  dispose = (): void => {
+    this.removeVisibilityListener?.();
+    this.removeVisibilityListener = null;
+    this.stream?.dispose();
+    this.stream = null;
+  };
 }
