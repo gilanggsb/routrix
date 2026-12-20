@@ -12,7 +12,7 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
-        monitoring::HealthProbe,
+        monitoring::{HealthProbe, persistence::PersistenceCoordinator},
         usage::PricingSyncCoordinator,
     },
     shared::{
@@ -83,6 +83,7 @@ pub(crate) struct ProductionState {
     pub(crate) monitoring_sse_clients: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) monitoring_active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub(crate) monitoring_health_probe: Arc<HealthProbe>,
+    pub(crate) monitoring_persistence: Option<Arc<dyn PersistenceCoordinator>>,
     pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
     pub(crate) trust_cf_connecting_ip: bool,
@@ -125,6 +126,14 @@ impl ProductionState {
 
     pub(crate) fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
         self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
+    pub(crate) fn with_monitoring_persistence(
+        mut self,
+        coordinator: Arc<dyn PersistenceCoordinator>,
+    ) -> Self {
+        self.monitoring_persistence = Some(coordinator);
         self
     }
 
@@ -364,6 +373,7 @@ pub(crate) fn production_state_with_outbound_and_limiter(
             probe.prime_baseline();
             probe
         },
+        monitoring_persistence: None,
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),

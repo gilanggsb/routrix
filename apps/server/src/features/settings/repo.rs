@@ -175,10 +175,50 @@ impl Database {
     }
 }
 
+pub(crate) fn validate_monitoring_settings_patch(
+    patch: &Map<String, Value>,
+) -> Result<(), DbError> {
+    if patch.keys().any(|key| {
+        matches!(
+            key.as_str(),
+            "status" | "storedRequests" | "checkpointBytes" | "lastSavedAtMs" | "lastCleanupAtMs"
+        )
+    }) {
+        return Err(DbError::InvalidInput);
+    }
+    validate_monitoring_enum(
+        patch,
+        "monitoringFlushIntervalMinutes",
+        &[0, 1, 5, 15, 30, 60],
+    )?;
+    validate_monitoring_enum(
+        patch,
+        "monitoringRecentRetentionHours",
+        &[1, 6, 12, 24, 72, 168],
+    )?;
+    Ok(())
+}
+
+fn validate_monitoring_enum(
+    patch: &Map<String, Value>,
+    key: &str,
+    allowed: &[u64],
+) -> Result<(), DbError> {
+    if let Some(value) = patch.get(key)
+        && !value
+            .as_u64()
+            .is_some_and(|number| allowed.contains(&number))
+    {
+        return Err(DbError::InvalidInput);
+    }
+    Ok(())
+}
+
 pub(crate) async fn patch_settings_in(
     conn: &mut sqlx::SqliteConnection,
     patch: &Map<String, Value>,
 ) -> Result<Value, DbError> {
+    validate_monitoring_settings_patch(patch)?;
     if patch.contains_key("mitmSudoEncrypted")
         || patch.contains_key("mitmSudoConfigured")
         || patch.contains_key("password")

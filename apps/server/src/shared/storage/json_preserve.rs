@@ -192,5 +192,11 @@ pub fn project_settings_json(raw: Option<&str>) -> Result<Value, StorageError> {
     object.remove("password");
     object.remove("oidcClientSecret");
     object.insert("mitmSudoConfigured".to_owned(), Value::Bool(configured));
+    object
+        .entry("monitoringFlushIntervalMinutes".to_owned())
+        .or_insert_with(|| Value::from(5));
+    object
+        .entry("monitoringRecentRetentionHours".to_owned())
+        .or_insert_with(|| Value::from(24));
     Ok(Value::Object(object))
 }

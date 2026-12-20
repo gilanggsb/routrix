@@ -138,6 +138,20 @@ import { requireSession, submitChat } from '../src/features/auth/logic/session.t
 import { submitPasswordChange, validatePasswordChange } from '../src/features/auth/logic/password.ts';
 import { sendGatewayChatAction } from '../src/features/dashboard/logic/chat.ts';
 
+describe('settings advanced JSON precedence', () => {
+  it('keeps structured card values authoritative over Advanced JSON duplicates', () => {
+    const patch = buildSettingsPatch(
+      { fallbackStrategy: 'round-robin' },
+      JSON.stringify({ fallbackStrategy: 'fallback', monitoringFlushIntervalMinutes: 1 })
+    );
+    assert.equal(patch.ok, true);
+    if (patch.ok) {
+      assert.equal(patch.value.fallbackStrategy, 'round-robin');
+      assert.equal(patch.value.monitoringFlushIntervalMinutes, 1);
+    }
+  });
+});
+
 describe('dashboard action runner and shell logic', () => {
   it('formats 400 errors with prefix and keeps other status errors as-is', () => {
     assert.equal(formatActionError({ status: 400, error: 'Bad URL' }), 'Request rejected (400): Bad URL');

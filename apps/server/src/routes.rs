@@ -40,6 +40,7 @@ pub const USAGE: &str = "/api/usage";
 pub const USAGE_STATS: &str = "/api/usage/stats";
 pub const USAGE_STREAM: &str = "/api/usage/stream";
 pub const MONITORING_STREAM: &str = "/api/monitoring/stream";
+pub const MONITORING_HISTORY: &str = "/api/monitoring/history";
 pub const USAGE_HISTORY: &str = "/api/usage/history";
 pub const USAGE_BREAKDOWN: &str = "/api/usage/breakdown";
 pub const USAGE_REQUEST_DETAILS: &str = "/api/usage/request-details";

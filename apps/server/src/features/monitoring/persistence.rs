@@ -2,7 +2,9 @@ mod worker;
 
 use std::{
     collections::HashSet,
+    future::Future,
     path::PathBuf,
+    pin::Pin,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -127,6 +129,21 @@ pub(crate) struct Summary {
     pub(crate) last_cleanup_at_ms: Option<u64>,
 }
 
+pub(crate) trait PersistenceCoordinator: Send + Sync {
+    fn summary(&self) -> Summary;
+    fn clear(&self) -> Pin<Box<dyn Future<Output = Result<(), PersistenceError>> + Send + '_>>;
+    fn reconfigure(
+        &self,
+        patch: Map<String, Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, PersistenceError>> + Send + '_>>;
+    fn import(
+        &self,
+        keys: Arc<dyn ExternalKeyProvider>,
+        payload: Value,
+        portable: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<(), PersistenceError>> + Send + '_>>;
+}
+
 #[derive(Clone)]
 pub(crate) struct Coordinator {
     tx: mpsc::Sender<Command>,
@@ -141,6 +158,32 @@ enum Command {
     Shutdown(Reply),
     #[cfg(test)]
     Advance(Instant, Reply),
+}
+
+impl PersistenceCoordinator for Coordinator {
+    fn summary(&self) -> Summary {
+        Coordinator::summary(self)
+    }
+
+    fn clear(&self) -> Pin<Box<dyn Future<Output = Result<(), PersistenceError>> + Send + '_>> {
+        Box::pin(Coordinator::clear(self))
+    }
+
+    fn reconfigure(
+        &self,
+        patch: Map<String, Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, PersistenceError>> + Send + '_>> {
+        Box::pin(Coordinator::reconfigure(self, patch))
+    }
+
+    fn import(
+        &self,
+        keys: Arc<dyn ExternalKeyProvider>,
+        payload: Value,
+        portable: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<(), PersistenceError>> + Send + '_>> {
+        Box::pin(Coordinator::import(self, keys, payload, portable))
+    }
 }
 
 impl Coordinator {
@@ -188,6 +231,10 @@ impl Coordinator {
 
     pub(crate) fn summary(&self) -> Summary {
         *self.summary.borrow()
+    }
+
+    pub(crate) fn subscribe_summary(&self) -> watch::Receiver<Summary> {
+        self.summary.clone()
     }
 
     pub(crate) async fn reconfigure(

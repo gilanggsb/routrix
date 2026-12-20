@@ -7,10 +7,13 @@ Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md 
 
 ## Active: Live Monitoring Dashboard — Persistence & Cleanup continuation
 
+- 2026-12-20: User-approved T4 seam ruling recorded: T4 owns route/policy tests through an injected private `PersistenceCoordinator` trait; T5 owns production startup/shutdown. Cost is confined to private state injection, test router construction, and focused API tests; no launcher or public API expansion. T4 remains unchecked pending independent review.
+- 2026-12-20: T4 scoped recovery added the three missing explicit API regressions: TTL decrease dispatch, clear preservation of active/billing state, and import policy validation before fake-coordinator dispatch. All focused monitoring settings tests passed 8/8; no launcher work, public API expansion, staging, or commit.
+
 **Started:** 2026-12-20 18:27 +07:00
 **Goal:** Restore bounded recent dashboard history after restart; the previous dashboard entry below is historical context for the same work.
 **Plan:** .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md
-**Next:** T4 — authenticated monitoring settings, storage status, history and clear endpoints. T3 independently approved; persistence filter 7/7 and checkpoint filter 22/22 passed, with formatting and diff checks.
+**Next:** T5 — production startup restore and bounded graceful shutdown flush. T4 independently approved; monitoring settings 8/8, frontend precedence 93/93, check 0 diagnostics, formatting and diff checks passed.
 
 ### Decisions
 

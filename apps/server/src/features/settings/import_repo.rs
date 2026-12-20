@@ -25,7 +25,10 @@ use crate::{
     },
 };
 
-use super::legacy_9router::{is_legacy_9router_payload, normalize_9router_import_payload};
+use super::{
+    legacy_9router::{is_legacy_9router_payload, normalize_9router_import_payload},
+    repo::validate_monitoring_settings_patch,
+};
 
 struct ValidatedImport<'a> {
     settings: &'a Map<String, Value>,
@@ -95,6 +98,7 @@ pub(crate) async fn import_payload_in<T>(
         .as_object()
         .ok_or(DbError::InvalidInput)?;
     let validated = validate_import_bundle(object, key_provider, allow_legacy_plaintext)?;
+    validate_monitoring_settings_patch(validated.settings)?;
 
     let policy = policy(validated.settings)?;
     let existing_mitm = load_existing_mitm_sudo(tx).await?;

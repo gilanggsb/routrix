@@ -256,12 +256,13 @@ async fn checkpoint_busy_preserves_commit_point_and_retries_next_interval() {
     );
     assert!(updates.try_recv().is_err());
     assert_eq!(f.recent(), 2);
-    assert!(
-        f.db.get_settings_projected()
-            .await
-            .unwrap()
-            .get("monitoringFlushIntervalMinutes")
-            .is_none()
+    assert_eq!(
+        f.db.get_settings_projected().await.unwrap()["monitoringFlushIntervalMinutes"],
+        5
+    );
+    assert_eq!(
+        f.db.get_settings_projected().await.unwrap()["monitoringRecentRetentionHours"],
+        24
     );
     f.tick(10).await.unwrap();
     assert_eq!(f.writes().await, 1);

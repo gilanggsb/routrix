@@ -17,6 +17,8 @@ _Run or resume: read `references/plan-execute.md`._
 **Security:** Kebocoran data di disk/backup → T1/T2 `checkpoint_privacy`, `checkpoint_backup`; checkpoint rusak/besar → T2 `checkpoint_invalid`; clear/patch tanpa otorisasi atau stale write setelah hapus → T3/T4 `checkpoint_ordering`, `monitoring_settings_auth`.
 **Created:** 2026-12-20 18:07 (+07:00)
 **Updated:** 2026-12-20 20:20 (+07:00)
+**T4 seam ruling (2026-12-20):** T4 may use an injected private `PersistenceCoordinator` trait for route/policy tests; T5 alone owns production startup/shutdown wiring. This avoids waiting on launcher work while keeping the seam private, with low adapter cost limited to `ProductionState`, test router construction, and focused API tests.
+**T4 recovery (2026-12-20):** User approved three explicit regressions because the first T4 pass lacked direct assertions for TTL-decrease dispatch, clear preservation of active/billing state, and import validation ordering. Recovery cost was limited to the existing private fake seam and focused API tests; no launcher or public API scope was added.
 
 ## Tasks
 
@@ -51,7 +53,7 @@ Path relatif: `S = apps/server/src`, `W = frontend/web`, `F = W/src/features`. U
 - Test: `checkpoint_ordering`, `checkpoint_off`, `checkpoint_busy`: race clear vs flush, interval berubah saat tick, import vs outstanding write, clear dua kali, DB locked, gagal delete tidak melaporkan sukses, TTL saat Off, tanpa subscriber dan banyak tab, nol write per chunk.
 - Verify: `cargo test --workspace --offline --locked checkpoint` → lulus; buktikan write count berdasarkan interval, bukan request.
 
-### [ ] T4. Settings, status storage dan mutation terotorisasi
+### [x] T4. Settings, status storage dan mutation terotorisasi
 
 - Waits on: T3
 - Files: `S/features/settings/{handlers,repo,import_repo}.rs`, `S/features/monitoring/mod.rs`, baru `S/features/monitoring/history.rs`, `S/{routes,api}.rs`, `S/api_tests/mod.rs`, baru `S/api_tests/monitoring_settings_tests.rs`.
