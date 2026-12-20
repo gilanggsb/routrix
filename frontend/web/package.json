@@ -11,7 +11,7 @@
     "build": "vite build && node scripts/write-csp-hashes.mjs",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test:unit": "node --experimental-strip-types --test tests/feature-logic.test.ts tests/console-log.test.ts",
+    "test:unit": "node --experimental-strip-types --test tests/feature-logic.test.ts tests/console-log.test.ts tests/live-monitoring.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:production-auth": "node scripts/run-production-auth-e2e.mjs",
     "test:e2e:dashboard": "node scripts/run-dashboard-e2e.mjs"

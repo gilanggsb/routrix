@@ -10,7 +10,8 @@ export const APP_ROUTES = {
   proxyPools: '/dashboard/proxy-pools',
   usage: '/dashboard/usage',
   consoleLog: '/dashboard/console-log',
-  settings: '/dashboard/settings'
+  settings: '/dashboard/settings',
+  liveMonitoring: '/dashboard/live-monitoring'
 } as const;
 
 export const API_ROUTES = {
@@ -52,6 +53,7 @@ export const API_ROUTES = {
   usageRequestDetailsOptions: '/api/usage/request-details/options',
   consoleLogs: '/api/console-logs',
   consoleLogsStream: '/api/console-logs/stream',
+  monitoringStream: '/api/monitoring/stream',
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',
   settingsDatabase: '/api/settings/database'

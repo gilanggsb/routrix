@@ -3,7 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261218-05-ci-cache.md (done)
+Latest plan: .grimoire/plans/20261220-01-live-monitoring-dashboard.md (in-progress)
+
+## In Progress: Live Monitoring Dashboard
+
+**Started:** 2026-12-20 | **Branch:** `feat/live-monitoring-dashboard` | **Plan:** `.grimoire/plans/20261220-01-live-monitoring-dashboard.md`
+**Baseline:** `4ce54d8` (working tree was clean before coordinator bookkeeping; user-approved untracked plan and `mockup/` are preserved untouched, and this progress entry is the intentional coordinator edit).
+**Decisions:** User approved T1–T6, including expanded T2/T3 scope, null/Unavailable metrics without real sources, consistent anonymous labels, `ProductionState` started `Instant`, split modules, nav test updates, and production E2E config if feasible. Commits are allowed one per completed task; no push/merge.
+**Progress:** Revised T1 was independently approved after red-first regressions and green validation (16 focused tests). Committed as `390b477` (`T1: add bounded monitoring collector and health probes`). T2 independently approved after two fix rounds and a 357-test workspace run; committed as `21641e7` (`T2: instrument gateway request lifecycle`). T3 independently approved and committed as `774b85c` (`T3: expose authenticated monitoring event stream`); 361 workspace tests passed. T4 review ruling: null byte/duration helpers return `Unknown`; `Unavailable` remains reserved for unsupported host/system metrics, while `contextWindowMax` null remains `Unknown`. Fix round 1 evidence: from `frontend/web`, red-first command `node --experimental-strip-types --test tests/live-monitoring.test.ts` against the original helpers produced `10 passed, 2 failed`; `formatBytes(null)` was actual `Unavailable`, expected `Unknown`, and `formatDuration(null)` was actual `Unavailable`, expected `Unknown`. After the approved helper/test update, the same command produced `12 passed, 0 failed`. Check command `npm --prefix frontend/web run check` produced `svelte-check found 0 errors and 0 warnings`. Preservation evidence: `git diff --cached --quiet` confirmed no staged changes; `git diff --check` passed; `mockup/` files were unchanged and not touched. The fix-round scoped edits were limited to `frontend/web/src/features/live-monitoring/logic/monitoring-pure.ts`, `frontend/web/tests/live-monitoring.test.ts`, and this progress record; the existing T4 plan documentation was preserved. Plan and mockup remain untracked; mockup unchanged.
 
 ## Done: Percepat CI Routrix — Phase 1 dan 2
 
