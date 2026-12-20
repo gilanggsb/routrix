@@ -400,7 +400,7 @@ test('long provider and model names fit at mobile and desktop widths', async ({ 
   }
 });
 
- test('responsive layout matches overview structure and captures sanitized fixtures', async ({ page }) => {
+ test('responsive layout matches overview structure and captures sanitized fixtures', async ({ page }, testInfo) => {
   await fixture(page);
   await sourceEvent(page, 'message', snapshot);
   const testChat = page.getByRole('link', { name: 'Test Chat', exact: true });
@@ -426,7 +426,7 @@ test('long provider and model names fit at mobile and desktop widths', async ({ 
     } else {
       expect(models!.x).toBeGreaterThan(usage!.x);
     }
-    await page.screenshot({ path: `/private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode/routrix-overview/actual-${width}.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath(`actual-${width}.png`), fullPage: true });
   }
 });
 
@@ -439,7 +439,7 @@ test('gateway offline banner and connecting pill use honest status colors', asyn
   await expect(pill).toHaveClass(/\bneutral\b/);
 });
 
-test('routing overview scrolls to align with provider overview and gateway shows copyable Base URL', async ({ page }) => {
+test('routing overview scrolls to align with provider overview and gateway shows copyable Base URL', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixture(page, { manyRouting: true, sessionOrigin: 'https://routrix.example.com' });
   await sourceEvent(page, 'message', snapshot);
@@ -457,14 +457,14 @@ test('routing overview scrolls to align with provider overview and gateway shows
     await page.waitForTimeout(250);
     const dimensions = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
     expect(dimensions).toEqual({ scrollWidth: width, clientWidth: width });
-    await page.screenshot({ path: `/private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode/routrix-overview/actual-scroll-baseurl-${width}.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath(`actual-scroll-baseurl-${width}.png`), fullPage: true });
   }
 });
 
-test('onboarding fixture retains configuration actions', async ({ page }) => {
+test('onboarding fixture retains configuration actions', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await fixture(page, { providers: [] });
   await page.waitForTimeout(250);
   await expect(page.getByRole('heading', { name: 'Complete your configuration' })).toBeVisible();
-  await page.screenshot({ path: '/private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode/routrix-overview/actual-onboarding-390.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('actual-onboarding-390.png'), fullPage: true });
 });
