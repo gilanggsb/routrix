@@ -15,8 +15,10 @@
     breakdown,
     loading,
     error,
-    onretry
+    onretry,
+    initialDimension
   }: {
+    initialDimension?: 'models' | 'providers' | 'accounts' | 'apiKeys';
     breakdown: UsageBreakdownResponse | null;
     loading: boolean;
     error: string | null;
@@ -33,6 +35,14 @@
   let providerMetric = $state<ChartMetric>('tokens');
   let modelMetric = $state<ChartMetric>('tokens');
   let dimension = $state<BreakdownDim>('models');
+  let lastInitialDimension = $state<BreakdownDim | undefined>(undefined);
+
+  $effect(() => {
+    if (initialDimension && initialDimension !== lastInitialDimension) {
+      dimension = initialDimension;
+      lastInitialDimension = initialDimension;
+    }
+  });
   let tableMode = $state<TableMode>('costs');
   let expandedGroups = $state<Record<string, boolean>>({});
   let nowMs = $state(Date.now());

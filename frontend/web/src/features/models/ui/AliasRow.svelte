@@ -10,6 +10,7 @@
     ontoggleSelect: (alias: string, checked: boolean) => void;
     onedit: (entry: AliasEntry) => void;
     ondelete: (alias: string) => void;
+    highlighted?: boolean;
   }
 
   let {
@@ -18,11 +19,12 @@
     busy = false,
     ontoggleSelect,
     onedit,
-    ondelete
+    ondelete,
+    highlighted = false
   }: Props = $props();
 </script>
 
-<div class="combo-row-card rx-card" data-alias-row={entry.alias}>
+<div class="combo-row-card rx-card" id={`alias-${entry.alias}`} class:models-target-highlight={highlighted} data-alias-row={entry.alias}>
   <div class="combo-row-left">
     <input
       type="checkbox"

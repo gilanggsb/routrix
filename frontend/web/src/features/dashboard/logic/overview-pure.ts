@@ -13,6 +13,21 @@ export function configurationChecklist(providers: number | null, keys: number | 
   return { providers: providers === 0, keys: keys === 0 };
 }
 
+export function clientBaseUrl(origin: unknown): { label: 'Base URL' | 'API Path'; value: string } {
+  if (typeof origin !== 'string') return { label: 'API Path', value: '/v1' };
+  const trimmed = origin.trim();
+  if (!trimmed) return { label: 'API Path', value: '/v1' };
+  try {
+    const parsed = new URL(trimmed);
+    const validScheme = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    const pureOrigin = parsed.pathname === '/' && !parsed.search && !parsed.hash && !parsed.username && !parsed.password;
+    if (!validScheme || !pureOrigin) return { label: 'API Path', value: '/v1' };
+    return { label: 'Base URL', value: `${parsed.origin}/v1` };
+  } catch {
+    return { label: 'API Path', value: '/v1' };
+  }
+}
+
 export async function copyApiPath(value: string, clipboard: Pick<Clipboard, 'writeText'> | undefined): Promise<boolean> {
   if (!clipboard) return false;
   try {

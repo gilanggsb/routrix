@@ -12,6 +12,7 @@
     onstrategyChange: (combo: ComboItem, nextKind: string) => void;
     onedit: (combo: ComboItem) => void;
     ondelete: (id: string) => void;
+    highlighted?: boolean;
   }
 
   let {
@@ -21,7 +22,8 @@
     ontoggleSelect,
     onstrategyChange,
     onedit,
-    ondelete
+    ondelete,
+    highlighted = false
   }: Props = $props();
 
   let models = $derived(comboModelStrings(combo));
@@ -29,7 +31,7 @@
   let extraCount = $derived(Math.max(0, models.length - 3));
 </script>
 
-<div class="combo-row-card rx-card" data-combo-row={combo.name}>
+<div class="combo-row-card rx-card" id={`combo-${combo.id}`} class:models-target-highlight={highlighted} data-combo-row={combo.name}>
   <div class="combo-row-left">
     <input
       type="checkbox"

@@ -1,5 +1,7 @@
-import type { ProviderConnection } from '../../../lib/api-client.ts';
+import type { ProviderConnection, UsageModelProviderDetail } from '../../../lib/api-client.ts';
 import type { RecentRequestSnapshot, UsageLiveSnapshot } from '../../usage/logic/topology.ts';
+
+export type OverviewModelDetail = Pick<UsageModelProviderDetail, 'model' | 'requestedModel'>;
 
 export interface ProviderOverviewItem {
   provider: string;
@@ -22,11 +24,40 @@ export function providerOverview(
   return [...grouped.values()].sort((a, b) => a.provider.localeCompare(b.provider));
 }
 
-export function displayRequestModel(requestedModel: string | null | undefined, model: string | null | undefined): string {
+export function displayRequestModel(
+  requestedModel: string | null | undefined,
+  model: string | null | undefined,
+  details: ReadonlyArray<OverviewModelDetail> = []
+): string {
   const requested = requestedModel?.trim() ?? '';
   const actual = model?.trim() ?? '';
-  if (requested && actual && requested !== actual) return `${requested} → ${actual}`;
-  return actual || requested || '—';
+  const known = details.find((item) => {
+    const detailModel = typeof item.model === 'string' ? item.model.trim() : '';
+    const detailRequested = typeof item.requestedModel === 'string' ? item.requestedModel.trim() : '';
+    return detailModel === actual && (!requested || detailRequested === requested);
+  }) ?? (requested ? details.find((item) => typeof item.requestedModel === 'string' && item.requestedModel.trim() === requested) : undefined);
+  const resolved = typeof known?.model === 'string' ? known.model.trim() : actual;
+  if (!resolved && !requested) return 'Unknown model';
+  if (requested && resolved && requested !== resolved) return `${requested} → ${resolved}`;
+  return resolved || requested;
+}
+
+export function normalizeProviderLabels(labels: Readonly<Record<string, unknown>>): Record<string, string> {
+  return Object.fromEntries(Object.entries(labels).flatMap(([provider, label]) => {
+    if (typeof provider !== 'string' || typeof label !== 'string') return [];
+    const normalizedProvider = provider.trim().toLowerCase();
+    const normalizedLabel = label.trim();
+    return normalizedProvider && normalizedLabel ? [[normalizedProvider, normalizedLabel]] : [];
+  }));
+}
+
+export function displayProvider(provider: string | null | undefined, labels: Readonly<Record<string, unknown>> = {}): string {
+  const raw = typeof provider === 'string' ? provider.trim() : '';
+  if (!raw) return 'Unknown provider';
+  const label = normalizeProviderLabels(labels)[raw.toLowerCase()];
+  if (label) return label;
+  if (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(raw)) return 'Unknown provider';
+  return raw;
 }
 
 export function recentOverviewRequests<T extends RecentRequestSnapshot>(requests: ReadonlyArray<T>): T[] {

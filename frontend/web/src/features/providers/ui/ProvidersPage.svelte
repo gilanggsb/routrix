@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { APP_ROUTES } from '../../../lib/routes';
@@ -13,15 +13,52 @@
   import ProvidersCatalogView from './ProvidersCatalogView.svelte';
   import './ProvidersPage.css';
 
-  const state = new ProvidersState();
+  const providersState = new ProvidersState();
 
   let selectedProviderId = $derived(page.url.searchParams.get('provider'));
-  let selectedCard = $derived(state.findCard(selectedProviderId));
+  let selectedCard = $derived(providersState.findCard(selectedProviderId));
   let selectedPrefix = $derived(selectedCard ? resolveProviderModelPrefix(selectedCard) : '');
-  let selectedModelRows = $derived(selectedCard ? state.modelRowsFor(selectedCard) : []);
+  let selectedModelRows = $derived(selectedCard ? providersState.modelRowsFor(selectedCard) : []);
+
+  let target = $derived(page.url.searchParams.get('target'));
+  let highlightedTarget = $state('');
+  let navigationKey = $derived(`${page.url.pathname}?${page.url.searchParams.toString()}`);
+  let focusedNavigationKey = $state('');
+
+  function focusTarget(id: string) {
+    const element = document.getElementById(id);
+    if (!element) return;
+    element.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const focusable = element.querySelector<HTMLElement>('h2, h3, [tabindex]') ?? element;
+    if (!focusable.hasAttribute('tabindex')) focusable.setAttribute('tabindex', '-1');
+    focusable.focus({ preventScroll: true });
+    highlightedTarget = id;
+    window.setTimeout(() => { if (highlightedTarget === id) highlightedTarget = ''; }, 900);
+  }
+
+  $effect(() => {
+    const requested = selectedProviderId ? 'provider-detail-target' : target === 'connections' ? 'provider-connections-target' : '';
+    const key = navigationKey;
+    if (!requested || providersState.loading || (selectedProviderId && !selectedCard) || focusedNavigationKey === key) return;
+    let cancelled = false;
+    const observer = new MutationObserver(() => {
+      if (cancelled || !document.getElementById(requested)) return;
+      observer.disconnect();
+      void tick().then(() => { if (!cancelled) { focusTarget(requested); focusedNavigationKey = key; } });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    void tick().then(() => {
+      if (!cancelled && document.getElementById(requested)) {
+        observer.disconnect();
+        focusTarget(requested);
+        focusedNavigationKey = key;
+      }
+    });
+    return () => { cancelled = true; observer.disconnect(); };
+  });
 
   onMount(() => {
-    void state.loadAll();
+    void providersState.loadAll();
   });
 
   function openProvider(id: string) {
@@ -34,49 +71,51 @@
 </script>
 
 <div class="providers-page">
-  <StatusBanner errorMsg={state.ui.errorMsg} notice={state.ui.notice} />
+  <StatusBanner errorMsg={providersState.ui.errorMsg} notice={providersState.ui.notice} />
 
   {#if selectedProviderId}
-    {#if state.loading && !selectedCard}
+    {#if providersState.loading && !selectedCard}
       <section class="rx-card">
         <p class="rx-muted">Loading provider details…</p>
       </section>
     {:else if selectedCard}
+      <div id="provider-detail-target" class:provider-target-highlight={highlightedTarget === 'provider-detail-target'}>
       <ProviderDetailView
         card={selectedCard}
         prefix={selectedPrefix}
         modelRows={selectedModelRows}
-        busy={state.ui.busy}
+        busy={providersState.ui.busy}
         onback={backToGrid}
-        onaddConnection={() => state.openAddConnectionModal(selectedCard)}
-        oneditConnection={state.openEditConnectionModal}
+        onaddConnection={() => providersState.openAddConnectionModal(selectedCard)}
+        oneditConnection={providersState.openEditConnectionModal}
         ondeleteConnection={(id) =>
-          void state.deleteConnection(
+          void providersState.deleteConnection(
             id,
             selectedCard.connections.find((conn) => conn.id === id)?.name
           )}
-        ondeleteSelectedConnections={(ids) => void state.deleteSelectedConnections(ids)}
+        ondeleteSelectedConnections={(ids) => void providersState.deleteSelectedConnections(ids)}
         onreorderConnection={(id, dir) =>
-          void state.reorderConnection(selectedCard.connections, id, dir)}
+          void providersState.reorderConnection(selectedCard.connections, id, dir)}
         ontestConnection={(id) =>
-          void state.testConnection(
+          void providersState.testConnection(
             id,
             selectedCard.connections.find((conn) => conn.id === id)?.name
           )}
-        ontestAllConnections={() => void state.testAllConnections(selectedCard.connections)}
-        ontoggleConnection={(conn, next) => void state.toggleConnectionActive(conn, next)}
-        oneditNode={state.openEditNodeModal}
-        ontestNode={(id) => void state.testNode(id, selectedCard.node?.name)}
+        ontestAllConnections={() => void providersState.testAllConnections(selectedCard.connections)}
+        ontoggleConnection={(conn, next) => void providersState.toggleConnectionActive(conn, next)}
+        oneditNode={providersState.openEditNodeModal}
+        ontestNode={(id) => void providersState.testNode(id, selectedCard.node?.name)}
         ondeleteNode={(id) =>
-          void state.deleteNode(id, selectedCard.node?.name, () => {
+          void providersState.deleteNode(id, selectedCard.node?.name, () => {
             if (selectedProviderId === id) backToGrid();
           })}
-        onaddModel={(modelInput) => state.addModel(selectedPrefix, modelInput, selectedModelRows)}
-        ondeleteModel={(aliasKey) => void state.deleteModel(aliasKey)}
+        onaddModel={(modelInput) => providersState.addModel(selectedPrefix, modelInput, selectedModelRows)}
+        ondeleteModel={(aliasKey) => void providersState.deleteModel(aliasKey)}
         onimportModels={(connId) =>
-          void state.importModels(connId, selectedPrefix, selectedModelRows)}
-        ontestModel={state.testModel}
+          void providersState.importModels(connId, selectedPrefix, selectedModelRows)}
+        ontestModel={providersState.testModel}
       />
+      </div>
     {:else}
       <section class="rx-card empty-connections">
         <p class="empty-title">Provider "{selectedProviderId}" not found</p>
@@ -85,48 +124,50 @@
       </section>
     {/if}
   {:else}
+    <div id="provider-connections-target" class:provider-target-highlight={highlightedTarget === 'provider-connections-target'}>
     <ProvidersCatalogView
-      catalog={state.catalog}
-      loading={state.loading}
-      busy={state.ui.busy}
-      showAllApiKey={state.showAllApiKey}
+      catalog={providersState.catalog}
+      loading={providersState.loading}
+      busy={providersState.ui.busy}
+      showAllApiKey={providersState.showAllApiKey}
       onopenProvider={openProvider}
-      onaddConnection={() => state.openAddConnectionModal(null)}
-      onaddNode={state.openAddNodeModal}
-      ontoggleProvider={(c, next) => void state.toggleProviderActive(c, next)}
-      ontoggleShowAllApiKey={state.toggleShowAllApiKey}
+      onaddConnection={() => providersState.openAddConnectionModal(null)}
+      onaddNode={providersState.openAddNodeModal}
+      ontoggleProvider={(c, next) => void providersState.toggleProviderActive(c, next)}
+      ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
     />
+    </div>
   {/if}
 
   <ModalDialog
-    open={state.showConnectionModal}
-    title={state.editingConn
-      ? `Edit Connection (${state.editingConn.name})`
+    open={providersState.showConnectionModal}
+    title={providersState.editingConn
+      ? `Edit Connection (${providersState.editingConn.name})`
       : 'Add Provider Connection'}
-    onclose={state.closeConnectionModal}
+    onclose={providersState.closeConnectionModal}
   >
     <ProviderConnectionForm
-      editing={state.editingConn}
-      defaultProvider={state.connectionDefaultProvider}
-      defaultBaseUrl={state.connectionDefaultBaseUrl}
-      providerOptions={state.providerFormOptions}
-      busy={state.ui.busy}
-      onsubmitConnection={state.saveConnection}
-      oncancel={state.closeConnectionModal}
+      editing={providersState.editingConn}
+      defaultProvider={providersState.connectionDefaultProvider}
+      defaultBaseUrl={providersState.connectionDefaultBaseUrl}
+      providerOptions={providersState.providerFormOptions}
+      busy={providersState.ui.busy}
+      onsubmitConnection={providersState.saveConnection}
+      oncancel={providersState.closeConnectionModal}
     />
   </ModalDialog>
 
   <ModalDialog
-    open={state.showNodeModal}
-    title={state.editingNode ? `Edit Node (${state.editingNode.name})` : 'Add Provider Node'}
-    onclose={state.closeNodeModal}
+    open={providersState.showNodeModal}
+    title={providersState.editingNode ? `Edit Node (${providersState.editingNode.name})` : 'Add Provider Node'}
+    onclose={providersState.closeNodeModal}
   >
     <ProviderNodeForm
-      editing={state.editingNode}
-      defaultType={state.defaultNodeType}
-      busy={state.ui.busy}
-      onsubmitNode={state.saveNode}
-      oncancel={state.closeNodeModal}
+      editing={providersState.editingNode}
+      defaultType={providersState.defaultNodeType}
+      busy={providersState.ui.busy}
+      onsubmitNode={providersState.saveNode}
+      oncancel={providersState.closeNodeModal}
     />
   </ModalDialog>
 </div>
