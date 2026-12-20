@@ -14,8 +14,11 @@ use crate::{
     },
     shared::{
         db_core::{
-            DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
-            helpers::{bool_int, gateway_key_hash, opt_str, req_str, require_array},
+            CHECKPOINT_SCOPE, DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1,
+            SCHEMA_VERSION,
+            helpers::{
+                bool_int, gateway_key_hash, is_monitoring_kv_row, opt_str, req_str, require_array,
+            },
         },
         keys::{ExternalKeyProvider, KeyMaterial, open_string},
         storage::{open_sensitive_json_fields, seal_sensitive_json_fields},
@@ -76,6 +79,11 @@ impl Database {
         for &statement in DELETE_ALL_TABLES {
             sqlx::query(statement).execute(&mut *tx).await?;
         }
+        // T3/T4 will coordinate successful-import checkpoint invalidation.
+        sqlx::query("DELETE FROM kv WHERE scope != ?")
+            .bind(CHECKPOINT_SCOPE)
+            .execute(&mut *tx)
+            .await?;
         insert_settings_preserving_mitm(&mut tx, validated.settings, existing_mitm).await?;
         insert_validated_entities(&mut tx, &validated).await?;
         tx.commit().await?;
@@ -111,6 +119,10 @@ fn validate_import_bundle<'a>(
     key_provider: &dyn ExternalKeyProvider,
     allow_legacy_plaintext: bool,
 ) -> Result<ValidatedImport<'a>, DbError> {
+    let kv = require_array(object, "kv")?;
+    if kv.iter().any(is_monitoring_kv_row) {
+        return Err(DbError::InvalidInput);
+    }
     let settings = object
         .get("settings")
         .and_then(Value::as_object)
@@ -151,7 +163,7 @@ fn validate_import_bundle<'a>(
         proxy_pools,
         api_keys,
         combos: require_array(object, "combos")?,
-        kv: require_array(object, "kv")?,
+        kv,
         usage_history: require_array(object, "usageHistory")?,
         usage_daily: require_array(object, "usageDaily")?,
         request_details: require_array(object, "requestDetails")?,

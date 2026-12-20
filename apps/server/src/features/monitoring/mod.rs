@@ -1,3 +1,4 @@
+mod checkpoint_repo;
 pub mod health;
 mod os_probe;
 mod stream;

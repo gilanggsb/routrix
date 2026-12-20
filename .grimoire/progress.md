@@ -10,7 +10,7 @@ Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md 
 **Started:** 2026-12-20 18:27 +07:00
 **Goal:** Restore bounded recent dashboard history after restart; the previous dashboard entry below is historical context for the same work.
 **Plan:** .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md
-**Next:** T2 — isolated checkpoint storage and backup protection. T1 independently approved after one review fix round (7 focused tests passed; format and tracked diff checks passed).
+**Next:** T3 — serialized checkpoint worker, expiry, and clear. T2 independently approved after the actual legacy file import regression; 16 checkpoint and 22 import tests passed, as did formatting and tracked diff checks.
 
 ### Log
 
@@ -19,6 +19,7 @@ Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md 
 - 2026-12-20 18:46: User explicitly approved revised T1 recovery from the partial tree at the same HEAD with an empty index. T1 only in this execution; no staging or commit.
 - 2026-12-20 18:52: Checkpoint recovery: prior stub red 0 passed/3 failed; distinct compile-red had 12 errors (missing helpers/imports and timestamp conversions). After repair, first run 4 passed/1 failed because the new fixture expected 32 stages instead of the existing 31-stage limit. Final checkpoint 5/5; monitoring 34/34; workspace lib 329/329. Full serialized fixture 165,372 bytes at production cap and 4,272 bytes at a forced 4,284-byte cap.
 - 2026-12-20 18:59: T1 independent review fix round 1: stale cutoffs no longer purge newer live rows; rollback still rejects future restored history. Count `other` at stream start/finish. Red 5 passed/2 failed; green checkpoint 7/7, monitoring 36/36. Full fixture 165,372 bytes; reduced cap 4,272 bytes at 4,284. T1 remains unchecked pending review.
+- 2026-12-20 19:51: T2 revised recovery: diagnosed foreign revision deletion (decode-before-revision and oversized-row-as-missing paths), then added SQL-bounded CASE load, fixed-reason warnings, v1-only invalid/expiry deletion, unknown/oversized revision preservation, transaction-scoped read/revalidate/upsert, isolated export/import filters, and tests. Historical red runs preserved: 7 pass/6 fail, then 12 pass/1 fail before the last unstaged edit. Red current: `checkpoint_invalid_oversized_unknown_is_preserved` failed with row bytes 0 vs 1,048,599; green current checkpoint 15/15 and import 21/21. Measurement: logical before/after 1,569/1,569 bytes; physical DB before/after 4,096/135,168 and WAL 206,032/4,120,032; cleared physical DB/WAL 135,168/4,120,032. No physical shrink claimed. T2 remains unchecked; no T3/T4 wiring.
 
 ## In Progress: Live Monitoring Dashboard
 

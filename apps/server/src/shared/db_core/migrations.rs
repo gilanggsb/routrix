@@ -17,7 +17,6 @@ pub(crate) const DELETE_ALL_TABLES: &[&str] = &[
     "DELETE FROM proxyPools",
     "DELETE FROM apiKeys",
     "DELETE FROM combos",
-    "DELETE FROM kv",
     "DELETE FROM usageHistory",
     "DELETE FROM usageDaily",
     "DELETE FROM apiKeyUsage",

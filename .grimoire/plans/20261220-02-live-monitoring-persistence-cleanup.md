@@ -15,7 +15,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** Pruning usage/billing/requestDetails, VACUUM otomatis, tuning WAL, migrasi, backup fisik, multi-writer, perubahan pengukuran OS, cache serialisasi SSE dan mengubah refresh 2 detik.
 **Security:** Kebocoran data di disk/backup → T1/T2 `checkpoint_privacy`, `checkpoint_backup`; checkpoint rusak/besar → T2 `checkpoint_invalid`; clear/patch tanpa otorisasi atau stale write setelah hapus → T3/T4 `checkpoint_ordering`, `monitoring_settings_auth`.
 **Created:** 2026-12-20 18:07 (+07:00)
-**Updated:** 2026-12-20 19:01 (+07:00)
+**Updated:** 2026-12-20 20:02 (+07:00)
 
 ## Tasks
 
@@ -32,7 +32,7 @@ Path relatif: `S = apps/server/src`, `W = frontend/web`, `F = W/src/features`. U
 - Test: `checkpoint_privacy`, `checkpoint_bounds`, `checkpoint_restore`: data sintetis sensitif absen, UTF-8 tepat batas/lebih, sampel tepat TTL dibuang, masa depan/clock skew aman, ID unik setelah boot, model sejajar, active baru tidak tercampur, tidak ada replay fingerprint atau metrik proses lama.
 - Verify: `cargo test --workspace --lib --offline --locked checkpoint` → semua lulus; catat ukuran fixture penuh sebelum/sesudah pembatasan.
 
-### [ ] T2. Storage terisolasi dan proteksi export/import
+### [x] T2. Storage terisolasi dan proteksi export/import (revised)
 
 - Waits on: T1
 - Files: baru `S/features/monitoring/{checkpoint_repo,checkpoint_repo_tests}.rs`; edit `S/features/monitoring/mod.rs`, `S/features/settings/{export_repo,import_repo,legacy_9router}.rs` sesuai jalur bersama, `S/shared/db_core/mod.rs` bila perlu.
