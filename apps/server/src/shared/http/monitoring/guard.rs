@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::db::ExecutionCandidate;
 
 use super::{
-    super::monitoring_metadata::{ActiveStage, RequestLifecycle, StageEvent},
+    super::monitoring_metadata::{ActiveStage, RequestLifecycle, StageEntry, StageEvent},
     ApiKeyLabel, MonitoringTracker, RequestOutcome, RequestSnapshot, bucket_at,
     estimate_context_breakdown, now_ms,
 };
@@ -44,10 +44,14 @@ impl MonitoringGuard {
     }
 
     pub fn routing(&self) {
-        self.update(|item| item.record_stage(ActiveStage::Routing, StageEvent::Routing));
+        let elapsed_ms = self.elapsed_ms();
+        self.update(|item| {
+            item.record_stage(ActiveStage::Routing, StageEvent::Routing, elapsed_ms)
+        });
     }
 
     pub fn attempt(&self, candidate: &ExecutionCandidate) {
+        let elapsed_ms = self.elapsed_ms();
         self.update(|item| {
             let provider = item.metadata.set_provider(candidate);
             item.record_stage(
@@ -56,17 +60,28 @@ impl MonitoringGuard {
                     provider,
                     warning: None,
                 },
+                elapsed_ms,
             );
         });
     }
 
     pub fn fallback(&self, status: Option<StatusCode>) {
+        let elapsed_ms = self.elapsed_ms();
         self.update(|item| {
             let reason = status.into();
-            if let Some(StageEvent::Attempt { warning, .. }) = item.telemetry.stages.last_mut() {
+            if let Some(StageEvent::Attempt { warning, .. }) = item
+                .telemetry
+                .stages
+                .last_mut()
+                .map(|entry| &mut entry.event)
+            {
                 *warning = Some(reason);
             }
-            item.record_stage(ActiveStage::Fallback, StageEvent::Fallback { reason });
+            item.record_stage(
+                ActiveStage::Fallback,
+                StageEvent::Fallback { reason },
+                elapsed_ms,
+            );
         });
     }
 
@@ -84,6 +99,7 @@ impl MonitoringGuard {
     }
 
     pub fn stream_progress(&self, bytes: usize, content: bool) {
+        let elapsed_ms = self.elapsed_ms();
         self.update(|item| {
             let stats = &mut item.telemetry;
             stats.response_bytes = Some(
@@ -94,10 +110,9 @@ impl MonitoringGuard {
             );
             stats.response_chunks = Some(stats.response_chunks.unwrap_or(0).saturating_add(1));
             if content && stats.ttft_ms.is_none() {
-                stats.ttft_ms =
-                    Some(u64::try_from(self.received_at.elapsed().as_millis()).unwrap_or(u64::MAX));
-                item.push_stage(StageEvent::FirstToken);
-                item.record_stage(ActiveStage::Streaming, StageEvent::Streaming);
+                stats.ttft_ms = Some(elapsed_ms);
+                item.push_stage(StageEvent::FirstToken, elapsed_ms);
+                item.record_stage(ActiveStage::Streaming, StageEvent::Streaming, elapsed_ms);
             }
         });
     }
@@ -110,6 +125,10 @@ impl MonitoringGuard {
         });
     }
 
+    fn elapsed_ms(&self) -> u64 {
+        u64::try_from(self.received_at.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
     fn update(&self, update: impl FnOnce(&mut RequestSnapshot)) {
         if let Some((tracker, id)) = &self.tracked {
             let mut state = tracker.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -117,7 +136,8 @@ impl MonitoringGuard {
                 let starting = item.telemetry.response_chunks.is_none();
                 update(item);
                 if starting && item.telemetry.response_chunks.is_some() {
-                    state.buckets.start(bucket_at(now_ms()));
+                    let model_key = item.metadata.model_bucket_key();
+                    state.buckets.start(bucket_at(now_ms()), model_key);
                 }
                 drop(state);
                 tracker.notify();
@@ -131,7 +151,7 @@ impl MonitoringGuard {
 
     fn finish(&mut self, outcome: RequestOutcome) {
         if let Some((tracker, id)) = self.tracked.take() {
-            tracker.finish(id, outcome);
+            tracker.finish(id, outcome, self.elapsed_ms());
         }
     }
 }
@@ -143,17 +163,18 @@ impl Drop for MonitoringGuard {
 }
 
 impl RequestSnapshot {
-    fn push_stage(&mut self, event: StageEvent) {
+    pub(super) fn push_stage(&mut self, event: StageEvent, elapsed_ms: u64) {
         // Keep the start and the most recent steps; leave room for the terminal event.
         let stages = &mut self.telemetry.stages;
         if stages.len() == MAX_JOURNEY_STAGES - 1 {
             stages.remove(2);
         }
-        stages.push(event);
+        let prev_elapsed_ms = stages.last().map_or(0, |entry| entry.elapsed_ms);
+        stages.push(StageEntry::new(event, elapsed_ms, prev_elapsed_ms));
     }
 
-    fn record_stage(&mut self, stage: ActiveStage, event: StageEvent) {
+    fn record_stage(&mut self, stage: ActiveStage, event: StageEvent, elapsed_ms: u64) {
         self.lifecycle = RequestLifecycle::at(stage);
-        self.push_stage(event);
+        self.push_stage(event, elapsed_ms);
     }
 }

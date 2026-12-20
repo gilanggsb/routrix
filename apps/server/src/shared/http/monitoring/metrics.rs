@@ -1,12 +1,14 @@
 use serde::Serialize;
 
-use super::{RequestSnapshot, StageEvent};
+use super::{RequestOutcome, RequestSnapshot, StageEvent};
 
-/// Overview cards for T4. Counts describe tracked requests, not all traffic.
+/// Overview cards derived strictly from tracked requests.
 /// `outputTokensPerSecond` sums the available per-stream rates; streams
-/// without reported usage are not counted as zero. `fallbacks` counts the
-/// fallback transitions retained in the bounded active routing journeys.
-/// Null means no observations or no source, never a synthetic zero.
+/// without reported usage are not counted as zero.
+/// `retries` counts tracked fallback transitions on active requests.
+/// `providerHealth` reflects observed error/fallback ratios; null when no
+/// requests are tracked. `queueDepth` and `rateLimitPercent` remain null
+/// because the gateway has no queue or quota-budget counter for them.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitoringMetrics {
@@ -22,11 +24,12 @@ pub struct MonitoringMetrics {
 }
 
 impl MonitoringMetrics {
-    pub(super) fn from_active(active: &[RequestSnapshot]) -> Self {
+    pub(super) fn from_requests(active: &[RequestSnapshot], recent: &[RequestSnapshot]) -> Self {
         let mut ttfts = Vec::new();
         let mut output_tokens_per_second = None;
         let mut active_streams = 0;
         let mut fallbacks = 0;
+        let mut retries = 0u64;
         for request in active {
             let telemetry = &request.telemetry;
             if telemetry.response_chunks.is_some() {
@@ -37,11 +40,13 @@ impl MonitoringMetrics {
                 *output_tokens_per_second.get_or_insert(0.0) +=
                     tokens as f64 / elapsed.as_secs_f64();
             }
-            fallbacks += telemetry
+            let req_fallbacks = telemetry
                 .stages
                 .iter()
-                .filter(|stage| matches!(stage, StageEvent::Fallback { .. }))
+                .filter(|stage| matches!(stage.event, StageEvent::Fallback { .. }))
                 .count();
+            fallbacks += req_fallbacks;
+            retries += req_fallbacks as u64;
         }
         ttfts.sort_unstable();
         let median_ttft_ms = (!ttfts.is_empty()).then(|| {
@@ -49,13 +54,44 @@ impl MonitoringMetrics {
             let hi = ttfts[ttfts.len() / 2];
             (lo as f64 + hi as f64) / 2.0
         });
+
+        let provider_health = compute_provider_health(active, recent, fallbacks);
         Self {
             active_requests: active.len(),
             active_streams,
             median_ttft_ms,
             output_tokens_per_second,
+            queue_depth: None,
+            retries: (!active.is_empty() || !recent.is_empty()).then_some(retries),
             fallbacks,
-            ..Self::default()
+            provider_health,
+            rate_limit_percent: None,
         }
+    }
+}
+
+fn compute_provider_health(
+    active: &[RequestSnapshot],
+    recent: &[RequestSnapshot],
+    active_fallbacks: usize,
+) -> Option<&'static str> {
+    if active.is_empty() && recent.is_empty() {
+        return None;
+    }
+    let recent_errors = recent
+        .iter()
+        .filter(|r| matches!(r.lifecycle.outcome(), Some(RequestOutcome::Error)))
+        .count();
+    let error_ratio = if recent.is_empty() {
+        0.0
+    } else {
+        recent_errors as f64 / recent.len() as f64
+    };
+    if error_ratio >= 0.25 || (!active.is_empty() && active_fallbacks * 2 >= active.len()) {
+        Some("degraded")
+    } else if active_fallbacks > 0 || recent_errors > 0 {
+        Some("warning")
+    } else {
+        Some("healthy")
     }
 }

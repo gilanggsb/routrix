@@ -61,7 +61,9 @@ fn active_snapshot_excludes_untrusted_plain_metadata() {
     assert_eq!(row["apiKeyLabel"], "anonymous");
     assert_eq!(row["stage"], "received");
     assert_eq!(row["status"], "active");
-    assert_eq!(row["stages"], json!([{ "stage": "received" }]));
+    assert_eq!(row["stages"][0]["stage"], "received");
+    assert_eq!(row["stages"][0]["elapsedMs"], 0);
+    assert_eq!(row["stages"][0]["deltaMs"], 0);
 }
 
 #[test]
@@ -76,10 +78,11 @@ fn recent_snapshot_excludes_untrusted_plain_metadata() {
     assert_eq!(row["apiKeyLabel"], "anonymous");
     assert_eq!(row["stage"], "completed");
     assert_eq!(row["status"], "completed");
-    assert_eq!(
-        row["stages"],
-        json!([{ "stage": "received" }, { "stage": "completed" }])
-    );
+    assert_eq!(row["stages"].as_array().unwrap().len(), 2);
+    assert_eq!(row["stages"][0]["stage"], "received");
+    assert_eq!(row["stages"][1]["stage"], "completed");
+    assert!(row["stages"][1]["elapsedMs"].is_u64());
+    assert!(row["stages"][1]["deltaMs"].is_u64());
 }
 
 fn plain_metadata() -> serde_json::Value {

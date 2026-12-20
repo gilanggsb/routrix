@@ -51,6 +51,10 @@ impl MonitoringRequest {
         self.ingress.as_ref().map(|ingress| ingress.received_at)
     }
 
+    pub(super) fn model_bucket_key(&self) -> &'static str {
+        self.model.unwrap_or("other")
+    }
+
     pub fn with_model(mut self, requested_model: &str) -> Self {
         // Gateway input is not a trusted catalog entry, even after candidate resolution.
         self.model = known_model(requested_model).map(|(name, _)| name);
@@ -149,9 +153,28 @@ pub(super) fn known_model(model: &str) -> Option<(&'static str, u64)> {
     Some(match model {
         "gpt-4" => ("gpt-4", 128_000),
         "gpt-4-turbo" => ("gpt-4-turbo", 128_000),
+        "gpt-4o" => ("gpt-4o", 128_000),
+        "gpt-4o-mini" => ("gpt-4o-mini", 128_000),
+        "gpt-4.1" => ("gpt-4.1", 1_000_000),
+        "gpt-4.1-mini" => ("gpt-4.1-mini", 1_000_000),
+        "o1" => ("o1", 200_000),
+        "o3" => ("o3", 200_000),
+        "o3-mini" => ("o3-mini", 200_000),
+        "o4-mini" => ("o4-mini", 200_000),
         "gpt-3.5-turbo" => ("gpt-3.5-turbo", 16_385),
         "claude-3-opus" => ("claude-3-opus", 200_000),
         "claude-3-sonnet" => ("claude-3-sonnet", 200_000),
+        "claude-3-haiku" => ("claude-3-haiku", 200_000),
+        "claude-3-5-sonnet" => ("claude-3-5-sonnet", 200_000),
+        "claude-3-5-haiku" => ("claude-3-5-haiku", 200_000),
+        "claude-3-7-sonnet" => ("claude-3-7-sonnet", 200_000),
+        "claude-sonnet-4" => ("claude-sonnet-4", 200_000),
+        "claude-opus-4" => ("claude-opus-4", 200_000),
+        "gemini-1.5-pro" => ("gemini-1.5-pro", 2_000_000),
+        "gemini-1.5-flash" => ("gemini-1.5-flash", 1_000_000),
+        "gemini-2.0-flash" => ("gemini-2.0-flash", 1_000_000),
+        "gemini-2.5-flash" => ("gemini-2.5-flash", 1_000_000),
+        "gemini-2.5-pro" => ("gemini-2.5-pro", 1_000_000),
         _ => return None,
     })
 }
@@ -179,7 +202,7 @@ pub struct RequestSnapshot {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RequestTelemetry {
-    pub(super) stages: Vec<StageEvent>,
+    pub(super) stages: Vec<StageEntry>,
     pub(super) context_breakdown: Option<ContextBreakdown>,
     pub(super) agent_loop: Option<LoopSignal>,
     pub(super) ttft_ms: Option<u64>,
@@ -188,6 +211,25 @@ pub(super) struct RequestTelemetry {
     pub(super) output_tokens: Option<u64>,
     #[serde(serialize_with = "serialize_rate")]
     pub(super) tokens_per_second: Option<(u64, std::time::Duration)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct StageEntry {
+    #[serde(flatten)]
+    pub(super) event: StageEvent,
+    pub(super) elapsed_ms: u64,
+    pub(super) delta_ms: u64,
+}
+
+impl StageEntry {
+    pub(super) fn new(event: StageEvent, elapsed_ms: u64, prev_elapsed_ms: u64) -> Self {
+        Self {
+            event,
+            elapsed_ms,
+            delta_ms: elapsed_ms.saturating_sub(prev_elapsed_ms),
+        }
+    }
 }
 
 fn serialize_rate<S: serde::Serializer>(
@@ -279,6 +321,13 @@ impl RequestLifecycle {
         Self::Finished {
             stage: outcome,
             status: outcome,
+        }
+    }
+
+    pub(super) fn outcome(&self) -> Option<RequestOutcome> {
+        match self {
+            Self::Active { .. } => None,
+            Self::Finished { status, .. } => Some(*status),
         }
     }
 }

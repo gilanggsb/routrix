@@ -92,6 +92,7 @@ async fn authenticated_monitoring_stream_has_initial_schema() {
     for key in [
         "serverTimeMs",
         "windowBuckets",
+        "modelBuckets",
         "activeRequests",
         "recentRequests",
         "metrics",
@@ -103,6 +104,12 @@ async fn authenticated_monitoring_stream_has_initial_schema() {
     let buckets = snapshot["windowBuckets"].as_array().unwrap();
     assert_eq!(buckets.len(), MAX_BUCKETS);
     assert!(buckets.iter().any(|peak| peak == 2));
+    let model_buckets = snapshot["modelBuckets"].as_array().unwrap();
+    assert!(
+        model_buckets
+            .iter()
+            .any(|series| series["model"] == "gpt-4")
+    );
     assert_eq!(snapshot["activeRequests"][0]["model"], "gpt-4");
     assert_eq!(snapshot["activeRequests"][0]["status"], "active");
     assert_eq!(snapshot["recentRequests"][0]["status"], "completed");
@@ -112,18 +119,19 @@ async fn authenticated_monitoring_stream_has_initial_schema() {
     assert!(metrics["medianTtftMs"].is_number());
     assert_eq!(metrics["outputTokensPerSecond"], 50.0);
     assert_eq!(metrics["fallbacks"], 1);
-    for field in [
-        "queueDepth",
-        "retries",
-        "providerHealth",
-        "rateLimitPercent",
-    ] {
+    assert_eq!(metrics["retries"], 1);
+    assert_eq!(metrics["providerHealth"], "degraded");
+    for field in ["queueDepth", "rateLimitPercent"] {
         assert_eq!(metrics.get(field), Some(&Value::Null));
     }
     let health = &snapshot["health"];
     assert!(health["uptimeSeconds"].as_u64().unwrap() >= 3);
     assert_eq!(health["dbSizeBytes"], db_bytes);
     assert_eq!(health["sseConnections"], 1);
+    assert_eq!(health["history"].as_array().unwrap().len(), 1);
+    assert_eq!(health["processes"].as_array().unwrap().len(), 3);
+    assert_eq!(health["processes"][2]["name"], "sqlite-db");
+    assert_eq!(health["processes"][2]["status"], "running");
     for field in ["activeConnections", "cpuPercent", "network"] {
         assert_eq!(health.get(field), Some(&Value::Null));
     }

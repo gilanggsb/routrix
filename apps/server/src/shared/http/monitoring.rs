@@ -2,7 +2,7 @@ mod buckets;
 mod guard;
 mod metrics;
 
-use buckets::ConcurrencyWindow;
+use buckets::{ConcurrencyWindow, ModelConcurrencySeries};
 pub use guard::MonitoringGuard;
 use metrics::MonitoringMetrics;
 
@@ -24,7 +24,9 @@ pub use super::monitoring_metadata::{
 };
 use super::{
     monitoring_loop::{LoopSignal, fingerprint_request, record_fingerprint},
-    monitoring_metadata::{RequestLifecycle, RequestTelemetry, StageEvent, known_model},
+    monitoring_metadata::{
+        RequestLifecycle, RequestTelemetry, StageEntry, StageEvent, known_model,
+    },
 };
 
 pub const MAX_RECENT_REQUESTS: usize = 100;
@@ -51,6 +53,8 @@ pub struct MonitoringSnapshot {
     pub server_time_ms: u128,
     #[serde(rename = "windowBuckets")]
     pub window_buckets: Vec<u32>,
+    #[serde(rename = "modelBuckets")]
+    pub model_buckets: Vec<ModelConcurrencySeries>,
     #[serde(rename = "activeRequests")]
     pub active_requests: Vec<RequestSnapshot>,
     #[serde(rename = "recentRequests")]
@@ -99,14 +103,15 @@ impl MonitoringTracker {
     pub fn snapshot(&self) -> MonitoringSnapshot {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let server_time_ms = now_ms();
-        let window_buckets = state.buckets.snapshot(bucket_at(server_time_ms));
+        let (window_buckets, model_buckets) = state.buckets.snapshot(bucket_at(server_time_ms));
         let active_requests = state.active.clone();
-        let recent_requests = state.recent.iter().cloned().collect();
+        let recent_requests: Vec<_> = state.recent.iter().cloned().collect();
         drop(state);
-        let metrics = MonitoringMetrics::from_active(&active_requests);
+        let metrics = MonitoringMetrics::from_requests(&active_requests, &recent_requests);
         MonitoringSnapshot {
             server_time_ms,
             window_buckets,
+            model_buckets,
             active_requests,
             recent_requests,
             metrics,
@@ -126,7 +131,7 @@ impl MonitoringTracker {
             metadata: request,
             lifecycle: RequestLifecycle::active(),
             telemetry: RequestTelemetry {
-                stages: vec![StageEvent::Received],
+                stages: vec![StageEntry::new(StageEvent::Received, 0, 0)],
                 ..Default::default()
             },
         });
@@ -134,21 +139,25 @@ impl MonitoringTracker {
         self.notify();
         MonitoringGuard::new(Some((self.clone(), id)), received_at)
     }
-    fn finish(&self, id: u64, outcome: RequestOutcome) {
+    fn finish(&self, id: u64, outcome: RequestOutcome, elapsed_ms: u64) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(pos) = state.active.iter().position(|item| item.id == id) else {
             return;
         };
         let mut item = state.active.remove(pos);
         if item.telemetry.response_chunks.is_some() {
-            state.buckets.finish(bucket_at(now_ms()));
+            let model_key = item.metadata.model_bucket_key();
+            state.buckets.finish(bucket_at(now_ms()), model_key);
         }
         item.lifecycle = RequestLifecycle::finished(outcome);
-        item.telemetry.stages.push(match outcome {
-            RequestOutcome::Completed => StageEvent::Completed,
-            RequestOutcome::Error => StageEvent::Error,
-            RequestOutcome::Cancelled => StageEvent::Cancelled,
-        });
+        item.push_stage(
+            match outcome {
+                RequestOutcome::Completed => StageEvent::Completed,
+                RequestOutcome::Error => StageEvent::Error,
+                RequestOutcome::Cancelled => StageEvent::Cancelled,
+            },
+            elapsed_ms,
+        );
         state.recent.push_back(item);
         while state.recent.len() > MAX_RECENT_REQUESTS {
             state.recent.pop_front();
@@ -159,8 +168,8 @@ impl MonitoringTracker {
     #[cfg(test)]
     pub(crate) fn record_bucket_for_test(&self, bucket: u64) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.buckets.start(bucket);
-        state.buckets.finish(bucket);
+        state.buckets.start(bucket, "gpt-4");
+        state.buckets.finish(bucket, "gpt-4");
     }
 
     pub fn record_loop(&self, label: &ApiKeyLabel, model: &str, body: &Value) -> LoopSignal {

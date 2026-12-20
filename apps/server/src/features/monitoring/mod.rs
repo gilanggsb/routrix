@@ -1,4 +1,5 @@
 pub mod health;
+mod os_probe;
 mod stream;
 
 pub use health::GatewayHealth;
