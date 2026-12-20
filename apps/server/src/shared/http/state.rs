@@ -22,7 +22,8 @@ use crate::{
 
 use super::{
     AliasService, ApiError, Clock, LOGIN_FAILURE_THRESHOLD, LOGIN_FAILURE_WINDOW_SECS,
-    LOGIN_LOCKOUT_SECS, PBKDF2_MAX_CONCURRENCY, TrustedProxies, UsageLiveTracker,
+    LOGIN_LOCKOUT_SECS, MonitoringTracker, PBKDF2_MAX_CONCURRENCY, TrustedProxies,
+    UsageLiveTracker,
 };
 
 #[derive(Clone, Copy)]
@@ -75,6 +76,10 @@ pub(crate) struct ProductionState {
     pub(crate) peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     pub(crate) blocking: Arc<Semaphore>,
     pub(crate) live_usage: Arc<UsageLiveTracker>,
+    // T1 provides the tracker; T2 wires it into the gateway request lifecycle.
+    // T3 adds the startup Instant to this state when wiring health snapshots.
+    #[allow(dead_code)]
+    pub(crate) monitoring: Arc<MonitoringTracker>,
     pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
     pub(crate) trust_cf_connecting_ip: bool,
@@ -338,6 +343,7 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
         live_usage: Arc::new(UsageLiveTracker::new()),
+        monitoring: Arc::new(MonitoringTracker::new()),
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),

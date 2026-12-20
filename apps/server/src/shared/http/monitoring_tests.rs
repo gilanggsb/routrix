@@ -1,0 +1,168 @@
+use super::monitoring::*;
+use serde_json::json;
+
+#[test]
+fn context_math_and_unknown_model() {
+    let body = json!({"model":"unknown","messages":[{"role":"system","content":"1234"},{"role":"user","content":"12345678"}],"tools":[{"name":"abcd"}]});
+    let value = estimate_context_breakdown(&body);
+    assert_eq!(
+        (value.system, value.input, value.tools, value.total),
+        (1, 2, 1, 4)
+    );
+    assert_eq!(value.context_window_max, None);
+}
+
+#[test]
+fn malformed_body_is_zero() {
+    assert_eq!(
+        estimate_context_breakdown(&json!({})),
+        ContextBreakdown::default()
+    );
+}
+
+#[test]
+fn loop_escalates() {
+    let tracker = MonitoringTracker::new();
+    let body = json!({"messages":[{"content":"secret"}]});
+    assert_eq!(
+        tracker
+            .record_loop(&ApiKeyLabel::default(), "m", &body)
+            .level,
+        "normal"
+    );
+    assert_eq!(
+        tracker
+            .record_loop(&ApiKeyLabel::default(), "m", &body)
+            .level,
+        "warn"
+    );
+    assert_eq!(
+        tracker
+            .record_loop(&ApiKeyLabel::default(), "m", &body)
+            .level,
+        "danger"
+    );
+}
+
+#[test]
+fn rejected_guard_completion_keeps_full_history() {
+    assert_rejected_guard_keeps_full_history(|guard| guard.complete(RequestOutcome::Completed));
+}
+
+#[test]
+fn rejected_guard_drop_keeps_full_history() {
+    assert_rejected_guard_keeps_full_history(drop);
+}
+
+fn assert_rejected_guard_keeps_full_history(finish: impl FnOnce(MonitoringGuard)) {
+    let tracker = MonitoringTracker::new();
+    for _ in 0..MAX_RECENT_REQUESTS {
+        tracker
+            .begin(MonitoringRequest::default())
+            .complete(RequestOutcome::Completed);
+    }
+    let _active: Vec<_> = (0..MAX_ACTIVE_REQUESTS)
+        .map(|_| tracker.begin(MonitoringRequest::default()))
+        .collect();
+    let before = tracker.snapshot();
+    assert_eq!(before.recent_requests.len(), MAX_RECENT_REQUESTS);
+    finish(tracker.begin(MonitoringRequest::default()));
+    let after = tracker.snapshot();
+    assert_eq!(after.active_requests, before.active_requests);
+    assert_eq!(after.window_buckets, before.window_buckets);
+    let has_null = serde_json::to_value(&after.recent_requests)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(serde_json::Value::is_null);
+    let history_changed = after.recent_requests != before.recent_requests;
+    assert!(
+        !has_null && !history_changed,
+        "rejected guard mutated full history: has_null={has_null}, history_changed={history_changed}"
+    );
+}
+
+#[test]
+fn bounded_active_requests_and_cancel() {
+    let tracker = MonitoringTracker::new();
+    let guards: Vec<_> = (0..MAX_ACTIVE_REQUESTS)
+        .map(|_| tracker.begin(MonitoringRequest::default()))
+        .collect();
+    let rejected = tracker.begin(MonitoringRequest::default());
+    assert_eq!(
+        tracker.snapshot().active_requests.len(),
+        MAX_ACTIVE_REQUESTS
+    );
+    drop(rejected);
+    drop(guards);
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.active_requests.len(), 0);
+    assert_eq!(snapshot.recent_requests.len(), MAX_ACTIVE_REQUESTS);
+    assert!(
+        snapshot
+            .recent_requests
+            .iter()
+            .all(|item| serde_json::to_value(item).unwrap()["stage"] == "cancelled")
+    );
+}
+
+#[test]
+fn duplicate_requests_remove_by_unique_identity() {
+    let tracker = MonitoringTracker::new();
+    let first = tracker.begin(MonitoringRequest::default());
+    let second = tracker.begin(MonitoringRequest::default());
+    first.complete(RequestOutcome::Completed);
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.active_requests.len(), 1);
+    assert_eq!(snapshot.active_requests[0].id, 1);
+    assert_eq!(snapshot.recent_requests[0].id, 0);
+    second.complete(RequestOutcome::Error);
+    let snapshot = tracker.snapshot();
+    assert!(snapshot.active_requests.is_empty());
+    assert_eq!(snapshot.recent_requests[1].id, 1);
+}
+
+#[test]
+fn recent_and_bucket_eviction() {
+    let tracker = MonitoringTracker::new();
+    for _ in 0..(MAX_RECENT_REQUESTS + 2) {
+        tracker
+            .begin(MonitoringRequest::default())
+            .complete(RequestOutcome::Completed);
+    }
+    assert_eq!(
+        tracker.snapshot().recent_requests.len(),
+        MAX_RECENT_REQUESTS
+    );
+    for bucket in 0..(MAX_BUCKETS + 2) {
+        tracker.record_bucket_for_test(bucket as u64);
+    }
+    assert_eq!(tracker.snapshot().window_buckets.len(), MAX_BUCKETS);
+}
+
+#[test]
+fn recent_snapshot_serializes_only_fixed_terminal_stages() {
+    let tracker = MonitoringTracker::new();
+    let incoming = MonitoringRequest::default;
+    tracker
+        .begin(incoming())
+        .complete(RequestOutcome::Completed);
+    tracker.begin(incoming()).complete(RequestOutcome::Error);
+    drop(tracker.begin(incoming()));
+
+    let snapshot = serde_json::to_value(tracker.snapshot()).unwrap();
+    assert_eq!(
+        snapshot["recentRequests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (&row["stage"], &row["status"]))
+            .collect::<Vec<_>>(),
+        vec![
+            (&json!("completed"), &json!("completed")),
+            (&json!("error"), &json!("error")),
+            (&json!("cancelled"), &json!("cancelled"))
+        ]
+    );
+}

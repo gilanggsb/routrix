@@ -6,6 +6,13 @@ pub(crate) mod extractors;
 pub(crate) mod guards;
 pub(crate) mod legacy_fixture;
 pub(crate) mod live_usage;
+pub(crate) mod monitoring;
+pub(crate) mod monitoring_loop;
+mod monitoring_metadata;
+#[cfg(test)]
+mod monitoring_metadata_tests;
+#[cfg(test)]
+mod monitoring_tests;
 pub(crate) mod observability;
 pub(crate) mod reauth;
 pub(crate) mod sse;
@@ -42,6 +49,7 @@ pub use legacy_fixture::{AliasService, ChatCompletionsRequest, DashboardAuthVeri
 #[cfg(test)]
 pub(crate) use legacy_fixture::{ApiState, router_with_state};
 pub(crate) use live_usage::{ActiveRequestGuard, UsageLiveTracker};
+pub(crate) use monitoring::MonitoringTracker;
 pub use observability::{
     REQUEST_ID_HEADER, RequestId, http_error_category, is_valid_request_id, with_http_observability,
 };
