@@ -14,7 +14,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Decided with user (grill 2026-12-21):** default `log_only` for existing and new installs; persistent warning in the Settings card while mode is not `off`, plus a confirmation dialog when the mode changes; Settings card for phase 1, Privacy page in phase 4; Routrix credentials default `log_only`, the “Recommended” preset sets them to `block`; deps `regex`, `aho-corasick`, `proptest` (dev) approved; both pre-existing bugs fixed here (T6, T7); CODER agy for every task, chosen by the user knowing agy hung on 3 of 4 Rust tasks on 2026-12-15 (any AGY_FAILED stops the pipeline for a user decision); after T1 failed, the user moved T2-T7 to native and kept agy for T8; agy log watched in a Herdr pane via `~/.claude/bin/coder-watch.sh` with `RUN_WATCH=herdr`.
 **Out of scope:** redaction and restore (phase 2), Betterleaks catalog, heuristic, custom rules (phase 3), per-key policy, migration v8, Privacy page, aggregate tables (phase 4), NER (phase 5).
 **Security:** values leak into DB or logs: covered by T5, T6; decrypted provider credentials outlive the request or get logged: covered by T3; regex cost on hostile input: covered by T2 (linear-time `regex`, size limit, 1 MB benchmark).
-**Next phase:** phase 2 plan, written after this one ships
+**Next phase:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
 **Created:** 2026-12-21 10:32 (+07:00)
 **Updated:** 2026-12-21 14:18 (+07:00)
 

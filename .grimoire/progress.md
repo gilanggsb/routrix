@@ -3,7 +3,18 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (done)
+Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (in-progress)
+
+## In progress: Privacy firewall phase 2
+
+**Plan:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
+**Branch:** feat/privacy-firewall-phase2 (from feat/privacy-firewall-phase1)
+**Next:** T1 redact in the policy.
+
+### Log
+- 2026-12-21: Plan approved, all tasks native.
+
+### Decisions
 
 ## Done: Privacy firewall phase 1
 
