@@ -1,5 +1,9 @@
 import { apiRequest, formatApiError, type ApiCallResult } from '../../../lib/api-client';
 import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes';
+import {
+  buildPrivacyFirewallPatch,
+  type PrivacyFirewallConfig
+} from '../logic/privacy-pure';
 
 export async function fetchProjectedSettings(): Promise<{
   requireLogin: boolean;
@@ -58,6 +62,12 @@ export async function patchSettings(
     method: 'PATCH',
     body
   });
+}
+
+export async function patchPrivacyFirewall(
+  config: PrivacyFirewallConfig
+): Promise<ApiCallResult<Record<string, unknown>>> {
+  return patchSettings(buildPrivacyFirewallPatch(config));
 }
 
 /** Header value for the backup passphrase: URL-encoded so any Unicode passphrase is header-safe. */

@@ -5,6 +5,7 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
+  import PrivacyFirewallCard from './PrivacyFirewallCard.svelte';
   import PricingSyncCard from './PricingSyncCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import './SettingsPage.css';
@@ -26,6 +27,13 @@
     loading={state.loading}
     busy={state.ui.busy}
     onsave={state.saveSettings}
+  />
+  <PrivacyFirewallCard
+    initialValues={state.privacyFirewall}
+    loading={state.loading}
+    busy={state.ui.busy}
+    errorMsg={state.privacyError}
+    onsave={state.savePrivacyFirewall}
   />
   <PricingSyncCard
     initialValues={state.pricingSyncForm}

@@ -3,6 +3,10 @@
   import type { RequestDetailItem } from '../../../lib/api-client';
   import { formatUserDateTime, formatUserTimeZoneLabel } from '../../../lib/datetime';
   import { toggleSelectedDetail } from '../logic/usage-pure';
+  import {
+    extractPrivacyBadgeInfo,
+    formatPrivacyBadgeTitle
+  } from '../../settings/logic/privacy-pure';
   import type { UsageDetailsFilters, UsageHistoryPagination } from '../services/usage-api';
   import RequestDetailModal from './RequestDetailModal.svelte';
   import UtcCalendarModal from './UtcCalendarModal.svelte';
@@ -233,6 +237,7 @@
           {#each details as det}
             {@const reqMeta = det.data && typeof det.data === 'object' ? (det.data as Record<string, unknown>).request : null}
             {@const requestedModel = reqMeta && typeof reqMeta === 'object' && typeof (reqMeta as Record<string, unknown>).requestedModel === 'string' ? ((reqMeta as Record<string, unknown>).requestedModel as string) : null}
+            {@const privacy = extractPrivacyBadgeInfo(det.data)}
             <tr>
               <td class="rx-mono detail-id-cell" title={det.id}>{det.id}</td>
               <td class="rx-mono usage-time-cell" title={det.timestamp}>
@@ -249,7 +254,24 @@
                   {/if}
                 </div>
               </td>
-              <td class="center"><span class="rx-badge">{det.status}</span></td>
+              <td class="center">
+                <div class="detail-status-badges">
+                  <span class="rx-badge">{det.status}</span>
+                  {#if privacy}
+                    <span
+                      class="rx-badge privacy-badge"
+                      class:off={privacy.blocked}
+                      class:redacted={!privacy.blocked && privacy.count > 0}
+                      class:ok={!privacy.blocked && privacy.count === 0}
+                      title={formatPrivacyBadgeTitle(privacy)}
+                    >
+                      {privacy.blocked
+                        ? `Blocked · ${privacy.count}`
+                        : `${privacy.count} ${privacy.count === 1 ? 'finding' : 'findings'}`}
+                    </span>
+                  {/if}
+                </div>
+              </td>
               <td class="right">
                 <button
                   class="rx-btn secondary small detail-inspect-btn"
@@ -290,3 +312,17 @@
   onclear={clearCalendarRange}
   onclose={() => (calendarOpen = false)}
 />
+
+<style>
+  .detail-status-badges {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+  }
+
+  .privacy-badge {
+    white-space: nowrap;
+  }
+</style>

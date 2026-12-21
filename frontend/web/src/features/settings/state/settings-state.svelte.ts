@@ -1,4 +1,10 @@
-import { createActionState } from '../../dashboard/logic/action-runner';
+import { createActionState, runApiAction } from '../../dashboard/logic/action-runner';
+import {
+  buildPrivacyFirewallPatch,
+  defaultPrivacyFirewall,
+  extractPrivacyFirewallConfig,
+  type PrivacyFirewallConfig
+} from '../logic/privacy-pure';
 import {
   DEFAULT_PRICING_SYNC_VALUES,
   exportDatabaseAction,
@@ -15,6 +21,7 @@ import {
 import {
   fetchPricingSyncStatus,
   fetchProjectedSettings,
+  patchPrivacyFirewall,
   type PricingSyncStatus
 } from '../services/settings-api';
 
@@ -23,6 +30,8 @@ export class SettingsState {
   requireLogin = $state(true);
   mitmSudoConfigured = $state(false);
   settingsForm = $state<SettingsFormValues>({ fallbackStrategy: 'fallback' });
+  privacyFirewall = $state<PrivacyFirewallConfig>(defaultPrivacyFirewall());
+  privacyError = $state('');
   pricingSyncForm = $state<PricingSyncFormValues>({ ...DEFAULT_PRICING_SYNC_VALUES });
   pricingSyncStatus = $state<PricingSyncStatus | null>(null);
   syncingPricing = $state(false);
@@ -41,6 +50,7 @@ export class SettingsState {
     this.requireLogin = res.requireLogin;
     this.mitmSudoConfigured = res.mitmSudoConfigured;
     this.settingsForm = extractSettingsFormValues(res.settingsBody);
+    this.privacyFirewall = extractPrivacyFirewallConfig(res.settingsBody);
     this.pricingSyncForm = extractPricingSyncValues(res.settingsBody);
     this.settingsJsonText = JSON.stringify(res.settingsBody, null, 2);
     if (syncRes.ok) {
@@ -54,6 +64,22 @@ export class SettingsState {
     advancedJsonText?: string
   ): Promise<boolean> => {
     return saveSettingsFormAction(this.ui, values, this.loadSettings, advancedJsonText);
+  };
+
+  savePrivacyFirewall = async (config: PrivacyFirewallConfig): Promise<boolean> => {
+    this.privacyError = '';
+    const nextConfig = buildPrivacyFirewallPatch(config).privacyFirewall;
+    const result = await runApiAction(this.ui, () => patchPrivacyFirewall(nextConfig), {
+      successNotice: 'Saved privacy firewall settings.',
+      onSuccess: async () => {
+        this.privacyFirewall = nextConfig;
+        await this.loadSettings();
+      }
+    });
+    if (!result.ok) {
+      this.privacyError = this.ui.errorMsg || 'Failed to save privacy firewall settings.';
+    }
+    return result.ok;
   };
 
   savePricingSync = async (values: PricingSyncFormValues): Promise<boolean> => {
@@ -109,5 +135,6 @@ export class SettingsState {
   clearFeedback = (): void => {
     this.ui.errorMsg = '';
     this.ui.notice = '';
+    this.privacyError = '';
   };
 }

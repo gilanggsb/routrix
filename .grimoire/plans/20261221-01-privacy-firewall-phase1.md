@@ -83,7 +83,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: text plus tool calls: both emitted in order; no tool calls: output unchanged from today.
 - Verify: `make test-rust` -> pass
 
-### [ ] T8. Settings card, dialog, warning, Usage badge (CODER: agy)
+### [x] T8. Settings card, dialog, warning, Usage badge (CODER: agy)
 
 - Waits on: T4, T5
 - Files: `DESIGN.md` (read), `features/settings/ui/PrivacyFirewallCard.svelte` (new), `features/settings/logic/privacy-pure.ts` (new), `SettingsPage.svelte`, `settings-api.ts`, `settings-state.svelte.ts`, Usage request-details row, `tests/feature-logic.test.ts` (edit)

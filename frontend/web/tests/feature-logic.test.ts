@@ -1883,6 +1883,20 @@ describe('shared user-timezone datetime helpers and detail blocks', () => {
   });
 });
 
+import {
+  buildPrivacyFirewallPatch,
+  cancelModeChange,
+  defaultPrivacyFirewall,
+  extractPrivacyBadgeInfo,
+  extractPrivacyFirewallConfig,
+  formatPrivacyBadgeTitle,
+  getModeChangeCopy,
+  PRIVACY_CATEGORIES,
+  recommendedPrivacyPreset,
+  requestModeChange,
+  shouldShowPrivacyWarning
+} from '../src/features/settings/logic/privacy-pure.ts';
+
 describe('pricing catalog sync settings helpers', () => {
   it('extracts defaults, validates intervals, and builds reset-to-defaults patch', () => {
     assert.deepEqual(extractPricingSyncValues({}), DEFAULT_PRICING_SYNC_VALUES);
@@ -1903,5 +1917,105 @@ describe('pricing catalog sync settings helpers', () => {
       pricingSyncEnabled: true,
       pricingSyncIntervalHours: 24
     });
+  });
+});
+
+describe('privacy firewall pure logic', () => {
+  it('defaults to log_only across all categories and builds recommended preset', () => {
+    const def = defaultPrivacyFirewall();
+    assert.equal(def.mode, 'log_only');
+    assert.deepEqual(Object.keys(def.categories).sort(), [...PRIVACY_CATEGORIES].sort());
+    for (const cat of PRIVACY_CATEGORIES) {
+      assert.equal(def.categories[cat], 'log_only');
+    }
+
+    const fromLogOnly = recommendedPrivacyPreset('log_only');
+    assert.equal(fromLogOnly.mode, 'log_only');
+    assert.equal(fromLogOnly.categories.credential, 'block');
+    for (const cat of ['email', 'phone', 'nik', 'card', 'ip'] as const) {
+      assert.equal(fromLogOnly.categories[cat], 'log_only');
+    }
+
+    const fromOff = recommendedPrivacyPreset('off');
+    assert.equal(fromOff.mode, 'log_only');
+    assert.equal(fromOff.categories.credential, 'block');
+
+    const fromBlock = recommendedPrivacyPreset('block');
+    assert.equal(fromBlock.mode, 'block');
+    assert.equal(fromBlock.categories.credential, 'block');
+    assert.equal(fromBlock.categories.email, 'log_only');
+  });
+
+  it('always builds a PATCH payload with the full categories map and handles missing defaults', () => {
+    const partialLike = {
+      mode: 'block' as const,
+      categories: { email: 'log_only' } as unknown as ReturnType<typeof defaultPrivacyFirewall>['categories']
+    };
+    const patch = buildPrivacyFirewallPatch(partialLike);
+    assert.equal(patch.privacyFirewall.mode, 'block');
+    assert.deepEqual(Object.keys(patch.privacyFirewall.categories).sort(), [...PRIVACY_CATEGORIES].sort());
+    assert.equal(patch.privacyFirewall.categories.email, 'log_only');
+    assert.equal(patch.privacyFirewall.categories.credential, 'log_only');
+
+    assert.deepEqual(extractPrivacyFirewallConfig({}), defaultPrivacyFirewall());
+    assert.deepEqual(extractPrivacyFirewallConfig({ privacyFirewall: 'bad' }), defaultPrivacyFirewall());
+
+    const partialServer = extractPrivacyFirewallConfig({
+      privacyFirewall: { mode: 'block', categories: { email: 'log_only' } }
+    });
+    assert.equal(partialServer.mode, 'block');
+    assert.equal(partialServer.categories.email, 'log_only');
+    assert.equal(partialServer.categories.credential, 'block');
+  });
+
+  it('shows persistent warning only while mode is not off', () => {
+    assert.equal(shouldShowPrivacyWarning('off'), false);
+    assert.equal(shouldShowPrivacyWarning('log_only'), true);
+    assert.equal(shouldShowPrivacyWarning('block'), true);
+  });
+
+  it('opens confirmation on mode change, keeps old mode on cancel, and uses stronger copy for block', () => {
+    const unchanged = requestModeChange('log_only', 'log_only');
+    assert.equal(unchanged.open, false);
+    assert.equal(unchanged.pendingMode, null);
+    assert.equal(unchanged.currentMode, 'log_only');
+
+    const pending = requestModeChange('log_only', 'block');
+    assert.equal(pending.open, true);
+    assert.equal(pending.pendingMode, 'block');
+    assert.equal(pending.currentMode, 'log_only');
+
+    const cancelled = cancelModeChange(pending);
+    assert.equal(cancelled.open, false);
+    assert.equal(cancelled.pendingMode, null);
+    assert.equal(cancelled.currentMode, 'log_only');
+
+    const blockCopy = getModeChangeCopy('block');
+    const logCopy = getModeChangeCopy('log_only');
+    assert.equal(blockCopy.danger, true);
+    assert.ok(blockCopy.body.includes('HTTP 400'));
+    assert.equal(logCopy.danger, false);
+  });
+
+  it('extracts privacy badge count for Usage rows and returns null when absent', () => {
+    assert.equal(extractPrivacyBadgeInfo(null), null);
+    assert.equal(extractPrivacyBadgeInfo({ request: {} }), null);
+
+    const badge = extractPrivacyBadgeInfo({
+      privacy: {
+        mode: 'block',
+        findings: { 'email:basic': 2, 'credential:gateway': 1 },
+        blocked: true,
+        scanMs: 4
+      }
+    });
+    assert.deepEqual(badge, {
+      mode: 'block',
+      count: 3,
+      blocked: true,
+      scanMs: 4,
+      findings: { 'email:basic': 2, 'credential:gateway': 1 }
+    });
+    assert.ok(badge && formatPrivacyBadgeTitle(badge).includes('Findings: 3'));
   });
 });
