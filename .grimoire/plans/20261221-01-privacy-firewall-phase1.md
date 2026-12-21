@@ -11,12 +11,12 @@ _Run or resume: read `references/plan-execute.md`._
 **Commits:** one per task on this branch (`T<n>: <summary>`), no push
 **Approach:** Detection first (roadmap order B in `docs/privacy-firewall.md`) - ships value early and collects false-positive data from real traffic before anything is rewritten. Rejected: reversible redaction in phase 1 (largest risk, slowest first release).
 **Assumptions:** Block response is HTTP 400 `{"error":"sensitive data blocked","code":"privacy_blocked","types":[...]}`; phase 1 categories are EMAIL, PHONE, NIK, CARD, IP, and Routrix credentials; Betterleaks catalog waits for phase 3; global policy lives in the `settings` JSON under `privacyFirewall`, no migration; policy is cached in `ProductionState` and invalidated on settings patch and restore/import (today nothing caches settings and the gateway does not read them); provider credentials are matched from the connections that `load_active_connections_decrypted` already loads per request, so no credential cache is added; Routrix keys are matched by format `sk-` + 3x12 hex, then confirmed by `gateway_key_hash` lookup, because only hashes are stored; masking in error previews is irreversible `[REDACTED:<category>]`; placeholder format is decided at the start of phase 2.
-**Decided with user (grill 2026-12-21):** default `log_only` for existing and new installs; persistent warning in the Settings card while mode is not `off`, plus a confirmation dialog when the mode changes; Settings card for phase 1, Privacy page in phase 4; Routrix credentials default `log_only`, the “Recommended” preset sets them to `block`; deps `regex`, `aho-corasick`, `proptest` (dev) approved; both pre-existing bugs fixed here (T6, T7); CODER agy for every task, chosen by the user knowing agy hung on 3 of 4 Rust tasks on 2026-12-15 (any AGY_FAILED stops the pipeline for a user decision); agy log watched in a Herdr pane via `~/.claude/bin/coder-watch.sh` with `RUN_WATCH=herdr`.
+**Decided with user (grill 2026-12-21):** default `log_only` for existing and new installs; persistent warning in the Settings card while mode is not `off`, plus a confirmation dialog when the mode changes; Settings card for phase 1, Privacy page in phase 4; Routrix credentials default `log_only`, the “Recommended” preset sets them to `block`; deps `regex`, `aho-corasick`, `proptest` (dev) approved; both pre-existing bugs fixed here (T6, T7); CODER agy for every task, chosen by the user knowing agy hung on 3 of 4 Rust tasks on 2026-12-15 (any AGY_FAILED stops the pipeline for a user decision); after T1 failed, the user moved T2-T7 to native and kept agy for T8; agy log watched in a Herdr pane via `~/.claude/bin/coder-watch.sh` with `RUN_WATCH=herdr`.
 **Out of scope:** redaction and restore (phase 2), Betterleaks catalog, heuristic, custom rules (phase 3), per-key policy, migration v8, Privacy page, aggregate tables (phase 4), NER (phase 5).
 **Security:** values leak into DB or logs: covered by T5, T6; decrypted provider credentials outlive the request or get logged: covered by T3; regex cost on hostile input: covered by T2 (linear-time `regex`, size limit, 1 MB benchmark).
 **Next phase:** phase 2 plan, written after this one ships
 **Created:** 2026-12-21 10:32 (+07:00)
-**Updated:** 2026-12-21 10:40 (+07:00)
+**Updated:** 2026-12-21 11:41 (+07:00)
 
 ## Tasks
 
@@ -29,7 +29,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: failover to a second candidate: same normalized request, model replaced per candidate; invalid payload: same error code and message as today.
 - Verify: `make test-rust` -> all pass, including `gateway_fallback_tests`
 
-### [ ] T2. Privacy module: text walker and PII detectors (CODER: agy)
+### [x] T2. Privacy module: text walker and PII detectors (CODER: native)
 
 - Waits on: T1
 - Files: `apps/server/Cargo.toml`, `Cargo.lock`, `features/privacy/{mod,types,walk,pii}.rs` (new), `features/privacy/tests.rs` (new), `features/mod.rs` (edit)
@@ -38,16 +38,16 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: empty request: no findings; multibyte UTF-8 around a value: range on char boundaries; same value twice: two findings; 1 MB input: scan under 50 ms in a `#[ignore]` bench test.
 - Verify: `cargo test -p server privacy` -> pass; `cargo deny check` -> pass
 
-### [ ] T3. Routrix credential detector (CODER: agy)
+### [ ] T3. Routrix credential detector (CODER: native)
 
 - Waits on: T2
-- Files: `features/privacy/known.rs` (new), `features/models/candidate_repo.rs`, `features/keys/repo.rs` (edit)
+- Files: `features/privacy/known.rs` (new), `features/models/candidate_repo.rs`, `features/keys/repo.rs`, `apps/server/Cargo.toml`, `Cargo.lock` (edit: add `aho-corasick`, moved from T2)
 - Interface: `KnownCredentials::from_connections(&[DecryptedConnection]) -> KnownCredentials` (per-request Aho-Corasick over secret values of 12+ chars, dropped with the request, values wiped on drop with `zeroize_bytes`); `keys::repo::api_key_hash_exists(db, hash) -> Result<bool>` for `sk-` 3x12 hex candidates. Rule id `routrix-known-credential`, category `secret`.
 - Test: active provider key in a tool result: one finding; inactive connection key: none; value under 12 chars: none; `sk-` key whose hash exists: finding; well-formed `sk-` key not in DB: none.
 - Edge cases: no connections: detector is empty and costs nothing; secret field names follow `json_secrets::is_sensitive_field`.
 - Verify: `cargo test -p server privacy::known` -> pass; grep of test log output shows no planted value
 
-### [ ] T4. Global policy in settings with cache (CODER: agy)
+### [ ] T4. Global policy in settings with cache (CODER: native)
 
 - Waits on: T2
 - Files: `features/privacy/policy.rs` (new), `shared/http/state.rs`, `features/settings/{repo,handlers}.rs`, settings import/restore path (edit)
@@ -56,7 +56,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: category not in the map falls back to `mode`; `off` overrides categories.
 - Verify: `make test-rust` -> pass
 
-### [ ] T5. Executor integration and request detail records (CODER: agy)
+### [ ] T5. Executor integration and request detail records (CODER: native)
 
 - Waits on: T1, T3, T4
 - Files: `features/gateway/{executor,executor_io,streaming}.rs`, `features/privacy/mod.rs` (edit)
@@ -65,7 +65,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: Local Chat without key uses global policy; stream client disconnect still records the privacy object; findings only in `log_only` categories never block.
 - Verify: `make test-rust` -> pass
 
-### [ ] T6. Scrub provider error previews with the detectors (CODER: agy)
+### [ ] T6. Scrub provider error previews with the detectors (CODER: native)
 
 - Waits on: T5
 - Files: `features/gateway/executor_io.rs` (`collect_error_body_preview`), `features/privacy/mod.rs` (edit)
@@ -74,7 +74,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: policy `off` still masks previews (storage hygiene, not traffic); non-UTF-8 body keeps today's behavior.
 - Verify: `make test-rust` -> pass
 
-### [ ] T7. Keep tool_calls in the OpenAI Chat stream fallback (CODER: agy)
+### [ ] T7. Keep tool_calls in the OpenAI Chat stream fallback (CODER: native)
 
 - Waits on: none
 - Files: `features/gateway/translate/sse_to_client.rs`, translate tests (edit)

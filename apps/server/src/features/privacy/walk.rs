@@ -1,0 +1,60 @@
+use serde_json::Value;
+
+use super::types::FieldPath;
+use crate::translate::NormalizedChatRequest;
+
+/// Calls `visit` for every text field of the request that can carry user data.
+/// Tool call arguments are parsed as JSON and every string inside is visited decoded;
+/// invalid JSON is visited as plain text.
+pub fn walk_request(req: &NormalizedChatRequest, visit: &mut dyn FnMut(&FieldPath, &str)) {
+    if let Some(system) = &req.system {
+        visit(&FieldPath::new().key("system"), system);
+    }
+    for (i, message) in req.messages.iter().enumerate() {
+        let base = FieldPath::new().key("messages").index(i);
+        visit(&base.clone().key("content"), &message.content);
+        if let Some(reasoning) = &message.reasoning_content {
+            visit(&base.clone().key("reasoning_content"), reasoning);
+        }
+        for (j, call) in message.tool_calls.iter().enumerate() {
+            let call_path = base.clone().key("tool_calls").index(j);
+            visit(&call_path.clone().key("id"), &call.id);
+            visit(&call_path.clone().key("name"), &call.name);
+            let args_path = call_path.key("arguments");
+            match serde_json::from_str::<Value>(&call.arguments) {
+                Ok(value) => walk_value(&value, &mut args_path.clone(), visit),
+                Err(_) => visit(&args_path, &call.arguments),
+            }
+        }
+    }
+    for (i, tool) in req.tools.iter().enumerate() {
+        let base = FieldPath::new().key("tools").index(i);
+        visit(&base.clone().key("name"), &tool.name);
+        if let Some(description) = &tool.description {
+            visit(&base.clone().key("description"), description);
+        }
+        walk_value(&tool.parameters, &mut base.key("parameters"), visit);
+    }
+}
+
+fn walk_value(value: &Value, path: &mut FieldPath, visit: &mut dyn FnMut(&FieldPath, &str)) {
+    match value {
+        Value::String(text) => visit(path, text),
+        Value::Number(number) => visit(path, &number.to_string()),
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                path.push_index(i);
+                walk_value(item, path, visit);
+                path.pop();
+            }
+        }
+        Value::Object(map) => {
+            for (key, item) in map {
+                path.push_key(key);
+                walk_value(item, path, visit);
+                path.pop();
+            }
+        }
+        Value::Bool(_) | Value::Null => {}
+    }
+}

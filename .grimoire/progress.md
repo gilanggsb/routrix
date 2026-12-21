@@ -10,11 +10,17 @@ Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress
 **Started:** 2026-12-21 10:45 +07:00
 **Goal:** Detect secrets and personal data per request with `log_only` and `block`, no values stored.
 **Plan:** `.grimoire/plans/20261221-01-privacy-firewall-phase1.md`
-**Next:** T2 privacy module and PII detectors.
+**Next:** T3 Routrix credential detector.
 
 ### Log
 
 - 2026-12-21: T1 agy AGY_FAILED (2x KILLED_IDLE on make test-rust); user chose native to continue from agy's partial edits. Native APPROVED on first review; cargo fmt check and both cargo test runs passed (302 tests, 0 failed).
+- 2026-12-21: T2 native APPROVED on first review; privacy tests 14 passed, 1 MB bench under 50 ms, cargo deny ok, make test-rust passed (315 tests).
+
+### Decisions
+
+- Ruling: `aho-corasick` moves from T2 to T3 - T2 has no user of it and an unused dependency adds noise - cost if wrong: none, T3 adds it (2026-12-21).
+- User moved T2-T7 to native after T1 AGY_FAILED; agy stays for T8 (2026-12-21).
 
 
 ## Done: Dashboard Overview V2
