@@ -27,7 +27,7 @@ use super::{
         build_upstream_request, elapsed_ms, finish_successful_candidate, provider_endpoint_url,
         record_client_error_detail,
     },
-    translate::{FormatLabel, translate_request},
+    translate::{FormatLabel, NormalizedChatRequest, parse_request},
 };
 
 pub(super) struct ExecutionContext<'a> {
@@ -37,6 +37,7 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) api_key_name: Option<String>,
     pub(super) client_format: FormatLabel,
     pub(super) requested_model: String,
+    pub(super) normalized_request: NormalizedChatRequest,
     pub(super) endpoint: &'static str,
     pub(super) now_secs: u64,
     pub(super) timestamp: String,
@@ -63,10 +64,14 @@ pub(crate) async fn execute_gateway_chat(
     request_body: Value,
     endpoint: &'static str,
 ) -> Response {
+    let parsed = parse_request(client_format, &request_body).ok();
     let Some((requested_model, client_wants_stream)) =
-        validate_chat_request(api_key, client_format, &request_body)
+        validate_chat_request(api_key, &request_body, parsed.as_ref())
     else {
-        return validate_chat_error(api_key, client_format, &request_body);
+        return validate_chat_error(api_key, &request_body);
+    };
+    let Some(normalized_request) = parsed else {
+        return ApiError::InvalidInput.into_response();
     };
 
     let candidates = match db
@@ -93,6 +98,7 @@ pub(crate) async fn execute_gateway_chat(
         api_key_name: api_key.map(|k| k.name.clone()),
         client_format,
         requested_model,
+        normalized_request,
         endpoint,
         now_secs,
         timestamp,
@@ -131,8 +137,8 @@ pub(crate) async fn execute_gateway_chat(
 
 fn validate_chat_request(
     api_key: Option<&ApiKeyAccessRecord>,
-    client_format: FormatLabel,
     request_body: &Value,
+    parsed: Option<&NormalizedChatRequest>,
 ) -> Option<(String, bool)> {
     let body_obj = request_body.as_object()?;
     let requested_model = body_obj
@@ -146,19 +152,11 @@ fn validate_chat_request(
     {
         return None;
     }
-    translate_request(client_format, client_format, request_body).ok()?;
-    let client_wants_stream = body_obj
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    Some((requested_model, client_wants_stream))
+    let normalized = parsed?;
+    Some((normalized.model.clone(), normalized.stream))
 }
 
-fn validate_chat_error(
-    api_key: Option<&ApiKeyAccessRecord>,
-    client_format: FormatLabel,
-    request_body: &Value,
-) -> Response {
+fn validate_chat_error(api_key: Option<&ApiKeyAccessRecord>, request_body: &Value) -> Response {
     let Some(body_obj) = request_body.as_object() else {
         return ApiError::InvalidInput.into_response();
     };
@@ -175,7 +173,6 @@ fn validate_chat_error(
     {
         return ApiError::Forbidden.into_response();
     }
-    let _ = translate_request(client_format, client_format, request_body);
     ApiError::InvalidInput.into_response()
 }
 
@@ -253,11 +250,18 @@ async fn dispatch_candidate(
         Ok(target) => target,
         Err(error) => return AttemptControl::Respond(map_outbound_error(error).into_response()),
     };
-    let upstream_req =
-        match build_upstream_request(ctx, candidate, request_body, upstream_url).await {
-            Ok(req) => req,
-            Err(resp) => return AttemptControl::Respond(resp),
-        };
+    let upstream_req = match build_upstream_request(
+        ctx,
+        candidate,
+        &ctx.normalized_request,
+        request_body,
+        upstream_url,
+    )
+    .await
+    {
+        Ok(req) => req,
+        Err(resp) => return AttemptControl::Respond(resp),
+    };
     let requested_alias =
         (ctx.requested_model != candidate.upstream_model).then(|| ctx.requested_model.clone());
     let mut routed = LogEntry::info(

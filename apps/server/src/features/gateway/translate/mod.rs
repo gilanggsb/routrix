@@ -17,14 +17,33 @@ use serde_json::Value;
 
 use crate::stream::{SseFrame, StreamError, aggregate_openai_sse_to_json};
 
-use request_parse::parse_request;
-use request_render::render_request;
 use response::response_to_openai;
 use response_from_openai::openai_to_response;
 use sse_from_claude::claude_sse_to_openai;
 use sse_from_responses::responses_sse_to_openai;
 pub use sse_to_client::render_json_as_sse_frames;
 use sse_to_client::{finish_frames_for, openai_sse_to_claude, openai_sse_to_responses};
+
+pub(super) fn parse_request(
+    from: FormatLabel,
+    body: &Value,
+) -> Result<NormalizedChatRequest, TranslationError> {
+    request_parse::parse_request(from, body)
+}
+
+pub(super) fn render_request(to: FormatLabel, req: &NormalizedChatRequest) -> Value {
+    request_render::render_request(to, req)
+}
+
+pub(super) fn maybe_emit_request_trace(
+    from: FormatLabel,
+    to: FormatLabel,
+    inbound: &Value,
+    normalized: &NormalizedChatRequest,
+    outbound: &Value,
+) {
+    tool_schema_debug::maybe_emit_request_trace(from, to, inbound, normalized, outbound);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatLabel {

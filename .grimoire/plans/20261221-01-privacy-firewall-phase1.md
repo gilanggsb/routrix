@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: in-progress
 phase: 1 of 5
 -->
 # Plan: Privacy firewall phase 1 (detection, log_only and block)
@@ -20,7 +20,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ## Tasks
 
-### [ ] T1. Parse once, render per candidate (CODER: agy)
+### [x] T1. Parse once, render per candidate (CODER: native, after AGY_FAILED)
 
 - Waits on: none
 - Files: `features/gateway/translate/mod.rs`, `executor.rs`, `executor_io.rs` (edit)

@@ -3,7 +3,19 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (done)
+Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress)
+
+## In progress: Privacy firewall phase 1
+
+**Started:** 2026-12-21 10:45 +07:00
+**Goal:** Detect secrets and personal data per request with `log_only` and `block`, no values stored.
+**Plan:** `.grimoire/plans/20261221-01-privacy-firewall-phase1.md`
+**Next:** T2 privacy module and PII detectors.
+
+### Log
+
+- 2026-12-21: T1 agy AGY_FAILED (2x KILLED_IDLE on make test-rust); user chose native to continue from agy's partial edits. Native APPROVED on first review; cargo fmt check and both cargo test runs passed (302 tests, 0 failed).
+
 
 ## Done: Dashboard Overview V2
 

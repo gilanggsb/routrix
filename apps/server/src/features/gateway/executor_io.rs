@@ -25,26 +25,29 @@ use super::{
     executor::ExecutionContext,
     streaming::{StreamResponseContext, stream_gateway_response},
     translate::{
-        FormatLabel, aggregate_sse_to_client_json, extract_usage_tokens_with_cached,
-        translate_request, translate_response,
+        FormatLabel, NormalizedChatRequest, aggregate_sse_to_client_json,
+        extract_usage_tokens_with_cached, maybe_emit_request_trace, render_request,
+        translate_response,
     },
 };
 
 pub(super) async fn build_upstream_request(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
-    request_body: &Value,
+    normalized: &NormalizedChatRequest,
+    raw_request_body: &Value,
     upstream_url: String,
 ) -> Result<OutboundRequest, Response> {
-    let mut prepared_req = request_body.clone();
-    if let Some(obj) = prepared_req.as_object_mut() {
-        obj.insert(
-            "model".to_owned(),
-            Value::String(candidate.upstream_model.clone()),
-        );
-    }
-    let translated_req = translate_request(ctx.client_format, candidate.format, &prepared_req)
-        .map_err(|_| ApiError::InvalidInput.into_response())?;
+    let mut prepared_req = normalized.clone();
+    prepared_req.model = candidate.upstream_model.clone();
+    let translated_req = render_request(candidate.format, &prepared_req);
+    maybe_emit_request_trace(
+        ctx.client_format,
+        candidate.format,
+        raw_request_body,
+        &prepared_req,
+        &translated_req,
+    );
     let encoded_body =
         serde_json::to_vec(&translated_req).map_err(|_| ApiError::InvalidInput.into_response())?;
 
