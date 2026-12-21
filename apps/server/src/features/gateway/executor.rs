@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
     features::keys::check_key_token_quota,
+    features::privacy::{self, PrivacyReport, known::KnownCredentials},
     keys::ExternalKeyProvider,
     outbound::{OutboundByteStream, OutboundError},
     shared::console_log::{LogEntry, LogLevel, console_log, format_duration_ms},
@@ -25,7 +26,7 @@ use super::{
     admission,
     executor_io::{
         build_upstream_request, elapsed_ms, finish_successful_candidate, provider_endpoint_url,
-        record_client_error_detail,
+        record_client_error_detail, record_privacy_block,
     },
     translate::{FormatLabel, NormalizedChatRequest, parse_request},
 };
@@ -45,6 +46,14 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) req_headers_json: Value,
     pub(super) request_id: String,
     pub(super) started: Instant,
+    pub(super) privacy: Option<PrivacyReport>,
+}
+
+impl ExecutionContext<'_> {
+    /// The `privacy` object for request details, when the firewall scanned this request.
+    pub(super) fn privacy_detail(&self) -> Option<Value> {
+        self.privacy.as_ref().map(PrivacyReport::to_detail_json)
+    }
 }
 
 enum AttemptControl {
@@ -74,11 +83,11 @@ pub(crate) async fn execute_gateway_chat(
         return ApiError::InvalidInput.into_response();
     };
 
-    let candidates = match db
-        .resolve_execution_candidates(keys, &requested_model)
+    let (candidates, connections) = match db
+        .resolve_execution_candidates_with_connections(keys, &requested_model)
         .await
     {
-        Ok(list) => list,
+        Ok(pair) => pair,
         Err(error) => return map_db_error(error).into_response(),
     };
     if candidates.is_empty() {
@@ -88,6 +97,12 @@ pub(crate) async fn execute_gateway_chat(
         )
             .into_response();
     }
+
+    let privacy = match scan_privacy(state, db, &normalized_request, &connections).await {
+        Ok(report) => report,
+        Err(response) => return response,
+    };
+    drop(connections);
 
     let now_secs = state.clock.now();
     let (date_key, timestamp) = format_epoch_utc(now_secs);
@@ -106,7 +121,15 @@ pub(crate) async fn execute_gateway_chat(
         req_headers_json: headers_to_json(client_headers),
         request_id: next_detail_id("gw", now_secs),
         started: Instant::now(),
+        privacy,
     };
+
+    if let Some(report) = ctx.privacy.as_ref() {
+        log_privacy_findings(&ctx, report);
+        if report.blocked {
+            return record_privacy_block(&ctx, report).await;
+        }
+    }
 
     let permit = match api_key {
         Some(key) => {
@@ -133,6 +156,48 @@ pub(crate) async fn execute_gateway_chat(
         Some(owner) => admission::attach(response, owner),
         None => response,
     }
+}
+
+/// Scans the request under the global policy. `Ok(None)` means the firewall is off.
+async fn scan_privacy(
+    state: &ProductionState,
+    db: &Arc<Database>,
+    normalized: &NormalizedChatRequest,
+    connections: &[crate::features::models::candidate_repo::DecryptedConnection],
+) -> Result<Option<PrivacyReport>, Response> {
+    let policy = state.privacy_policy().await;
+    if policy.mode == privacy::policy::Mode::Off {
+        return Ok(None);
+    }
+    let mut known = KnownCredentials::from_connections(connections);
+    if let Err(error) = known.confirm_gateway_keys(db, normalized).await {
+        return Err(map_db_error(error).into_response());
+    }
+    privacy::evaluate_request(&policy, known, normalized)
+        .await
+        .map_err(|()| ApiError::BadGateway.into_response())
+}
+
+/// One console line per request with findings. Category counts only, never values.
+fn log_privacy_findings(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
+    if !report.has_findings() {
+        return;
+    }
+    let total: u32 = report.findings.values().sum();
+    let kinds: Vec<&str> = report.findings.keys().map(String::as_str).collect();
+    let outcome = if report.blocked { "blocked" } else { "logged" };
+    console_log().push(
+        LogEntry::warn(
+            "privacy",
+            format!(
+                "{outcome} {total} sensitive finding(s): {}",
+                kinds.join(", ")
+            ),
+        )
+        .request_id(ctx.request_id.clone())
+        .api_key_name_opt(ctx.api_key_name.as_deref())
+        .requested_model(ctx.requested_model.clone()),
+    );
 }
 
 fn validate_chat_request(

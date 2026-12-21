@@ -10,7 +10,7 @@ Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress
 **Started:** 2026-12-21 10:45 +07:00
 **Goal:** Detect secrets and personal data per request with `log_only` and `block`, no values stored.
 **Plan:** `.grimoire/plans/20261221-01-privacy-firewall-phase1.md`
-**Next:** T5 executor integration and request detail records.
+**Next:** T6 scrub provider error previews.
 
 ### Log
 
@@ -18,10 +18,12 @@ Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress
 - 2026-12-21: T2 native APPROVED on first review; privacy tests 14 passed, 1 MB bench under 50 ms, cargo deny ok, make test-rust passed (315 tests).
 - 2026-12-21: T3 native APPROVED on first review; privacy::known 7 passed, cargo deny ok, make test-rust passed (322 tests). Accepted limit: Aho-Corasick pattern bytes and decrypted connection values are not zeroized.
 - 2026-12-21: T4 native APPROVED on first review; make test-rust passed. `privacy_policy()` is async (DB load on cache miss, generation counter guards stale loads). Main checked settings writers: PATCH and import route invalidate; legacy JSON import runs only at startup (main.rs:600) before the cache is used.
+- 2026-12-21: T5 native APPROVED on first review; make test-rust passed (335 tests). Main fixed a T4 bug found while checking T5: `from_value` filled every category with log_only, so `{"mode":"block"}` blocked nothing; it now starts empty so missing categories follow `mode`. Two T5 tests updated to list every category; make test-rust passed again (335). Open notes: inline scan path has no panic guard (only spawn_blocking maps panic to 502); no Local Chat test.
 
 ### Decisions
 
 - Ruling: `aho-corasick` moves from T2 to T3 - T2 has no user of it and an unused dependency adds noise - cost if wrong: none, T3 adds it (2026-12-21).
+- Ruling: missing categories in a stored policy follow `mode` (spec wording) - the UI always sends the full map, so only API users see the difference - cost if wrong: one-line revert (2026-12-21).
 - User moved T2-T7 to native after T1 AGY_FAILED; agy stays for T8 (2026-12-21).
 
 

@@ -20,6 +20,8 @@ use crate::{
     stream::collect_sse_frames,
 };
 
+use crate::features::privacy::PrivacyReport;
+
 use super::{
     admission,
     executor::ExecutionContext,
@@ -85,6 +87,71 @@ pub(super) fn build_usage_meta(requested_model: &str, upstream_model: &str) -> O
         .then(|| json!({ "requestedModel": requested_model }).to_string())
 }
 
+/// Adds the `privacy` object to a request detail when the firewall scanned the request.
+pub(super) fn with_privacy(mut data: Value, privacy: Option<Value>) -> Value {
+    if let (Some(privacy), Some(obj)) = (privacy, data.as_object_mut()) {
+        obj.insert("privacy".to_owned(), privacy);
+    }
+    data
+}
+
+/// Records the detail of a request the firewall blocked and builds the 400 response.
+/// The body names categories only.
+pub(super) async fn record_privacy_block(
+    ctx: &ExecutionContext<'_>,
+    report: &PrivacyReport,
+) -> Response {
+    let detail_id = next_detail_id("req", ctx.now_secs);
+    if let Err(error) = ctx
+        .db
+        .record_usage_and_detail(&UsageRecordInput {
+            timestamp: ctx.timestamp.clone(),
+            date_key: ctx.date_key.clone(),
+            provider: None,
+            model: Some(ctx.requested_model.clone()),
+            connection_id: None,
+            api_key_id: ctx.api_key_id.clone(),
+            endpoint: Some(ctx.endpoint.to_owned()),
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cached_tokens: 0,
+            cost: 0.0,
+            meta: None,
+            detail_id,
+            status: 400,
+            detail_data: with_privacy(
+                json!({
+                    "request": {
+                        "requestedModel": ctx.requested_model,
+                        "headers": ctx.req_headers_json
+                    }
+                }),
+                Some(report.to_detail_json()),
+            ),
+        })
+        .await
+    {
+        console_log().push_stderr(
+            LogEntry::error(
+                "gateway",
+                format!("privacy block detail persistence failed: {error}"),
+            )
+            .request_id(ctx.request_id.clone())
+            .api_key_name_opt(ctx.api_key_name.as_deref()),
+        );
+    }
+    ctx.state.live_usage.notify_update();
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({
+            "error": "sensitive data blocked",
+            "code": "privacy_blocked",
+            "types": report.blocked_types,
+        })),
+    )
+        .into_response()
+}
+
 const MAX_ERROR_BODY_PREVIEW_BYTES: usize = 4096;
 
 pub(super) async fn record_client_error_detail(
@@ -127,14 +194,17 @@ pub(super) async fn record_client_error_detail(
             meta: build_usage_meta(&ctx.requested_model, &candidate.upstream_model),
             detail_id,
             status: i64::from(status.as_u16()),
-            detail_data: json!({
-                "request": {
-                    "requestedModel": ctx.requested_model,
-                    "resolvedModel": candidate.upstream_model,
-                    "headers": ctx.req_headers_json
-                },
-                "provider": { "response": provider_response }
-            }),
+            detail_data: with_privacy(
+                json!({
+                    "request": {
+                        "requestedModel": ctx.requested_model,
+                        "resolvedModel": candidate.upstream_model,
+                        "headers": ctx.req_headers_json
+                    },
+                    "provider": { "response": provider_response }
+                }),
+                ctx.privacy_detail(),
+            ),
         })
         .await
     {
@@ -232,6 +302,7 @@ pub(super) async fn finish_successful_candidate(
                 timestamp: ctx.timestamp.clone(),
                 date_key: ctx.date_key.clone(),
                 req_headers_json: ctx.req_headers_json.clone(),
+                privacy_detail: ctx.privacy_detail(),
                 resp_headers_json,
                 upstream_is_sse,
                 request_id: ctx.request_id.clone(),
@@ -361,14 +432,17 @@ async fn record_success_usage(
             meta: build_usage_meta(&ctx.requested_model, &candidate.upstream_model),
             detail_id,
             status: 200,
-            detail_data: json!({
-                "request": {
-                    "requestedModel": ctx.requested_model,
-                    "resolvedModel": candidate.upstream_model,
-                    "headers": ctx.req_headers_json
-                },
-                "provider": { "response": { "headers": resp_headers_json, "status": 200 } }
-            }),
+            detail_data: with_privacy(
+                json!({
+                    "request": {
+                        "requestedModel": ctx.requested_model,
+                        "resolvedModel": candidate.upstream_model,
+                        "headers": ctx.req_headers_json
+                    },
+                    "provider": { "response": { "headers": resp_headers_json, "status": 200 } }
+                }),
+                ctx.privacy_detail(),
+            ),
         })
         .await;
     ctx.state.live_usage.notify_update();

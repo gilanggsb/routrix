@@ -18,6 +18,7 @@ mod gateway_fallback_tests;
 mod gateway_quota_tests;
 mod gateway_streaming_tests;
 mod import_9router_e2e_tests;
+mod privacy_gateway_tests;
 mod privacy_policy_tests;
 mod provider_models_import_tests;
 mod provider_nodes_ssrf_checks;

@@ -26,6 +26,18 @@ impl Database {
         key_provider: &dyn ExternalKeyProvider,
         requested_model: &str,
     ) -> Result<Vec<ExecutionCandidate>, DbError> {
+        self.resolve_execution_candidates_with_connections(key_provider, requested_model)
+            .await
+            .map(|(candidates, _)| candidates)
+    }
+
+    /// Same as `resolve_execution_candidates`, and also returns the decrypted active
+    /// connections so the privacy firewall can match their secrets. Drop them with the request.
+    pub(crate) async fn resolve_execution_candidates_with_connections(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        requested_model: &str,
+    ) -> Result<(Vec<ExecutionCandidate>, Vec<DecryptedConnection>), DbError> {
         let trimmed = requested_model.trim();
         if trimmed.is_empty() {
             return Err(DbError::InvalidInput);
@@ -40,7 +52,7 @@ impl Database {
         for spec in &model_specs {
             append_spec_candidates(spec, &connections, &nodes, &active_pools, &mut candidates);
         }
-        Ok(candidates)
+        Ok((candidates, connections))
     }
 
     async fn resolve_alias_chain(&self, initial: &str) -> Result<String, DbError> {

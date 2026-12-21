@@ -56,7 +56,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: category not in the map falls back to `mode`; `off` overrides categories.
 - Verify: `make test-rust` -> pass
 
-### [ ] T5. Executor integration and request detail records (CODER: native)
+### [x] T5. Executor integration and request detail records (CODER: native)
 
 - Waits on: T1, T3, T4
 - Files: `features/gateway/{executor,executor_io,streaming}.rs`, `features/privacy/mod.rs` (edit)

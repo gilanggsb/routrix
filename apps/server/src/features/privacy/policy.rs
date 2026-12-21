@@ -117,9 +117,10 @@ impl PrivacyPolicy {
             Some(Value::String(text)) => Mode::parse(text).ok_or(())?,
             _ => return Err(()),
         };
+        // Start empty: a category the stored value leaves out follows `mode`.
         let mut policy = Self {
             mode,
-            ..Self::default()
+            categories: HashMap::new(),
         };
         match object.get("categories") {
             None | Some(Value::Null) => {}

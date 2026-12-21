@@ -1,0 +1,333 @@
+//! Privacy firewall in the gateway: every mode must keep planted values out of the
+//! database, the console log, and the block response. Assertions compare booleans and
+//! counts only, so a failure never prints a planted value.
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{
+        Method, Request, StatusCode,
+        header::{AUTHORIZATION, CONTENT_TYPE},
+    },
+};
+use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, Row};
+use tower::ServiceExt;
+
+use crate::{
+    db::{ApiKeyInput, Database, ProviderConnectionInput},
+    shared::console_log::console_log,
+};
+
+use super::helpers::{localhost_entry, setup_outbound_db_router, spawn_http_script_server};
+
+const EMAIL: &str = "planted.person@corp-test.id";
+const NIK: &str = "3201011501900001";
+const CARD: &str = "4111 1111 1111 1111";
+const PROVIDER_SECRET: &str = "prov-secret-0123456789abcdef";
+
+fn planted() -> [&'static str; 4] {
+    [EMAIL, NIK, CARD, PROVIDER_SECRET]
+}
+
+fn user_text() -> String {
+    format!("mail {EMAIL}, id {NIK}, pay {CARD}, key {PROVIDER_SECRET}")
+}
+
+async fn set_policy(db: &Database, policy: Value) {
+    let patch = json!({ "privacyFirewall": policy });
+    db.patch_settings(patch.as_object().unwrap()).await.unwrap();
+}
+
+async fn seed(db: &Database, keys: &dyn crate::keys::ExternalKeyProvider, port: u16) {
+    db.upsert_api_key(
+        keys,
+        &ApiKeyInput {
+            id: "k-pub".to_owned(),
+            plaintext_key: "sk-live-wire".to_owned(),
+            name: "Wire Key".to_owned(),
+            machine_id: None,
+            is_active: true,
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            access_restricted: false,
+            access_allow: None,
+        },
+    )
+    .await
+    .unwrap();
+    db.upsert_provider_connection(
+        keys,
+        &ProviderConnectionInput {
+            id: "conn-rl".to_owned(),
+            provider: "openai".to_owned(),
+            auth_type: "apikey".to_owned(),
+            name: "RL".to_owned(),
+            email: None,
+            priority: 20,
+            is_active: true,
+            data: json!({ "baseUrl": format!("http://rl.example:{port}/v1"), "apiKey": PROVIDER_SECRET }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+fn json_wire(payload: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    )
+}
+
+fn ok_json() -> String {
+    json!({"id":"t","object":"chat.completion","model":"gpt-primary",
+        "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}})
+    .to_string()
+}
+
+fn ok_sse() -> String {
+    let payload = "data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    )
+}
+
+async fn send(router: &Router, stream: bool) -> (StatusCode, String) {
+    let body = json!({
+        "model": "openai/gpt-primary",
+        "stream": stream,
+        "messages": [{"role": "user", "content": user_text()}]
+    });
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/v1/chat/completions")
+                .header(AUTHORIZATION, "Bearer sk-live-wire")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// True when any cell of any table contains a planted value.
+async fn db_contains_planted(db: &Database) -> bool {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    for table in tables {
+        let columns: Vec<String> =
+            sqlx::query(AssertSqlSafe(format!("PRAGMA table_info(\"{table}\")")))
+                .fetch_all(&db.pool)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get::<String, _>("name"))
+                .collect();
+        for column in columns {
+            let cells: Vec<Option<String>> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT CAST(\"{column}\" AS TEXT) FROM \"{table}\""
+            )))
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+            if cells
+                .into_iter()
+                .flatten()
+                .any(|cell| planted().iter().any(|value| cell.contains(value)))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn console_contains_planted() -> bool {
+    console_log().snapshot().iter().any(|entry| {
+        let text = serde_json::to_string(entry).unwrap_or_default();
+        planted().iter().any(|value| text.contains(value))
+    })
+}
+
+async fn details(db: &Database) -> Vec<(i64, Value)> {
+    sqlx::query("SELECT status, data FROM requestDetails ORDER BY timestamp, id")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let data: String = row.get("data");
+            (row.get("status"), serde_json::from_str(&data).unwrap())
+        })
+        .collect()
+}
+
+struct Fixture {
+    root: std::path::PathBuf,
+    db: std::sync::Arc<Database>,
+    router: Router,
+    hits: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+async fn fixture(name: &str, key_byte: u8, policy: Option<Value>, wire: String) -> Fixture {
+    let (port, hits, server) = spawn_http_script_server(vec![wire]).await;
+    let (root, db, keys, router) = setup_outbound_db_router(
+        name,
+        key_byte,
+        1_765_325_000,
+        "127.0.0.1:4315",
+        vec![localhost_entry("rl.example")],
+        vec![port],
+    )
+    .await;
+    seed(&db, keys.as_ref(), port).await;
+    if let Some(policy) = policy {
+        set_policy(&db, policy).await;
+    }
+    Fixture {
+        root,
+        db,
+        router,
+        hits,
+        server,
+    }
+}
+
+async fn finish(f: Fixture) {
+    f.server.abort();
+    f.db.close().await;
+    let _ = std::fs::remove_dir_all(f.root);
+}
+
+#[tokio::test]
+async fn log_only_forwards_original_and_records_counts_only() {
+    let f = fixture("privacy-log-only", 71, None, json_wire(&ok_json())).await;
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let upstream = f.hits.lock().unwrap().clone();
+    assert_eq!(upstream.len(), 1);
+    assert!(upstream[0].contains(EMAIL) && upstream[0].contains(NIK));
+
+    let rows = details(&f.db).await;
+    assert_eq!(rows.len(), 1);
+    let privacy = &rows[0].1["privacy"];
+    assert_eq!(privacy["mode"], "log_only");
+    assert_eq!(privacy["blocked"], false);
+    let findings = privacy["findings"].as_object().unwrap();
+    assert!(findings.keys().any(|k| k.starts_with("email:")));
+    assert!(findings.keys().any(|k| k.starts_with("nik:")));
+    assert!(findings.keys().any(|k| k.starts_with("card:")));
+    assert!(findings.keys().any(|k| k.starts_with("credential:")));
+    assert!(privacy["scanMs"].is_number());
+    assert!(!db_contains_planted(&f.db).await);
+    assert!(!console_contains_planted());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn block_returns_400_with_types_and_never_calls_upstream() {
+    let policy = json!({"mode": "block", "categories": {"email": "block", "credential": "block", "phone": "log_only", "nik": "log_only", "card": "log_only", "ip": "log_only"}});
+    let f = fixture("privacy-block", 72, Some(policy), json_wire(&ok_json())).await;
+    let (status, body) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let parsed: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(parsed["error"], "sensitive data blocked");
+    assert_eq!(parsed["code"], "privacy_blocked");
+    assert_eq!(parsed["types"], json!(["credential", "email"]));
+    assert!(!planted().iter().any(|value| body.contains(value)));
+    assert!(f.hits.lock().unwrap().is_empty());
+
+    let rows = details(&f.db).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, 400);
+    assert_eq!(rows[0].1["privacy"]["blocked"], true);
+    assert_eq!(rows[0].1["privacy"]["mode"], "block");
+    assert!(!db_contains_planted(&f.db).await);
+    assert!(!console_contains_planted());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn findings_only_in_log_only_categories_never_block() {
+    let policy = json!({"mode": "block", "categories": {"credential": "block", "email": "log_only", "phone": "log_only", "nik": "log_only", "card": "log_only", "ip": "log_only"}});
+    let f = fixture("privacy-partial", 73, Some(policy), json_wire(&ok_json())).await;
+    let body = json!({
+        "model": "openai/gpt-primary",
+        "messages": [{"role": "user", "content": format!("mail {EMAIL} id {NIK}")}]
+    });
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/v1/chat/completions")
+                .header(AUTHORIZATION, "Bearer sk-live-wire")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(f.hits.lock().unwrap().len(), 1);
+    let rows = details(&f.db).await;
+    assert_eq!(rows[0].1["privacy"]["blocked"], false);
+    assert!(!db_contains_planted(&f.db).await);
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn off_mode_has_no_privacy_object() {
+    let f = fixture(
+        "privacy-off",
+        74,
+        Some(json!({"mode": "off"})),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = details(&f.db).await;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].1.get("privacy").is_none());
+    assert!(!db_contains_planted(&f.db).await);
+    assert!(!console_contains_planted());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn stream_records_privacy_counts_without_values() {
+    let f = fixture("privacy-stream", 75, None, ok_sse()).await;
+    let (status, _) = send(&f.router, true).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut rows = details(&f.db).await;
+    for _ in 0..50 {
+        if !rows.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        rows = details(&f.db).await;
+    }
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1["privacy"]["mode"], "log_only");
+    assert!(rows[0].1["privacy"]["findings"].as_object().unwrap().len() >= 3);
+    assert!(!db_contains_planted(&f.db).await);
+    assert!(!console_contains_planted());
+    finish(f).await;
+}

@@ -31,3 +31,87 @@ pub fn scan_request(req: &NormalizedChatRequest, detectors: &Detectors) -> Vec<F
     });
     findings
 }
+
+/// Bodies with more text than this are scanned on a blocking thread.
+const INLINE_SCAN_MAX_BYTES: usize = 256 * 1024;
+
+fn shared_detectors() -> &'static Detectors {
+    static DETECTORS: std::sync::OnceLock<Detectors> = std::sync::OnceLock::new();
+    DETECTORS.get_or_init(Detectors::new)
+}
+
+/// Result of scanning one request. It holds counts and category names, never values.
+#[derive(Debug, Clone)]
+pub struct PrivacyReport {
+    pub mode: policy::Mode,
+    /// `"<category>:<rule>"` to number of findings.
+    pub findings: std::collections::BTreeMap<String, u32>,
+    pub blocked: bool,
+    /// Categories that caused the block, sorted and unique.
+    pub blocked_types: Vec<&'static str>,
+    pub scan_ms: u64,
+}
+
+impl PrivacyReport {
+    pub fn has_findings(&self) -> bool {
+        !self.findings.is_empty()
+    }
+
+    /// The `privacy` object stored in the request detail.
+    pub fn to_detail_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "mode": self.mode.as_str(),
+            "findings": self.findings,
+            "blocked": self.blocked,
+            "scanMs": self.scan_ms,
+        })
+    }
+}
+
+/// Scans a request under the policy. `None` means the firewall is off.
+/// Call `known.confirm_gateway_keys` first when the database is available.
+pub async fn evaluate_request(
+    policy: &policy::PrivacyPolicy,
+    known: known::KnownCredentials,
+    req: &NormalizedChatRequest,
+) -> Result<Option<PrivacyReport>, ()> {
+    if policy.mode == policy::Mode::Off {
+        return Ok(None);
+    }
+    let started = std::time::Instant::now();
+    let mut text_bytes = 0usize;
+    walk::walk_request(req, &mut |_, text| text_bytes += text.len());
+    let findings = if text_bytes > INLINE_SCAN_MAX_BYTES {
+        let owned = req.clone();
+        tokio::task::spawn_blocking(move || scan_all(&owned, &known))
+            .await
+            .map_err(|_| ())?
+    } else {
+        scan_all(req, &known)
+    };
+    let mut counts = std::collections::BTreeMap::new();
+    let mut blocked_types: Vec<&'static str> = Vec::new();
+    for finding in &findings {
+        let key = format!("{}:{}", finding.category.as_str(), finding.rule_id);
+        *counts.entry(key).or_insert(0u32) += 1;
+        if policy.action_for(finding.category) == Some(policy::Action::Block)
+            && !blocked_types.contains(&finding.category.as_str())
+        {
+            blocked_types.push(finding.category.as_str());
+        }
+    }
+    blocked_types.sort_unstable();
+    Ok(Some(PrivacyReport {
+        mode: policy.mode,
+        findings: counts,
+        blocked: !blocked_types.is_empty(),
+        blocked_types,
+        scan_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    }))
+}
+
+fn scan_all(req: &NormalizedChatRequest, known: &known::KnownCredentials) -> Vec<Finding> {
+    let mut findings = scan_request(req, shared_detectors());
+    findings.extend(known.scan_request(req));
+    findings
+}

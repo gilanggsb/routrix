@@ -27,7 +27,7 @@ use crate::{
 
 use super::{
     admission::{self, Ownership},
-    executor_io::{build_usage_meta, elapsed_ms},
+    executor_io::{build_usage_meta, elapsed_ms, with_privacy},
     translate::{
         FormatLabel, SseToolArgsTraceAccumulator, StreamTranslatorState, extract_sse_usage_tokens,
         extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
@@ -53,6 +53,7 @@ pub(crate) struct StreamResponseContext {
     pub(crate) timestamp: String,
     pub(crate) date_key: String,
     pub(crate) req_headers_json: Value,
+    pub(crate) privacy_detail: Option<Value>,
     pub(crate) resp_headers_json: Value,
     pub(crate) upstream_is_sse: bool,
     pub(crate) request_id: String,
@@ -339,14 +340,17 @@ async fn record_stream_usage(
             meta: build_usage_meta(&ctx.requested_model, &ctx.upstream_model),
             detail_id,
             status: final_status,
-            detail_data: json!({
-                "request": {
-                    "requestedModel": ctx.requested_model,
-                    "resolvedModel": ctx.upstream_model,
-                    "headers": ctx.req_headers_json
-                },
-                "provider": { "response": { "headers": ctx.resp_headers_json, "disconnected": relay.disconnected } }
-            }),
+            detail_data: with_privacy(
+                json!({
+                    "request": {
+                        "requestedModel": ctx.requested_model,
+                        "resolvedModel": ctx.upstream_model,
+                        "headers": ctx.req_headers_json
+                    },
+                    "provider": { "response": { "headers": ctx.resp_headers_json, "disconnected": relay.disconnected } }
+                }),
+                ctx.privacy_detail.clone(),
+            ),
         })
         .await
 }
@@ -498,6 +502,7 @@ mod tests {
                 timestamp: "2026-12-10T01:00:00Z".to_owned(),
                 date_key: "2026-12-10".to_owned(),
                 req_headers_json: json!({}),
+                privacy_detail: None,
                 resp_headers_json: json!({}),
                 upstream_is_sse: true,
                 request_id: h.request_id.clone(),

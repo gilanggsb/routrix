@@ -45,7 +45,6 @@ fn off_overrides_categories() {
 #[test]
 fn category_missing_from_map_falls_back_to_mode() {
     let mut policy = PrivacyPolicy::from_value(&json!({"mode": "block"})).unwrap();
-    policy.categories.remove(&Category::Email);
     assert_eq!(policy.action_for(Category::Email), Some(Action::Block));
     policy.mode = Mode::LogOnly;
     assert_eq!(policy.action_for(Category::Email), Some(Action::LogOnly));
