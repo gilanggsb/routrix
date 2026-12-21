@@ -20,10 +20,45 @@ fn default_is_log_only_everywhere() {
 }
 
 #[test]
-fn recommended_blocks_only_credentials() {
+fn recommended_preset_matches_plan() {
     let policy = PrivacyPolicy::recommended();
+    assert_eq!(policy.mode, Mode::LogOnly);
     assert_eq!(policy.action_for(Category::Credential), Some(Action::Block));
+    for category in [
+        Category::Nik,
+        Category::Card,
+        Category::Email,
+        Category::Phone,
+    ] {
+        assert_eq!(policy.action_for(category), Some(Action::Redact));
+    }
+    assert_eq!(policy.action_for(Category::Ip), Some(Action::LogOnly));
+}
+
+#[test]
+fn redact_mode_parses_and_missing_category_follows_it() {
+    let policy = PrivacyPolicy::from_value(
+        &json!({"mode": "redact", "categories": {"credential": "block", "ip": "log_only"}}),
+    )
+    .unwrap();
+    assert_eq!(policy.mode, Mode::Redact);
+    assert_eq!(policy.action_for(Category::Email), Some(Action::Redact));
+    assert_eq!(policy.action_for(Category::Credential), Some(Action::Block));
+    assert_eq!(policy.action_for(Category::Ip), Some(Action::LogOnly));
+    assert_eq!(PrivacyPolicy::from_value(&policy.to_value()), Ok(policy));
+    let action =
+        PrivacyPolicy::from_value(&json!({"mode": "log_only", "categories": {"nik": "redact"}}))
+            .unwrap();
+    assert_eq!(action.to_value()["categories"]["nik"], "redact");
+}
+
+#[test]
+fn phase1_stored_policy_parses_unchanged() {
+    let policy =
+        PrivacyPolicy::from_value(&json!({"mode": "block", "categories": {"email": "log_only"}}))
+            .unwrap();
     assert_eq!(policy.action_for(Category::Email), Some(Action::LogOnly));
+    assert_eq!(policy.action_for(Category::Card), Some(Action::Block));
 }
 
 #[test]

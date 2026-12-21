@@ -9,10 +9,11 @@ Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (in-progress
 
 **Plan:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
 **Branch:** feat/privacy-firewall-phase2 (from feat/privacy-firewall-phase1)
-**Next:** T1 redact in the policy.
+**Next:** T2 placeholders, RedactionMap, in-place redaction.
 
 ### Log
 - 2026-12-21: Plan approved, all tasks native.
+- 2026-12-21: T1 native (single agent, no reviewer, small task); make test-rust passed (348). Redact acts like log_only until T3. Frontend privacy-pure.ts rejects "redact" until T7.
 
 ### Decisions
 

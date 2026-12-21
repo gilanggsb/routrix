@@ -21,7 +21,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ## Tasks
 
-### [ ] T1. Redact in the policy (CODER: native)
+### [x] T1. Redact in the policy (CODER: native)
 
 - Waits on: none
 - Files: `features/privacy/policy.rs`, `policy_tests.rs`, `api_tests/privacy_policy_tests.rs` (edit)

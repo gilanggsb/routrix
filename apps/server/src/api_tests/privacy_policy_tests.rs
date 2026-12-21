@@ -74,6 +74,48 @@ async fn privacy_policy_defaults_validates_patches_and_invalidates() {
     assert_eq!(policy.mode, Mode::Block);
     assert_eq!(policy.action_for(Category::Email), Some(Action::LogOnly));
 
+    // Redact is accepted; an unknown action is still rejected.
+    let redact = router
+        .clone()
+        .oneshot(authed_request(
+            Method::PATCH,
+            "/api/settings",
+            &cookie,
+            &csrf,
+            r#"{"privacyFirewall":{"mode":"redact","categories":{"nik":"redact"}}}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(redact.status(), StatusCode::OK);
+    let policy = state.privacy_policy().await;
+    assert_eq!(policy.mode, Mode::Redact);
+    assert_eq!(policy.action_for(Category::Nik), Some(Action::Redact));
+    let unknown = router
+        .clone()
+        .oneshot(authed_request(
+            Method::PATCH,
+            "/api/settings",
+            &cookie,
+            &csrf,
+            r#"{"privacyFirewall":{"mode":"block","categories":{"nik":"mask"}}}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(state.privacy_policy().await.mode, Mode::Redact);
+    let restore = router
+        .clone()
+        .oneshot(authed_request(
+            Method::PATCH,
+            "/api/settings",
+            &cookie,
+            &csrf,
+            r#"{"privacyFirewall":{"mode":"block","categories":{"email":"log_only"}}}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(restore.status(), StatusCode::OK);
+
     let get = router
         .clone()
         .oneshot(

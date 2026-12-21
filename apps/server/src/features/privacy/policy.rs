@@ -22,6 +22,7 @@ pub enum Mode {
     Off,
     LogOnly,
     Block,
+    Redact,
 }
 
 impl Mode {
@@ -30,12 +31,14 @@ impl Mode {
             Self::Off => "off",
             Self::LogOnly => "log_only",
             Self::Block => "block",
+            Self::Redact => "redact",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
         match text {
             "off" => Some(Self::Off),
+            "redact" => Some(Self::Redact),
             "log_only" => Some(Self::LogOnly),
             "block" => Some(Self::Block),
             _ => None,
@@ -48,6 +51,9 @@ impl Mode {
 pub enum Action {
     LogOnly,
     Block,
+    /// Replace the value with a placeholder. Nothing rewrites requests yet, so
+    /// the gateway treats it like `LogOnly` (neither blocks) until redaction is wired in.
+    Redact,
 }
 
 impl Action {
@@ -55,6 +61,7 @@ impl Action {
         match text {
             "log_only" => Some(Self::LogOnly),
             "block" => Some(Self::Block),
+            "redact" => Some(Self::Redact),
             _ => None,
         }
     }
@@ -83,12 +90,20 @@ impl Default for PrivacyPolicy {
 }
 
 impl PrivacyPolicy {
-    /// Credentials block, everything else is logged.
+    /// Credentials block, personal data is redacted, IPs are logged.
     pub fn recommended() -> Self {
         let mut policy = Self::default();
         policy
             .categories
             .insert(Category::Credential, Action::Block);
+        for category in [
+            Category::Nik,
+            Category::Card,
+            Category::Email,
+            Category::Phone,
+        ] {
+            policy.categories.insert(category, Action::Redact);
+        }
         policy
     }
 
@@ -97,13 +112,16 @@ impl PrivacyPolicy {
     pub fn action_for(&self, category: Category) -> Option<Action> {
         match self.mode {
             Mode::Off => None,
-            Mode::LogOnly | Mode::Block => Some(self.categories.get(&category).copied().unwrap_or(
-                if self.mode == Mode::Block {
-                    Action::Block
-                } else {
-                    Action::LogOnly
-                },
-            )),
+            Mode::LogOnly | Mode::Block | Mode::Redact => Some(
+                self.categories
+                    .get(&category)
+                    .copied()
+                    .unwrap_or(match self.mode {
+                        Mode::Block => Action::Block,
+                        Mode::Redact => Action::Redact,
+                        _ => Action::LogOnly,
+                    }),
+            ),
         }
     }
 
@@ -144,6 +162,7 @@ impl PrivacyPolicy {
                     let text = match a {
                         Action::LogOnly => "log_only",
                         Action::Block => "block",
+                        Action::Redact => "redact",
                     };
                     (c.as_str().to_owned(), Value::String(text.to_owned()))
                 })

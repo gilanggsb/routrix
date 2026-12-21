@@ -95,6 +95,7 @@ pub async fn evaluate_request(
     for finding in &findings {
         let key = format!("{}:{}", finding.category.as_str(), finding.rule_id);
         *counts.entry(key).or_insert(0u32) += 1;
+        // Only `Block` rejects. `Redact` does not block and is not applied yet.
         if policy.action_for(finding.category) == Some(policy::Action::Block)
             && !blocked_types.contains(&finding.category.as_str())
         {
