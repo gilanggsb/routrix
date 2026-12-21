@@ -135,6 +135,7 @@ pub(crate) async fn settings_patch_route(
         let value = request_json(request).await?;
         let object = value.as_object().ok_or(ApiError::InvalidInput)?;
         let projected = db.patch_settings(object).await.map_err(map_db_error)?;
+        state.invalidate_privacy_policy();
         Ok::<Response, ApiError>((StatusCode::OK, Json(projected)).into_response())
     }
     .await;
@@ -244,6 +245,7 @@ pub(crate) async fn database_import_route(
                 .await
                 .map_err(map_db_error)?;
         }
+        state.invalidate_privacy_policy();
         state.live_usage.notify_update();
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({"imported": true}))).into_response())
     }

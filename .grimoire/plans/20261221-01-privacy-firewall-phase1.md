@@ -47,7 +47,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: no connections: detector is empty and costs nothing; secret field names follow `json_secrets::is_sensitive_field`.
 - Verify: `cargo test -p server privacy::known` -> pass; grep of test log output shows no planted value
 
-### [ ] T4. Global policy in settings with cache (CODER: native)
+### [x] T4. Global policy in settings with cache (CODER: native)
 
 - Waits on: T2
 - Files: `features/privacy/policy.rs` (new), `shared/http/state.rs`, `features/settings/{repo,handlers}.rs`, settings import/restore path (edit)

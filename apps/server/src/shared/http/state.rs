@@ -2,7 +2,10 @@ use std::{
     collections::{HashMap, HashSet},
     net::IpAddr,
     path::PathBuf,
-    sync::{Arc, Mutex, RwLock, Weak},
+    sync::{
+        Arc, Mutex, RwLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use tokio::sync::Semaphore;
@@ -11,6 +14,7 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
+        privacy::policy::PrivacyPolicy,
         usage::PricingSyncCoordinator,
     },
     shared::{
@@ -80,6 +84,14 @@ pub(crate) struct ProductionState {
     pub(crate) trust_cf_connecting_ip: bool,
     /// Reverse proxies whose `X-Forwarded-For` names the client.
     pub(crate) trusted_proxies: Arc<TrustedProxies>,
+    /// Cached global privacy policy and the invalidation generation it was loaded at.
+    pub(crate) privacy_cache: Arc<PrivacyCache>,
+}
+
+#[derive(Default)]
+pub(crate) struct PrivacyCache {
+    policy: RwLock<Option<Arc<PrivacyPolicy>>>,
+    generation: AtomicU64,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -99,6 +111,48 @@ pub fn resolve_auth_config_path(path: PathBuf) -> PathBuf {
 }
 
 impl ProductionState {
+    /// Global privacy policy, cached. A missing or corrupt setting gives the default.
+    pub(crate) async fn privacy_policy(&self) -> Arc<PrivacyPolicy> {
+        let cache = &self.privacy_cache;
+        if let Some(policy) = cache.policy.read().ok().and_then(|g| g.clone()) {
+            return policy;
+        }
+        let generation = cache.generation.load(Ordering::SeqCst);
+        let policy = Arc::new(self.load_privacy_policy().await);
+        if let Ok(mut guard) = cache.policy.write()
+            && cache.generation.load(Ordering::SeqCst) == generation
+        {
+            *guard = Some(policy.clone());
+        }
+        policy
+    }
+
+    /// Drops the cached policy. Call after a settings patch or restore/import.
+    pub(crate) fn invalidate_privacy_policy(&self) {
+        let cache = &self.privacy_cache;
+        cache.generation.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = cache.policy.write() {
+            *guard = None;
+        }
+    }
+
+    async fn load_privacy_policy(&self) -> PrivacyPolicy {
+        let Some(db) = self.db.as_ref() else {
+            return PrivacyPolicy::default();
+        };
+        let loaded = match db.get_settings_projected().await {
+            Ok(settings) => PrivacyPolicy::from_settings(&settings).map_err(|()| "invalid"),
+            Err(_) => Err("unreadable"),
+        };
+        loaded.unwrap_or_else(|reason| {
+            crate::shared::console_log::console_log().warn(
+                "privacy",
+                format!("privacy policy setting is {reason}; using default log_only policy"),
+            );
+            PrivacyPolicy::default()
+        })
+    }
+
     pub(crate) fn with_auth_config_path(mut self, path: PathBuf) -> Self {
         self.auth_config_path = Some(resolve_auth_config_path(path));
         self
@@ -341,5 +395,6 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),
+        privacy_cache: Arc::new(PrivacyCache::default()),
     }
 }

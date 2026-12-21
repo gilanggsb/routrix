@@ -36,6 +36,7 @@ impl Database {
             return Err(DbError::InvalidInput);
         }
         crate::features::usage::catalog_sync::validate_pricing_sync_settings_patch(patch)?;
+        crate::features::privacy::policy::validate_settings_patch(patch)?;
         let mut tx = self.pool.begin().await?;
         let raw: Option<String> = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
             .fetch_optional(&mut *tx)

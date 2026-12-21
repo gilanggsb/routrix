@@ -1,0 +1,172 @@
+use std::collections::HashMap;
+
+use serde_json::{Map, Value};
+
+use super::types::Category;
+use crate::shared::db_core::DbError;
+
+/// Settings JSON key that holds the global policy.
+pub const SETTINGS_KEY: &str = "privacyFirewall";
+
+const ALL_CATEGORIES: [Category; 6] = [
+    Category::Email,
+    Category::Phone,
+    Category::Nik,
+    Category::Card,
+    Category::Ip,
+    Category::Credential,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Off,
+    LogOnly,
+    Block,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::LogOnly => "log_only",
+            Self::Block => "block",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "off" => Some(Self::Off),
+            "log_only" => Some(Self::LogOnly),
+            "block" => Some(Self::Block),
+            _ => None,
+        }
+    }
+}
+
+/// What to do with a finding of one category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    LogOnly,
+    Block,
+}
+
+impl Action {
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "log_only" => Some(Self::LogOnly),
+            "block" => Some(Self::Block),
+            _ => None,
+        }
+    }
+}
+
+fn parse_category(text: &str) -> Option<Category> {
+    ALL_CATEGORIES.into_iter().find(|c| c.as_str() == text)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivacyPolicy {
+    pub mode: Mode,
+    pub categories: HashMap<Category, Action>,
+}
+
+impl Default for PrivacyPolicy {
+    fn default() -> Self {
+        Self {
+            mode: Mode::LogOnly,
+            categories: ALL_CATEGORIES
+                .into_iter()
+                .map(|c| (c, Action::LogOnly))
+                .collect(),
+        }
+    }
+}
+
+impl PrivacyPolicy {
+    /// Credentials block, everything else is logged.
+    pub fn recommended() -> Self {
+        let mut policy = Self::default();
+        policy
+            .categories
+            .insert(Category::Credential, Action::Block);
+        policy
+    }
+
+    /// Action for one category. `None` means the firewall is off.
+    /// A category missing from the map falls back to the mode.
+    pub fn action_for(&self, category: Category) -> Option<Action> {
+        match self.mode {
+            Mode::Off => None,
+            Mode::LogOnly | Mode::Block => Some(self.categories.get(&category).copied().unwrap_or(
+                if self.mode == Mode::Block {
+                    Action::Block
+                } else {
+                    Action::LogOnly
+                },
+            )),
+        }
+    }
+
+    /// Strict parse of the `privacyFirewall` value. `Err` means the shape is invalid.
+    pub fn from_value(value: &Value) -> Result<Self, ()> {
+        let object = value.as_object().ok_or(())?;
+        if object.keys().any(|k| k != "mode" && k != "categories") {
+            return Err(());
+        }
+        let mode = match object.get("mode") {
+            Some(Value::String(text)) => Mode::parse(text).ok_or(())?,
+            _ => return Err(()),
+        };
+        let mut policy = Self {
+            mode,
+            ..Self::default()
+        };
+        match object.get("categories") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(map)) => {
+                for (key, action) in map {
+                    let category = parse_category(key).ok_or(())?;
+                    let action = action.as_str().and_then(Action::parse).ok_or(())?;
+                    policy.categories.insert(category, action);
+                }
+            }
+            Some(_) => return Err(()),
+        }
+        Ok(policy)
+    }
+
+    pub fn to_value(&self) -> Value {
+        let categories: Map<String, Value> = ALL_CATEGORIES
+            .into_iter()
+            .filter_map(|c| {
+                self.categories.get(&c).map(|a| {
+                    let text = match a {
+                        Action::LogOnly => "log_only",
+                        Action::Block => "block",
+                    };
+                    (c.as_str().to_owned(), Value::String(text.to_owned()))
+                })
+            })
+            .collect();
+        serde_json::json!({"mode": self.mode.as_str(), "categories": categories})
+    }
+
+    /// Reads the policy from a settings object. A missing key gives the default.
+    /// A present but invalid value returns `Err`.
+    pub fn from_settings(settings: &Value) -> Result<Self, ()> {
+        match settings.get(SETTINGS_KEY) {
+            None => Ok(Self::default()),
+            Some(value) => Self::from_value(value),
+        }
+    }
+}
+
+/// Rejects a settings PATCH whose `privacyFirewall` has the wrong shape.
+pub fn validate_settings_patch(patch: &Map<String, Value>) -> Result<(), DbError> {
+    match patch.get(SETTINGS_KEY) {
+        None => Ok(()),
+        Some(value) => PrivacyPolicy::from_value(value)
+            .map(|_| ())
+            .map_err(|_| DbError::InvalidInput),
+    }
+}

@@ -10,13 +10,14 @@ Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress
 **Started:** 2026-12-21 10:45 +07:00
 **Goal:** Detect secrets and personal data per request with `log_only` and `block`, no values stored.
 **Plan:** `.grimoire/plans/20261221-01-privacy-firewall-phase1.md`
-**Next:** T4 global policy in settings with cache.
+**Next:** T5 executor integration and request detail records.
 
 ### Log
 
 - 2026-12-21: T1 agy AGY_FAILED (2x KILLED_IDLE on make test-rust); user chose native to continue from agy's partial edits. Native APPROVED on first review; cargo fmt check and both cargo test runs passed (302 tests, 0 failed).
 - 2026-12-21: T2 native APPROVED on first review; privacy tests 14 passed, 1 MB bench under 50 ms, cargo deny ok, make test-rust passed (315 tests).
 - 2026-12-21: T3 native APPROVED on first review; privacy::known 7 passed, cargo deny ok, make test-rust passed (322 tests). Accepted limit: Aho-Corasick pattern bytes and decrypted connection values are not zeroized.
+- 2026-12-21: T4 native APPROVED on first review; make test-rust passed. `privacy_policy()` is async (DB load on cache miss, generation counter guards stale loads). Main checked settings writers: PATCH and import route invalidate; legacy JSON import runs only at startup (main.rs:600) before the cache is used.
 
 ### Decisions
 
