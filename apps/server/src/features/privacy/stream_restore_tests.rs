@@ -1299,6 +1299,142 @@ fn three_backslashes_are_an_escaped_backslash_then_an_escape() {
     }
 }
 
+/// Tool arguments with `run` backslashes before `u003cRTX_EMAIL_1\u003e`. An odd run ends
+/// with the escape for `<`, so the placeholder is real. An even run is escaped backslashes
+/// and a literal `u003c`: nothing to restore.
+fn long_run_args(run: usize) -> String {
+    format!(r#"{}u003cRTX_EMAIL_1\u003e"#, "\\".repeat(run))
+}
+
+#[test]
+fn backslash_run_longer_than_window_keeps_parity() {
+    let map = test_map();
+    // Runs just under, at, and over the window, odd and even.
+    for backslashes in [
+        MAX_HELD_BYTES - 1,
+        MAX_HELD_BYTES,
+        MAX_HELD_BYTES + 1,
+        MAX_HELD_BYTES + 2,
+        2 * MAX_HELD_BYTES + 1,
+        2 * MAX_HELD_BYTES + 2,
+    ] {
+        let args = long_run_args(backslashes);
+        let want = map.restore_json_text(&args);
+        // Odd run: the placeholder is restored. Even run: it is not. The test must see both.
+        same(
+            want.restored,
+            (backslashes % 2) as u32,
+            "parity of the plain restore",
+        );
+        for format in FORMATS {
+            // Cut in two at every byte.
+            for cut in boundaries(&args) {
+                let (head, tail) = args.split_at(cut);
+                let mut restorer = restorer(format);
+                let out = run(
+                    &mut restorer,
+                    vec![
+                        delta(format, Kind::Tool, 0, head),
+                        delta(format, Kind::Tool, 0, tail),
+                        stream_end(format),
+                    ],
+                );
+                assert!(
+                    only_channel(format, &out) == want.text,
+                    "{format:?} run {backslashes} cut {cut}: text differs"
+                );
+                same(restorer.stats().restored, want.restored, "restored count");
+            }
+            // One byte per delta.
+            let mut frames: Vec<SseFrame> = args
+                .chars()
+                .map(|ch| delta(format, Kind::Tool, 0, &ch.to_string()))
+                .collect();
+            frames.push(stream_end(format));
+            let mut restorer = restorer(format);
+            let out = run(&mut restorer, frames);
+            assert!(
+                only_channel(format, &out) == want.text,
+                "{format:?} run {backslashes} byte by byte: text differs"
+            );
+        }
+    }
+}
+
+#[test]
+fn long_backslash_run_with_partial_escape_at_the_end_is_held() {
+    // 45 backslashes (odd) then `u00` is cut: the last backslash must stay held.
+    let map = test_map();
+    let mut stats = RestoreStats::default();
+    let mut buffer = HoldBuffer::default();
+    let released = buffer.push(&"\\".repeat(45), &map, true, &mut stats);
+    same(released.len(), 44, "all but the last backslash released");
+    same(buffer.take_held(), "\\".to_owned(), "last backslash held");
+    // An even run of the same length holds nothing.
+    let released = buffer.push(&"\\".repeat(44), &map, true, &mut stats);
+    same(released.len(), 44, "even run released whole");
+    same(buffer.is_empty(), true, "nothing held");
+}
+
+#[test]
+fn only_the_final_frame_is_final() {
+    for format in FORMATS {
+        let restorer = restorer(format);
+        assert!(restorer.is_final_frame(&stream_end(format)), "{format:?}");
+        assert!(
+            !restorer.is_final_frame(&group_end(format, 0)),
+            "{format:?}"
+        );
+        let text = delta(format, Kind::Text, 0, "hi");
+        assert!(!restorer.is_final_frame(&text), "{format:?}");
+    }
+    // Anthropic's `message_delta` also closes the channels but is not the last frame.
+    let claude = restorer(FormatLabel::Claude);
+    let message_delta = sse(
+        Some("message_delta"),
+        json!({ "type": "message_delta", "delta": {}, "usage": {} }),
+    );
+    assert!(!claude.is_final_frame(&message_delta));
+}
+
+#[test]
+fn privacy_comment_has_the_final_counts() {
+    for format in FORMATS {
+        let mut restorer = restorer(format);
+        // Before anything is restored, the counts are zero.
+        same(
+            restorer.privacy_comment(),
+            Some("x-routrix-privacy redacted=3;restored=0;unresolved=0".to_owned()),
+            "start",
+        );
+        run(
+            &mut restorer,
+            vec![
+                delta(
+                    format,
+                    Kind::Text,
+                    0,
+                    &format!("a {EMAIL_PH} b <RTX_EMAIL_9>"),
+                ),
+                stream_end(format),
+            ],
+        );
+        same(
+            restorer.privacy_comment(),
+            Some("x-routrix-privacy redacted=3;restored=1;unresolved=1".to_owned()),
+            "after the stream",
+        );
+    }
+}
+
+#[test]
+fn no_privacy_comment_for_an_empty_map() {
+    for format in FORMATS {
+        let restorer = StreamRestorer::new(Arc::new(RedactionMap::default()), format);
+        same(restorer.privacy_comment(), None, "empty map");
+    }
+}
+
 #[test]
 fn trailing_backslashes_are_held_in_json_text_only() {
     let map = test_map();

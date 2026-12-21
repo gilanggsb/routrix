@@ -77,17 +77,16 @@ fn restore(text: &str, map: &RedactionMap, json_text: bool, stats: &mut RestoreS
 
 /// Byte index where the held tail starts, or `text.len()` when nothing must be held.
 ///
-/// A tail starts at a `<`, or in JSON text at the first `\` of a run of backslashes (the
-/// start of a `\u003c` escape). The earliest start that is still a possible placeholder
-/// wins. A start further back than `MAX_HELD_BYTES` is never held.
+/// A tail starts at a `<`, or in JSON text at a `\` that may start a `\u003c` escape. The
+/// earliest start that is still a possible placeholder wins. A start further back than
+/// `MAX_HELD_BYTES` is never held.
 fn held_tail_start(text: &str, json_text: bool) -> usize {
     let bytes = text.as_bytes();
     let window_start = bytes.len().saturating_sub(MAX_HELD_BYTES);
     for start in window_start..bytes.len() {
         let is_start = match bytes[start] {
             b'<' => true,
-            // Only the first backslash of a run: the parity of the run decides what follows.
-            b'\\' => json_text && (start == 0 || bytes[start - 1] != b'\\'),
+            b'\\' => json_text && backslash_may_start_escape(bytes, start, window_start),
             _ => false,
         };
         if is_start && may_become_placeholder(&bytes[start..], json_text) {
@@ -95,6 +94,29 @@ fn held_tail_start(text: &str, json_text: bool) -> usize {
         }
     }
     bytes.len()
+}
+
+/// True when the backslash at `at` may be the start of a held tail in JSON text.
+///
+/// The parity of a backslash run decides whether the `u003c` after it is an escape. Two cases:
+/// - The run starts inside the window: the held tail starts at the first backslash, so the
+///   whole run is held and its parity is seen whole.
+/// - The run starts before the window (longer than `MAX_HELD_BYTES`): it cannot be held whole.
+///   Only its last backslash is held, and only when the run is odd (that backslash then
+///   starts an escape). The released part is then always an even count, which is plain
+///   escaped backslashes. So the held tail always has the right parity, and no state has to
+///   be kept across pushes.
+fn backslash_may_start_escape(bytes: &[u8], at: usize, window_start: usize) -> bool {
+    if at == 0 || bytes[at - 1] != b'\\' {
+        return true;
+    }
+    let run_start = bytes[..at]
+        .iter()
+        .rposition(|byte| *byte != b'\\')
+        .map_or(0, |pos| pos + 1);
+    let is_last_of_run = bytes.get(at + 1) != Some(&b'\\');
+    let run_len = at - run_start + 1;
+    run_start < window_start && is_last_of_run && run_len % 2 == 1
 }
 
 /// What `take_marker` found at the start of some bytes.
@@ -278,6 +300,31 @@ impl StreamRestorer {
             near_miss: delta.near_miss.max(full.near_miss),
             restore_invalid: delta.restore_invalid.max(full.restore_invalid),
         }
+    }
+
+    /// True for the frame that ends the stream: `[DONE]` (OpenAI), `message_stop`
+    /// (Anthropic), `response.completed` (Responses). Ask before `on_frame`.
+    pub fn is_final_frame(&self, frame: &SseFrame) -> bool {
+        if frame.is_done() {
+            return true;
+        }
+        serde_json::from_str::<Value>(&frame.data).is_ok_and(|json| self.adapter.is_final(&json))
+    }
+
+    /// The text of the SSE comment line (`: <text>`) that goes before the final frame, with
+    /// the final counts. `None` when the request had nothing redacted. Ask after `on_frame`
+    /// of the final frame, so the counts include it. SSE clients ignore comment lines.
+    pub fn privacy_comment(&self) -> Option<String> {
+        if self.map.is_empty() {
+            return None;
+        }
+        let stats = self.stats();
+        Some(format!(
+            "x-routrix-privacy redacted={};restored={};unresolved={}",
+            self.map.redacted_count(),
+            stats.restored,
+            stats.unresolved
+        ))
     }
 
     /// Frames forwarded unchanged because they were not JSON.

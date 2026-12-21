@@ -156,7 +156,7 @@ How it works:
 1. The new delta is appended to the channel buffer.
 2. Complete placeholders are replaced.
 3. A tail that may be the start of a placeholder (`<`, `<R`, `<RTX_EM`, up to a maximum of about 32 characters) is held back. The rest is sent as the delta in the same frame.
-4. If the held tail passes the maximum length without `>`, it is released as is.
+4. If the held tail passes the maximum length without `>`, it is released as is. In tool-call arguments (JSON text), `<` can also arrive as the escape `\u003c`, which needs an odd run of backslashes before `u`. A run longer than the buffer cannot be held whole, so only its last backslash is held, and only when the run is odd. The released part is then always an even count, so the parity is right whatever the chunking.
 5. At the end of the channel, the rest of the buffer is sent as one extra delta before the closing frame.
 
 ```mermaid
@@ -329,6 +329,7 @@ The `onGuardFailure` field (`fail_closed` or `fail_open`) is added to the policy
 
 - `requestDetails.data.privacy` is extended: `policySource` (key or global), `catalogVersion`, findings per rule with the field location (for example `messages[4].content`), `placeholders`, `restored`, `unresolved`, `nearMiss`, `scanMs`, `restoreMs`, and `guardError`.
 - Response header `X-Routrix-Privacy: redacted=2;restored=2;unresolved=0`.
+- Streaming: the headers go out before the first frame, so the header only has the real `redacted` count (`restored` and `unresolved` are 0). The final counts are sent as one SSE comment line right before the stream's final frame (`[DONE]` for OpenAI, `message_stop` for Anthropic, `response.completed` for Responses): `: x-routrix-privacy redacted=2;restored=2;unresolved=0`. It is sent only when something was redacted. It is not sent when the stream ends without a final frame or the client leaves early; the counts are still in `requestDetails`. SSE clients ignore comment lines, and Routrix's own SSE parser skips them. A value in a comment is only a count, never text from the request.
 - Error codes separate from upstream errors: `privacy_blocked` and `privacy_internal_error`. When upstream returns a 4xx, a `redacted=true` flag is recorded, so the error rate of redacted requests can be compared with the rest.
 - **Opt-in debug per key with a TTL:** stores the redacted request and the response before restore for replay. Sensitive values are already placeholders, but the rest of the prompt is still user data, so it must be opt-in and deleted automatically.
 

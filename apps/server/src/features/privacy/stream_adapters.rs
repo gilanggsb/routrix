@@ -56,6 +56,11 @@ pub(super) trait Adapter: Send + Sync {
     fn slots(&self, frame: &Value) -> Vec<Slot>;
     fn ends(&self, frame: &Value) -> Vec<End>;
     fn strip_identity(&self, _frame: &mut Value) {}
+    /// The last frame of the stream, apart from `[DONE]` (which has no JSON). The privacy
+    /// comment goes right before it.
+    fn is_final(&self, _frame: &Value) -> bool {
+        false
+    }
 }
 
 pub(super) fn adapter_for(format: FormatLabel) -> Box<dyn Adapter> {
@@ -207,6 +212,10 @@ impl Adapter for Anthropic {
             _ => Vec::new(),
         }
     }
+
+    fn is_final(&self, frame: &Value) -> bool {
+        frame.get("type").and_then(Value::as_str) == Some("message_stop")
+    }
 }
 
 // ---- OpenAI Responses --------------------------------------------------------------------
@@ -286,5 +295,9 @@ impl Adapter for Responses {
             }];
         }
         Vec::new()
+    }
+
+    fn is_final(&self, frame: &Value) -> bool {
+        frame.get("type").and_then(Value::as_str) == Some("response.completed")
     }
 }

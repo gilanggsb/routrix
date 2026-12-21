@@ -1396,6 +1396,35 @@ fn assert_responses_full_text_events(case: &str, body: &str, translated: bool) {
     }
 }
 
+/// One `: x-routrix-privacy` comment, with the final counts, right before the final frame.
+fn assert_privacy_comment(case: &str, client: &str, body: &str) {
+    const PREFIX: &str = ": x-routrix-privacy redacted=1;restored=";
+    assert_eq!(body.matches(": x-routrix-privacy").count(), 1, "{case}");
+    let start = body
+        .find(PREFIX)
+        .unwrap_or_else(|| panic!("{case}: no comment"));
+    let end = start + body[start..].find("\n\n").expect("comment ends") + 2;
+    assert!(
+        body[start..end].ends_with(";unresolved=0\n\n"),
+        "{case}: counts"
+    );
+    let restored: u64 = body[start + PREFIX.len()..end]
+        .split(';')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{case}: restored count"));
+    assert!(restored >= 2, "{case}: restored count too low");
+    let final_frame = match client {
+        "claude" => "event: message_stop\n",
+        "openai-responses" => "event: response.completed\n",
+        _ => "data: [DONE]\n",
+    };
+    assert!(
+        body[end..].starts_with(final_frame),
+        "{case}: comment is not right before the final frame"
+    );
+}
+
 #[tokio::test]
 async fn stream_restore_matrix() {
     let formats = ["openai", "claude", "openai-responses"];
@@ -1426,6 +1455,8 @@ async fn stream_restore_matrix() {
             if client == "openai-responses" {
                 assert_responses_full_text_events(&case, &reply.body, provider != client);
             }
+
+            assert_privacy_comment(&case, client, &reply.body);
 
             // Headers went out before the first frame: only `redacted` is known there.
             let header = reply.header.as_deref().unwrap_or_default();

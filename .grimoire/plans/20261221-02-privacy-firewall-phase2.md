@@ -96,7 +96,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: text then tool call in one turn: text block closes before the tool block opens; tool call with no id: `call_{i}` as in phase 1 T7.
 - Verify: `make test-rust` -> pass
 
-### [ ] T9. Stream restore stats and long backslash runs (CODER: native)
+### [x] T9. Stream restore stats and long backslash runs (CODER: native)
 
 - Waits on: T8
 - Files: `features/privacy/stream_restore.rs`, `stream_restore_tests.rs`, `features/gateway/streaming.rs`, `api_tests/privacy_gateway_tests.rs` (edit)

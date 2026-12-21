@@ -23,7 +23,7 @@ use crate::{
         console_log::{LogEntry, console_log, format_duration_ms},
         http::{ActiveRequestGuard, UsageLiveTracker, next_detail_id},
     },
-    stream::{SseFrame, SseLineParser},
+    stream::{SseFrame, SseLineParser, sse_comment_bytes},
 };
 
 use super::{
@@ -407,10 +407,22 @@ async fn send_restored(
     if relay.client_gone {
         return true;
     }
-    for out in relay.restorer.on_frame(frame) {
-        if !send_frame(tx, relay, &out).await {
+    let is_final = relay.restorer.is_final_frame(&frame);
+    let mut outs = relay.restorer.on_frame(frame);
+    // The final frame is the last one out. The comment goes right before it, after any tail.
+    let last = if is_final { outs.pop() } else { None };
+    for out in &outs {
+        if !send_frame(tx, relay, out).await {
             return false;
         }
+    }
+    if let Some(last) = last {
+        if let Some(comment) = relay.restorer.privacy_comment()
+            && !send_bytes(tx, relay, sse_comment_bytes(&comment)).await
+        {
+            return false;
+        }
+        return send_frame(tx, relay, &last).await;
     }
     true
 }
@@ -438,11 +450,15 @@ async fn send_frame(
     relay: &mut StreamRelayState,
     frame: &SseFrame,
 ) -> bool {
-    if tx
-        .send(Ok(Bytes::from(frame.to_sse_bytes())))
-        .await
-        .is_err()
-    {
+    send_bytes(tx, relay, frame.to_sse_bytes()).await
+}
+
+async fn send_bytes(
+    tx: &Sender<Result<Bytes, std::convert::Infallible>>,
+    relay: &mut StreamRelayState,
+    bytes: Vec<u8>,
+) -> bool {
+    if tx.send(Ok(Bytes::from(bytes))).await.is_err() {
         if !relay.done_forwarded {
             return false;
         }
@@ -768,6 +784,88 @@ mod tests {
             .await
             .unwrap();
         assert!(!data.contains("ann@corp.co.id"));
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    const PRIVACY_COMMENT: &str = ": x-routrix-privacy redacted=1;restored=1;unresolved=0\n\n";
+
+    #[tokio::test]
+    async fn stream_ends_with_privacy_comment() {
+        let h = harness("comment-end").await;
+        let (up_tx, mut body) = start_stream_with_map(&h, email_map());
+        up_tx.send(Ok(text_chunk("mail <RTX_EM"))).await.unwrap();
+        up_tx.send(Ok(text_chunk("AIL_1> ok"))).await.unwrap();
+        up_tx
+            .send(Ok(Bytes::from("data: [DONE]\n\n")))
+            .await
+            .unwrap();
+        let seen = read_until(&mut body, "[DONE]").await;
+        assert_eq!(seen.matches(": x-routrix-privacy").count(), 1);
+        // The comment is the last thing before the final frame.
+        assert!(
+            seen.ends_with(&format!("{PRIVACY_COMMENT}data: [DONE]\n\n")),
+            "comment is not right before [DONE]"
+        );
+        // The stream still parses like before: the comment makes no frame.
+        let frames = SseLineParser::new().feed(seen.as_bytes()).unwrap();
+        assert!(frames.iter().all(|frame| !frame.data.contains("x-routrix")));
+        assert!(frames.last().unwrap().is_done());
+        drop(up_tx);
+        final_log(&h).await;
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn no_comment_when_nothing_redacted() {
+        let h = harness("comment-none").await;
+        let (up_tx, mut body) = start_stream(&h);
+        up_tx.send(Ok(text_chunk("hello"))).await.unwrap();
+        up_tx
+            .send(Ok(Bytes::from("data: [DONE]\n\n")))
+            .await
+            .unwrap();
+        let seen = read_until(&mut body, "[DONE]").await;
+        assert!(!seen.contains("x-routrix-privacy"));
+        drop(up_tx);
+        final_log(&h).await;
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn no_comment_when_the_stream_stops_without_a_final_frame() {
+        let h = harness("comment-cut").await;
+        let (up_tx, mut body) = start_stream_with_map(&h, email_map());
+        up_tx
+            .send(Ok(text_chunk("mail <RTX_EMAIL_1>")))
+            .await
+            .unwrap();
+        drop(up_tx);
+        let mut seen = String::new();
+        while let Some(chunk) = body.next().await {
+            seen.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+        }
+        assert!(seen.contains("ann@corp.co.id"));
+        assert!(!seen.contains("x-routrix-privacy"));
+        final_log(&h).await;
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn client_leaving_before_the_final_frame_sends_no_comment() {
+        let h = harness("comment-leave").await;
+        let map = email_map();
+        let (up_tx, mut body) = start_stream_with_map(&h, Arc::clone(&map));
+        up_tx
+            .send(Ok(text_chunk("mail <RTX_EMAIL_1>")))
+            .await
+            .unwrap();
+        let _ = body.next().await.unwrap().unwrap();
+        drop(body);
+        // The relay must end without a panic, even with the final frame still coming.
+        let _ = up_tx.send(Ok(Bytes::from("data: [DONE]\n\n"))).await;
+        let entry = final_log(&h).await;
+        assert_eq!(entry.status, Some(499));
+        drop(up_tx);
         let _ = std::fs::remove_dir_all(&h.root);
     }
 
