@@ -20,7 +20,7 @@ use crate::{
     stream::collect_sse_frames,
 };
 
-use crate::features::privacy::PrivacyReport;
+use crate::features::privacy::{PrivacyReport, known::KnownCredentials, mask_text};
 
 use super::{
     admission,
@@ -161,7 +161,8 @@ pub(super) async fn record_client_error_detail(
 ) -> Option<String> {
     let status = byte_stream.status;
     let resp_headers_json = headers_to_json(&byte_stream.headers);
-    let body_preview = collect_error_body_preview(byte_stream, MAX_ERROR_BODY_PREVIEW_BYTES).await;
+    let body_preview =
+        collect_error_body_preview(byte_stream, MAX_ERROR_BODY_PREVIEW_BYTES, &ctx.known).await;
     // Preview is already scrubbed by `collect_error_body_preview`.
     let body_text = body_preview.as_ref().map(|body| match body {
         Value::String(text) => text.clone(),
@@ -221,44 +222,78 @@ pub(super) async fn record_client_error_detail(
     body_text
 }
 
+/// Extra bytes read past the preview limit so a value that straddles the limit is masked
+/// whole before the cut. Also the tail that is dropped when the read itself was cut.
+const PREVIEW_MASK_MARGIN_BYTES: usize = 8192;
+const PREVIEW_TAIL_GUARD_BYTES: usize = 512;
+
+/// Masks every string inside a parsed JSON value.
+fn mask_value_strings(value: &mut Value, known: &KnownCredentials) {
+    match value {
+        Value::String(text) => *text = mask_text(text, known),
+        Value::Array(items) => items.iter_mut().for_each(|v| mask_value_strings(v, known)),
+        Value::Object(map) => map.values_mut().for_each(|v| mask_value_strings(v, known)),
+        _ => {}
+    }
+}
+
+/// Largest char boundary of `text` that is at most `max` bytes.
+fn floor_char_boundary(text: &str, max: usize) -> usize {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+/// Builds the stored preview of an upstream error body. Secrets and personal data are
+/// masked before the byte cut, so a value on the boundary is never stored in part.
+/// This runs in every privacy mode, `off` included.
 async fn collect_error_body_preview(
     mut stream: OutboundByteStream,
     max_bytes: usize,
+    known: &KnownCredentials,
 ) -> Option<Value> {
+    let read_limit = max_bytes + PREVIEW_MASK_MARGIN_BYTES;
     let mut buf = Vec::new();
-    let mut truncated = false;
+    let mut read_cut = false;
     while let Some(item) = stream.rx.recv().await {
         let Ok(chunk) = item else {
             break;
         };
-        if buf.len() >= max_bytes {
-            truncated = true;
+        if buf.len() >= read_limit {
+            read_cut = true;
             break;
         }
-        let remaining = max_bytes - buf.len();
+        let remaining = read_limit - buf.len();
         if chunk.len() > remaining {
             buf.extend_from_slice(&chunk[..remaining]);
-            truncated = true;
+            read_cut = true;
             break;
         }
         buf.extend_from_slice(&chunk);
     }
     stream.finish_cleanup().await;
+    if read_cut {
+        buf.truncate(buf.len().saturating_sub(PREVIEW_TAIL_GUARD_BYTES));
+    }
     let raw_text = String::from_utf8_lossy(&buf);
     let trimmed = raw_text.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if !truncated && let Ok(mut parsed) = serde_json::from_str::<Value>(trimmed) {
+    let too_long = read_cut || buf.len() > max_bytes;
+    if !too_long && let Ok(mut parsed) = serde_json::from_str::<Value>(trimmed) {
         scrub_inline_secrets_in_value(&mut parsed);
+        mask_value_strings(&mut parsed, known);
         return Some(parsed);
     }
-    let scrubbed = scrub_inline_error_secrets(trimmed);
-    Some(if truncated {
-        Value::String(format!("{scrubbed}…[truncated]"))
-    } else {
-        Value::String(scrubbed)
-    })
+    let masked = mask_text(&scrub_inline_error_secrets(trimmed), known);
+    if masked.len() <= max_bytes && !read_cut && !too_long {
+        return Some(Value::String(masked));
+    }
+    let end = floor_char_boundary(&masked, max_bytes);
+    Some(Value::String(format!("{}…[truncated]", &masked[..end])))
 }
 
 pub(super) fn elapsed_ms(started: Instant) -> u64 {

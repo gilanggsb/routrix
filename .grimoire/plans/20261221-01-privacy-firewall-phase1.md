@@ -65,7 +65,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: Local Chat without key uses global policy; stream client disconnect still records the privacy object; findings only in `log_only` categories never block.
 - Verify: `make test-rust` -> pass
 
-### [ ] T6. Scrub provider error previews with the detectors (CODER: native)
+### [x] T6. Scrub provider error previews with the detectors (CODER: native)
 
 - Waits on: T5
 - Files: `features/gateway/executor_io.rs` (`collect_error_body_preview`), `features/privacy/mod.rs` (edit)

@@ -115,3 +115,33 @@ fn scan_all(req: &NormalizedChatRequest, known: &known::KnownCredentials) -> Vec
     findings.extend(known.scan_request(req));
     findings
 }
+
+/// Replaces every finding in `text` with `[REDACTED:<category>]`. Covers the personal-data
+/// detectors and the credentials known to Routrix. Used on stored text, whatever the mode.
+pub fn mask_text(text: &str, known: &known::KnownCredentials) -> String {
+    let mut hits = shared_detectors().scan_text(text);
+    hits.extend(known.scan_text(text));
+    hits.sort_by_key(|hit| (hit.range.start, std::cmp::Reverse(hit.range.end)));
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    for hit in hits {
+        if hit.range.end > text.len()
+            || !text.is_char_boundary(hit.range.start)
+            || !text.is_char_boundary(hit.range.end)
+        {
+            continue;
+        }
+        if hit.range.start < cursor {
+            // Overlapping hit: swallow the part that sticks out so no fragment stays.
+            cursor = cursor.max(hit.range.end);
+            continue;
+        }
+        out.push_str(&text[cursor..hit.range.start]);
+        out.push_str("[REDACTED:");
+        out.push_str(hit.category.as_str());
+        out.push(']');
+        cursor = hit.range.end;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}

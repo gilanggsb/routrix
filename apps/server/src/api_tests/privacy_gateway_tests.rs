@@ -331,3 +331,56 @@ async fn stream_records_privacy_counts_without_values() {
     assert!(!console_contains_planted());
     finish(f).await;
 }
+
+fn bad_request_wire(payload: &str) -> String {
+    format!(
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    )
+}
+
+async fn error_preview_body(f: &Fixture) -> String {
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let rows = details(&f.db).await;
+    assert_eq!(rows.len(), 1);
+    let body = &rows[0].1["provider"]["response"]["body"];
+    match body {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn upstream_error_echo_is_masked_in_the_stored_preview() {
+    for (name, key_byte, policy) in [
+        ("privacy-echo-log", 76u8, None),
+        ("privacy-echo-off", 77u8, Some(json!({"mode": "off"}))),
+    ] {
+        let payload =
+            json!({"error": {"message": format!("bad input: {EMAIL} {NIK} {PROVIDER_SECRET}")}})
+                .to_string();
+        let f = fixture(name, key_byte, policy, bad_request_wire(&payload)).await;
+        let preview = error_preview_body(&f).await;
+        assert!(preview.contains("[REDACTED:"));
+        assert!(!planted().iter().any(|value| preview.contains(value)));
+        assert!(!db_contains_planted(&f.db).await);
+        assert!(!console_contains_planted());
+        finish(f).await;
+    }
+}
+
+#[tokio::test]
+async fn value_split_by_the_preview_cut_is_not_stored_in_part() {
+    // Place the email so the 4096-byte cut falls inside it.
+    for offset in [4080usize, 4090, 4100] {
+        let payload = format!("{}{EMAIL} {}", "x".repeat(offset), "y".repeat(200));
+        let f = fixture("privacy-echo-cut", 78, None, bad_request_wire(&payload)).await;
+        let preview = error_preview_body(&f).await;
+        assert!(preview.contains("…[truncated]"));
+        assert!(!preview.contains("planted.p"));
+        assert!(!preview.contains("corp-test"));
+        assert!(!db_contains_planted(&f.db).await);
+        finish(f).await;
+    }
+}

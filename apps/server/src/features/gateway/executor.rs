@@ -47,6 +47,8 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) request_id: String,
     pub(super) started: Instant,
     pub(super) privacy: Option<PrivacyReport>,
+    /// Credentials known to Routrix, used to mask stored provider error previews.
+    pub(super) known: KnownCredentials,
 }
 
 impl ExecutionContext<'_> {
@@ -102,6 +104,7 @@ pub(crate) async fn execute_gateway_chat(
         Ok(report) => report,
         Err(response) => return response,
     };
+    let known = KnownCredentials::from_connections(&connections);
     drop(connections);
 
     let now_secs = state.clock.now();
@@ -122,6 +125,7 @@ pub(crate) async fn execute_gateway_chat(
         request_id: next_detail_id("gw", now_secs),
         started: Instant::now(),
         privacy,
+        known,
     };
 
     if let Some(report) = ctx.privacy.as_ref() {
