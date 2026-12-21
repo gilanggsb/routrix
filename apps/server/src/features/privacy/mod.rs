@@ -4,6 +4,8 @@ pub mod pii;
 pub mod policy;
 pub mod redact;
 pub mod restore;
+mod stream_adapters;
+pub mod stream_restore;
 pub mod types;
 pub mod walk;
 
@@ -18,12 +20,15 @@ mod redact_tests;
 #[cfg(test)]
 mod restore_tests;
 #[cfg(test)]
+mod stream_restore_tests;
+#[cfg(test)]
 mod tests;
 
 pub use guard::{GuardError, GuardReason};
 pub use pii::Detectors;
 pub use redact::RedactionMap;
 pub use restore::{RestoreStats, restore_client_json};
+pub use stream_restore::StreamRestorer;
 pub use types::{Category, FieldPath, Finding};
 
 use crate::translate::NormalizedChatRequest;

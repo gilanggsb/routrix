@@ -13,6 +13,8 @@ _Run or resume: read `references/plan-execute.md`._
 **Decided with user (grill 2026-12-21):** action per category: mode `off | log_only | redact | block`, category `log_only | redact | block`; streaming stays real-time, with detailed tests, readable logic, and every edge case handled; NIK and CARD are redacted with the last 4 digits visible (`<RTX_CARD_1_4321>`); a request-side guard failure rejects the request (`privacy_internal_error`, no `fail_open` option) and must be visible to the admin: server warn log, `guardError` in request details, red badge in Usage, request id in the client error; shadow check in `log_only` (redact and restore run silently, the original is sent, the result is recorded).
 **Assumptions:** placeholder `<RTX_<TYPE>_<n>>`, types EMAIL, PHONE, NIK, CARD, IP, SECRET (credentials), ASCII only; numbering is deterministic by first appearance (system, then messages in order), with numbers that already appear literally in the input skipped, so prompt caching still hits; the restorer only replaces placeholders that are in this request's map; system hint on by default (one sentence appended to `system`, created when absent); "Recommended" preset: credential `block`, NIK, CARD, EMAIL, PHONE `redact`, IP `log_only`; default install stays `log_only`; response header `X-Routrix-Privacy: redacted=N;restored=N;unresolved=N` only when the mode is not `off`; a response-side restore failure sends the placeholder version and is recorded (`unresolved`, `restore_invalid`), never rejected; map values live in `SecretString` (phase 1, zeroized on drop) and are dropped with the request.
 - Ruling: `restore_client_json(&mut Value, &RedactionMap)` takes no `ClientFormat` - one walk over JSON-text keys covers all 3 formats - cost if wrong: add the parameter later (2026-12-21).
+- Ruling: placeholders written as `\u003cRTX_...\u003e` inside JSON-text fields are restored too (stream and non-stream) - some providers HTML-escape `<` - cost if wrong: small extra match logic (2026-12-21).
+- Ruling: `FormatLabel` stands in for the spec's `ClientFormat` (no such type in code) (2026-12-21).
 **Out of scope:** Betterleaks catalog, key-shape heuristic, custom rules (phase 3); per-key policy, Privacy page, replay and Test text (phase 4); loose placeholder matching (`<rtx_email_1>` is only counted as `nearMiss`); `fail_open`.
 **Security:** a value reaches the provider after redaction (missed field, guard skipped): covered by T3 (rescan guard, capture test on the upstream body); a value leaks into logs, request details, or headers: covered by T3, T6 (DB and log scans in e2e tests); restore inserts a value into the wrong place or breaks tool JSON: covered by T2, T4, T5 (escaping by context, round-trip property tests).
 **Previous phase:** .grimoire/plans/20261221-01-privacy-firewall-phase1.md
@@ -58,7 +60,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: response without placeholders: body unchanged byte for byte after parse and serialize.
 - Verify: `make test-rust` -> pass
 
-### [ ] T5. Streaming restorer core (CODER: native)
+### [x] T5. Streaming restorer core (CODER: native)
 
 - Waits on: T4
 - Files: `features/privacy/stream_restore.rs`, `stream_restore_tests.rs` (new)

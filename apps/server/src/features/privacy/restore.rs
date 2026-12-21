@@ -139,7 +139,7 @@ fn forced_invalid(_text: &str) -> bool {
 
 /// Counts `<rtx_email_1>` style text: it matches the placeholder shape without case, but is
 /// not an exact placeholder. A real placeholder is all uppercase.
-fn count_near_misses(text: &str) -> u32 {
+pub(super) fn count_near_misses(text: &str) -> u32 {
     use std::sync::OnceLock;
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {

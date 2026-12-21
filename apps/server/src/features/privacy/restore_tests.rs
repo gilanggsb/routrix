@@ -201,3 +201,84 @@ fn forced_invalid_arguments_keep_placeholders_and_the_rest_is_restored() {
     assert!(arguments.contains("<RTX_EMAIL_1>"));
     assert!(!arguments.contains("ann@corp.co.id"));
 }
+
+/// Tool arguments as a Go-style provider writes them: `<` and `>` as `\u003c` and `\u003e`.
+fn escaped_arguments_body(arguments: &str) -> Value {
+    json!({"choices":[{"message":{"tool_calls":[{"function":{"arguments": arguments}}]}}]})
+}
+
+#[test]
+fn escaped_placeholder_in_tool_arguments_is_restored() {
+    let map = map_with(NASTY);
+    // Escaped on both sides, either hex case, and mixed with the plain character.
+    for placeholder in [
+        r"\u003cRTX_EMAIL_1\u003e",
+        r"\u003CRTX_EMAIL_1\u003E",
+        r"\u003cRTX_EMAIL_1>",
+        r"<RTX_EMAIL_1\u003e",
+    ] {
+        let mut body = escaped_arguments_body(&format!(r#"{{"q":"x {placeholder} y"}}"#));
+        let stats = restore(&mut body, &map);
+        assert_eq!(
+            (stats.restored, stats.unresolved, stats.restore_invalid),
+            (1, 0, 0),
+            "{placeholder}"
+        );
+        let arguments = find_arguments(&body).unwrap();
+        let parsed: Value = serde_json::from_str(&arguments).expect("arguments stay valid JSON");
+        assert!(
+            parsed["q"] == format!("x {NASTY} y"),
+            "{placeholder}: value"
+        );
+    }
+}
+
+#[test]
+fn escaped_placeholder_works_in_responses_arguments_too() {
+    let map = map_with("ann@corp.co.id");
+    let mut body = json!({"output":[{"type":"function_call","arguments":r#"{"k":"\u003cRTX_EMAIL_1\u003e"}"#}]});
+    let stats = restore(&mut body, &map);
+    assert_eq!((stats.restored, stats.unresolved), (1, 0));
+    assert_eq!(body["output"][0]["arguments"], r#"{"k":"ann@corp.co.id"}"#);
+}
+
+#[test]
+fn unknown_escaped_placeholder_is_left_and_counted() {
+    let map = map_with("ann@corp.co.id");
+    let arguments = r#"{"k":"\u003cRTX_EMAIL_7\u003e"}"#;
+    let mut body = escaped_arguments_body(arguments);
+    let stats = restore(&mut body, &map);
+    assert_eq!((stats.restored, stats.unresolved), (0, 1));
+    assert_eq!(find_arguments(&body).unwrap(), arguments);
+}
+
+#[test]
+fn escaped_backslash_before_u003c_is_literal_text() {
+    let map = map_with("ann@corp.co.id");
+    // `\\u003c` is an escaped backslash followed by the text `u003c`.
+    let arguments = r#"{"k":"\\u003cRTX_EMAIL_1\u003e"}"#;
+    let mut body = escaped_arguments_body(arguments);
+    let stats = restore(&mut body, &map);
+    assert_eq!((stats.restored, stats.unresolved), (0, 0));
+    assert_eq!(find_arguments(&body).unwrap(), arguments);
+
+    // Three backslashes: an escaped backslash, then a real `\u003c`.
+    let mut body = escaped_arguments_body(r#"{"k":"\\\u003cRTX_EMAIL_1\u003e"}"#);
+    let stats = restore(&mut body, &map);
+    assert_eq!(stats.restored, 1);
+    let parsed: Value = serde_json::from_str(&find_arguments(&body).unwrap()).unwrap();
+    assert_eq!(parsed["k"], "\\ann@corp.co.id");
+}
+
+#[test]
+fn escaped_placeholder_in_plain_text_is_not_decoded() {
+    let map = map_with("ann@corp.co.id");
+    // JSON has already decoded plain text: a literal `\u003c` there is just characters.
+    let mut body = json!({"choices":[{"message":{"content": r"\u003cRTX_EMAIL_1\u003e"}}]});
+    let stats = restore(&mut body, &map);
+    assert_eq!((stats.restored, stats.unresolved), (0, 0));
+    assert_eq!(
+        body["choices"][0]["message"]["content"],
+        r"\u003cRTX_EMAIL_1\u003e"
+    );
+}

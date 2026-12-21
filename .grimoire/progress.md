@@ -9,7 +9,7 @@ Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (in-progress
 
 **Plan:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
 **Branch:** feat/privacy-firewall-phase2 (from feat/privacy-firewall-phase1)
-**Next:** T5 streaming restorer core.
+**Next:** T6 wire the streaming restorer, e2e matrix.
 
 ### Log
 - 2026-12-21: Plan approved, all tasks native.
@@ -17,6 +17,7 @@ Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (in-progress
 - 2026-12-21: T2 native APPROVED; main asked one fix round (tool args byte-identical when no valid span; overlap tie-break = earliest start, then lowest Category, doc matches). make test-rust passed (369). known.rs SecretString now pub(super) + Clone/Eq/Hash.
 - 2026-12-21: T3 native APPROVED on first review; make test-rust passed per coder, privacy lib tests 78 passed after main renamed the phase 1 panic test (a scan panic is now a guard failure, HTTP 500 privacy_internal_error, not 502). Streaming map carried but unused until T6. Clippy --all-targets has errors in untouched test files (pre-existing).
 - 2026-12-21: T4 native APPROVED; main asked one fix round for a restore_invalid test (cfg(test) hook). make test-rust passed (398). Main made one vacuous assertion strict. Header adds `;restore_invalid=N` only when N>0.
+- 2026-12-21: T5 native APPROVED; main asked one fix round (escaped `\u003c` placeholders in JSON text, stream and non-stream; separate buffers per content/reasoning/tool call, tested interleaved). make test-rust passed (447). Known limit: a backslash run longer than the 40-byte hold window releases the placeholder unrestored (no leak). T6 must record unparsed_frames().
 - Ruling: restore_client_json has no ClientFormat parameter - one walk covers 3 formats - cost if wrong: add it later (2026-12-21).
 
 ### Decisions
