@@ -246,6 +246,21 @@ fn floor_char_boundary(text: &str, max: usize) -> usize {
     end
 }
 
+/// End of the text without its last, possibly partial, token. Tokens are split on
+/// whitespace and on quote or bracket characters that never sit inside a value.
+fn whole_token_end(text: &str) -> usize {
+    text.char_indices()
+        .rev()
+        .find(|(_, c)| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\'' | ',' | ';' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}'
+                )
+        })
+        .map_or(0, |(i, _)| i)
+}
+
 /// Builds the stored preview of an upstream error body. Secrets and personal data are
 /// masked before the byte cut, so a value on the boundary is never stored in part.
 /// This runs in every privacy mode, `off` included.
@@ -278,7 +293,11 @@ async fn collect_error_body_preview(
         buf.truncate(buf.len().saturating_sub(PREVIEW_TAIL_GUARD_BYTES));
     }
     let raw_text = String::from_utf8_lossy(&buf);
-    let trimmed = raw_text.trim();
+    let mut trimmed = raw_text.trim();
+    if read_cut {
+        // The tail may hold a value that was cut in half. Drop the last token whole.
+        trimmed = trimmed[..whole_token_end(trimmed)].trim_end();
+    }
     if trimmed.is_empty() {
         return None;
     }
@@ -536,5 +555,18 @@ pub(super) fn provider_endpoint_url(base_url: &str, format: FormatLabel) -> Stri
         trimmed.to_owned()
     } else {
         format!("{trimmed}{suffix}")
+    }
+}
+
+#[cfg(test)]
+mod whole_token_end_tests {
+    use super::whole_token_end;
+
+    #[test]
+    fn drops_only_the_last_partial_token() {
+        assert_eq!(whole_token_end("alpha beta gam"), 10);
+        assert_eq!(whole_token_end("{\"a\":\"b@c"), 5);
+        assert_eq!(whole_token_end("single"), 0);
+        assert_eq!(whole_token_end("tail é"), 4);
     }
 }

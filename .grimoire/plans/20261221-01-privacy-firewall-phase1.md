@@ -1,5 +1,5 @@
 <!-- plan
-status: done
+status: in-progress
 phase: 1 of 5
 -->
 # Plan: Privacy firewall phase 1 (detection, log_only and block)
@@ -16,7 +16,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Security:** values leak into DB or logs: covered by T5, T6; decrypted provider credentials outlive the request or get logged: covered by T3; regex cost on hostile input: covered by T2 (linear-time `regex`, size limit, 1 MB benchmark).
 **Next phase:** phase 2 plan, written after this one ships
 **Created:** 2026-12-21 10:32 (+07:00)
-**Updated:** 2026-12-21 13:34 (+07:00)
+**Updated:** 2026-12-21 13:42 (+07:00)
 
 ## Tasks
 
@@ -91,6 +91,24 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: pure logic tests for preset, payload build, and warning visibility; dialog cancel keeps the old mode.
 - Edge cases: save fails: old value shown with an error; detail without `privacy`: no badge; 390 px viewport: no horizontal overflow.
 - Verify: `npm run test:unit`, `npm run check`, `npm run build` in `frontend/web` -> pass
+
+### [x] T9. Close Rust review notes (CODER: native)
+
+- Waits on: T5, T6
+- Files: `features/gateway/executor.rs`, `features/gateway/executor_io.rs`, `features/privacy/mod.rs`, `api_tests/privacy_gateway_tests.rs` (edit)
+- Interface: the inline scan path maps a panic to the same 502 as the `spawn_blocking` path; error previews never keep a partial value at the read tail, even when masking makes the text shorter than the cut.
+- Test: inline scan panic returns 502 and records no values; Local Chat without `apiKeyId` follows the global policy (`block` returns 400, upstream gets nothing); an email that crosses byte 4096 exactly is not stored partly; a multibyte character at the cut keeps valid UTF-8; 8 KiB+ of masked values does not expose a partial value at the tail.
+- Edge cases: none: covered by the tests above.
+- Verify: `make test-rust` -> pass
+
+### [ ] T10. Usage badge colors and real browser check (CODER: agy)
+
+- Waits on: T8
+- Files: `features/usage/ui/RequestDetailsPanel.svelte`, `features/settings/ui/PrivacyFirewallCard.svelte` (edit), a Playwright spec next to the existing ones (new)
+- Interface: badge tones follow `DESIGN.md` semantics: `off` neutral, `log_only` info or warning tone, `block` danger tone, blocked request danger.
+- Test: Playwright spec opens Settings and a request detail with a `privacy` object at 390 and 1440 px and asserts `scrollWidth === clientWidth`; screenshots saved with `testInfo.outputPath`.
+- Edge cases: detail without `privacy`: no badge.
+- Verify: `npm run test:unit`, `npm run check`, `npm run build`, and the new Playwright spec -> pass
 
 ## Review focus
 

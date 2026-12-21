@@ -87,7 +87,8 @@ pub async fn evaluate_request(
             .await
             .map_err(|_| ())?
     } else {
-        scan_all(req, &known)
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_all(req, &known)))
+            .map_err(|_| ())?
     };
     let mut counts = std::collections::BTreeMap::new();
     let mut blocked_types: Vec<&'static str> = Vec::new();
@@ -111,6 +112,14 @@ pub async fn evaluate_request(
 }
 
 fn scan_all(req: &NormalizedChatRequest, known: &known::KnownCredentials) -> Vec<Finding> {
+    #[cfg(test)]
+    {
+        let mut forced = false;
+        walk::walk_request(req, &mut |_, text| {
+            forced |= text.contains("__force_privacy_scan_panic__");
+        });
+        assert!(!forced, "forced privacy scan panic");
+    }
     let mut findings = scan_request(req, shared_detectors());
     findings.extend(known.scan_request(req));
     findings
