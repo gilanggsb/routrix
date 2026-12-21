@@ -151,7 +151,7 @@
         role="status"
         aria-live="polite"
       >
-        Prompts are scanned and findings are recorded without values. Redact swaps values for placeholders and restores them in the response. Block rejects requests that contain sensitive data.
+        Prompts are scanned and findings are recorded without values. Each category follows its own action, in every mode except Off: Redact swaps values for placeholders and restores them in the response, Block rejects requests that contain sensitive data, and Log only leaves the request unchanged.
       </div>
     {/if}
 
@@ -171,7 +171,7 @@
           onchange={handleModeSelectChange}
         >
           <option value="off">Off — do not scan prompts</option>
-          <option value="log_only">Log only — record finding counts</option>
+          <option value="log_only">Log only — categories follow their own action</option>
           <option value="redact">Redact — hide values from the provider</option>
           <option value="block">Block — reject sensitive data</option>
         </select>

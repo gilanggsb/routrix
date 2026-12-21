@@ -52,7 +52,7 @@ pub enum Action {
     LogOnly,
     Block,
     /// Replace the value with a placeholder before the request leaves Routrix.
-    /// It does not block. In `log_only` mode it only runs as a shadow check.
+    /// It does not block. It applies in every mode except `off`.
     Redact,
 }
 

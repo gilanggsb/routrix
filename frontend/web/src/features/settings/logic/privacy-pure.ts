@@ -238,7 +238,7 @@ export function getModeChangeCopy(nextMode: PrivacyMode): ModeChangeCopy {
   }
   return {
     title: 'Switch to Log only mode?',
-    body: 'Prompts are scanned and finding counts are recorded without storing values. Requests are not rejected in Log only mode.',
+    body: 'Prompts are scanned and finding counts are recorded without storing values. Categories set to Log only are left unchanged. Categories set to Redact or Block still redact or reject.',
     confirmLabel: 'Switch to Log only',
     danger: false
   };

@@ -156,10 +156,15 @@ impl RedactionOutcome {
 /// `None` means the firewall is off. Call `known.confirm_gateway_keys` first when the
 /// database is available.
 ///
-/// - A blocked request is not rewritten (block wins over redact).
-/// - `Mode::LogOnly` never changes the request: it only runs a shadow check on a copy.
-/// - Any other mode redacts the categories whose action is `Redact`, then runs the guards.
+/// Rule: `Mode::Off` runs nothing. Otherwise each finding follows its category action
+/// (a category missing from the policy follows the mode).
+///
+/// - A `Block` finding blocks the request, which is not rewritten (block wins over redact).
+/// - `Redact` findings are redacted for real, then the guards run, whatever the mode.
 ///   When a guard fails the report has `guard_error` and the caller must reject the request.
+/// - `LogOnly` findings stay untouched.
+/// - The shadow check runs only when nothing was redacted for real and at least one finding
+///   is `LogOnly`. It redacts every finding on a copy and never changes the request.
 pub async fn evaluate_request(
     policy: &policy::PrivacyPolicy,
     known: known::KnownCredentials,
@@ -241,35 +246,38 @@ fn run_pipeline(
     if report.blocked {
         return RedactionOutcome { report, map };
     }
-    if policy.mode == policy::Mode::LogOnly {
-        if !findings.is_empty() {
-            // Every finding is redacted on the copy, whatever the category action: the
-            // point is to find redaction bugs before an admin turns redaction on.
-            let shadow_policy = policy::PrivacyPolicy {
-                mode: policy::Mode::Redact,
-                categories: std::collections::HashMap::new(),
-            };
-            let mut copy = req.clone();
-            let result = redact_and_check(&mut copy, &findings, &shadow_policy, known);
-            report.shadow = Some(match result {
-                Ok(_) => Shadow {
-                    ok: true,
-                    error: None,
-                },
-                Err(error) => Shadow {
-                    ok: false,
-                    error: Some(error),
-                },
-            });
+    match redact_and_check(req, &findings, policy, known) {
+        Ok(redacted_map) => {
+            report.redacted = redacted_map.redacted_count();
+            map = redacted_map;
         }
-    } else {
-        match redact_and_check(req, &findings, policy, known) {
-            Ok(redacted_map) => {
-                report.redacted = redacted_map.redacted_count();
-                map = redacted_map;
-            }
-            Err(error) => report.guard_error = Some(error),
+        Err(error) => {
+            report.guard_error = Some(error);
+            return RedactionOutcome { report, map };
         }
+    }
+    let has_log_only = findings
+        .iter()
+        .any(|f| policy.action_for(f.category) == Some(policy::Action::LogOnly));
+    if report.redacted == 0 && has_log_only {
+        // Every finding is redacted on the copy, whatever the category action: the
+        // point is to find redaction bugs before an admin turns redaction on.
+        let shadow_policy = policy::PrivacyPolicy {
+            mode: policy::Mode::Redact,
+            categories: std::collections::HashMap::new(),
+        };
+        let mut copy = req.clone();
+        let result = redact_and_check(&mut copy, &findings, &shadow_policy, known);
+        report.shadow = Some(match result {
+            Ok(_) => Shadow {
+                ok: true,
+                error: None,
+            },
+            Err(error) => Shadow {
+                ok: false,
+                error: Some(error),
+            },
+        });
     }
     RedactionOutcome { report, map }
 }

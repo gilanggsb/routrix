@@ -748,6 +748,67 @@ async fn log_only_categories_are_not_rewritten_and_no_hint_is_added() {
     finish(f).await;
 }
 
+const PHONE: &str = "081234567890";
+const IP: &str = "10.20.30.40";
+
+fn personal_text() -> String {
+    format!("mail {EMAIL}, id {NIK}, pay {CARD}, call {PHONE}, host {IP}")
+}
+
+#[tokio::test]
+async fn recommended_preset_redacts_personal_data() {
+    let f = fixture(
+        "privacy-preset-redacts",
+        91,
+        Some(crate::features::privacy::policy::PrivacyPolicy::recommended().to_value()),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let reply = send_text(&f.router, false, &personal_text()).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let upstream = upstream_body(&f);
+    for value in [EMAIL, NIK, CARD, PHONE] {
+        assert!(
+            !upstream.contains(value),
+            "a planted value reached upstream"
+        );
+    }
+    assert!(upstream.contains(IP));
+    let rows = wait_for_rows(&f).await;
+    assert_eq!(rows[0].1["privacy"]["mode"], "log_only");
+    assert_eq!(rows[0].1["privacy"]["redacted"], 4);
+    assert!(rows[0].1["privacy"].get("shadow").is_none());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn log_only_category_only_runs_shadow() {
+    let f = fixture("privacy-logonly-shadow", 92, None, json_wire(&ok_json())).await;
+    let reply = send_text(&f.router, false, &personal_text()).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let upstream = upstream_body(&f);
+    assert!(upstream.contains(EMAIL) && upstream.contains(IP));
+    let rows = wait_for_rows(&f).await;
+    assert_eq!(rows[0].1["privacy"]["shadow"], json!({"ok": true}));
+    assert!(rows[0].1["privacy"].get("redacted").is_none());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn mixed_redact_and_log_only_redacts_only_redact_categories() {
+    let policy = json!({"mode": "log_only", "categories": {"email": "redact"}});
+    let f = fixture("privacy-mixed", 93, Some(policy), json_wire(&ok_json())).await;
+    let reply = send_text(&f.router, false, &personal_text()).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let upstream = upstream_body(&f);
+    assert!(!upstream.contains(EMAIL));
+    assert!(upstream.contains(NIK) && upstream.contains(CARD) && upstream.contains(IP));
+    let rows = wait_for_rows(&f).await;
+    assert_eq!(rows[0].1["privacy"]["redacted"], 1);
+    assert!(rows[0].1["privacy"].get("shadow").is_none());
+    finish(f).await;
+}
+
 #[tokio::test]
 async fn off_mode_sets_no_privacy_header() {
     let f = fixture(
