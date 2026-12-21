@@ -69,7 +69,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: `<` at the very end of the stream: released by `finish`; frame that fails to parse: forwarded unchanged and counted; empty delta after hold-back: frame still sent if it carries other fields (usage, finish).
 - Verify: `make test-rust` -> pass
 
-### [ ] T6. Wire the streaming restorer and e2e matrix (CODER: native)
+### [x] T6. Wire the streaming restorer and e2e matrix (CODER: native)
 
 - Waits on: T5
 - Files: `features/gateway/streaming.rs`, `api_tests/privacy_gateway_tests.rs`, `api_tests/helpers.rs` (edit)

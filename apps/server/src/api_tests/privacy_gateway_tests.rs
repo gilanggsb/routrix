@@ -1058,3 +1058,533 @@ async fn restore_invalid_keeps_placeholders_and_is_reported() {
     assert!(!console_contains_planted());
     finish(f).await;
 }
+
+// ---- Redaction (phase 2, streaming restore) ----
+
+fn sse_wire(frames: &[(Option<&str>, Value)]) -> String {
+    let mut payload = String::new();
+    for (event, data) in frames {
+        if let Some(event) = event {
+            payload.push_str(&format!("event: {event}\n"));
+        }
+        payload.push_str(&format!("data: {data}\n\n"));
+    }
+    sse_payload_wire(&payload)
+}
+
+fn sse_payload_wire(payload: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    )
+}
+
+/// What the provider says: text and one tool call, each cut in the middle of the email
+/// placeholder. `end` adds the closing frames (and `[DONE]` for OpenAI).
+fn provider_stream(provider: &str, end: bool) -> String {
+    const TEXT: [&str; 2] = ["mail <RTX_EM", "AIL_1> done"];
+    const ARGS: [&str; 2] = ["{\"to\":\"<RT", "X_EMAIL_1>\"}"];
+    match provider {
+        "claude" => {
+            let mut frames = vec![
+                (
+                    Some("message_start"),
+                    json!({"type":"message_start","message":{"id":"m1","type":"message","role":"assistant","model":"gpt-primary","content":[],"usage":{"input_tokens":3,"output_tokens":0}}}),
+                ),
+                (
+                    Some("content_block_start"),
+                    json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                ),
+                (
+                    Some("content_block_delta"),
+                    json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":TEXT[0]}}),
+                ),
+                (
+                    Some("content_block_delta"),
+                    json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":TEXT[1]}}),
+                ),
+                (
+                    Some("content_block_stop"),
+                    json!({"type":"content_block_stop","index":0}),
+                ),
+                (
+                    Some("content_block_start"),
+                    json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu1","name":"send","input":{}}}),
+                ),
+                (
+                    Some("content_block_delta"),
+                    json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":ARGS[0]}}),
+                ),
+                (
+                    Some("content_block_delta"),
+                    json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":ARGS[1]}}),
+                ),
+                (
+                    Some("content_block_stop"),
+                    json!({"type":"content_block_stop","index":1}),
+                ),
+            ];
+            if end {
+                frames.push((Some("message_delta"), json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7}})));
+                frames.push((Some("message_stop"), json!({"type":"message_stop"})));
+            }
+            sse_wire(&frames)
+        }
+        "openai-responses" => {
+            let mut frames = vec![
+                (
+                    Some("response.created"),
+                    json!({"type":"response.created","response":{"id":"r1","object":"response","model":"gpt-primary","status":"in_progress","output":[]}}),
+                ),
+                (
+                    Some("response.output_item.added"),
+                    json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"i0","role":"assistant","content":[]}}),
+                ),
+                (
+                    Some("response.output_text.delta"),
+                    json!({"type":"response.output_text.delta","item_id":"i0","output_index":0,"content_index":0,"delta":TEXT[0]}),
+                ),
+                (
+                    Some("response.output_text.delta"),
+                    json!({"type":"response.output_text.delta","item_id":"i0","output_index":0,"content_index":0,"delta":TEXT[1]}),
+                ),
+                (
+                    Some("response.output_text.done"),
+                    json!({"type":"response.output_text.done","item_id":"i0","output_index":0,"content_index":0,"text":"mail <RTX_EMAIL_1> done"}),
+                ),
+                (
+                    Some("response.output_item.added"),
+                    json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"i1","call_id":"c1","name":"send","arguments":""}}),
+                ),
+                (
+                    Some("response.function_call_arguments.delta"),
+                    json!({"type":"response.function_call_arguments.delta","item_id":"i1","output_index":1,"delta":ARGS[0]}),
+                ),
+                (
+                    Some("response.function_call_arguments.delta"),
+                    json!({"type":"response.function_call_arguments.delta","item_id":"i1","output_index":1,"delta":ARGS[1]}),
+                ),
+                (
+                    Some("response.function_call_arguments.done"),
+                    json!({"type":"response.function_call_arguments.done","item_id":"i1","output_index":1,"arguments":ARGS.concat()}),
+                ),
+            ];
+            if end {
+                frames.push((Some("response.completed"), json!({"type":"response.completed","response":{"id":"r1","object":"response","model":"gpt-primary","status":"completed","output":[
+                    {"type":"message","role":"assistant","content":[{"type":"output_text","text":"mail <RTX_EMAIL_1> done"}]},
+                    {"type":"function_call","call_id":"c1","name":"send","arguments":ARGS.concat()}],
+                    "usage":{"input_tokens":3,"output_tokens":7,"total_tokens":10}}})));
+            }
+            sse_wire(&frames)
+        }
+        _ => {
+            let chunk = |delta: Value, finish: Value| json!({"id":"t","object":"chat.completion.chunk","model":"gpt-primary","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+            let call = |args: &str, first: bool| {
+                let mut call = json!({"index":0,"function":{"arguments":args}});
+                if first {
+                    call["id"] = json!("c1");
+                    call["type"] = json!("function");
+                    call["function"]["name"] = json!("send");
+                }
+                json!({"tool_calls":[call]})
+            };
+            let mut frames = vec![
+                chunk(json!({"role":"assistant","content":TEXT[0]}), Value::Null),
+                chunk(json!({"content":TEXT[1]}), Value::Null),
+                chunk(call(ARGS[0], true), Value::Null),
+                chunk(call(ARGS[1], false), Value::Null),
+            ];
+            if end {
+                frames.push(chunk(json!({}), json!("tool_calls")));
+                frames.push(json!({"id":"t","object":"chat.completion.chunk","model":"gpt-primary","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":7,"total_tokens":10}}));
+            }
+            let mut payload = String::new();
+            for data in &frames {
+                payload.push_str(&format!("data: {data}\n\n"));
+            }
+            if end {
+                payload.push_str("data: [DONE]\n\n");
+            }
+            sse_payload_wire(&payload)
+        }
+    }
+}
+
+/// Sends a streaming request to the endpoint of `client` format and reads the whole body.
+async fn send_client_stream(router: &Router, client: &str, model: &str, text: &str) -> Reply {
+    let (uri, mut body) = match client {
+        "claude" => (
+            "/v1/messages",
+            json!({"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": text}]}),
+        ),
+        "openai-responses" => ("/v1/responses", json!({"model": model, "input": text})),
+        _ => (
+            "/v1/chat/completions",
+            json!({"model": model, "messages": [{"role": "user", "content": text}]}),
+        ),
+    };
+    body["stream"] = json!(true);
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(AUTHORIZATION, "Bearer sk-live-wire")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let header = response
+        .headers()
+        .get("x-routrix-privacy")
+        .map(|v| v.to_str().unwrap().to_owned());
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    Reply {
+        status,
+        header,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+fn sse_data_frames(body: &str) -> Vec<Value> {
+    body.split("\n\n")
+        .flat_map(|block| block.lines())
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str(data).ok())
+        .collect()
+}
+
+/// Joins the text deltas and the tool argument deltas of a client format stream.
+fn streamed_text_and_args(client: &str, body: &str) -> (String, String) {
+    let (mut text, mut args) = (String::new(), String::new());
+    for frame in sse_data_frames(body) {
+        let push = |target: &mut String, value: &Value| {
+            if let Some(part) = value.as_str() {
+                target.push_str(part);
+            }
+        };
+        match client {
+            "claude" => {
+                push(&mut text, &frame["delta"]["text"]);
+                push(&mut args, &frame["delta"]["partial_json"]);
+            }
+            "openai-responses" => match frame["type"].as_str() {
+                Some("response.output_text.delta") => push(&mut text, &frame["delta"]),
+                Some("response.function_call_arguments.delta") => push(&mut args, &frame["delta"]),
+                _ => {}
+            },
+            _ => {
+                let delta = &frame["choices"][0]["delta"];
+                push(&mut text, &delta["content"]);
+                push(&mut args, &delta["tool_calls"][0]["function"]["arguments"]);
+            }
+        }
+    }
+    (text, args)
+}
+
+/// A fixture whose provider has the given format and answers with `wire`.
+async fn provider_fixture(name: &str, key_byte: u8, provider: &str, wire: String) -> Fixture {
+    let (port, hits, server) = spawn_http_script_server(vec![wire]).await;
+    let (root, db, keys, router) = setup_outbound_db_router(
+        name,
+        key_byte,
+        1_765_325_000,
+        "127.0.0.1:4315",
+        vec![localhost_entry("rl.example")],
+        vec![port],
+    )
+    .await;
+    seed_provider(&db, keys.as_ref(), port, provider).await;
+    set_policy(&db, redact_all()).await;
+    Fixture {
+        root,
+        db,
+        router,
+        hits,
+        server,
+    }
+}
+
+async fn usage_tokens(db: &Database) -> (i64, i64) {
+    let row = sqlx::query("SELECT promptTokens, completionTokens FROM usageHistory")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    (row.get("promptTokens"), row.get("completionTokens"))
+}
+
+/// Known gap, not part of this change: the stream translators into Claude and Responses
+/// clients drop tool calls from an OpenAI-format upstream (they only map text and finish
+/// reason). The tool-argument checks below follow that, so they must be updated when the
+/// translators learn tool calls.
+#[tokio::test]
+async fn stream_restore_matrix() {
+    let formats = ["openai", "claude", "openai-responses"];
+    let mut key_byte = 130u8;
+    for client in formats {
+        for provider in formats {
+            key_byte += 1;
+            let case = format!("{client} client, {provider} provider");
+            let f = provider_fixture(
+                &format!("privacy-stream-{client}-{provider}"),
+                key_byte,
+                provider,
+                provider_stream(provider, true),
+            )
+            .await;
+            let model = format!("{provider}/gpt-primary");
+            let reply =
+                send_client_stream(&f.router, client, &model, &format!("mail {EMAIL}")).await;
+            assert_eq!(reply.status, StatusCode::OK, "{case}");
+            assert!(!upstream_body(&f).contains(EMAIL), "{case}");
+            assert!(!reply.body.contains("RTX_"), "{case}: placeholder left");
+
+            let (text, args) = streamed_text_and_args(client, &reply.body);
+            assert!(text == format!("mail {EMAIL} done"), "{case}: text differs");
+            // The stream translators into Claude and Responses do not carry tool calls
+            // (not part of this change), so only same-format and OpenAI clients have them.
+            let carries_tools = client == "openai" || client == provider;
+            if !carries_tools {
+                assert!(args.is_empty(), "{case}: translator now carries tool calls");
+            } else {
+                let args: Value = serde_json::from_str(&args)
+                    .unwrap_or_else(|_| panic!("{case}: tool arguments are not valid JSON"));
+                assert!(args["to"].as_str() == Some(EMAIL), "{case}: tool arguments");
+            }
+
+            // Headers went out before the first frame: only `redacted` is known there.
+            let header = reply.header.as_deref().unwrap_or_default();
+            assert!(header.starts_with("redacted=1;"), "{case}");
+            let rows = wait_for_rows(&f).await;
+            let restore = &rows[0].1["privacy"]["restore"];
+            let min_restored = if carries_tools { 2 } else { 1 };
+            assert!(
+                restore["restored"].as_u64().unwrap() >= min_restored,
+                "{case}: restored"
+            );
+            assert_eq!(restore["unresolved"], 0, "{case}");
+            assert_eq!(restore["unparsedFrames"], 0, "{case}");
+            assert_eq!(usage_tokens(&f.db).await, (3, 7), "{case}: usage");
+            assert!(!db_contains_planted(&f.db).await, "{case}");
+            assert!(!console_contains_planted(), "{case}");
+            finish(f).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn usage_counts_unchanged_with_restore() {
+    let mut tokens = Vec::new();
+    for (name, key_byte, policy) in [
+        ("privacy-stream-usage-redact", 150u8, Some(redact_all())),
+        ("privacy-stream-usage-off", 151u8, None),
+    ] {
+        let f = fixture(name, key_byte, policy, provider_stream("openai", true)).await;
+        let reply =
+            send_client_stream(&f.router, "openai", "openai/gpt-primary", &user_text()).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        wait_for_rows(&f).await;
+        tokens.push(usage_tokens(&f.db).await);
+        finish(f).await;
+    }
+    assert_eq!(tokens[0], (3, 7));
+    assert_eq!(tokens[0], tokens[1]);
+}
+
+#[tokio::test]
+async fn stream_without_done_releases_the_held_tail() {
+    // The upstream cuts off in the middle of a possible placeholder and sends no `[DONE]`.
+    let payload = "data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"mail <RTX_EMAIL_1> and <RTX_EM\"}}]}\n\n";
+    let f = fixture(
+        "privacy-stream-no-done",
+        152,
+        Some(redact_all()),
+        sse_payload_wire(payload),
+    )
+    .await;
+    let reply = send_client_stream(
+        &f.router,
+        "openai",
+        "openai/gpt-primary",
+        &format!("mail {EMAIL}"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let (text, _) = streamed_text_and_args("openai", &reply.body);
+    assert!(text == format!("mail {EMAIL} and <RTX_EM"), "text differs");
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn escaped_angle_brackets_in_tool_args_are_restored() {
+    // Some providers write `\u003c` for `<` inside the JSON text of tool arguments.
+    let chunk = |args: &str| {
+        json!({"id":"t","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function",
+            "function":{"name":"send","arguments":args}}]}}]})
+    };
+    let payload = format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        chunk("{\"to\":\"\\u003cRTX_EM"),
+        chunk("AIL_1\\u003e\"}")
+    );
+    let f = fixture(
+        "privacy-stream-escape",
+        153,
+        Some(redact_all()),
+        sse_payload_wire(&payload),
+    )
+    .await;
+    let reply = send_client_stream(
+        &f.router,
+        "openai",
+        "openai/gpt-primary",
+        &format!("mail {EMAIL}"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(!reply.body.contains("RTX_"));
+    let (_, args) = streamed_text_and_args("openai", &reply.body);
+    let args: Value = serde_json::from_str(&args).expect("tool arguments are valid JSON");
+    assert!(args["to"].as_str() == Some(EMAIL));
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn non_sse_upstream_is_restored_when_the_client_streams() {
+    let f = provider_fixture(
+        "privacy-stream-fake",
+        154,
+        "openai",
+        json_wire(&provider_answer("openai").to_string()),
+    )
+    .await;
+    let reply = send_client_stream(
+        &f.router,
+        "openai",
+        "openai/gpt-primary",
+        &format!("mail {EMAIL}"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(!reply.body.contains("RTX_"));
+    let (text, args) = streamed_text_and_args("openai", &reply.body);
+    assert!(text == format!("mail {EMAIL} done"), "text differs");
+    let args: Value = serde_json::from_str(&args).expect("tool arguments are valid JSON");
+    assert!(args["to"].as_str() == Some(EMAIL));
+    finish(f).await;
+}
+
+/// Every table and the console, after streams of all formats, hold no planted value. The
+/// matrix test scans after each case; this one adds the text-heavy planted set.
+#[tokio::test]
+async fn db_and_logs_hold_no_planted_value() {
+    let f = fixture(
+        "privacy-stream-scan",
+        155,
+        Some(redact_all()),
+        provider_stream("openai", true),
+    )
+    .await;
+    let reply = send_client_stream(&f.router, "openai", "openai/gpt-primary", &user_text()).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(!upstream_body(&f).contains(NIK));
+    wait_for_rows(&f).await;
+    assert!(!db_contains_planted(&f.db).await);
+    assert!(!console_contains_planted());
+    finish(f).await;
+}
+
+/// Like `spawn_http_script_server`, but writes the answer in tiny TCP chunks so the SSE
+/// parser sees `data:` lines and placeholders cut at arbitrary bytes.
+async fn spawn_chunked_server(
+    response: String,
+    chunk: usize,
+) -> (
+    u16,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&captured);
+    let handle = tokio::spawn(async move {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buf = [0u8; 4096];
+        let n = socket.read(&mut buf).await.unwrap_or(0);
+        seen.lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(&buf[..n]).to_string());
+        let _ = socket.set_nodelay(true);
+        for part in response.as_bytes().chunks(chunk) {
+            if socket.write_all(part).await.is_err() {
+                return;
+            }
+            let _ = socket.flush().await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        let _ = socket.shutdown().await;
+    });
+    (port, captured, handle)
+}
+
+#[tokio::test]
+async fn stream_restore_survives_tiny_tcp_chunks() {
+    for (key_byte, chunk) in [(160u8, 1usize), (161, 3), (162, 7)] {
+        let (port, hits, server) =
+            spawn_chunked_server(provider_stream("openai", true), chunk).await;
+        let (root, db, keys, router) = setup_outbound_db_router(
+            &format!("privacy-stream-tcp-{chunk}"),
+            key_byte,
+            1_765_325_000,
+            "127.0.0.1:4315",
+            vec![localhost_entry("rl.example")],
+            vec![port],
+        )
+        .await;
+        seed_provider(&db, keys.as_ref(), port, "openai").await;
+        set_policy(&db, redact_all()).await;
+        let f = Fixture {
+            root,
+            db,
+            router,
+            hits,
+            server,
+        };
+        let reply = send_client_stream(
+            &f.router,
+            "openai",
+            "openai/gpt-primary",
+            &format!("mail {EMAIL}"),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "chunk {chunk}");
+        assert!(
+            !reply.body.contains("RTX_"),
+            "chunk {chunk}: placeholder left"
+        );
+        let (text, args) = streamed_text_and_args("openai", &reply.body);
+        assert!(
+            text == format!("mail {EMAIL} done"),
+            "chunk {chunk}: text differs"
+        );
+        let args: Value = serde_json::from_str(&args)
+            .unwrap_or_else(|_| panic!("chunk {chunk}: tool arguments are not valid JSON"));
+        assert!(
+            args["to"].as_str() == Some(EMAIL),
+            "chunk {chunk}: tool arguments"
+        );
+        wait_for_rows(&f).await;
+        assert_eq!(usage_tokens(&f.db).await, (3, 7), "chunk {chunk}: usage");
+        assert!(!db_contains_planted(&f.db).await, "chunk {chunk}");
+        finish(f).await;
+    }
+}

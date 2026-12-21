@@ -187,7 +187,7 @@ async fn record_privacy_rejection(
 }
 
 /// Adds the `restore` counts to the `privacy` detail when this request was redacted.
-fn with_restore_detail(
+pub(super) fn with_restore_detail(
     privacy: Option<Value>,
     restore: RestoreStats,
     map: &RedactionMap,

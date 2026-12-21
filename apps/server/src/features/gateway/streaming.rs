@@ -17,7 +17,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::{
     db::{Database, DbError, UsageRecordInput},
-    features::privacy::RedactionMap,
+    features::privacy::{RedactionMap, StreamRestorer},
     outbound::{OutboundByteStream, OutboundError},
     shared::{
         console_log::{LogEntry, console_log, format_duration_ms},
@@ -28,7 +28,9 @@ use crate::{
 
 use super::{
     admission::{self, Ownership},
-    executor_io::{PRIVACY_HEADER, build_usage_meta, elapsed_ms, with_privacy},
+    executor_io::{
+        PRIVACY_HEADER, build_usage_meta, elapsed_ms, with_privacy, with_restore_detail,
+    },
     translate::{
         FormatLabel, SseToolArgsTraceAccumulator, StreamTranslatorState, extract_sse_usage_tokens,
         extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
@@ -57,8 +59,7 @@ pub(crate) struct StreamResponseContext {
     pub(crate) privacy_detail: Option<Value>,
     /// Value of `X-Routrix-Privacy`, set when the firewall scanned the request.
     pub(crate) privacy_header: Option<String>,
-    /// Original values of the placeholders sent upstream. Streaming restore reads it.
-    #[allow(dead_code)]
+    /// Original values of the placeholders sent upstream. The stream restorer reads it.
     pub(crate) redaction_map: Arc<RedactionMap>,
     pub(crate) resp_headers_json: Value,
     pub(crate) upstream_is_sse: bool,
@@ -80,10 +81,13 @@ struct StreamRelayState {
     stream_error_status: Option<i64>,
     raw_json_buf: Vec<u8>,
     tool_schema_trace: Option<SseToolArgsTraceAccumulator>,
+    /// Puts the original values back into the frames the client receives. It lives and dies
+    /// with the stream, so the map is dropped when the relay ends or the client leaves.
+    restorer: StreamRestorer,
 }
 
-impl Default for StreamRelayState {
-    fn default() -> Self {
+impl StreamRelayState {
+    fn new(restorer: StreamRestorer) -> Self {
         Self {
             parser: SseLineParser::new(),
             translator_state: StreamTranslatorState::default(),
@@ -96,6 +100,7 @@ impl Default for StreamRelayState {
             stream_error_status: None,
             raw_json_buf: Vec::new(),
             tool_schema_trace: None,
+            restorer,
         }
     }
 }
@@ -120,11 +125,17 @@ pub(super) fn stream_gateway_response(
                     )
                 })
                 .flatten(),
-            ..StreamRelayState::default()
+            ..StreamRelayState::new(StreamRestorer::new(
+                Arc::clone(&ctx.redaction_map),
+                ctx.client_format,
+            ))
         };
         relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
         if !relay.disconnected && relay.stream_error_status.is_none() {
             finalize_stream_tail(&tx, &ctx, &mut relay).await;
+        } else if !relay.disconnected {
+            // The upstream broke: the text already received still goes out in full.
+            flush_restorer(&tx, &mut relay).await;
         }
         if let Some(acc) = relay.tool_schema_trace.take() {
             acc.finish_and_emit();
@@ -284,10 +295,13 @@ async fn finalize_stream_tail(
                     && !emit_translated_sse_frames(tx, tail_frames, ctx, relay).await
                 {
                     relay.disconnected = true;
+                    return;
                 }
             }
             Err(_) => relay.stream_error_status = Some(502),
         }
+        // The upstream ended, with or without `[DONE]`: release any held tail.
+        flush_restorer(tx, relay).await;
         return;
     }
 
@@ -300,18 +314,34 @@ async fn finalize_stream_tail(
         relay.completion_tokens = c;
         relay.cached_tokens = cached;
         for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
-            if tx
-                .send(Ok(Bytes::from(frame.to_sse_bytes())))
-                .await
-                .is_err()
-            {
+            if !send_restored(tx, relay, frame).await {
                 relay.disconnected = true;
-                break;
+                return;
             }
         }
+        flush_restorer(tx, relay).await;
     } else {
         relay.stream_error_status = Some(502);
     }
+}
+
+/// The `privacy` detail of the stream, with the restore counts. The response headers went
+/// out before the first frame, so these counts exist only here.
+fn stream_privacy_detail(ctx: &StreamResponseContext, relay: &StreamRelayState) -> Option<Value> {
+    let mut privacy = with_restore_detail(
+        ctx.privacy_detail.clone(),
+        relay.restorer.stats(),
+        &ctx.redaction_map,
+    );
+    let unparsed = relay.restorer.unparsed_frames();
+    if let Some(restore) = privacy
+        .as_mut()
+        .and_then(|p| p.get_mut("restore"))
+        .and_then(Value::as_object_mut)
+    {
+        restore.insert("unparsedFrames".to_owned(), json!(unparsed));
+    }
+    privacy
 }
 
 async fn record_stream_usage(
@@ -360,10 +390,65 @@ async fn record_stream_usage(
                     },
                     "provider": { "response": { "headers": ctx.resp_headers_json, "disconnected": relay.disconnected } }
                 }),
-                ctx.privacy_detail.clone(),
+                stream_privacy_detail(ctx, relay),
             ),
         })
         .await
+}
+
+/// Sends one client-format frame through the restorer. The restorer may hold text back or
+/// add flushed tails, so zero or more frames go out. Returns false when the client left
+/// before `[DONE]`.
+async fn send_restored(
+    tx: &Sender<Result<Bytes, std::convert::Infallible>>,
+    relay: &mut StreamRelayState,
+    frame: SseFrame,
+) -> bool {
+    if relay.client_gone {
+        return true;
+    }
+    for out in relay.restorer.on_frame(frame) {
+        if !send_frame(tx, relay, &out).await {
+            return false;
+        }
+    }
+    true
+}
+
+/// Releases every held tail at the end of the upstream stream.
+async fn flush_restorer(
+    tx: &Sender<Result<Bytes, std::convert::Infallible>>,
+    relay: &mut StreamRelayState,
+) {
+    // After `[DONE]` the client already has its last frame; a tail would arrive behind it.
+    if relay.client_gone || relay.done_forwarded {
+        return;
+    }
+    for out in relay.restorer.finish() {
+        if !send_frame(tx, relay, &out).await {
+            relay.disconnected = true;
+            return;
+        }
+    }
+}
+
+/// Sends one frame. A close after `[DONE]` is not an error: the relay keeps draining.
+async fn send_frame(
+    tx: &Sender<Result<Bytes, std::convert::Infallible>>,
+    relay: &mut StreamRelayState,
+    frame: &SseFrame,
+) -> bool {
+    if tx
+        .send(Ok(Bytes::from(frame.to_sse_bytes())))
+        .await
+        .is_err()
+    {
+        if !relay.done_forwarded {
+            return false;
+        }
+        relay.client_gone = true;
+    }
+    true
 }
 
 async fn emit_translated_sse_frames(
@@ -414,18 +499,8 @@ async fn emit_translated_sse_frames(
                     relay.cached_tokens = cached;
                 }
             }
-            if relay.client_gone {
-                continue;
-            }
-            if tx
-                .send(Ok(Bytes::from(out_frame.to_sse_bytes())))
-                .await
-                .is_err()
-            {
-                if !relay.done_forwarded {
-                    return false;
-                }
-                relay.client_gone = true;
+            if !send_restored(tx, relay, out_frame).await {
+                return false;
             }
         }
         if upstream_done && !relay.client_gone {
@@ -481,6 +556,56 @@ mod tests {
         mpsc::Sender<Result<Bytes, OutboundError>>,
         impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
     ) {
+        start_stream_with_map(h, Arc::default())
+    }
+
+    /// A map holding `<RTX_EMAIL_1>` for the value `ann@corp.co.id`.
+    fn email_map() -> Arc<RedactionMap> {
+        use crate::{
+            features::privacy::{
+                Category, FieldPath, Finding,
+                policy::{Mode, PrivacyPolicy},
+                redact::redact_request,
+            },
+            translate::{NormalizedChatRequest, NormalizedMessage},
+        };
+        let value = "ann@corp.co.id";
+        let mut req = NormalizedChatRequest {
+            model: "m".into(),
+            system: None,
+            messages: vec![NormalizedMessage {
+                role: "user".into(),
+                content: value.into(),
+                reasoning_content: None,
+                tool_calls: Vec::new(),
+                tool_call_id: None,
+            }],
+            tools: Vec::new(),
+            stream: true,
+            temperature: None,
+            max_tokens: None,
+        };
+        let findings = [Finding {
+            category: Category::Email,
+            rule_id: "test",
+            field: FieldPath::new().key("messages").index(0).key("content"),
+            range: 0..value.len(),
+        }];
+        let mut policy = PrivacyPolicy::default();
+        policy.mode = Mode::Redact;
+        policy.categories.clear();
+        let map = redact_request(&mut req, &findings, &policy);
+        assert_eq!(map.redacted_count(), 1, "test map must hold one value");
+        Arc::new(map)
+    }
+
+    fn start_stream_with_map(
+        h: &Harness,
+        redaction_map: Arc<RedactionMap>,
+    ) -> (
+        mpsc::Sender<Result<Bytes, OutboundError>>,
+        impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+    ) {
         let (up_tx, up_rx) = mpsc::channel(8);
         let upstream = OutboundByteStream {
             status: StatusCode::OK,
@@ -515,7 +640,7 @@ mod tests {
                 req_headers_json: json!({}),
                 privacy_detail: None,
                 privacy_header: None,
-                redaction_map: Arc::default(),
+                redaction_map,
                 resp_headers_json: json!({}),
                 upstream_is_sse: true,
                 request_id: h.request_id.clone(),
@@ -597,6 +722,78 @@ mod tests {
         assert_eq!(entry.level, LogLevel::Warn);
         assert_eq!(entry.status, Some(499));
         assert_eq!(usage_status(&h).await.0, 499);
+        drop(up_tx);
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    fn text_chunk(text: &str) -> Bytes {
+        Bytes::from(format!(
+            "data: {}\n\n",
+            json!({"choices":[{"delta":{"content":text}}]})
+        ))
+    }
+
+    async fn read_until(
+        body: &mut (impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin),
+        needle: &str,
+    ) -> String {
+        let mut seen = String::new();
+        while !seen.contains(needle) {
+            let chunk = body.next().await.unwrap().unwrap();
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        seen
+    }
+
+    #[tokio::test]
+    async fn restore_holds_a_split_placeholder_and_sends_the_value() {
+        let h = harness("restore-split").await;
+        let (up_tx, mut body) = start_stream_with_map(&h, email_map());
+        up_tx.send(Ok(text_chunk("mail <RTX_EM"))).await.unwrap();
+        up_tx.send(Ok(text_chunk("AIL_1> ok"))).await.unwrap();
+        up_tx.send(Ok(Bytes::from(USAGE))).await.unwrap();
+        up_tx
+            .send(Ok(Bytes::from("data: [DONE]\n\n")))
+            .await
+            .unwrap();
+        let seen = read_until(&mut body, "[DONE]").await;
+        assert!(seen.contains("ann@corp.co.id"));
+        assert!(!seen.contains("RTX_"));
+        drop(up_tx);
+        final_log(&h).await;
+        // Usage is read before restore and does not change.
+        assert_eq!(usage_status(&h).await, (200, 7));
+        let data: String = sqlx::query_scalar("SELECT data FROM requestDetails LIMIT 1")
+            .fetch_one(&h.db.pool)
+            .await
+            .unwrap();
+        assert!(!data.contains("ann@corp.co.id"));
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn client_disconnect_drops_map() {
+        let h = harness("drop-map").await;
+        let map = email_map();
+        let (up_tx, mut body) = start_stream_with_map(&h, Arc::clone(&map));
+        up_tx.send(Ok(text_chunk("mail <RTX_EM"))).await.unwrap();
+        up_tx.send(Ok(text_chunk("AIL_1> ok"))).await.unwrap();
+        let _ = body.next().await.unwrap().unwrap();
+        drop(body);
+        let entry = final_log(&h).await;
+        assert_eq!(entry.status, Some(499));
+        // The relay task owns the other references. When it ends, only the test holds one.
+        for _ in 0..200 {
+            if Arc::strong_count(&map) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(
+            Arc::strong_count(&map),
+            1,
+            "map still held after disconnect"
+        );
         drop(up_tx);
         let _ = std::fs::remove_dir_all(&h.root);
     }
