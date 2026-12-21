@@ -3,6 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Fix server self-exit after 4s shutdown timer bug
+
+**Completed:** 2026-12-21 15:23 +07:00 | **Branch:** `feat/live-monitoring-dashboard` | **Case:** `.grimoire/debug/2026-12-21-server-exits-after-4s-timeout.md`
+**Summary:** Fixed regression from `1da5a66` where `tokio::time::timeout(4s, &mut server)` wrapped the entire server lifetime, `shutdown_deadline` started at boot, and monitoring SSE streams were not cancelled on shutdown. Now `main.rs` starts the 5s drain timeout and 6s persistence-shutdown deadline only after `shutdown_signal()` fires, and signals `MonitoringTracker::signal_shutdown()` (`watch::Receiver<bool>`) to close `sse_coalesced_response` immediately. Rebuilt `target/debug/server` for `make dev`.
+**Evidence:** Red-first `production_launcher_stays_alive_past_drain_timeout_and_accepts_login` failed with `Connection refused` after 5.2s; intermediate run exposed `sigint`/`sigterm` >5s without SSE cancel; final `cargo fmt --check`, `cargo build -p server`, `monitoring_restart` (11/11), default workspace (406/406), and `e2e-fixture` workspace (407/407) all passed.
+
 Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md (done)
 
 ## Done: Live Monitoring Dashboard — Persistence & Cleanup (Phase 1)

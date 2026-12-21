@@ -736,6 +736,7 @@ async fn run(args: &[String]) -> Result<(), String> {
 
     let active_connections = Arc::new(AtomicUsize::new(0));
     let mut shutdown_coordinator: Option<Coordinator> = None;
+    let mut shutdown_tracker: Option<Arc<MonitoringTracker>> = None;
     let mut persistence_worker = None;
     let (app, warnings) = match &parsed.production {
         None => (
@@ -772,6 +773,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                 .await
                 .map_err(|error| format!("cannot start monitoring persistence: {error:?}"))?;
                 shutdown_coordinator = Some(coordinator.clone());
+                shutdown_tracker = Some(Arc::clone(&tracker));
                 persistence_worker = Some(worker);
                 Some((
                     tracker,
@@ -823,21 +825,37 @@ async fn run(args: &[String]) -> Result<(), String> {
         format!("Routrix listening on http://{address}"),
     ));
     println!("Routrix listening on http://{address}");
-    let shutdown_deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let mut server = tokio::spawn(async move {
         axum::serve(listener, counting_listener::CountingMakeService::new(app))
-            .with_graceful_shutdown(shutdown_signal())
+            .with_graceful_shutdown(async move {
+                shutdown_signal().await;
+                if let Some(tracker) = shutdown_tracker {
+                    tracker.signal_shutdown();
+                }
+                let _ = shutdown_tx.send(());
+            })
             .await
     });
-    let served = match tokio::time::timeout(Duration::from_secs(4), &mut server).await {
-        Ok(Ok(result)) => result.map_err(|error| format!("server stopped: {error}")),
-        Ok(Err(error)) => Err(format!("server task stopped: {error}")),
-        Err(_) => {
-            server.abort();
-            let _ = server.await;
-            Err("server drain timed out after 4 seconds".to_owned())
+    // Drain and final-flush deadlines start only after a shutdown signal arrives.
+    let served = tokio::select! {
+        joined = &mut server => match joined {
+            Ok(result) => result.map_err(|error| format!("server stopped: {error}")),
+            Err(error) => Err(format!("server task stopped: {error}")),
+        },
+        _ = &mut shutdown_rx => {
+            match tokio::time::timeout(Duration::from_secs(5), &mut server).await {
+                Ok(Ok(result)) => result.map_err(|error| format!("server stopped: {error}")),
+                Ok(Err(error)) => Err(format!("server task stopped: {error}")),
+                Err(_) => {
+                    server.abort();
+                    let _ = server.await;
+                    Err("server drain timed out after 5 seconds".to_owned())
+                }
+            }
         }
     };
+    let shutdown_deadline = tokio::time::Instant::now() + Duration::from_secs(6);
     if let Some(coordinator) = shutdown_coordinator {
         let remaining = shutdown_deadline.saturating_duration_since(tokio::time::Instant::now());
         if let Err(error) = tokio::time::timeout(remaining, coordinator.shutdown()).await {

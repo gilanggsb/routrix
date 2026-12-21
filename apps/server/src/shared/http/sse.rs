@@ -124,6 +124,7 @@ where
 /// pending notification survives the cooldown; lag is also a notification.
 pub(crate) fn sse_coalesced_response<T, F>(
     mut rx: broadcast::Receiver<T>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
     initial: SseEvent,
     min_interval: Duration,
     refresh_interval: Duration,
@@ -138,7 +139,7 @@ where
     // A slow reader has room for just one pending frame; don't enqueue stale snapshots.
     let (tx, stream_rx) = mpsc::channel(1);
     tokio::spawn(async move {
-        if tx.send(Ok(initial.into_bytes())).await.is_err() {
+        if *shutdown.borrow() || tx.send(Ok(initial.into_bytes())).await.is_err() {
             return;
         }
         let now = Instant::now();
@@ -152,6 +153,11 @@ where
             tokio::select! {
                 biased;
                 _ = tx.closed() => break,
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
                 _ = keepalive.tick() => {
                     if tx.send(Ok(Bytes::from_static(b": ping\n\n"))).await.is_err() {
                         break;

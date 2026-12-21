@@ -15,7 +15,7 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -104,6 +104,7 @@ impl TrackerState {
 pub struct MonitoringTracker {
     state: Arc<Mutex<TrackerState>>,
     updates: broadcast::Sender<()>,
+    shutdown: watch::Sender<bool>,
 }
 
 impl Default for MonitoringTracker {
@@ -116,11 +117,20 @@ impl MonitoringTracker {
         Self {
             state: Arc::new(Mutex::new(TrackerState::default())),
             updates: broadcast::channel(16).0,
+            shutdown: watch::channel(false).0,
         }
     }
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<()> {
         self.updates.subscribe()
+    }
+
+    pub fn signal_shutdown(&self) {
+        let _ = self.shutdown.send(true);
+    }
+
+    pub(crate) fn shutdown_signal(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
     }
 
     pub(crate) fn notify(&self) {

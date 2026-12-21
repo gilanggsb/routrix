@@ -58,6 +58,7 @@ pub(crate) async fn monitoring_stream_route(
     // Subscribe before reading any state so an update cannot be lost between
     // the initial snapshot and receiver creation.
     let receiver = state.monitoring.subscribe();
+    let shutdown = state.monitoring.shutdown_signal();
     let clients = ClientCountGuard::new(Arc::clone(&state.monitoring_sse_clients));
     let snapshot = move || snapshot_event(&state, &clients);
     let Some(initial) = snapshot() else {
@@ -65,6 +66,7 @@ pub(crate) async fn monitoring_stream_route(
     };
     sse_coalesced_response(
         receiver,
+        shutdown,
         initial,
         MIN_UPDATE_INTERVAL,
         REFRESH_INTERVAL,

@@ -475,3 +475,33 @@ async fn production_launcher_crash_before_flush_keeps_old_checkpoint() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn production_launcher_stays_alive_past_drain_timeout_and_accepts_login() {
+    let root = root("stays-alive");
+    let port = 25300 + (NEXT.fetch_add(1, Ordering::Relaxed) % 100) as u16;
+    let child = launch(&root, port);
+    // Regression: shutdown drain timeout previously wrapped the whole server lifetime (4s).
+    std::thread::sleep(Duration::from_millis(5200));
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .expect("server exited before receiving a shutdown signal");
+    write!(
+        stream,
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut health = String::new();
+    stream.read_to_string(&mut health).unwrap();
+    assert!(
+        health.starts_with("HTTP/1.1 200"),
+        "expected /health 200 after 5.2s uptime"
+    );
+    let _cookie = login_cookie(port);
+    let started = Instant::now();
+    stop(child);
+    assert!(
+        started.elapsed() <= Duration::from_secs(6),
+        "shutdown drain exceeded budget after signal"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
