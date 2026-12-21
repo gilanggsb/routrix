@@ -1,5 +1,5 @@
-export type PrivacyMode = 'off' | 'log_only' | 'block';
-export type PrivacyAction = 'log_only' | 'block';
+export type PrivacyMode = 'off' | 'log_only' | 'redact' | 'block';
+export type PrivacyAction = 'log_only' | 'redact' | 'block';
 
 export const PRIVACY_CATEGORIES = [
   'email',
@@ -46,22 +46,44 @@ export interface ModeChangeCopy {
   danger: boolean;
 }
 
+export interface PrivacyGuardErrorInfo {
+  stage: string;
+  reason: string;
+  field: string;
+  category: string | null;
+}
+
+export interface PrivacyShadowInfo {
+  ok: boolean;
+  stage: string;
+  reason: string;
+}
+
+export interface PrivacyRestoreInfo {
+  restored: number;
+  unresolved: number;
+}
+
 export interface PrivacyBadgeInfo {
   mode: string;
   count: number;
   blocked: boolean;
   scanMs: number | null;
   findings: Record<string, number>;
+  redacted: number;
+  restore: PrivacyRestoreInfo | null;
+  shadow: PrivacyShadowInfo | null;
+  guardError: PrivacyGuardErrorInfo | null;
 }
 
 /** Validate whether a value is a supported firewall mode. */
 export function isPrivacyMode(value: unknown): value is PrivacyMode {
-  return value === 'off' || value === 'log_only' || value === 'block';
+  return value === 'off' || value === 'log_only' || value === 'redact' || value === 'block';
 }
 
 /** Validate whether a value is a supported per-category action. */
 export function isPrivacyAction(value: unknown): value is PrivacyAction {
-  return value === 'log_only' || value === 'block';
+  return value === 'log_only' || value === 'redact' || value === 'block';
 }
 
 /** Fresh copy of the default policy (mode log_only, every category log_only). */
@@ -79,17 +101,20 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
   };
 }
 
-/** Recommended preset: credential set to block, all other categories log_only. */
+/**
+ * Recommended preset: credential block; email, phone, NIK and card redact; IP log_only.
+ * Matches PrivacyPolicy::recommended() on the server.
+ */
 export function recommendedPrivacyPreset(
   currentMode: PrivacyMode = 'log_only'
 ): PrivacyFirewallConfig {
   return {
     mode: currentMode === 'off' ? 'log_only' : currentMode,
     categories: {
-      email: 'log_only',
-      phone: 'log_only',
-      nik: 'log_only',
-      card: 'log_only',
+      email: 'redact',
+      phone: 'redact',
+      nik: 'redact',
+      card: 'redact',
       ip: 'log_only',
       credential: 'block'
     }
@@ -120,7 +145,8 @@ export function extractPrivacyFirewallConfig(
   if (!isPrivacyMode(obj.mode)) {
     return defaultPrivacyFirewall();
   }
-  const fallbackAction: PrivacyAction = obj.mode === 'block' ? 'block' : 'log_only';
+  const fallbackAction: PrivacyAction =
+    obj.mode === 'block' ? 'block' : obj.mode === 'redact' ? 'redact' : 'log_only';
   const rawCats =
     typeof obj.categories === 'object' && obj.categories !== null && !Array.isArray(obj.categories)
       ? (obj.categories as Record<string, unknown>)
@@ -160,6 +186,7 @@ export function shouldShowPrivacyWarning(mode: PrivacyMode): boolean {
 export function privacyModeLabel(mode: PrivacyMode): string {
   if (mode === 'off') return 'Off';
   if (mode === 'block') return 'Block';
+  if (mode === 'redact') return 'Redact';
   return 'Log only';
 }
 
@@ -191,6 +218,14 @@ export function getModeChangeCopy(nextMode: PrivacyMode): ModeChangeCopy {
       body: 'Requests containing sensitive data in categories set to Block will be rejected with HTTP 400. Clients may fail until sensitive data is removed. Prompts are scanned and findings are recorded without values.',
       confirmLabel: 'Enable Block mode',
       danger: true
+    };
+  }
+  if (nextMode === 'redact') {
+    return {
+      title: 'Switch to Redact mode?',
+      body: 'Values in categories set to Redact are replaced with placeholders such as <RTX_EMAIL_1> before the request reaches the provider. Routrix puts the original values back in the response. NIK and card numbers keep their last 4 digits in the placeholder. If a privacy check fails, the request is rejected and the reason is shown in Usage.',
+      confirmLabel: 'Enable Redact mode',
+      danger: false
     };
   }
   if (nextMode === 'off') {
@@ -236,8 +271,57 @@ export function extractPrivacyBadgeInfo(data: unknown): PrivacyBadgeInfo | null 
     count,
     blocked: Boolean(obj.blocked),
     scanMs: typeof obj.scanMs === 'number' && Number.isFinite(obj.scanMs) ? obj.scanMs : null,
-    findings
+    findings,
+    redacted: nonNegativeInt(obj.redacted),
+    restore: parseRestore(obj.restore),
+    shadow: parseShadow(obj.shadow),
+    guardError: parseGuardError(obj.guardError)
   };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function nonNegativeInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function parseRestore(value: unknown): PrivacyRestoreInfo | null {
+  const obj = asRecord(value);
+  if (!obj) return null;
+  return { restored: nonNegativeInt(obj.restored), unresolved: nonNegativeInt(obj.unresolved) };
+}
+
+function parseShadow(value: unknown): PrivacyShadowInfo | null {
+  const obj = asRecord(value);
+  if (!obj || typeof obj.ok !== 'boolean') return null;
+  return { ok: obj.ok, stage: text(obj.stage), reason: text(obj.reason) };
+}
+
+function parseGuardError(value: unknown): PrivacyGuardErrorInfo | null {
+  const obj = asRecord(value);
+  if (!obj) return null;
+  return {
+    stage: text(obj.stage),
+    reason: text(obj.reason),
+    field: text(obj.field),
+    category: typeof obj.category === 'string' ? obj.category : null
+  };
+}
+
+/** Tooltip for the guard error badge: stage, reason, field and category (never values). */
+export function formatGuardErrorTitle(error: PrivacyGuardErrorInfo): string {
+  const parts = [`Stage: ${error.stage || 'unknown'}`, `Reason: ${error.reason || 'unknown'}`];
+  if (error.field) parts.push(`Field: ${error.field}`);
+  if (error.category) parts.push(`Category: ${error.category}`);
+  return parts.join(' · ');
 }
 
 /** Format tooltip details for a Usage privacy badge. */
@@ -246,6 +330,18 @@ export function formatPrivacyBadgeTitle(info: PrivacyBadgeInfo): string {
   if (info.mode) parts.push(`Mode: ${info.mode}`);
   parts.push(info.blocked ? 'Blocked request' : 'Logged only');
   parts.push(`Findings: ${info.count}`);
+  if (info.redacted > 0) parts.push(`Redacted: ${info.redacted}`);
+  if (info.restore) {
+    parts.push(`Restored: ${info.restore.restored}`);
+    if (info.restore.unresolved > 0) parts.push(`Unresolved: ${info.restore.unresolved}`);
+  }
+  if (info.shadow) {
+    parts.push(
+      info.shadow.ok
+        ? 'Shadow check: ok'
+        : `Shadow check failed: ${info.shadow.stage || 'unknown'}/${info.shadow.reason || 'unknown'}`
+    );
+  }
   const breakdown = Object.entries(info.findings)
     .map(([rule, n]) => `${rule} (${n})`)
     .join(', ');

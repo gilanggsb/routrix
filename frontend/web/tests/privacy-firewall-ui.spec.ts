@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-type PrivacyMode = 'off' | 'log_only' | 'block';
+type PrivacyMode = 'off' | 'log_only' | 'redact' | 'block';
 
 const BADGE_COLORS = {
   neutral: {
@@ -157,6 +157,7 @@ test('settings privacy mode badge colors match DESIGN.md semantics', async ({ pa
   const cases: Array<{ mode: PrivacyMode; label: string; tone: keyof typeof BADGE_COLORS }> = [
     { mode: 'off', label: 'Mode: Off', tone: 'neutral' },
     { mode: 'log_only', label: 'Mode: Log only', tone: 'info' },
+    { mode: 'redact', label: 'Mode: Redact', tone: 'info' },
     { mode: 'block', label: 'Mode: Block', tone: 'danger' }
   ];
 
@@ -310,5 +311,101 @@ test('request detail without privacy object shows no privacy badge', async ({ pa
   const row = page.locator('tbody tr', { hasText: 'det-no-privacy' });
   await expect(row).toBeVisible();
   await expect(row.locator('.privacy-badge')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('request details show redact counts, shadow result, and a danger privacy error badge', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await mockApi(page, {
+    details: [
+      {
+        id: 'det-guard-error',
+        timestamp: '2026-12-21T06:02:00Z',
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        connectionId: 'conn-1',
+        status: 500,
+        data: {
+          privacy: {
+            mode: 'redact',
+            findings: { 'card:luhn': 1 },
+            blocked: false,
+            scanMs: 2,
+            redacted: 1,
+            guardError: {
+              stage: 'request',
+              reason: 'rescan_found_value',
+              field: 'messages[*].content',
+              category: 'card'
+            }
+          }
+        }
+      },
+      {
+        id: 'det-redacted',
+        timestamp: '2026-12-21T06:01:00Z',
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        connectionId: 'conn-1',
+        status: 200,
+        data: {
+          privacy: {
+            mode: 'redact',
+            findings: { 'email:regex': 2 },
+            blocked: false,
+            scanMs: 2,
+            redacted: 2,
+            restore: { restored: 2, unresolved: 0, nearMiss: 0, restoreInvalid: 0 }
+          }
+        }
+      },
+      {
+        id: 'det-shadow',
+        timestamp: '2026-12-21T06:00:00Z',
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        connectionId: 'conn-1',
+        status: 200,
+        data: {
+          privacy: {
+            mode: 'log_only',
+            findings: { 'email:regex': 1 },
+            blocked: false,
+            scanMs: 2,
+            shadow: { ok: true }
+          }
+        }
+      }
+    ]
+  });
+
+  await page.goto('/dashboard/usage?tab=details');
+  await expect(page.getByRole('heading', { name: 'Sanitized Request Details' })).toBeVisible();
+
+  const errorRow = page.locator('tbody tr', { hasText: 'det-guard-error' });
+  const errorBadge = errorRow.getByText(/^privacy error/);
+  await expect(errorBadge).toBeVisible();
+  await expect(errorBadge).toContainText('request/rescan_found_value');
+  expect(await readBadgeColors(errorBadge)).toEqual(BADGE_COLORS.danger);
+
+  const redactedRow = page.locator('tbody tr', { hasText: 'det-redacted' });
+  const redactedBadge = redactedRow.getByText('2 redacted · 2 restored');
+  await expect(redactedBadge).toBeVisible();
+  expect(await readBadgeColors(redactedBadge)).toEqual(BADGE_COLORS.info);
+
+  const shadowBadge = page.locator('tbody tr', { hasText: 'det-shadow' }).getByText('shadow ok');
+  await expect(shadowBadge).toBeVisible();
+  expect(await readBadgeColors(shadowBadge)).toEqual(BADGE_COLORS.ok);
+
+  for (const width of [390, 1440]) {
+    await assertNoHorizontalOverflow(page, width);
+    await page.screenshot({
+      path: testInfo.outputPath(`usage-details-redact-${width}.png`),
+      fullPage: true
+    });
+  }
+
   expect(errors).toEqual([]);
 });

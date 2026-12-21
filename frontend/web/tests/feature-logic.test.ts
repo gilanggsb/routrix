@@ -1889,8 +1889,12 @@ import {
   defaultPrivacyFirewall,
   extractPrivacyBadgeInfo,
   extractPrivacyFirewallConfig,
+  formatGuardErrorTitle,
   formatPrivacyBadgeTitle,
   getModeChangeCopy,
+  isPrivacyAction,
+  isPrivacyMode,
+  privacyModeLabel,
   PRIVACY_CATEGORIES,
   recommendedPrivacyPreset,
   requestModeChange,
@@ -1932,9 +1936,10 @@ describe('privacy firewall pure logic', () => {
     const fromLogOnly = recommendedPrivacyPreset('log_only');
     assert.equal(fromLogOnly.mode, 'log_only');
     assert.equal(fromLogOnly.categories.credential, 'block');
-    for (const cat of ['email', 'phone', 'nik', 'card', 'ip'] as const) {
-      assert.equal(fromLogOnly.categories[cat], 'log_only');
+    for (const cat of ['email', 'phone', 'nik', 'card'] as const) {
+      assert.equal(fromLogOnly.categories[cat], 'redact');
     }
+    assert.equal(fromLogOnly.categories.ip, 'log_only');
 
     const fromOff = recommendedPrivacyPreset('off');
     assert.equal(fromOff.mode, 'log_only');
@@ -1943,7 +1948,29 @@ describe('privacy firewall pure logic', () => {
     const fromBlock = recommendedPrivacyPreset('block');
     assert.equal(fromBlock.mode, 'block');
     assert.equal(fromBlock.categories.credential, 'block');
-    assert.equal(fromBlock.categories.email, 'log_only');
+    assert.equal(fromBlock.categories.email, 'redact');
+
+    const fromRedact = recommendedPrivacyPreset('redact');
+    assert.equal(fromRedact.mode, 'redact');
+  });
+
+  it('accepts redact as a mode and as a category action', () => {
+    assert.equal(isPrivacyMode('redact'), true);
+    assert.equal(isPrivacyAction('redact'), true);
+    assert.equal(isPrivacyMode('bogus'), false);
+    assert.equal(isPrivacyAction('off'), false);
+    assert.equal(privacyModeLabel('redact'), 'Redact');
+
+    const config = extractPrivacyFirewallConfig({
+      privacyFirewall: { mode: 'redact', categories: { email: 'block' } }
+    });
+    assert.equal(config.mode, 'redact');
+    assert.equal(config.categories.email, 'block');
+    assert.equal(config.categories.phone, 'redact');
+
+    const patch = buildPrivacyFirewallPatch(config);
+    assert.equal(patch.privacyFirewall.mode, 'redact');
+    assert.equal(patch.privacyFirewall.categories.phone, 'redact');
   });
 
   it('always builds a PATCH payload with the full categories map and handles missing defaults', () => {
@@ -1995,6 +2022,11 @@ describe('privacy firewall pure logic', () => {
     assert.equal(blockCopy.danger, true);
     assert.ok(blockCopy.body.includes('HTTP 400'));
     assert.equal(logCopy.danger, false);
+
+    const redactCopy = getModeChangeCopy('redact');
+    assert.equal(redactCopy.danger, false);
+    assert.ok(redactCopy.body.includes('placeholders'));
+    assert.ok(redactCopy.body.includes('original values back'));
   });
 
   it('extracts privacy badge count for Usage rows and returns null when absent', () => {
@@ -2014,8 +2046,61 @@ describe('privacy firewall pure logic', () => {
       count: 3,
       blocked: true,
       scanMs: 4,
-      findings: { 'email:basic': 2, 'credential:gateway': 1 }
+      findings: { 'email:basic': 2, 'credential:gateway': 1 },
+      redacted: 0,
+      restore: null,
+      shadow: null,
+      guardError: null
     });
     assert.ok(badge && formatPrivacyBadgeTitle(badge).includes('Findings: 3'));
+  });
+
+  it('extracts redact, restore, shadow and guard error fields', () => {
+    const badge = extractPrivacyBadgeInfo({
+      privacy: {
+        mode: 'redact',
+        findings: { 'email:regex': 2 },
+        blocked: false,
+        scanMs: 1,
+        redacted: 2,
+        restore: { restored: 2, unresolved: 1, nearMiss: 0, restoreInvalid: 0 },
+        shadow: { ok: false, reason: 'roundtrip_mismatch', stage: 'redact', field: 'messages[0]', category: 'email' },
+        guardError: { stage: 'request', reason: 'rescan_found_value', field: 'messages[0].content', category: 'card' }
+      }
+    });
+    assert.ok(badge);
+    assert.equal(badge.redacted, 2);
+    assert.deepEqual(badge.restore, { restored: 2, unresolved: 1 });
+    assert.deepEqual(badge.shadow, { ok: false, stage: 'redact', reason: 'roundtrip_mismatch' });
+    assert.deepEqual(badge.guardError, {
+      stage: 'request',
+      reason: 'rescan_found_value',
+      field: 'messages[0].content',
+      category: 'card'
+    });
+    const title = formatPrivacyBadgeTitle(badge);
+    assert.ok(title.includes('Redacted: 2') && title.includes('Restored: 2') && title.includes('Unresolved: 1'));
+    assert.ok(title.includes('Shadow check failed: redact/roundtrip_mismatch'));
+    assert.equal(
+      formatGuardErrorTitle(badge.guardError!),
+      'Stage: request · Reason: rescan_found_value · Field: messages[0].content · Category: card'
+    );
+  });
+
+  it('ignores malformed redact fields and treats a null category as absent', () => {
+    const badge = extractPrivacyBadgeInfo({
+      privacy: {
+        mode: 'log_only',
+        redacted: 'x',
+        restore: 5,
+        shadow: { ok: 'yes' },
+        guardError: { stage: 's', reason: 'r', field: '', category: null }
+      }
+    });
+    assert.ok(badge);
+    assert.equal(badge.redacted, 0);
+    assert.equal(badge.restore, null);
+    assert.equal(badge.shadow, null);
+    assert.equal(formatGuardErrorTitle(badge.guardError!), 'Stage: s · Reason: r');
   });
 });

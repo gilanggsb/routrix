@@ -5,6 +5,7 @@
   import { toggleSelectedDetail } from '../logic/usage-pure';
   import {
     extractPrivacyBadgeInfo,
+    formatGuardErrorTitle,
     formatPrivacyBadgeTitle
   } from '../../settings/logic/privacy-pure';
   import type { UsageDetailsFilters, UsageHistoryPagination } from '../services/usage-api';
@@ -269,6 +270,32 @@
                         ? `Blocked · ${privacy.count}`
                         : `${privacy.count} ${privacy.count === 1 ? 'finding' : 'findings'}`}
                     </span>
+                    {#if privacy.redacted > 0}
+                      <span class="rx-badge privacy-badge privacy-badge-info" title={formatPrivacyBadgeTitle(privacy)}>
+                        {privacy.redacted} redacted{privacy.restore ? ` · ${privacy.restore.restored} restored` : ''}
+                      </span>
+                    {/if}
+                    {#if privacy.shadow}
+                      <span
+                        class="rx-badge privacy-badge"
+                        class:privacy-badge-danger={!privacy.shadow.ok}
+                        class:ok={privacy.shadow.ok}
+                        title={formatPrivacyBadgeTitle(privacy)}
+                      >
+                        {privacy.shadow.ok
+                          ? 'shadow ok'
+                          : `shadow failed · ${privacy.shadow.stage}/${privacy.shadow.reason}`}
+                      </span>
+                    {/if}
+                    {#if privacy.guardError}
+                      <span
+                        class="rx-badge privacy-badge privacy-badge-danger"
+                        role="status"
+                        title={formatGuardErrorTitle(privacy.guardError)}
+                      >
+                        privacy error · {privacy.guardError.stage}/{privacy.guardError.reason}
+                      </span>
+                    {/if}
                   {/if}
                 </div>
               </td>
@@ -324,6 +351,9 @@
 
   .privacy-badge {
     white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .privacy-badge-info {

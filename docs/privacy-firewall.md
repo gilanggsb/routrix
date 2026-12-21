@@ -467,11 +467,20 @@ Settled on Dec 21, 2026:
 - Credentials known to Routrix default to `log_only`; the “Recommended” preset sets them to `block`.
 - Phase 1 configuration is a Settings card; the Privacy page comes in phase 4.
 
+Settled for phase 2 (Dec 21, 2026):
+
+- Placeholder format is `<RTX_<TYPE>_<n>>` (for example `<RTX_EMAIL_1>`). NIK and card numbers are redacted, and the placeholder keeps the last 4 digits (`<RTX_CARD_1_4321>`).
+- Mode is `off | log_only | redact | block`; each category is `log_only | redact | block`. The "Recommended" preset: credential `block`; email, phone, NIK, card `redact`; IP `log_only`. The default install stays `log_only`.
+- Streaming stays real time: a short tail is held back only while it can still become a placeholder.
+- A request-side guard failure rejects the request (`privacy_internal_error`); there is no `fail_open`. The admin sees it as a server warn log, `guardError` in the request detail, a red "privacy error" badge in Usage, and the request id in the client error.
+- In `log_only`, a shadow check runs redact and restore silently and records the result (`shadow`); the original is sent.
+- A response-side restore failure sends the placeholder version and is recorded as `unresolved` or `restore_invalid`; it is never rejected.
+- Usage shows `redacted` and `restore` counts, the `shadow` result, and the `guardError` badge. Details from phase 1 show as before.
+- Known gap: the stream translator drops tool calls in some cross-format paths. This is an existing bug and redact does not cause it. In those paths the tool call never reaches the client, so there is nothing for restore to act on: placeholders inside the dropped tool arguments are not restored, and they are not counted as `unresolved`. Text and reasoning channels are restored as usual.
+
 Still open:
 
-1. Placeholder format `<RTX_EMAIL_1>` or another form (decide at the start of phase 2).
-2. NIK and card numbers in phase 2: redact (proposed) or block.
-3. Do phase 5, or stop at phase 4.
+1. Do phase 5, or stop at phase 4.
 
 ## References
 

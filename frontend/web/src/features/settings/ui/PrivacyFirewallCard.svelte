@@ -133,7 +133,7 @@
     <div class="security-flags" aria-label="Privacy firewall status">
       <span
         class="rx-badge privacy-mode-badge"
-        class:privacy-mode-info={initialValues.mode === 'log_only'}
+        class:privacy-mode-info={initialValues.mode === 'log_only' || initialValues.mode === 'redact'}
         class:privacy-mode-danger={initialValues.mode === 'block'}
       >
         <span>Mode: {privacyModeLabel(initialValues.mode)}</span>
@@ -151,7 +151,7 @@
         role="status"
         aria-live="polite"
       >
-        Prompts are scanned and findings are recorded without values. Block rejects requests that contain sensitive data.
+        Prompts are scanned and findings are recorded without values. Redact swaps values for placeholders and restores them in the response. Block rejects requests that contain sensitive data.
       </div>
     {/if}
 
@@ -172,6 +172,7 @@
         >
           <option value="off">Off — do not scan prompts</option>
           <option value="log_only">Log only — record finding counts</option>
+          <option value="redact">Redact — hide values from the provider</option>
           <option value="block">Block — reject sensitive data</option>
         </select>
         <span class="rx-field-hint">
@@ -192,6 +193,7 @@
                   updateCategory(item.id, (e.currentTarget as HTMLSelectElement).value)}
               >
                 <option value="log_only">Log only</option>
+                <option value="redact">Redact</option>
                 <option value="block">Block</option>
               </select>
               <span class="rx-field-hint">{item.description}</span>

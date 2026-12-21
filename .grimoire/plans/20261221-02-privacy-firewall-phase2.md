@@ -78,7 +78,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: upstream sends no `[DONE]`: buffered tail still flushed on stream end.
 - Verify: `make test-rust` -> pass
 
-### [ ] T7. Settings and Usage UI for redact (CODER: native)
+### [x] T7. Settings and Usage UI for redact (CODER: native)
 
 - Waits on: T3
 - Files: `frontend/web/src/features/settings/ui/PrivacyFirewallCard.svelte`, `features/settings/logic/privacy-pure.ts`, `features/usage/ui/RequestDetailsPanel.svelte`, `tests/feature-logic.test.ts`, `tests/privacy-firewall-ui.spec.ts` (edit), `docs/privacy-firewall.md` (edit: phase 2 decisions)
