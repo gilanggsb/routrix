@@ -3,14 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress)
+Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (done)
 
-## In progress: Privacy firewall phase 1
+## Done: Privacy firewall phase 1
 
 **Started:** 2026-12-21 10:45 +07:00
 **Goal:** Detect secrets and personal data per request with `log_only` and `block`, no values stored.
 **Plan:** `.grimoire/plans/20261221-01-privacy-firewall-phase1.md`
-**Next:** T8 Settings card, dialog, warning, Usage badge (CODER agy, RUN_WATCH=herdr).
+**Next:** Phase 2 plan (reversible redaction); decide placeholder format first.
 
 ### Log
 
@@ -21,6 +21,8 @@ Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress
 - 2026-12-21: T5 native APPROVED on first review; make test-rust passed (335 tests). Main fixed a T4 bug found while checking T5: `from_value` filled every category with log_only, so `{"mode":"block"}` blocked nothing; it now starts empty so missing categories follow `mode`. Two T5 tests updated to list every category; make test-rust passed again (335). Open notes: inline scan path has no panic guard (only spawn_blocking maps panic to 502); no Local Chat test.
 - 2026-12-21: T6 native APPROVED on first review; make test-rust passed (337 tests). `mask_text(text, &KnownCredentials)` uses the shared detectors. Open notes: cut-boundary test is weak, no multibyte-boundary test, and 8 KiB+ of redaction-heavy text could shrink below 4096 and expose a partial value at the read tail (judged very unlikely).
 - 2026-12-21: T7 native APPROVED on first review; make test-rust passed (340 tests). Missing tool call id falls back to `call_{i}`.
+- 2026-12-21: T8 agy APPROVED on first review (1 run, 154k tokens); test:unit 92 pass, check 0 errors, build pass. 390 px checked by CSS only. Mode badge colors look off (ok for block, redacted for log_only).
+- 2026-12-21: Final checks: make test-rust passed, make test-unit passed (92).
 
 ### Decisions
 
