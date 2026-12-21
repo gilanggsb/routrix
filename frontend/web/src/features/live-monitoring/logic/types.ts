@@ -64,6 +64,7 @@ export interface MonitoringSnapshot {
   serverTimeMs: number;
   windowBuckets: number[];
   modelBuckets?: ModelConcurrencySeries[];
+  bucketGaps?: boolean[];
   activeRequests: MonitoringRequest[];
   recentRequests: MonitoringRequest[];
   metrics: MonitoringMetrics;

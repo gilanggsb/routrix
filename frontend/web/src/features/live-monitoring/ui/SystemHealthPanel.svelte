@@ -4,7 +4,7 @@
     formatBytes,
     formatThroughput,
     formatUptime,
-    smoothPath
+    smoothPathsWithGaps
   } from '../logic/monitoring-pure.ts';
   import CardInfoButton from './CardInfoButton.svelte';
 
@@ -31,22 +31,40 @@
     const valid = rawValues.filter((v): v is number => v !== null && Number.isFinite(v));
     if (valid.length === 0) return null;
     const maxScale = Math.max(minMax, ...valid);
-    const pts = rawValues
-      .map((val, idx) => (val === null || !Number.isFinite(val) ? null : {
-        x: rawValues.length <= 1 ? PAD_LEFT : PAD_LEFT + (idx / (rawValues.length - 1)) * PLOT_W,
-        y: BASELINE_Y - Math.min(1, Math.max(0, val / maxScale)) * PLOT_H
-      }))
-      .filter((p): p is { x: number; y: number } => p !== null);
-    if (pts.length === 0) return null;
-    const line = smoothPath(pts, BASELINE_Y, PAD_TOP);
-    const first = pts[0];
-    const last = pts[pts.length - 1];
-    const area = `${line} L ${last.x.toFixed(1)} ${BASELINE_Y.toFixed(1)} L ${first.x.toFixed(1)} ${BASELINE_Y.toFixed(1)} Z`;
+    const pts = rawValues.map((val, idx) =>
+      val === null || !Number.isFinite(val)
+        ? null
+        : {
+            x: rawValues.length <= 1 ? PAD_LEFT : PAD_LEFT + (idx / (rawValues.length - 1)) * PLOT_W,
+            y: BASELINE_Y - Math.min(1, Math.max(0, val / maxScale)) * PLOT_H
+          }
+    );
+    const lines = smoothPathsWithGaps(pts, BASELINE_Y, PAD_TOP);
+    if (lines.length === 0) return null;
+    const areas: string[] = [];
+    let seg: Array<{ x: number; y: number }> = [];
+    let lineIdx = 0;
+    const flush = () => {
+      if (seg.length > 0 && lines[lineIdx]) {
+        const first = seg[0];
+        const last = seg[seg.length - 1];
+        areas.push(`${lines[lineIdx]} L ${last.x.toFixed(1)} ${BASELINE_Y.toFixed(1)} L ${first.x.toFixed(1)} ${BASELINE_Y.toFixed(1)} Z`);
+        lineIdx += 1;
+      }
+      seg = [];
+    };
+    for (const pt of pts) {
+      if (!pt) flush();
+      else seg.push(pt);
+    }
+    flush();
+    const last = [...pts].reverse().find((p): p is { x: number; y: number } => p !== null);
+    if (!last) return null;
     const ticks = [0, 0.5, 1].map((ratio) => ({
       y: BASELINE_Y - ratio * PLOT_H,
       label: formatTick(maxScale * ratio)
     }));
-    return { line, area, last, ticks };
+    return { lines, areas, last, ticks };
   }
 
   const cards = $derived([
@@ -129,8 +147,12 @@
               <line class="spark-grid" x1={PAD_LEFT} x2={SVG_W - PAD_RIGHT} y1={tick.y} y2={tick.y} />
               <text class="spark-axis-label" x={PAD_LEFT - 6} y={tick.y + 3} text-anchor="end">{tick.label}</text>
             {/each}
-            <path d={card.spark.area} fill={`url(#health-grad-${card.key})`} />
-            <path class={`spark-line ${card.key}`} d={card.spark.line} />
+            {#each card.spark.areas as area}
+              <path d={area} fill={`url(#health-grad-${card.key})`} />
+            {/each}
+            {#each card.spark.lines as line}
+              <path class={`spark-line ${card.key}`} d={line} />
+            {/each}
             <circle class={`spark-halo ${card.key}`} cx={card.spark.last.x} cy={card.spark.last.y} r="7" />
             <circle class={`spark-dot ${card.key}`} cx={card.spark.last.x} cy={card.spark.last.y} r="3.5" />
           </svg>

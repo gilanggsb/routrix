@@ -51,6 +51,25 @@ export async function triggerPricingSync(): Promise<ApiCallResult<PricingSyncSta
   return apiRequest<PricingSyncStatus>(API_ROUTES.pricingSync, { method: 'POST' });
 }
 
+export interface MonitoringHistoryStatus {
+  storedRequests: number;
+  capacity: number;
+  checkpointBytes: number;
+  maxBytes: number;
+  lastSavedAtMs: number | null;
+  lastCleanupAtMs: number | null;
+  status: 'off' | 'empty' | 'saved' | 'error' | 'unavailable';
+  error?: string | null;
+}
+
+export async function fetchMonitoringHistoryStatus(): Promise<ApiCallResult<MonitoringHistoryStatus>> {
+  return apiRequest<MonitoringHistoryStatus>(API_ROUTES.monitoringHistory, { method: 'GET' });
+}
+
+export async function clearMonitoringHistory(): Promise<ApiCallResult<unknown>> {
+  return apiRequest<unknown>(API_ROUTES.monitoringHistory, { method: 'DELETE' });
+}
+
 export async function patchSettings(
   body: Record<string, unknown>
 ): Promise<ApiCallResult<Record<string, unknown>>> {

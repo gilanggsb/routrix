@@ -284,3 +284,33 @@ it('opaque SSE errors redirect only for a confirmed denied session and never aft
   assert.deepEqual(disposed.redirects, []);
   assert.equal(disposed.timers.size, 0);
 });
+
+it('renders chart gaps as separate stepped segments instead of interpolating zeros', async () => {
+  const { steppedPathWithGaps } = await import('../src/features/live-monitoring/logic/monitoring-pure.ts');
+  assert.deepEqual(
+    steppedPathWithGaps([{ x: 0, y: 10 }, null, { x: 20, y: 4 }, { x: 30, y: 8 }]),
+    ['M 0.0 10.0', 'M 20.0 4.0 H 30.0 V 8.0']
+  );
+});
+
+it('applies bucketGaps tail-aligned and builds separate area/spark segments across gaps', async () => {
+  const {
+    applyBucketGaps,
+    smoothPathsWithGaps,
+    steppedAreaPathsWithGaps
+  } = await import('../src/features/live-monitoring/logic/monitoring-pure.ts');
+  assert.deepEqual(applyBucketGaps([1, 0, 2, 3], [false, true, false, false]), [1, null, 2, 3]);
+  assert.deepEqual(applyBucketGaps([0, 2, 3], [false, true, false, false]), [null, 2, 3]);
+  assert.deepEqual(applyBucketGaps([1, 2], []), [1, 2]);
+  assert.deepEqual(
+    steppedAreaPathsWithGaps([{ x: 0, y: 10 }, { x: 10, y: 5 }, null, { x: 30, y: 8 }, { x: 40, y: 2 }], 20),
+    [
+      'M 0.0 10.0 H 10.0 V 5.0 V 20.0 H 0.0 Z',
+      'M 30.0 8.0 H 40.0 V 2.0 V 20.0 H 30.0 Z'
+    ]
+  );
+  const smoothSegments = smoothPathsWithGaps([{ x: 0, y: 10 }, { x: 10, y: 5 }, null, { x: 30, y: 8 }], 20, 0);
+  assert.equal(smoothSegments.length, 2);
+  assert.ok(smoothSegments[0].startsWith('M 0.0 10.0'));
+  assert.equal(smoothSegments[1], 'M 30.0 8.0');
+});

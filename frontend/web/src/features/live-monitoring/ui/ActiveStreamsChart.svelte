@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { MonitoringRequest, MonitoringSnapshot } from '../logic/types.ts';
   import {
+    applyBucketGaps,
     formatAxisTicks,
     formatClockTime,
     formatDuration,
-    steppedPath,
+    steppedAreaPathsWithGaps,
+    steppedPathWithGaps,
     windowBucketCount,
     windowLabel
   } from '../logic/monitoring-pure.ts';
@@ -34,24 +36,26 @@
   let hoveredIndex = $state<number | null>(null);
   let pinnedIndex = $state<number | null>(null);
   let pinnedTimeMs = $state<number | null>(null);
-  let pinnedCounts = $state<Array<{ model: string; count: number; colorIndex: number }>>([]);
+  let pinnedCounts = $state<Array<{ model: string; count: number | null; colorIndex: number }>>([]);
+  let pinnedGap = $state(false);
   let pinnedX = $state<number | null>(null);
   let pinnedRequestId = $state<number | null>(null);
 
   const bucketCount = $derived(windowBucketCount(windowSize));
   const endMs = $derived(snapshot?.serverTimeMs ?? Date.now());
+  const windowGaps = $derived((snapshot?.bucketGaps ?? []).slice(-bucketCount));
   const rawSeries = $derived.by(() => {
     const perModel = snapshot?.modelBuckets ?? [];
     if (perModel.length > 0) {
       return perModel.slice(0, 6).map((item, colorIndex) => ({
         model: item.model,
         colorIndex,
-        counts: item.counts.slice(-bucketCount)
+        counts: applyBucketGaps(item.counts.slice(-bucketCount), windowGaps)
       }));
     }
     const fallback = (snapshot?.windowBuckets ?? []).slice(-bucketCount);
     return fallback.length > 0
-      ? [{ model: 'Active streams', colorIndex: 0, counts: fallback }]
+      ? [{ model: 'Active streams', colorIndex: 0, counts: applyBucketGaps(fallback, windowGaps) }]
       : [];
   });
 
@@ -62,7 +66,9 @@
   const maxY = $derived.by(() => {
     let peak = 2;
     for (const item of visibleSeries) {
-      for (const value of item.counts) peak = Math.max(peak, value);
+      for (const value of item.counts) {
+        if (value !== null) peak = Math.max(peak, value);
+      }
     }
     return Math.ceil(peak);
   });
@@ -85,14 +91,25 @@
     return BASELINE_Y - (Math.min(maxY, Math.max(0, value)) / maxY) * PLOT_H;
   }
 
-  function seriesPath(counts: number[]): string {
-    return steppedPath(counts.map((value, idx) => ({ x: pointX(idx), y: pointY(value) })));
+  function seriesPoints(counts: Array<number | null>) {
+    return counts.map((value, idx) =>
+      value !== null && Number.isFinite(value) ? { x: pointX(idx), y: pointY(value) } : null
+    );
   }
 
-  function seriesArea(counts: number[]): string {
-    const line = seriesPath(counts);
-    if (!line || counts.length === 0) return '';
-    return `${line} V ${BASELINE_Y.toFixed(1)} H ${pointX(0).toFixed(1)} Z`;
+  function seriesLines(counts: Array<number | null>): string[] {
+    return steppedPathWithGaps(seriesPoints(counts));
+  }
+
+  function seriesAreas(counts: Array<number | null>): string[] {
+    return steppedAreaPathsWithGaps(seriesPoints(counts), BASELINE_Y);
+  }
+
+  function isGapAt(idx: number): boolean {
+    if (windowGaps.length === 0) return false;
+    const offset = windowGaps.length - sampleCount;
+    const gapIdx = idx + offset;
+    return gapIdx >= 0 && Boolean(windowGaps[gapIdx]);
   }
 
   function sampleEpoch(idx: number): number {
@@ -102,10 +119,11 @@
   }
 
   function sampleSnapshotAt(idx: number) {
+    const gap = isGapAt(idx);
     return visibleSeries.map((item) => ({
       model: item.model,
       colorIndex: item.colorIndex,
-      count: item.counts[idx] ?? 0
+      count: gap ? null : (item.counts[idx] ?? 0)
     }));
   }
 
@@ -114,9 +132,11 @@
   }
 
   function pinSample(idx: number) {
+    if (isGapAt(idx)) return;
     pinnedIndex = idx;
     pinnedTimeMs = sampleEpoch(idx);
     pinnedCounts = sampleSnapshotAt(idx);
+    pinnedGap = false;
     pinnedX = pointX(idx);
     pinnedRequestId = snapshot?.activeRequests[0]?.id ?? null;
     hoveredIndex = idx;
@@ -126,6 +146,7 @@
     pinnedIndex = null;
     pinnedTimeMs = null;
     pinnedCounts = [];
+    pinnedGap = false;
     pinnedX = null;
     pinnedRequestId = null;
     hoveredIndex = null;
@@ -135,20 +156,24 @@
     if (pinnedIndex !== null && pinnedTimeMs !== null && pinnedX !== null) {
       return {
         isPinned: true,
+        isGap: pinnedGap,
         timeMs: pinnedTimeMs,
         x: pinnedX,
         rows: pinnedCounts,
-        total: pinnedCounts.reduce((sum, row) => sum + row.count, 0)
+        total: pinnedCounts.reduce((sum, row) => sum + (row.count ?? 0), 0)
       };
     }
     if (hoveredIndex !== null && hoveredIndex < sampleCount) {
+      const gap = isGapAt(hoveredIndex);
+      if (gap) return null;
       const rows = sampleSnapshotAt(hoveredIndex);
       return {
         isPinned: false,
+        isGap: false,
         timeMs: sampleEpoch(hoveredIndex),
         x: pointX(hoveredIndex),
         rows,
-        total: rows.reduce((sum, row) => sum + row.count, 0)
+        total: rows.reduce((sum, row) => sum + (row.count ?? 0), 0)
       };
     }
     return null;
@@ -159,6 +184,12 @@
     if (model === 'Active streams' || model === 'other') return active.slice(0, 4);
     return active.filter((req) => (req.model ?? 'other') === model).slice(0, 4);
   }
+
+  $effect(() => {
+    const currentIds = new Set((snapshot?.activeRequests ?? []).map((request) => request.id));
+    if (pinnedRequestId !== null && !currentIds.has(pinnedRequestId)) clearPinned();
+    if (pinnedIndex !== null && pinnedIndex >= sampleCount) clearPinned();
+  });
 
   $effect(() => {
     function handleKeydown(event: KeyboardEvent) {
@@ -244,18 +275,22 @@
       {/each}
 
       {#each visibleSeries as item}
-        {@const area = seriesArea(item.counts)}
-        {@const line = seriesPath(item.counts)}
-        {#if area}<path d={area} fill={`url(#stream-grad-${item.colorIndex})`} />{/if}
-        {#if line}<path d={line} class={`stream-line model-${item.colorIndex}`} />{/if}
+        {#each seriesAreas(item.counts) as area}
+          <path d={area} fill={`url(#stream-grad-${item.colorIndex})`} />
+        {/each}
+        {#each seriesLines(item.counts) as line}
+          <path d={line} class={`stream-line model-${item.colorIndex}`} />
+        {/each}
       {/each}
 
       {#if activeData}
         <line class="crosshair-line" x1={activeData.x} x2={activeData.x} y1={PAD_TOP} y2={BASELINE_Y} />
         {#each activeData.rows as row}
-          <circle class={`active-dot model-${row.colorIndex}`} cx={activeData.x} cy={pointY(row.count)} r="4" />
-          {#if activeData.isPinned}
-            <circle class="pinned-dot-ring" cx={activeData.x} cy={pointY(row.count)} r="7" />
+          {#if row.count !== null}
+            <circle class={`active-dot model-${row.colorIndex}`} cx={activeData.x} cy={pointY(row.count)} r="4" />
+            {#if activeData.isPinned}
+              <circle class="pinned-dot-ring" cx={activeData.x} cy={pointY(row.count)} r="7" />
+            {/if}
           {/if}
         {/each}
       {/if}
@@ -272,31 +307,35 @@
       {/each}
 
       {#each Array.from({ length: sampleCount }, (_, idx) => idx) as idx}
+        {@const gap = isGapAt(idx)}
         {@const cx = pointX(idx)}
         {@const hitW = sampleCount <= 1 ? PLOT_W : Math.max(10, PLOT_W / sampleCount)}
-        {@const firstY = pointY(visibleSeries[0]?.counts[idx] ?? 0)}
-        <rect
-          x={Math.max(PAD_LEFT, cx - hitW / 2)}
-          y={PAD_TOP}
-          width={hitW}
-          height={PLOT_H}
-          class="chart-point"
-          tabindex="0"
-          role="button"
-          aria-label={`${formatClockTime(sampleEpoch(idx), true)}: ${sampleSnapshotAt(idx).reduce((s, r) => s + r.count, 0)} active streams`}
-          onmouseenter={() => { if (pinnedIndex === null) hoveredIndex = idx; }}
-          onmouseleave={() => { if (pinnedIndex === null) hoveredIndex = null; }}
-          onfocus={() => { if (pinnedIndex === null) hoveredIndex = idx; }}
-          onblur={() => { if (pinnedIndex === null) hoveredIndex = null; }}
-          onclick={() => pinSample(idx)}
-          onkeydown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              pinSample(idx);
-            }
-          }}
-        />
-        <circle cx={cx} cy={firstY} r="0" aria-hidden="true" />
+        {@const firstVal = visibleSeries[0]?.counts[idx] ?? 0}
+        {@const firstY = pointY(firstVal === null ? 0 : firstVal)}
+        {#if !gap}
+          <rect
+            x={Math.max(PAD_LEFT, cx - hitW / 2)}
+            y={PAD_TOP}
+            width={hitW}
+            height={PLOT_H}
+            class="chart-point"
+            tabindex="0"
+            role="button"
+            aria-label={`${formatClockTime(sampleEpoch(idx), true)}: ${sampleSnapshotAt(idx).reduce((s, r) => s + (r.count ?? 0), 0)} active streams`}
+            onmouseenter={() => { if (pinnedIndex === null) hoveredIndex = idx; }}
+            onmouseleave={() => { if (pinnedIndex === null) hoveredIndex = null; }}
+            onfocus={() => { if (pinnedIndex === null) hoveredIndex = idx; }}
+            onblur={() => { if (pinnedIndex === null) hoveredIndex = null; }}
+            onclick={() => pinSample(idx)}
+            onkeydown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                pinSample(idx);
+              }
+            }}
+          />
+          <circle cx={cx} cy={firstY} r="0" aria-hidden="true" />
+        {/if}
       {/each}
 
       {#if activeData}

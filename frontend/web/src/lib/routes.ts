@@ -54,6 +54,7 @@ export const API_ROUTES = {
   consoleLogs: '/api/console-logs',
   consoleLogsStream: '/api/console-logs/stream',
   monitoringStream: '/api/monitoring/stream',
+  monitoringHistory: '/api/monitoring/history',
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',
   settingsDatabase: '/api/settings/database'

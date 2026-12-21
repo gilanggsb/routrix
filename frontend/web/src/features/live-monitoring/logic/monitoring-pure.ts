@@ -14,6 +14,70 @@ export function steppedPath(points: Point[]): string {
   return path;
 }
 
+/** Split unavailable samples into independent paths; never turn a gap into zero. */
+export function steppedPathWithGaps(points: Array<Point | null>): string[] {
+  const paths: string[] = [];
+  let segment: Point[] = [];
+  const flush = () => {
+    if (segment.length > 0) paths.push(steppedPath(segment));
+    segment = [];
+  };
+  for (const point of points) {
+    if (!point || !validPoint(point)) flush();
+    else segment.push(point);
+  }
+  flush();
+  return paths.filter(Boolean);
+}
+
+/** Tail-align server `bucketGaps` onto counts so downtime buckets become `null` instead of `0`. */
+export function applyBucketGaps(counts: number[], gaps?: boolean[]): Array<number | null> {
+  if (!gaps || gaps.length === 0) return counts.map((value) => (Number.isFinite(value) ? value : null));
+  const offset = gaps.length - counts.length;
+  return counts.map((value, index) => {
+    const gapIndex = index + offset;
+    if (gapIndex >= 0 && gaps[gapIndex]) return null;
+    return Number.isFinite(value) ? value : null;
+  });
+}
+
+/** Build independent closed area polygons per contiguous non-gap stepped segment. */
+export function steppedAreaPathsWithGaps(points: Array<Point | null>, baselineY: number): string[] {
+  if (!Number.isFinite(baselineY)) return [];
+  const areas: string[] = [];
+  let segment: Point[] = [];
+  const flush = () => {
+    if (segment.length > 0) {
+      const line = steppedPath(segment);
+      const firstX = fixed(segment[0].x);
+      areas.push(`${line} V ${fixed(baselineY)} H ${firstX} Z`);
+    }
+    segment = [];
+  };
+  for (const point of points) {
+    if (!point || !validPoint(point)) flush();
+    else segment.push(point);
+  }
+  flush();
+  return areas;
+}
+
+/** Build independent smooth sparkline paths separated at null/unavailable samples. */
+export function smoothPathsWithGaps(points: Array<Point | null>, baselineY: number, ceilingY: number): string[] {
+  const paths: string[] = [];
+  let segment: Point[] = [];
+  const flush = () => {
+    if (segment.length > 0) paths.push(smoothPath(segment, baselineY, ceilingY));
+    segment = [];
+  };
+  for (const point of points) {
+    if (!point || !validPoint(point)) flush();
+    else segment.push(point);
+  }
+  flush();
+  return paths.filter(Boolean);
+}
+
 export function smoothPath(points: Point[], baselineY: number, ceilingY: number): string {
   if (!Number.isFinite(baselineY) || !Number.isFinite(ceilingY) || points.some((point) => !validPoint(point))) return '';
   if (points.length === 0) return '';

@@ -56,7 +56,7 @@
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    await onsave({ fallbackStrategy }, settingsJsonText);
+    await onsave({ fallbackStrategy });
   }
 
   async function handleSaveModalJson(event: SubmitEvent) {

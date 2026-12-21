@@ -1,5 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  buildMonitoringRetentionPatch,
+  extractMonitoringRetentionValues,
+  formatMonitoringBytes,
+  formatMonitoringStorageStatus,
+  needsOffConfirmation,
+  type MonitoringRetentionValues
+} from '../src/features/settings/logic/monitoring-retention-pure.ts';
 
 import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
 import { buildTopologyLayout, deduplicateTopologyProviders, formatRelativeAge, normalizeLiveSnapshot } from '../src/features/usage/logic/topology.ts';
@@ -137,6 +145,33 @@ import {
 import { requireSession, submitChat } from '../src/features/auth/logic/session.ts';
 import { submitPasswordChange, validatePasswordChange } from '../src/features/auth/logic/password.ts';
 import { sendGatewayChatAction } from '../src/features/dashboard/logic/chat.ts';
+
+describe('monitoring retention helpers', () => {
+  it('uses safe defaults and builds the non-secret patch', () => {
+    assert.deepEqual(extractMonitoringRetentionValues({}), { flushMinutes: 5, retentionHours: 24 });
+    const values: MonitoringRetentionValues = { flushMinutes: 0, retentionHours: 168 };
+    assert.deepEqual(buildMonitoringRetentionPatch(values), {
+      monitoringFlushIntervalMinutes: 0,
+      monitoringRecentRetentionHours: 168
+    });
+  });
+
+  it('formats all storage states including errors without hiding zero values', () => {
+    assert.equal(formatMonitoringStorageStatus('off'), 'Off');
+    assert.equal(formatMonitoringStorageStatus('empty'), 'Empty');
+    assert.equal(formatMonitoringStorageStatus('saved'), 'Saved');
+    assert.equal(formatMonitoringStorageStatus('error'), 'Error');
+    assert.equal(formatMonitoringStorageStatus('unavailable'), 'Unavailable');
+    assert.equal(formatMonitoringStorageStatus('unexpected'), 'Unknown');
+    assert.equal(formatMonitoringBytes(0), '0 B');
+    assert.equal(formatMonitoringBytes(1536), '1.5 KB');
+    assert.equal(formatMonitoringBytes(1_048_576), '1.00 MB');
+    assert.equal(formatMonitoringBytes(null), 'Unavailable');
+    assert.equal(needsOffConfirmation(5, 0), true);
+    assert.equal(needsOffConfirmation(0, 0), false);
+    assert.equal(needsOffConfirmation(5, 15), false);
+  });
+});
 
 describe('settings advanced JSON precedence', () => {
   it('keeps structured card values authoritative over Advanced JSON duplicates', () => {

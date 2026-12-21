@@ -20,6 +20,12 @@
     }
   });
 
+  $effect(() => {
+    if (selectedId !== null && !requests.some((request) => request.id === selectedId)) {
+      selectedId = null;
+    }
+  });
+
   const providers = $derived([...new Set(requests.map((r) => r.provider).filter((v): v is string => Boolean(v)))].sort());
   const keys = $derived([...new Set(requests.map((r) => r.apiKeyLabel).filter(Boolean))].sort());
   const filtered = $derived(requests.filter((request) => matchesFilters(request, filter)));
