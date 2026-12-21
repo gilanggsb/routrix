@@ -3,13 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (in-progress)
+Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (done)
 
-## In progress: Privacy firewall phase 2
+## Done: Privacy firewall phase 2
 
 **Plan:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
 **Branch:** feat/privacy-firewall-phase2 (from feat/privacy-firewall-phase1)
-**Next:** T7 Settings and Usage UI for redact.
+**Next:** Fix stream translator tool-call drop, then phase 3 plan.
 
 ### Log
 - 2026-12-21: Plan approved, all tasks native.
@@ -20,6 +20,7 @@ Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (in-progress
 - 2026-12-21: T5 native APPROVED; main asked one fix round (escaped `\u003c` placeholders in JSON text, stream and non-stream; separate buffers per content/reasoning/tool call, tested interleaved). make test-rust passed (447). Known limit: a backslash run longer than the 40-byte hold window releases the placeholder unrestored (no leak). T6 must record unparsed_frames().
 - 2026-12-21: T6 native APPROVED; main asked one fix round (no planted value in assertion output; 1/3/7-byte TCP chunk test, OpenAI only). make test-rust passed. Stream restore stats go to request details only; the header keeps redacted=N because stream headers are sent first.
 - Follow-up (pre-existing bug, not fixed): stream translators OpenAI->Claude and OpenAI->Responses drop tool calls, so the 3x3 matrix checks tool args only for OpenAI clients or same-format providers.
+- 2026-12-21: T7 native APPROVED after one docs fix round. Final checks: make test-rust exit 0 (0 failed), test:unit 95, check 0 errors, build ok, privacy Playwright 5 passed.
 - Ruling: restore_client_json has no ClientFormat parameter - one walk covers 3 formats - cost if wrong: add it later (2026-12-21).
 
 ### Decisions
