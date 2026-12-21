@@ -3,21 +3,29 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md (in-progress)
+Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md (done)
 
-## Active: Live Monitoring Dashboard — Persistence & Cleanup continuation
+## Done: Live Monitoring Dashboard — Persistence & Cleanup (Phase 1)
 
-- 2026-12-20: User-approved T4 seam ruling recorded: T4 owns route/policy tests through an injected private `PersistenceCoordinator` trait; T5 owns production startup/shutdown. Cost is confined to private state injection, test router construction, and focused API tests; no launcher or public API expansion. T4 remains unchecked pending independent review.
-- 2026-12-20: T4 scoped recovery added the three missing explicit API regressions: TTL decrease dispatch, clear preservation of active/billing state, and import policy validation before fake-coordinator dispatch. All focused monitoring settings tests passed 8/8; no launcher work, public API expansion, staging, or commit.
-
-**Started:** 2026-12-20 18:27 +07:00
+**Completed:** 2026-12-21 14:40 +07:00 | **Started:** 2026-12-20 18:27 +07:00 | **Branch:** `feat/live-monitoring-dashboard`
 **Goal:** Restore bounded recent dashboard history after restart; the previous dashboard entry below is historical context for the same work.
 **Plan:** .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md
-**Next:** T6 — Monitoring settings and retention UI/history display. T5 independently approved; production restart matrix 10/10, full workspace passed, and formatting/diff checks passed.
+**Summary:** Completed T1–T7: bounded metadata-only checkpoint contract & expiry (T1), isolated SQLite storage + export/import protection (T2), single serialized persistence worker (T3), authenticated settings/history API & validation (T4), boot restore & bounded graceful shutdown (T5), Settings retention UI with Off/Clear confirmations, logical byte formatting, stale-overwrite fixes, and downtime gap rendering across chart/sparklines (T6), plus isolated 3-phase restart E2E (`monitoring-persistence.spec.ts` + `run-monitoring-persistence-e2e.mjs`), 375px/1440px screenshot inspection, DB/WAL measurements, and `README.md` documentation (T7).
+**Evidence:**
+- T6 red-first unit run failed on missing `formatMonitoringBytes` and `applyBucketGaps`; green `npm --prefix frontend/web run test:unit` (97/97), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run build` (13 prerendered routes, `13 script and 1 style attribute hash(es) to build/csp-hashes.json`). Zero inline `<style>`/`style=` in touched Svelte files.
+- Full Rust suite (`BypassSandbox: true` for loopback wire tests): `cargo fmt --check`, default workspace (`354` lib + `5` + `5` + `24` main + `2` compatibility_corpus + `10` monitoring_restart + `2` persistence_permissions + `1` provider_execution + `2` ssrf_transport = `405` passed, `0` failed), `e2e-fixture` workspace (`354` lib + `5` + `5` + `25` main + `2` + `10` + `2` + `1` + `2` = `406` passed, `0` failed). Pre-existing warning: `apps/server/src/bootstrap_tests.rs:2:30` unused import `Write as _`.
+- Checkpoint measurements: `overwrites=1000 rows=1 logical before=1569 after=1569; DB/WAL before=[4096, 206032] after=[135168, 4120032] cleared=[135168, 4120032]` (`checkpoint_missed_ticks_and_interval_write_count` passed).
+- T7 E2E (`BypassSandbox: true`): `node frontend/web/scripts/run-monitoring-persistence-e2e.mjs` passed all 3 phases across real server restarts (defaults, Off cancel, save `1m`/`72h`, General Settings doesn't overwrite, restore `1 / 100`, Clear cancel & confirm, stays `0 / 100` across restart, Off deletes checkpoint row while SSE stays active, zero console/CSP/page errors, zero horizontal overflow at `375px` & `1440px`). Visually inspected all 6 screenshots (`settings-retention`, `live-monitoring-overview`, `live-monitoring-off` at `375px` & `1440px`).
+- `git diff --check` passed. `mockup/` preserved untracked.
+- Not run: `npm --prefix frontend/web run test:e2e`, `test:e2e:production-auth`, and `test:e2e:dashboard` stopped at port `20127` preflight because port `20127` is occupied by an external process (left untouched).
 
 ### Decisions
 
+- 2026-12-20: User-approved T4 seam ruling recorded: T4 owns route/policy tests through an injected private `PersistenceCoordinator` trait; T5 owns production startup/shutdown. Cost is confined to private state injection, test router construction, and focused API tests; no launcher or public API expansion.
+- 2026-12-20: T4 scoped recovery added the three missing explicit API regressions: TTL decrease dispatch, clear preservation of active/billing state, and import policy validation before fake-coordinator dispatch. All focused monitoring settings tests passed 8/8; no launcher work, public API expansion, staging, or commit.
 - 2026-12-20: T3 owns the reversible private coordinator with injected DB, tracker, health and time; T4 adapts authenticated endpoints and T5 wires the launcher. Narrow transaction helpers keep settings/import and checkpoint at one commit point. If the interface changes, only T3 tests and the private T4/T5 adapters need rework.
+- 2026-12-21: Ruling: Kept `playwright.production.config.ts` untouched for `production-auth.spec.ts` and added `playwright.monitoring-persistence.config.ts` + `scripts/run-monitoring-persistence-e2e.mjs` (ephemeral free port) - avoids breaking existing production-auth E2E and lets real server restarts run cleanly even when port `20127` is externally occupied - cost if wrong is one extra config/runner file inside `frontend/web/`.
+- 2026-12-21: Ruling: In T7 phase 2/3, asserted `recent.length === 0` (and `Recent requests: 0 / 100` after restart) rather than `checkpoint row === null` right after visiting `/dashboard/live-monitoring`, because visiting the page legitimately records one health sample flushed on graceful shutdown while `Off` deletes the row completely - matches the existing backend coordinator contract without modifying working Rust code.
 
 ### Log
 

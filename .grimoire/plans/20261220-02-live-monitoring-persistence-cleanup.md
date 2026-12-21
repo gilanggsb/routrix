@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 2
 -->
 # Plan: Live Monitoring Persistence & Cleanup
@@ -16,9 +16,12 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** Pruning usage/billing/requestDetails, VACUUM otomatis, tuning WAL, migrasi, backup fisik, multi-writer, perubahan pengukuran OS, cache serialisasi SSE dan mengubah refresh 2 detik.
 **Security:** Kebocoran data di disk/backup → T1/T2 `checkpoint_privacy`, `checkpoint_backup`; checkpoint rusak/besar → T2 `checkpoint_invalid`; clear/patch tanpa otorisasi atau stale write setelah hapus → T3/T4 `checkpoint_ordering`, `monitoring_settings_auth`.
 **Created:** 2026-12-20 18:07 (+07:00)
-**Updated:** 2026-12-20 20:20 (+07:00)
+**Updated:** 2026-12-21 14:40 (+07:00)
 **T4 seam ruling (2026-12-20):** T4 may use an injected private `PersistenceCoordinator` trait for route/policy tests; T5 alone owns production startup/shutdown wiring. This avoids waiting on launcher work while keeping the seam private, with low adapter cost limited to `ProductionState`, test router construction, and focused API tests.
 **T4 recovery (2026-12-20):** User approved three explicit regressions because the first T4 pass lacked direct assertions for TTL-decrease dispatch, clear preservation of active/billing state, and import validation ordering. Recovery cost was limited to the existing private fake seam and focused API tests; no launcher or public API scope was added.
+**T6/T7 rulings (2026-12-21):**
+- Ruling: Kept `playwright.production.config.ts` untouched for `production-auth.spec.ts` and added `playwright.monitoring-persistence.config.ts` + `scripts/run-monitoring-persistence-e2e.mjs` (ephemeral free port) - avoids breaking existing production-auth E2E and lets real server restarts run cleanly even when port `20127` is externally occupied - cost if wrong is one extra config/runner file inside `frontend/web/` (2026-12-21).
+- Ruling: In T7 phase 2/3, asserted `recent.length === 0` (and `Recent requests: 0 / 100` after restart) rather than `checkpoint row === null` right after visiting `/dashboard/live-monitoring`, because visiting the page legitimately records one health sample flushed on graceful shutdown while `Off` deletes the row completely - matches the existing backend coordinator contract without modifying working Rust code (2026-12-21).
 
 ## Tasks
 
@@ -72,7 +75,7 @@ Path relatif: `S = apps/server/src`, `W = frontend/web`, `F = W/src/features`. U
 - Test: `monitoring_restart` pada DB sementara: sinyal dengan SSE terbuka, restart sebelum interval, Off, checkpoint kedaluwarsa, crash sebelum flush pakai checkpoint lama, startup rusak, lock DB saat shutdown, active tidak dibangkitkan. Hanya hentikan child test milik launcher sendiri.
 - Verify: `cargo test --workspace --offline --locked monitoring_restart` dan `cargo test --workspace --offline --locked` → lulus; pisahkan hasil per platform yang diuji.
 
-### [ ] T6. Settings Monitoring & Retention dan tampilan riwayat
+### [x] T6. Settings Monitoring & Retention dan tampilan riwayat
 
 - Waits on: T4, T5
 - Files: `W/src/lib/routes.ts`, `F/settings/{services/settings-api.ts,state/settings-state.svelte.ts,ui/SettingsPage.svelte,ui/SettingsPage.css}`, baru `F/settings/ui/MonitoringRetentionCard.svelte`, `F/settings/logic/` types/helper, `F/live-monitoring/logic/{types,monitoring-pure}.ts`, `F/live-monitoring/ui/{ActiveStreamsChart,SystemHealthPanel}.svelte`, `W/tests/live-monitoring.test.ts`, `W/package.json` bila perlu registrasi test.
@@ -80,7 +83,7 @@ Path relatif: `S = apps/server/src`, `W = frontend/web`, `F = W/src/features`. U
 - Test: `monitoring_retention_ui` dan chart helper: format bytes, belum pernah save, disabled/error, status terbaru setelah mutation, gap dan data kosong, CSP.
 - Verify: `npm --prefix frontend/web run test:unit && npm --prefix frontend/web run check && npm --prefix frontend/web run build` → lulus, 0 diagnostics, CSP hashes valid.
 
-### [ ] T7. Bukti end-to-end, biaya penyimpanan dan dokumentasi
+### [x] T7. Bukti end-to-end, biaya penyimpanan dan dokumentasi
 
 - Waits on: T1–T6
 - Files: `README.md`, baru `W/tests/monitoring-persistence.spec.ts`, `W/playwright.production.config.ts`, `W/scripts/run-dashboard-e2e.mjs` bila perlu; gunakan launcher autentikasi produksi pada DB dan port terisolasi.

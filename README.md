@@ -117,6 +117,37 @@ also answers under `/api/v1/*`. To pin a provider, write the model as
 `<provider-or-prefix>/<model>`. [Request flow](docs/request-flow.md) explains how a
 request is routed, limited and failed over.
 
+### Live monitoring persistence
+
+Live gateway telemetry at `/dashboard/live-monitoring` can optionally persist a
+bounded metadata-only checkpoint in SQLite (`kv` row `monitoring` / `checkpoint.v1`),
+configured under **Settings → Monitoring history retention**:
+
+- **Defaults:** disk flush interval **5 minutes** (`monitoringFlushIntervalMinutes`),
+  recent history TTL **24 hours** (`monitoringRecentRetentionHours`). Allowed
+  intervals are `{0, 1, 5, 15, 30, 60}` minutes (`0` = Off) and TTL values are
+  `{1, 6, 12, 24, 72, 168}` hours.
+- **Stored data:** metadata only (model, allowlisted stage timings, concurrency
+  bucket peaks with downtime gap markers, and health history samples). Prompts,
+  tool payloads, raw API keys, headers, and active in-flight requests are never
+  written to the checkpoint.
+- **Logical caps vs file size:** recent history holds up to **100** completed
+  requests and the checkpoint value is capped at **1 MiB** (`1,048,576` UTF-8
+  bytes). This is a logical value cap, not the physical SQLite database or WAL
+  file size. The monitoring checkpoint is excluded from database backups/exports.
+- **Crash & expiry behavior:** updates between flushes may be lost on crash, and
+  samples shorter than the flush interval may expire before recovery. Expired
+  recent requests are pruned by TTL even when disk persistence is **Off**.
+- **Off and Clear:** switching to **Off** or clicking **Clear history** removes the
+  `checkpoint.v1` row (and **Clear** resets in-memory recent history) without
+  deleting billing usage or interrupting active requests. It is **not** a secure
+  erase of SQLite WAL pages or prior backups.
+- **Status & troubleshooting:** `GET /api/monitoring/history` reports `off`,
+  `empty`, `saved`, `error`, or `unavailable` (when the DB is absent). Invalid
+  legacy settings disable persistence without deleting data until fixed; foreign
+  or oversized checkpoint revisions are preserved with warnings; shutdown waits
+  at most a bounded window if SQLite is write-locked.
+
 ## Make targets
 
 Run `make` or `make help` for the full list.

@@ -8,7 +8,8 @@ export default defineConfig({
     'dashboard-management.spec.ts',
     'feature-logic.test.ts',
     'usage-ui.spec.ts',
-    'live-usage-smoke.spec.ts'
+    'live-usage-smoke.spec.ts',
+    'monitoring-persistence.spec.ts'
   ],
   fullyParallel: false,
   workers: 1,
