@@ -72,6 +72,10 @@ impl FieldPath {
     pub fn pop(&mut self) {
         self.0.pop();
     }
+
+    pub fn segments(&self) -> &[Segment] {
+        &self.0
+    }
 }
 
 impl fmt::Display for FieldPath {

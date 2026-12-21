@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use axum::{
     Json,
-    http::{StatusCode, header::CONTENT_TYPE},
+    http::{HeaderName, HeaderValue, StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -32,6 +32,8 @@ use super::{
         translate_response,
     },
 };
+
+pub(super) const PRIVACY_HEADER: &str = "x-routrix-privacy";
 
 pub(super) async fn build_upstream_request(
     ctx: &ExecutionContext<'_>,
@@ -101,6 +103,43 @@ pub(super) async fn record_privacy_block(
     ctx: &ExecutionContext<'_>,
     report: &PrivacyReport,
 ) -> Response {
+    record_privacy_rejection(ctx, report, StatusCode::BAD_REQUEST).await;
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({
+            "error": "sensitive data blocked",
+            "code": "privacy_blocked",
+            "types": report.blocked_types,
+        })),
+    )
+        .into_response()
+}
+
+/// Records the detail of a request rejected because a privacy guard failed and builds the
+/// 500 response. The body holds the request id so the client can quote it to the admin,
+/// who finds the same id in the console log and `guardError` in the request detail.
+pub(super) async fn record_privacy_guard_failure(
+    ctx: &ExecutionContext<'_>,
+    report: &PrivacyReport,
+) -> Response {
+    record_privacy_rejection(ctx, report, StatusCode::INTERNAL_SERVER_ERROR).await;
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({
+            "error": "privacy check failed",
+            "code": "privacy_internal_error",
+            "requestId": ctx.request_id,
+        })),
+    )
+        .into_response()
+}
+
+/// Stores the usage row and detail of a request that never reached a provider.
+async fn record_privacy_rejection(
+    ctx: &ExecutionContext<'_>,
+    report: &PrivacyReport,
+    status: StatusCode,
+) {
     let detail_id = next_detail_id("req", ctx.now_secs);
     if let Err(error) = ctx
         .db
@@ -118,10 +157,11 @@ pub(super) async fn record_privacy_block(
             cost: 0.0,
             meta: None,
             detail_id,
-            status: 400,
+            status: i64::from(status.as_u16()),
             detail_data: with_privacy(
                 json!({
                     "request": {
+                        "requestId": ctx.request_id,
                         "requestedModel": ctx.requested_model,
                         "headers": ctx.req_headers_json
                     }
@@ -141,15 +181,21 @@ pub(super) async fn record_privacy_block(
         );
     }
     ctx.state.live_usage.notify_update();
-    (
-        StatusCode::BAD_REQUEST,
-        Json(json!({
-            "error": "sensitive data blocked",
-            "code": "privacy_blocked",
-            "types": report.blocked_types,
-        })),
-    )
-        .into_response()
+}
+
+/// Sets `X-Routrix-Privacy` when the firewall scanned the request.
+pub(super) fn with_privacy_header(
+    mut response: Response,
+    report: Option<&PrivacyReport>,
+) -> Response {
+    if let Some(report) = report
+        && let Ok(value) = HeaderValue::from_str(&report.header_value())
+    {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static(PRIVACY_HEADER), value);
+    }
+    response
 }
 
 const MAX_ERROR_BODY_PREVIEW_BYTES: usize = 4096;
@@ -357,6 +403,8 @@ pub(super) async fn finish_successful_candidate(
                 date_key: ctx.date_key.clone(),
                 req_headers_json: ctx.req_headers_json.clone(),
                 privacy_detail: ctx.privacy_detail(),
+                privacy_header: ctx.privacy.as_ref().map(PrivacyReport::header_value),
+                redaction_map: Arc::clone(&ctx.redaction_map),
                 resp_headers_json,
                 upstream_is_sse,
                 request_id: ctx.request_id.clone(),
@@ -442,7 +490,10 @@ pub(super) async fn finish_successful_candidate(
         .status(200)
         .duration_ms(duration_ms),
     );
-    let response = (StatusCode::OK, Json(client_json)).into_response();
+    let response = with_privacy_header(
+        (StatusCode::OK, Json(client_json)).into_response(),
+        ctx.privacy.as_ref(),
+    );
     match permit {
         Some(owner) => admission::attach(response, owner),
         None => response,

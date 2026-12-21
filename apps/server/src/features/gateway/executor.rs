@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use crate::{
     db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
     features::keys::check_key_token_quota,
-    features::privacy::{self, PrivacyReport, known::KnownCredentials},
+    features::privacy::{
+        self, PrivacyReport, RedactionMap, RedactionOutcome, known::KnownCredentials,
+    },
     keys::ExternalKeyProvider,
     outbound::{OutboundByteStream, OutboundError},
     shared::console_log::{LogEntry, LogLevel, console_log, format_duration_ms},
@@ -26,7 +28,7 @@ use super::{
     admission,
     executor_io::{
         build_upstream_request, elapsed_ms, finish_successful_candidate, provider_endpoint_url,
-        record_client_error_detail, record_privacy_block,
+        record_client_error_detail, record_privacy_block, record_privacy_guard_failure,
     },
     translate::{FormatLabel, NormalizedChatRequest, parse_request},
 };
@@ -47,6 +49,8 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) request_id: String,
     pub(super) started: Instant,
     pub(super) privacy: Option<PrivacyReport>,
+    /// Original values of the placeholders in `normalized_request`. Empty unless redacted.
+    pub(super) redaction_map: Arc<RedactionMap>,
     /// Credentials known to Routrix, used to mask stored provider error previews.
     pub(super) known: KnownCredentials,
 }
@@ -81,7 +85,7 @@ pub(crate) async fn execute_gateway_chat(
     else {
         return validate_chat_error(api_key, &request_body);
     };
-    let Some(normalized_request) = parsed else {
+    let Some(mut normalized_request) = parsed else {
         return ApiError::InvalidInput.into_response();
     };
 
@@ -100,10 +104,13 @@ pub(crate) async fn execute_gateway_chat(
             .into_response();
     }
 
-    let privacy = match scan_privacy(state, db, &normalized_request, &connections).await {
-        Ok(report) => report,
-        Err(response) => return response,
-    };
+    // The request is redacted in place here, before the upstream body is rendered from it.
+    let (privacy, redaction_map) =
+        match scan_privacy(state, db, &mut normalized_request, &connections).await {
+            Ok(Some(RedactionOutcome { report, map })) => (Some(report), Arc::new(map)),
+            Ok(None) => (None, Arc::default()),
+            Err(response) => return response,
+        };
     let known = KnownCredentials::from_connections(&connections);
     drop(connections);
 
@@ -125,11 +132,15 @@ pub(crate) async fn execute_gateway_chat(
         request_id: next_detail_id("gw", now_secs),
         started: Instant::now(),
         privacy,
+        redaction_map,
         known,
     };
 
     if let Some(report) = ctx.privacy.as_ref() {
         log_privacy_findings(&ctx, report);
+        if report.guard_error.is_some() {
+            return record_privacy_guard_failure(&ctx, report).await;
+        }
         if report.blocked {
             return record_privacy_block(&ctx, report).await;
         }
@@ -162,13 +173,14 @@ pub(crate) async fn execute_gateway_chat(
     }
 }
 
-/// Scans the request under the global policy. `Ok(None)` means the firewall is off.
+/// Scans the request under the global policy and redacts it in place when the policy
+/// says so. `Ok(None)` means the firewall is off.
 async fn scan_privacy(
     state: &ProductionState,
     db: &Arc<Database>,
-    normalized: &NormalizedChatRequest,
+    normalized: &mut NormalizedChatRequest,
     connections: &[crate::features::models::candidate_repo::DecryptedConnection],
-) -> Result<Option<PrivacyReport>, Response> {
+) -> Result<Option<RedactionOutcome>, Response> {
     let policy = state.privacy_policy().await;
     if policy.mode == privacy::policy::Mode::Off {
         return Ok(None);
@@ -177,13 +189,12 @@ async fn scan_privacy(
     if let Err(error) = known.confirm_gateway_keys(db, normalized).await {
         return Err(map_db_error(error).into_response());
     }
-    privacy::evaluate_request(&policy, known, normalized)
-        .await
-        .map_err(|()| ApiError::BadGateway.into_response())
+    Ok(privacy::evaluate_request(&policy, known, normalized).await)
 }
 
 /// One console line per request with findings. Category counts only, never values.
 fn log_privacy_findings(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
+    log_privacy_warning(ctx, report);
     if !report.has_findings() {
         return;
     }
@@ -201,6 +212,25 @@ fn log_privacy_findings(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
         .request_id(ctx.request_id.clone())
         .api_key_name_opt(ctx.api_key_name.as_deref())
         .requested_model(ctx.requested_model.clone()),
+    );
+}
+
+/// A guard failure, or a failed shadow check, must be noticed by the admin. The line holds
+/// the request id, stage, reason, field path, and category. Never a value.
+fn log_privacy_warning(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
+    let (label, error) = match (&report.guard_error, &report.shadow) {
+        (Some(error), _) => ("request rejected, privacy check failed", error),
+        (None, Some(shadow)) => match &shadow.error {
+            Some(error) => ("shadow redaction check failed, original sent", error),
+            None => return,
+        },
+        (None, None) => return,
+    };
+    console_log().push(
+        LogEntry::warn("privacy", format!("{label}: {}", error.summary()))
+            .request_id(ctx.request_id.clone())
+            .api_key_name_opt(ctx.api_key_name.as_deref())
+            .requested_model(ctx.requested_model.clone()),
     );
 }
 

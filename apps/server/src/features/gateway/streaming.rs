@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Instant};
 use axum::{
     body::Body,
     http::{
-        HeaderValue, StatusCode,
+        HeaderName, HeaderValue, StatusCode,
         header::{CACHE_CONTROL, CONNECTION, CONTENT_TYPE},
     },
     response::Response,
@@ -17,6 +17,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::{
     db::{Database, DbError, UsageRecordInput},
+    features::privacy::RedactionMap,
     outbound::{OutboundByteStream, OutboundError},
     shared::{
         console_log::{LogEntry, console_log, format_duration_ms},
@@ -27,7 +28,7 @@ use crate::{
 
 use super::{
     admission::{self, Ownership},
-    executor_io::{build_usage_meta, elapsed_ms, with_privacy},
+    executor_io::{PRIVACY_HEADER, build_usage_meta, elapsed_ms, with_privacy},
     translate::{
         FormatLabel, SseToolArgsTraceAccumulator, StreamTranslatorState, extract_sse_usage_tokens,
         extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
@@ -54,6 +55,11 @@ pub(crate) struct StreamResponseContext {
     pub(crate) date_key: String,
     pub(crate) req_headers_json: Value,
     pub(crate) privacy_detail: Option<Value>,
+    /// Value of `X-Routrix-Privacy`, set when the firewall scanned the request.
+    pub(crate) privacy_header: Option<String>,
+    /// Original values of the placeholders sent upstream. Streaming restore reads it.
+    #[allow(dead_code)]
+    pub(crate) redaction_map: Arc<RedactionMap>,
     pub(crate) resp_headers_json: Value,
     pub(crate) upstream_is_sse: bool,
     pub(crate) request_id: String,
@@ -101,6 +107,7 @@ pub(super) fn stream_gateway_response(
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::convert::Infallible>>(32);
     let relay_owner = owner.clone();
+    let privacy_header = ctx.privacy_header.take();
     tokio::spawn(async move {
         let guard = ctx.active_guard.take();
         let mut relay = StreamRelayState {
@@ -208,6 +215,10 @@ pub(super) fn stream_gateway_response(
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     resp.headers_mut()
         .insert(CONNECTION, HeaderValue::from_static("keep-alive"));
+    if let Some(value) = privacy_header.and_then(|text| HeaderValue::from_str(&text).ok()) {
+        resp.headers_mut()
+            .insert(HeaderName::from_static(PRIVACY_HEADER), value);
+    }
     match owner {
         Some(owner) => admission::attach(resp, owner),
         None => resp,
@@ -503,6 +514,8 @@ mod tests {
                 date_key: "2026-12-10".to_owned(),
                 req_headers_json: json!({}),
                 privacy_detail: None,
+                privacy_header: None,
+                redaction_map: Arc::default(),
                 resp_headers_json: json!({}),
                 upstream_is_sse: true,
                 request_id: h.request_id.clone(),

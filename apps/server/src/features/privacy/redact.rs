@@ -155,7 +155,7 @@ pub fn redact_request(
     map
 }
 
-fn add_system_hint(req: &mut NormalizedChatRequest) {
+pub(super) fn add_system_hint(req: &mut NormalizedChatRequest) {
     match &mut req.system {
         Some(system) if system.contains(SYSTEM_HINT) => {}
         Some(system) if system.is_empty() => *system = SYSTEM_HINT.to_owned(),

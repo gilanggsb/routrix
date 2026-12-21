@@ -31,7 +31,7 @@ pub(super) fn parse_request(
     request_parse::parse_request(from, body)
 }
 
-pub(super) fn render_request(to: FormatLabel, req: &NormalizedChatRequest) -> Value {
+pub(crate) fn render_request(to: FormatLabel, req: &NormalizedChatRequest) -> Value {
     request_render::render_request(to, req)
 }
 

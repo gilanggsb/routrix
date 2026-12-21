@@ -39,7 +39,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: two findings on the same span: one placeholder; value inside a JSON-escaped PEM key: found and replaced in decoded form; multibyte text around a value: byte ranges stay on char boundaries.
 - Verify: `make test-rust` -> pass
 
-### [ ] T3. Request guards, executor wiring, and shadow check (CODER: native)
+### [x] T3. Request guards, executor wiring, and shadow check (CODER: native)
 
 - Waits on: T2
 - Files: `features/privacy/mod.rs`, `features/gateway/executor.rs`, `executor_io.rs`, `api_tests/privacy_gateway_tests.rs` (edit), `features/privacy/guard.rs` (new)

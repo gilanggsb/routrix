@@ -51,8 +51,8 @@ impl Mode {
 pub enum Action {
     LogOnly,
     Block,
-    /// Replace the value with a placeholder. Nothing rewrites requests yet, so
-    /// the gateway treats it like `LogOnly` (neither blocks) until redaction is wired in.
+    /// Replace the value with a placeholder before the request leaves Routrix.
+    /// It does not block. In `log_only` mode it only runs as a shadow check.
     Redact,
 }
 

@@ -1,3 +1,4 @@
+pub mod guard;
 pub mod known;
 pub mod pii;
 pub mod policy;
@@ -5,6 +6,8 @@ pub mod redact;
 pub mod types;
 pub mod walk;
 
+#[cfg(test)]
+mod guard_tests;
 #[cfg(test)]
 mod known_tests;
 #[cfg(test)]
@@ -14,7 +17,9 @@ mod redact_tests;
 #[cfg(test)]
 mod tests;
 
+pub use guard::{GuardError, GuardReason};
 pub use pii::Detectors;
+pub use redact::RedactionMap;
 pub use types::{Category, FieldPath, Finding};
 
 use crate::translate::NormalizedChatRequest;
@@ -43,6 +48,14 @@ fn shared_detectors() -> &'static Detectors {
     DETECTORS.get_or_init(Detectors::new)
 }
 
+/// Result of the shadow check that runs in `log_only` mode: redaction, guards, and restore
+/// run on a copy while the original request is sent.
+#[derive(Debug, Clone)]
+pub struct Shadow {
+    pub ok: bool,
+    pub error: Option<GuardError>,
+}
+
 /// Result of scanning one request. It holds counts and category names, never values.
 #[derive(Debug, Clone)]
 pub struct PrivacyReport {
@@ -53,6 +66,12 @@ pub struct PrivacyReport {
     /// Categories that caused the block, sorted and unique.
     pub blocked_types: Vec<&'static str>,
     pub scan_ms: u64,
+    /// Spans replaced by placeholders in the request that is sent.
+    pub redacted: u32,
+    /// A guard failed: the request must be rejected, not sent.
+    pub guard_error: Option<GuardError>,
+    /// Only in `log_only` mode, when there was something to redact.
+    pub shadow: Option<Shadow>,
 }
 
 impl PrivacyReport {
@@ -60,45 +79,215 @@ impl PrivacyReport {
         !self.findings.is_empty()
     }
 
+    /// The value of the `X-Routrix-Privacy` response header. Restore counts come later.
+    pub fn header_value(&self) -> String {
+        format!("redacted={};restored=0;unresolved=0", self.redacted)
+    }
+
     /// The `privacy` object stored in the request detail.
     pub fn to_detail_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut detail = serde_json::json!({
             "mode": self.mode.as_str(),
             "findings": self.findings,
             "blocked": self.blocked,
             "scanMs": self.scan_ms,
-        })
+        });
+        if let Some(object) = detail.as_object_mut() {
+            if self.redacted > 0 {
+                object.insert("redacted".to_owned(), self.redacted.into());
+            }
+            if let Some(error) = &self.guard_error {
+                object.insert("guardError".to_owned(), error.to_json());
+            }
+            if let Some(shadow) = &self.shadow {
+                let mut value = serde_json::json!({ "ok": shadow.ok });
+                if let (Some(error), Some(map)) = (&shadow.error, value.as_object_mut()) {
+                    map.insert("reason".to_owned(), error.reason.as_str().into());
+                    map.insert("stage".to_owned(), error.stage.into());
+                    map.insert("field".to_owned(), error.field.clone().into());
+                    map.insert(
+                        "category".to_owned(),
+                        error.category.map(Category::as_str).into(),
+                    );
+                }
+                object.insert("shadow".to_owned(), value);
+            }
+        }
+        detail
     }
 }
 
-/// Scans a request under the policy. `None` means the firewall is off.
-/// Call `known.confirm_gateway_keys` first when the database is available.
+/// What the firewall decided for one request.
+pub struct RedactionOutcome {
+    pub report: PrivacyReport,
+    /// Original values by placeholder. Empty unless the request was really redacted.
+    pub map: RedactionMap,
+}
+
+impl RedactionOutcome {
+    pub fn guard_error(&self) -> Option<&GuardError> {
+        self.report.guard_error.as_ref()
+    }
+}
+
+/// Scans a request under the policy and rewrites it in place when the policy redacts.
+/// `None` means the firewall is off. Call `known.confirm_gateway_keys` first when the
+/// database is available.
+///
+/// - A blocked request is not rewritten (block wins over redact).
+/// - `Mode::LogOnly` never changes the request: it only runs a shadow check on a copy.
+/// - Any other mode redacts the categories whose action is `Redact`, then runs the guards.
+///   When a guard fails the report has `guard_error` and the caller must reject the request.
 pub async fn evaluate_request(
     policy: &policy::PrivacyPolicy,
     known: known::KnownCredentials,
-    req: &NormalizedChatRequest,
-) -> Result<Option<PrivacyReport>, ()> {
+    req: &mut NormalizedChatRequest,
+) -> Option<RedactionOutcome> {
     if policy.mode == policy::Mode::Off {
-        return Ok(None);
+        return None;
     }
     let started = std::time::Instant::now();
     let mut text_bytes = 0usize;
     walk::walk_request(req, &mut |_, text| text_bytes += text.len());
-    let findings = if text_bytes > INLINE_SCAN_MAX_BYTES {
-        let owned = req.clone();
-        tokio::task::spawn_blocking(move || scan_all(&owned, &known))
-            .await
-            .map_err(|_| ())?
-    } else {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_all(req, &known)))
-            .map_err(|_| ())?
+    if text_bytes <= INLINE_SCAN_MAX_BYTES {
+        return Some(run_pipeline(policy, &known, req, started));
+    }
+    let mut owned = req.clone();
+    let owned_policy = policy.clone();
+    let joined = tokio::task::spawn_blocking(move || {
+        let outcome = run_pipeline(&owned_policy, &known, &mut owned, started);
+        (owned, outcome)
+    })
+    .await;
+    Some(match joined {
+        Ok((rewritten, outcome)) => {
+            *req = rewritten;
+            outcome
+        }
+        Err(_) => failed_outcome(
+            policy.mode,
+            GuardError::new("scan", GuardReason::ScanPanic),
+            started,
+        ),
+    })
+}
+
+/// Runs one stage and turns a panic into a guard error, so a bug in a detector or in the
+/// redaction code rejects the request instead of crashing the task.
+fn guarded<T>(stage: &'static str, work: impl FnOnce() -> T) -> Result<T, GuardError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .map_err(|_| GuardError::new(stage, GuardReason::ScanPanic))
+}
+
+fn failed_outcome(
+    mode: policy::Mode,
+    error: GuardError,
+    started: std::time::Instant,
+) -> RedactionOutcome {
+    RedactionOutcome {
+        report: PrivacyReport {
+            mode,
+            findings: std::collections::BTreeMap::new(),
+            blocked: false,
+            blocked_types: Vec::new(),
+            scan_ms: elapsed_ms(started),
+            redacted: 0,
+            guard_error: Some(error),
+            shadow: None,
+        },
+        map: RedactionMap::default(),
+    }
+}
+
+fn elapsed_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Scan, then block / redact / shadow-check. Never panics.
+fn run_pipeline(
+    policy: &policy::PrivacyPolicy,
+    known: &known::KnownCredentials,
+    req: &mut NormalizedChatRequest,
+    started: std::time::Instant,
+) -> RedactionOutcome {
+    let findings = match guarded("scan", || scan_all(req, known)) {
+        Ok(findings) => findings,
+        Err(error) => return failed_outcome(policy.mode, error, started),
     };
+    let mut report = build_report(policy, &findings, started);
+    let mut map = RedactionMap::default();
+    if report.blocked {
+        return RedactionOutcome { report, map };
+    }
+    if policy.mode == policy::Mode::LogOnly {
+        if !findings.is_empty() {
+            // Every finding is redacted on the copy, whatever the category action: the
+            // point is to find redaction bugs before an admin turns redaction on.
+            let shadow_policy = policy::PrivacyPolicy {
+                mode: policy::Mode::Redact,
+                categories: std::collections::HashMap::new(),
+            };
+            let mut copy = req.clone();
+            let result = redact_and_check(&mut copy, &findings, &shadow_policy, known);
+            report.shadow = Some(match result {
+                Ok(_) => Shadow {
+                    ok: true,
+                    error: None,
+                },
+                Err(error) => Shadow {
+                    ok: false,
+                    error: Some(error),
+                },
+            });
+        }
+    } else {
+        match redact_and_check(req, &findings, policy, known) {
+            Ok(redacted_map) => {
+                report.redacted = redacted_map.redacted_count();
+                map = redacted_map;
+            }
+            Err(error) => report.guard_error = Some(error),
+        }
+    }
+    RedactionOutcome { report, map }
+}
+
+/// Redacts `req` for the categories `policy` redacts, then runs every guard.
+/// Does nothing (and returns an empty map) when no finding is in a redacted category.
+fn redact_and_check(
+    req: &mut NormalizedChatRequest,
+    findings: &[Finding],
+    policy: &policy::PrivacyPolicy,
+    known: &known::KnownCredentials,
+) -> Result<RedactionMap, GuardError> {
+    let wanted = findings
+        .iter()
+        .any(|f| policy.action_for(f.category) == Some(policy::Action::Redact));
+    if !wanted {
+        return Ok(RedactionMap::default());
+    }
+    let original = req.clone();
+    let map = guarded("redact", || redact::redact_request(req, findings, policy))?;
+    if map.is_empty() {
+        return Ok(map);
+    }
+    guarded("guard", || {
+        guard::check(&original, req, &map, policy, shared_detectors(), known)
+    })??;
+    Ok(map)
+}
+
+fn build_report(
+    policy: &policy::PrivacyPolicy,
+    findings: &[Finding],
+    started: std::time::Instant,
+) -> PrivacyReport {
     let mut counts = std::collections::BTreeMap::new();
     let mut blocked_types: Vec<&'static str> = Vec::new();
-    for finding in &findings {
+    for finding in findings {
         let key = format!("{}:{}", finding.category.as_str(), finding.rule_id);
         *counts.entry(key).or_insert(0u32) += 1;
-        // Only `Block` rejects. `Redact` does not block and is not applied yet.
+        // Only `Block` rejects.
         if policy.action_for(finding.category) == Some(policy::Action::Block)
             && !blocked_types.contains(&finding.category.as_str())
         {
@@ -106,13 +295,16 @@ pub async fn evaluate_request(
         }
     }
     blocked_types.sort_unstable();
-    Ok(Some(PrivacyReport {
+    PrivacyReport {
         mode: policy.mode,
         findings: counts,
         blocked: !blocked_types.is_empty(),
         blocked_types,
-        scan_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-    }))
+        scan_ms: elapsed_ms(started),
+        redacted: 0,
+        guard_error: None,
+        shadow: None,
+    }
 }
 
 fn scan_all(req: &NormalizedChatRequest, known: &known::KnownCredentials) -> Vec<Finding> {
