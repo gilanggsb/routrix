@@ -1259,6 +1259,7 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "argon2",
  "axum",
  "bytes",

@@ -1,7 +1,10 @@
+pub mod known;
 pub mod pii;
 pub mod types;
 pub mod walk;
 
+#[cfg(test)]
+mod known_tests;
 #[cfg(test)]
 mod tests;
 

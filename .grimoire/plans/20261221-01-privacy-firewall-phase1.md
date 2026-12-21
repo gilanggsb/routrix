@@ -38,7 +38,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: empty request: no findings; multibyte UTF-8 around a value: range on char boundaries; same value twice: two findings; 1 MB input: scan under 50 ms in a `#[ignore]` bench test.
 - Verify: `cargo test -p server privacy` -> pass; `cargo deny check` -> pass
 
-### [ ] T3. Routrix credential detector (CODER: native)
+### [x] T3. Routrix credential detector (CODER: native)
 
 - Waits on: T2
 - Files: `features/privacy/known.rs` (new), `features/models/candidate_repo.rs`, `features/keys/repo.rs`, `apps/server/Cargo.toml`, `Cargo.lock` (edit: add `aho-corasick`, moved from T2)
