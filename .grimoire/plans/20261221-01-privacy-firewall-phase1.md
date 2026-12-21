@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 5
 -->
 # Plan: Privacy firewall phase 1 (detection, log_only and block)
@@ -16,7 +16,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Security:** values leak into DB or logs: covered by T5, T6; decrypted provider credentials outlive the request or get logged: covered by T3; regex cost on hostile input: covered by T2 (linear-time `regex`, size limit, 1 MB benchmark).
 **Next phase:** phase 2 plan, written after this one ships
 **Created:** 2026-12-21 10:32 (+07:00)
-**Updated:** 2026-12-21 13:42 (+07:00)
+**Updated:** 2026-12-21 14:18 (+07:00)
 
 ## Tasks
 
@@ -101,7 +101,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: none: covered by the tests above.
 - Verify: `make test-rust` -> pass
 
-### [ ] T10. Usage badge colors and real browser check (CODER: agy)
+### [x] T10. Usage badge colors and real browser check (CODER: native, after agy DENIED on Playwright)
 
 - Waits on: T8
 - Files: `features/usage/ui/RequestDetailsPanel.svelte`, `features/settings/ui/PrivacyFirewallCard.svelte` (edit), a Playwright spec next to the existing ones (new)

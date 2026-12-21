@@ -132,10 +132,9 @@
 
     <div class="security-flags" aria-label="Privacy firewall status">
       <span
-        class="rx-badge"
-        class:ok={initialValues.mode === 'block'}
-        class:redacted={initialValues.mode === 'log_only'}
-        class:off={initialValues.mode === 'off'}
+        class="rx-badge privacy-mode-badge"
+        class:privacy-mode-info={initialValues.mode === 'log_only'}
+        class:privacy-mode-danger={initialValues.mode === 'block'}
       >
         <span>Mode: {privacyModeLabel(initialValues.mode)}</span>
       </span>
@@ -256,6 +255,16 @@
 <style>
   .privacy-card {
     min-width: 0;
+  }
+
+  .privacy-mode-info {
+    background: rgba(120, 212, 255, 0.14);
+    color: var(--rx-accent);
+  }
+
+  .privacy-mode-danger {
+    background: var(--rx-danger-bg);
+    color: var(--rx-danger);
   }
 
   .privacy-warning,

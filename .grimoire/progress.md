@@ -3,14 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress)
+Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (done)
 
-## In progress: Privacy firewall phase 1
+## Done: Privacy firewall phase 1
 
 **Started:** 2026-12-21 10:45 +07:00
 **Goal:** Detect secrets and personal data per request with `log_only` and `block`, no values stored.
 **Plan:** `.grimoire/plans/20261221-01-privacy-firewall-phase1.md`
-**Next:** T10 Usage badge colors and browser check (CODER agy, RUN_WATCH=herdr).
+**Next:** Phase 2 plan (reversible redaction); decide placeholder format first.
 
 ### Log
 
@@ -24,6 +24,7 @@ Latest plan: .grimoire/plans/20261221-01-privacy-firewall-phase1.md (in-progress
 - 2026-12-21: T8 agy APPROVED on first review (1 run, 154k tokens); test:unit 92 pass, check 0 errors, build pass. 390 px checked by CSS only. Mode badge colors look off (ok for block, redacted for log_only).
 - 2026-12-21: Final checks: make test-rust passed, make test-unit passed (92).
 - 2026-12-21: User asked to close all review notes; added T9 (native) and T10 (agy). T9 APPROVED after one main-requested fix round for read_cut coverage; make test-rust passed (346). A cut preview now drops its last token even when harmless.
+- 2026-12-21: T10 agy DENIED (agy's own permission check refused `npx playwright test`, 111k tokens); user chose native. Native kept agy's edits unchanged; APPROVED on first review. test:unit 92, check 0 errors, build pass, Playwright spec 4 passed (390 and 1440 px, no overflow).
 
 ### Decisions
 

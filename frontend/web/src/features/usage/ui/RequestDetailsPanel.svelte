@@ -260,9 +260,9 @@
                   {#if privacy}
                     <span
                       class="rx-badge privacy-badge"
-                      class:off={privacy.blocked}
-                      class:redacted={!privacy.blocked && privacy.count > 0}
-                      class:ok={!privacy.blocked && privacy.count === 0}
+                      class:privacy-badge-danger={privacy.blocked}
+                      class:privacy-badge-info={!privacy.blocked && privacy.count > 0}
+                      class:ok={!privacy.blocked && privacy.count === 0 && privacy.mode !== 'off'}
                       title={formatPrivacyBadgeTitle(privacy)}
                     >
                       {privacy.blocked
@@ -324,5 +324,15 @@
 
   .privacy-badge {
     white-space: nowrap;
+  }
+
+  .privacy-badge-info {
+    background: rgba(120, 212, 255, 0.14);
+    color: var(--rx-accent);
+  }
+
+  .privacy-badge-danger {
+    background: var(--rx-danger-bg);
+    color: var(--rx-danger);
   }
 </style>
