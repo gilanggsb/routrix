@@ -1318,10 +1318,84 @@ async fn usage_tokens(db: &Database) -> (i64, i64) {
     (row.get("promptTokens"), row.get("completionTokens"))
 }
 
-/// Known gap, not part of this change: the stream translators into Claude and Responses
-/// clients drop tool calls from an OpenAI-format upstream (they only map text and finish
-/// reason). The tool-argument checks below follow that, so they must be updated when the
-/// translators learn tool calls.
+/// The full-text events of a Responses stream carry the restored message and arguments,
+/// because clients read the message from `output_item.done` or `response.completed`.
+/// A Responses provider passes its own events through, so only a translated stream must have
+/// all of them (`translated`).
+fn assert_responses_full_text_events(case: &str, body: &str, translated: bool) {
+    let want = format!("mail {EMAIL} done");
+    let mut seen = Vec::new();
+    for frame in sse_data_frames(body) {
+        let kind = frame["type"].as_str().unwrap_or_default().to_owned();
+        let message_text = |item: &Value| {
+            (item["type"] == "message")
+                .then(|| item["content"][0]["text"].as_str().map(str::to_owned))
+        };
+        match kind.as_str() {
+            "response.output_text.done" => {
+                assert!(
+                    frame["text"].as_str() == Some(want.as_str()),
+                    "{case}: {kind}"
+                );
+            }
+            "response.content_part.done" => {
+                assert!(
+                    frame["part"]["text"].as_str() == Some(want.as_str()),
+                    "{case}: {kind}"
+                );
+            }
+            "response.output_item.done" => {
+                if let Some(text) = message_text(&frame["item"]) {
+                    assert!(text.as_deref() == Some(want.as_str()), "{case}: {kind}");
+                } else {
+                    let args: Value =
+                        serde_json::from_str(frame["item"]["arguments"].as_str().unwrap_or(""))
+                            .unwrap_or_else(|_| panic!("{case}: item arguments are not JSON"));
+                    assert!(
+                        args["to"].as_str() == Some(EMAIL),
+                        "{case}: {kind} arguments"
+                    );
+                }
+            }
+            "response.completed" => {
+                let output = frame["response"]["output"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let texts: Vec<_> = output.iter().filter_map(message_text).collect();
+                assert_eq!(texts.len(), 1, "{case}: completed message");
+                assert!(
+                    texts[0].as_deref() == Some(want.as_str()),
+                    "{case}: completed text"
+                );
+                let calls: Vec<_> = output
+                    .iter()
+                    .filter(|i| i["type"] == "function_call")
+                    .collect();
+                assert_eq!(calls.len(), 1, "{case}: completed calls");
+                let args: Value =
+                    serde_json::from_str(calls[0]["arguments"].as_str().unwrap_or("")).unwrap();
+                assert!(
+                    args["to"].as_str() == Some(EMAIL),
+                    "{case}: completed arguments"
+                );
+            }
+            _ => {}
+        }
+        seen.push(kind);
+    }
+    if translated {
+        for kind in [
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.completed",
+        ] {
+            assert!(seen.iter().any(|k| k == kind), "{case}: no {kind}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn stream_restore_matrix() {
     let formats = ["openai", "claude", "openai-responses"];
@@ -1346,15 +1420,11 @@ async fn stream_restore_matrix() {
 
             let (text, args) = streamed_text_and_args(client, &reply.body);
             assert!(text == format!("mail {EMAIL} done"), "{case}: text differs");
-            // The stream translators into Claude and Responses do not carry tool calls
-            // (not part of this change), so only same-format and OpenAI clients have them.
-            let carries_tools = client == "openai" || client == provider;
-            if !carries_tools {
-                assert!(args.is_empty(), "{case}: translator now carries tool calls");
-            } else {
-                let args: Value = serde_json::from_str(&args)
-                    .unwrap_or_else(|_| panic!("{case}: tool arguments are not valid JSON"));
-                assert!(args["to"].as_str() == Some(EMAIL), "{case}: tool arguments");
+            let args: Value = serde_json::from_str(&args)
+                .unwrap_or_else(|_| panic!("{case}: tool arguments are not valid JSON"));
+            assert!(args["to"].as_str() == Some(EMAIL), "{case}: tool arguments");
+            if client == "openai-responses" {
+                assert_responses_full_text_events(&case, &reply.body, provider != client);
             }
 
             // Headers went out before the first frame: only `redacted` is known there.
@@ -1362,9 +1432,8 @@ async fn stream_restore_matrix() {
             assert!(header.starts_with("redacted=1;"), "{case}");
             let rows = wait_for_rows(&f).await;
             let restore = &rows[0].1["privacy"]["restore"];
-            let min_restored = if carries_tools { 2 } else { 1 };
             assert!(
-                restore["restored"].as_u64().unwrap() >= min_restored,
+                restore["restored"].as_u64().unwrap() >= 2,
                 "{case}: restored"
             );
             assert_eq!(restore["unresolved"], 0, "{case}");

@@ -476,7 +476,7 @@ Settled for phase 2 (Dec 21, 2026):
 - In `log_only`, a shadow check runs redact and restore silently and records the result (`shadow`); the original is sent.
 - A response-side restore failure sends the placeholder version and is recorded as `unresolved` or `restore_invalid`; it is never rejected.
 - Usage shows `redacted` and `restore` counts, the `shadow` result, and the `guardError` badge. Details from phase 1 show as before.
-- Known gap: the stream translator drops tool calls in some cross-format paths. This is an existing bug and redact does not cause it. In those paths the tool call never reaches the client, so there is nothing for restore to act on: placeholders inside the dropped tool arguments are not restored, and they are not counted as `unresolved`. Text and reasoning channels are restored as usual.
+- Tool calls in cross-format streams: the stream translators into Claude and Responses clients carry tool calls from an OpenAI-format upstream (`content_block_start` with `tool_use` and `input_json_delta` for Claude; `output_item.added`, `function_call_arguments.delta` and `.done`, `output_item.done` for Responses). Restore therefore acts on tool arguments in all 9 client and provider combinations.
 
 Still open:
 

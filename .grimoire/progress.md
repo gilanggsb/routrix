@@ -5,11 +5,11 @@ prune-to: summary
 -->
 Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (done)
 
-## Done: Privacy firewall phase 2
+## In progress: Privacy firewall phase 2
 
 **Plan:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
 **Branch:** feat/privacy-firewall-phase2 (from feat/privacy-firewall-phase1)
-**Next:** Fix stream translator tool-call drop, then phase 3 plan.
+**Next:** T9 stream restore stats and long backslash runs.
 
 ### Log
 - 2026-12-21: Plan approved, all tasks native.
@@ -21,6 +21,7 @@ Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (done)
 - 2026-12-21: T6 native APPROVED; main asked one fix round (no planted value in assertion output; 1/3/7-byte TCP chunk test, OpenAI only). make test-rust passed. Stream restore stats go to request details only; the header keeps redacted=N because stream headers are sent first.
 - Follow-up (pre-existing bug, not fixed): stream translators OpenAI->Claude and OpenAI->Responses drop tool calls, so the 3x3 matrix checks tool args only for OpenAI clients or same-format providers.
 - 2026-12-21: T7 native APPROVED after one docs fix round. Final checks: make test-rust exit 0 (0 failed), test:unit 95, check 0 errors, build ok, privacy Playwright 5 passed.
+- 2026-12-21: User asked to close all open items; added T8, T9. T8 native APPROVED after 2 main-requested fix rounds (interleaved tool deltas buffered, full Responses message events, no silent drops; late tool name logged). make test-rust passed (466). Known: the late-name warn log carries the upstream message id in its request_id field, not the gateway request id.
 - Ruling: restore_client_json has no ClientFormat parameter - one walk covers 3 formats - cost if wrong: add it later (2026-12-21).
 
 ### Decisions

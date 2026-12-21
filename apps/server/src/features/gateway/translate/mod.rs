@@ -119,6 +119,8 @@ pub struct StreamTranslatorState {
     pub started: bool,
     pub sent_done: bool,
     pub tool_ids_by_index: Vec<(usize, String, String)>,
+    claude_blocks: sse_to_client::ClaudeBlocks,
+    responses_items: sse_to_client::ResponsesItems,
 }
 
 pub fn translate_request(

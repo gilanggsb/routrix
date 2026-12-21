@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::stream::SseFrame;
 
+use super::sse_from_upstream::done_frame;
 use super::*;
 
 #[test]
@@ -746,4 +747,389 @@ fn render_from_normalized_matches_translate_request() {
             );
         }
     }
+}
+
+fn chunk(delta: Value, finish: Option<&str>) -> SseFrame {
+    SseFrame {
+        event: None,
+        data: json!({
+            "id": "chatcmpl-t", "model": "m",
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }]
+        })
+        .to_string(),
+        id: None,
+        retry: None,
+    }
+}
+
+fn tool_chunk(index: usize, id: Option<&str>, name: Option<&str>, args: &str) -> SseFrame {
+    let mut call = json!({ "index": index, "function": { "arguments": args } });
+    if let Some(id) = id {
+        call["id"] = json!(id);
+    }
+    if let Some(name) = name {
+        call["function"]["name"] = json!(name);
+    }
+    chunk(json!({ "tool_calls": [call] }), None)
+}
+
+/// Text, then two parallel tool calls (arguments split over chunks, the second without an
+/// id), then the finish chunk and `[DONE]`.
+fn openai_turn_with_tools() -> Vec<SseFrame> {
+    vec![
+        chunk(json!({ "role": "assistant", "content": "he" }), None),
+        chunk(json!({ "content": "llo" }), None),
+        tool_chunk(0, Some("call_a"), Some("get_weather"), ""),
+        tool_chunk(0, None, None, "{\"city\":"),
+        tool_chunk(0, None, None, "\"Jakarta\"}"),
+        tool_chunk(1, None, Some("get_time"), "{\"tz\":\"UTC\"}"),
+        chunk(json!({}), Some("tool_calls")),
+        done_frame(),
+    ]
+}
+
+fn translate_all(to: FormatLabel, frames: &[SseFrame]) -> Vec<SseFrame> {
+    let mut state = StreamTranslatorState::default();
+    frames
+        .iter()
+        .flat_map(|f| translate_sse_event(FormatLabel::OpenAi, to, f, &mut state))
+        .collect()
+}
+
+fn event_types(frames: &[SseFrame]) -> Vec<String> {
+    frames
+        .iter()
+        .map(|f| {
+            let v: Value = serde_json::from_str(&f.data).unwrap();
+            v["type"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+fn expected_tool_calls() -> Value {
+    json!([
+        { "id": "call_a", "type": "function",
+          "function": { "name": "get_weather", "arguments": "{\"city\":\"Jakarta\"}" } },
+        { "id": "call_1", "type": "function",
+          "function": { "name": "get_time", "arguments": "{\"tz\":\"UTC\"}" } }
+    ])
+}
+
+/// Same calls (id, name, arguments) whatever indices the aggregator gave them.
+fn calls_of(agg: &Value) -> Vec<(Value, Value, Value)> {
+    agg["choices"][0]["message"]["tool_calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["id"].clone(),
+                c["function"]["name"].clone(),
+                c["function"]["arguments"].clone(),
+            )
+        })
+        .collect()
+}
+
+fn assert_same_calls(agg: &Value) {
+    let expected = expected_tool_calls();
+    let expected = calls_of(&json!({ "choices": [{ "message": { "tool_calls": expected } }] }));
+    assert_eq!(calls_of(agg), expected);
+}
+
+#[test]
+fn openai_stream_to_claude_keeps_tool_calls() {
+    let frames = translate_all(FormatLabel::Claude, &openai_turn_with_tools());
+    assert_eq!(
+        event_types(&frames),
+        [
+            "message_start",
+            "content_block_start", // text
+            "content_block_delta",
+            "content_block_delta",
+            "content_block_stop",  // text closes before the tool opens
+            "content_block_start", // tool 0
+            "content_block_delta",
+            "content_block_delta",
+            "content_block_stop",
+            "content_block_start", // tool 1
+            "content_block_delta",
+            "content_block_stop",
+            "message_delta",
+            "message_stop",
+        ]
+    );
+    let data: Vec<Value> = frames
+        .iter()
+        .map(|f| serde_json::from_str(&f.data).unwrap())
+        .collect();
+    assert_eq!(data[1]["content_block"]["type"], "text");
+    assert_eq!(data[5]["content_block"]["type"], "tool_use");
+    assert_eq!(data[5]["content_block"]["id"], "call_a");
+    assert_eq!(data[5]["content_block"]["name"], "get_weather");
+    assert_eq!(data[5]["index"], 1);
+    assert_eq!(data[6]["delta"]["type"], "input_json_delta");
+    assert_eq!(data[9]["index"], 2);
+    assert_eq!(data[9]["content_block"]["id"], "call_1");
+    assert_eq!(data[12]["delta"]["stop_reason"], "tool_use");
+
+    let agg =
+        aggregate_sse_to_client_json(FormatLabel::Claude, FormatLabel::OpenAi, &frames).unwrap();
+    assert_eq!(agg["choices"][0]["message"]["content"], "hello");
+    assert_same_calls(&agg);
+}
+
+#[test]
+fn openai_stream_to_claude_closes_open_block_without_finish_reason() {
+    let input = [chunk(json!({ "content": "hi" }), None), done_frame()];
+    let types = event_types(&translate_all(FormatLabel::Claude, &input));
+    assert_eq!(
+        types,
+        [
+            "message_start",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_stop",
+            "message_stop"
+        ]
+    );
+}
+
+#[test]
+fn openai_stream_to_claude_text_after_tool_opens_a_new_block() {
+    let input = [
+        tool_chunk(0, Some("call_a"), Some("f"), "{}"),
+        chunk(json!({ "content": "after" }), None),
+        chunk(json!({}), Some("stop")),
+        done_frame(),
+    ];
+    let frames = translate_all(FormatLabel::Claude, &input);
+    let starts: Vec<Value> = frames
+        .iter()
+        .map(|f| serde_json::from_str::<Value>(&f.data).unwrap())
+        .filter(|v| v["type"] == "content_block_start")
+        .collect();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1]["index"], 1);
+    assert_eq!(starts[1]["content_block"]["type"], "text");
+    // A `stop` finish that carried a tool call still ends the turn with tool_use.
+    let delta = frames
+        .iter()
+        .map(|f| serde_json::from_str::<Value>(&f.data).unwrap())
+        .find(|v| v["type"] == "message_delta")
+        .unwrap();
+    assert_eq!(delta["delta"]["stop_reason"], "tool_use");
+}
+
+#[test]
+fn openai_stream_to_responses_keeps_tool_calls() {
+    let frames = translate_all(FormatLabel::OpenAiResponses, &openai_turn_with_tools());
+    assert_eq!(
+        event_types(&frames),
+        [
+            "response.created",
+            "response.output_item.added", // message, output_index 0
+            "response.content_part.added",
+            "response.output_text.delta",
+            "response.output_text.delta",
+            "response.output_item.added", // call_a, output_index 1
+            "response.function_call_arguments.delta",
+            "response.function_call_arguments.delta",
+            "response.output_item.added", // call_1, output_index 2
+            "response.function_call_arguments.delta",
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.function_call_arguments.done",
+            "response.output_item.done",
+            "response.function_call_arguments.done",
+            "response.output_item.done",
+            "response.completed",
+        ]
+    );
+    let data: Vec<Value> = frames
+        .iter()
+        .map(|f| serde_json::from_str(&f.data).unwrap())
+        .collect();
+    assert_eq!(data[1]["item"]["type"], "message");
+    assert_eq!(data[1]["output_index"], 0);
+    assert_eq!(data[2]["part"]["type"], "output_text");
+    for delta in [&data[3], &data[4]] {
+        assert_eq!(delta["item_id"], "msg_0");
+        assert_eq!(delta["output_index"], 0);
+        assert_eq!(delta["content_index"], 0);
+    }
+    assert_eq!(data[5]["output_index"], 1);
+    assert_eq!(data[5]["item"]["type"], "function_call");
+    assert_eq!(data[5]["item"]["call_id"], "call_a");
+    assert_eq!(data[5]["item"]["name"], "get_weather");
+    assert_eq!(data[8]["output_index"], 2);
+    // The message is finished with its full text in every done event.
+    assert_eq!(data[10]["text"], "hello");
+    assert_eq!(data[11]["part"]["text"], "hello");
+    assert_eq!(data[12]["item"]["content"][0]["text"], "hello");
+    assert_eq!(data[12]["item"]["id"], "msg_0");
+    assert_eq!(data[13]["arguments"], "{\"city\":\"Jakarta\"}");
+    assert_eq!(data[14]["item"]["arguments"], "{\"city\":\"Jakarta\"}");
+    let output = data[17]["response"]["output"].as_array().unwrap();
+    assert_eq!(output.len(), 3);
+    assert_eq!(output[0]["type"], "message");
+    assert_eq!(output[0]["content"][0]["text"], "hello");
+    assert_eq!(output[2]["call_id"], "call_1");
+
+    let agg =
+        aggregate_sse_to_client_json(FormatLabel::OpenAiResponses, FormatLabel::OpenAi, &frames)
+            .unwrap();
+    assert_eq!(agg["choices"][0]["message"]["content"], "hello");
+    assert_same_calls(&agg);
+}
+
+#[test]
+fn openai_stream_to_responses_text_only_writes_a_message_item() {
+    let input = [
+        chunk(json!({ "content": "hi" }), None),
+        chunk(json!({}), Some("stop")),
+        done_frame(),
+    ];
+    let types = event_types(&translate_all(FormatLabel::OpenAiResponses, &input));
+    assert_eq!(
+        types,
+        [
+            "response.created",
+            "response.output_item.added",
+            "response.content_part.added",
+            "response.output_text.delta",
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.completed"
+        ]
+    );
+}
+
+#[test]
+fn json_fallback_keeps_tool_calls_for_claude_and_responses() {
+    let upstream = openai_json_with_tools(json!("hello"));
+    for client in [FormatLabel::Claude, FormatLabel::OpenAiResponses] {
+        let client_json = translate_response(FormatLabel::OpenAi, client, &upstream).unwrap();
+        let frames = render_json_as_sse_frames(client, &client_json);
+        let agg = aggregate_sse_to_client_json(client, FormatLabel::OpenAi, &frames).unwrap();
+        assert_eq!(agg["choices"][0]["message"]["content"], "hello");
+        let calls = calls_of(&agg);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "call_a");
+        assert_eq!(calls[1].1, "get_time");
+        assert_eq!(calls[1].2, "{\"tz\":\"UTC\"}");
+    }
+}
+
+#[test]
+fn openai_stream_to_claude_interleaved_tool_deltas_keep_one_open_block() {
+    let input = [
+        tool_chunk(0, Some("call_a"), Some("get_weather"), "{\"city\":"),
+        tool_chunk(1, Some("call_b"), Some("get_time"), "{\"tz\":"),
+        tool_chunk(0, None, None, "\"Jakarta\"}"),
+        tool_chunk(1, None, None, "\"UTC\"}"),
+        chunk(json!({}), Some("tool_calls")),
+        done_frame(),
+    ];
+    let frames = translate_all(FormatLabel::Claude, &input);
+    assert_one_open_block_at_a_time(&frames);
+    let agg =
+        aggregate_sse_to_client_json(FormatLabel::Claude, FormatLabel::OpenAi, &frames).unwrap();
+    let calls = calls_of(&agg);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, "call_a");
+    assert_eq!(calls[0].2, "{\"city\":\"Jakarta\"}");
+    assert_eq!(calls[1].0, "call_b");
+    assert_eq!(calls[1].2, "{\"tz\":\"UTC\"}");
+}
+
+/// At most one block is open, and no delta goes to a block that is not open.
+fn assert_one_open_block_at_a_time(frames: &[SseFrame]) {
+    let mut open: Option<u64> = None;
+    for frame in frames {
+        let event: Value = serde_json::from_str(&frame.data).unwrap();
+        match event["type"].as_str().unwrap() {
+            "content_block_start" => {
+                assert!(open.is_none(), "a block started inside another block");
+                open = event["index"].as_u64();
+            }
+            "content_block_delta" => assert_eq!(open, event["index"].as_u64()),
+            "content_block_stop" => {
+                assert_eq!(open, event["index"].as_u64());
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    assert!(open.is_none());
+}
+
+#[test]
+fn openai_stream_to_claude_holds_text_that_arrives_inside_a_tool_block() {
+    let input = [
+        tool_chunk(0, Some("call_a"), Some("get_weather"), "{\"city\":"),
+        chunk(json!({ "content": "note " }), None),
+        chunk(json!({ "content": "text" }), None),
+        tool_chunk(0, None, None, "\"Jakarta\"}"),
+        chunk(json!({}), Some("tool_calls")),
+        done_frame(),
+    ];
+    let frames = translate_all(FormatLabel::Claude, &input);
+    assert_one_open_block_at_a_time(&frames);
+    let agg =
+        aggregate_sse_to_client_json(FormatLabel::Claude, FormatLabel::OpenAi, &frames).unwrap();
+    // The tool arguments are whole, and the text reached the client after the tool block.
+    assert_eq!(agg["choices"][0]["message"]["content"], "note text");
+    let calls = calls_of(&agg);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].2, "{\"city\":\"Jakarta\"}");
+    let types = event_types(&frames);
+    let text_start = types
+        .iter()
+        .rposition(|t| t == "content_block_start")
+        .unwrap();
+    let tool_stop = types
+        .iter()
+        .position(|t| t == "content_block_stop")
+        .unwrap();
+    assert!(tool_stop < text_start);
+}
+
+#[test]
+fn openai_stream_to_claude_waits_for_the_tool_name() {
+    let input = [
+        tool_chunk(0, Some("call_a"), None, ""),
+        tool_chunk(0, None, Some("get_weather"), ""),
+        tool_chunk(0, None, None, "{}"),
+        chunk(json!({}), Some("tool_calls")),
+        done_frame(),
+    ];
+    let frames = translate_all(FormatLabel::Claude, &input);
+    let start = frames
+        .iter()
+        .map(|f| serde_json::from_str::<Value>(&f.data).unwrap())
+        .find(|v| v["type"] == "content_block_start")
+        .unwrap();
+    assert_eq!(start["content_block"]["name"], "get_weather");
+    assert_eq!(start["content_block"]["id"], "call_a");
+}
+
+#[test]
+fn openai_stream_to_claude_logs_a_name_that_arrives_after_the_start() {
+    // Index 7 is used by no other test, so the log line below is this test's own.
+    let input = [
+        tool_chunk(7, Some("call_late"), None, "{\"a\":"),
+        tool_chunk(7, None, Some("late_name"), "1}"),
+        chunk(json!({}), Some("tool_calls")),
+        done_frame(),
+    ];
+    let frames = translate_all(FormatLabel::Claude, &input);
+    assert_one_open_block_at_a_time(&frames);
+    let logged = crate::shared::console_log::console_log()
+        .snapshot()
+        .into_iter()
+        .any(|e| e.message == "tool call 7 got its name after its block started; the name is lost");
+    assert!(logged);
 }

@@ -1,5 +1,5 @@
 <!-- plan
-status: done
+status: in-progress
 phase: 2 of 5
 -->
 # Plan: Privacy firewall phase 2 (reversible redaction)
@@ -20,7 +20,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Previous phase:** .grimoire/plans/20261221-01-privacy-firewall-phase1.md
 **Approved:** 2026-12-21, all tasks CODER native (user)
 **Created:** 2026-12-21 16:20 (+07:00)
-**Updated:** 2026-12-21 17:06 (+07:00)
+**Updated:** 2026-12-21 20:34 (+07:00)
 
 ## Tasks
 
@@ -86,6 +86,24 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: unit tests for the new options and preset; Playwright: guard error badge visible, 390 and 1440 px without overflow.
 - Edge cases: detail from phase 1 (no redaction fields): shows as before.
 - Verify: `npm run test:unit`, `npm run check`, `npm run build`, privacy Playwright spec -> pass
+
+### [x] T8. Tool calls in cross-format stream translation (CODER: native)
+
+- Waits on: T6
+- Files: `features/gateway/translate/sse_to_client.rs`, `features/gateway/translate/tests.rs`, `api_tests/privacy_gateway_tests.rs` (edit)
+- Interface: OpenAI-chunk -> Anthropic stream emits `content_block_start` (`text` or `tool_use` with id and name), `content_block_delta` (`text_delta` or `input_json_delta.partial_json`), `content_block_stop` per block, `stop_reason: "tool_use"` when tool calls end the turn; OpenAI-chunk -> Responses stream emits `response.output_item.added` (`function_call` with call_id and name), `response.function_call_arguments.delta`, `response.function_call_arguments.done`, `response.output_item.done`, and the calls in `response.completed.output`. Text-only streams keep their current frames plus the block start/stop frames Anthropic clients expect.
+- Test: `openai_stream_to_claude_keeps_tool_calls`, `openai_stream_to_responses_keeps_tool_calls` (frames aggregate back to the same calls, parallel calls included); the `stream_restore_matrix` asserts restored tool args in all 9 combos.
+- Edge cases: text then tool call in one turn: text block closes before the tool block opens; tool call with no id: `call_{i}` as in phase 1 T7.
+- Verify: `make test-rust` -> pass
+
+### [ ] T9. Stream restore stats and long backslash runs (CODER: native)
+
+- Waits on: T8
+- Files: `features/privacy/stream_restore.rs`, `stream_restore_tests.rs`, `features/gateway/streaming.rs`, `api_tests/privacy_gateway_tests.rs` (edit)
+- Interface: backslash parity for JSON-text lanes is tracked per lane across released text, so a run of any length never changes whether `\u003c` is an escape; when the map is not empty, one SSE comment line `: x-routrix-privacy redacted=N;restored=N;unresolved=N` is sent right before the stream's final frame (comments are ignored by SSE clients).
+- Test: `backslash_run_longer_than_window_keeps_parity` (stream and split at every byte), `stream_ends_with_privacy_comment`, `no_comment_when_nothing_redacted`; existing SDK-shape tests still parse the stream.
+- Edge cases: client disconnect before the end: no comment, no panic.
+- Verify: `make test-rust` -> pass
 
 ## Review focus
 
