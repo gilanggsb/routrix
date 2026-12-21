@@ -22,7 +22,8 @@ Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (done)
 - Follow-up (pre-existing bug, not fixed): stream translators OpenAI->Claude and OpenAI->Responses drop tool calls, so the 3x3 matrix checks tool args only for OpenAI clients or same-format providers.
 - 2026-12-21: T7 native APPROVED after one docs fix round. Final checks: make test-rust exit 0 (0 failed), test:unit 95, check 0 errors, build ok, privacy Playwright 5 passed.
 - 2026-12-21: User asked to close all open items; added T8, T9. T8 native APPROVED after 2 main-requested fix rounds (interleaved tool deltas buffered, full Responses message events, no silent drops; late tool name logged). make test-rust passed (466). Known: the late-name warn log carries the upstream message id in its request_id field, not the gateway request id.
-- 2026-12-21: T9 native APPROVED on first review (SSE comment `: x-routrix-privacy ...` before the final frame; odd trailing backslash held with the next chunk). Final checks: make test-rust exit 0 (0 failed), test:unit 95, privacy Playwright 5 passed. Known: response.failed / response.incomplete streams get no comment.
+- 2026-12-21: T9 native APPROVED on first review (SSE comment `: x-routrix-privacy ...` before the final frame; odd trailing backslash held with the next chunk). Final checks: make test-rust exit 0 (0 failed), test:unit 95, privacy Playwright 5 passed. Known: response.failed / response.incomplete streams get no comment (closed by T10).
+- 2026-12-21: User asked why the small items were skipped; added T10. T10 native APPROVED on first review: tool blocks open once the name is known (arguments buffered), translator warns carry the gateway request id, privacy comment also before response.failed/incomplete. make test-rust exit 0 (0 failed).
 - Ruling: restore_client_json has no ClientFormat parameter - one walk covers 3 formats - cost if wrong: add it later (2026-12-21).
 
 ### Decisions

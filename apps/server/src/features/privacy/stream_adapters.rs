@@ -298,6 +298,10 @@ impl Adapter for Responses {
     }
 
     fn is_final(&self, frame: &Value) -> bool {
-        frame.get("type").and_then(Value::as_str) == Some("response.completed")
+        // `response.failed` and `response.incomplete` end the stream like `completed`.
+        matches!(
+            frame.get("type").and_then(Value::as_str),
+            Some("response.completed" | "response.failed" | "response.incomplete")
+        )
     }
 }

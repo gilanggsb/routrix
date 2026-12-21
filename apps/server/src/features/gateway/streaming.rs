@@ -87,10 +87,10 @@ struct StreamRelayState {
 }
 
 impl StreamRelayState {
-    fn new(restorer: StreamRestorer) -> Self {
+    fn new(restorer: StreamRestorer, request_id: &str) -> Self {
         Self {
             parser: SseLineParser::new(),
-            translator_state: StreamTranslatorState::default(),
+            translator_state: StreamTranslatorState::for_request(request_id),
             prompt_tokens: 0,
             completion_tokens: 0,
             cached_tokens: 0,
@@ -125,10 +125,10 @@ pub(super) fn stream_gateway_response(
                     )
                 })
                 .flatten(),
-            ..StreamRelayState::new(StreamRestorer::new(
-                Arc::clone(&ctx.redaction_map),
-                ctx.client_format,
-            ))
+            ..StreamRelayState::new(
+                StreamRestorer::new(Arc::clone(&ctx.redaction_map), ctx.client_format),
+                &ctx.request_id,
+            )
         };
         relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
         if !relay.disconnected && relay.stream_error_status.is_none() {
@@ -622,6 +622,18 @@ mod tests {
         mpsc::Sender<Result<Bytes, OutboundError>>,
         impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
     ) {
+        start_stream_in_format(h, redaction_map, FormatLabel::OpenAi)
+    }
+
+    /// Same format on both sides, so frames pass through the translator unchanged.
+    fn start_stream_in_format(
+        h: &Harness,
+        redaction_map: Arc<RedactionMap>,
+        format: FormatLabel,
+    ) -> (
+        mpsc::Sender<Result<Bytes, OutboundError>>,
+        impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+    ) {
         let (up_tx, up_rx) = mpsc::channel(8);
         let upstream = OutboundByteStream {
             status: StatusCode::OK,
@@ -640,8 +652,8 @@ mod tests {
                 db: Arc::clone(&h.db),
                 live_usage,
                 active_guard: Some(guard),
-                client_format: FormatLabel::OpenAi,
-                upstream_format: FormatLabel::OpenAi,
+                client_format: format,
+                upstream_format: format,
                 provider: "prov-1".to_owned(),
                 provider_name: "Prov".to_owned(),
                 upstream_model: "m".to_owned(),
@@ -813,6 +825,29 @@ mod tests {
         drop(up_tx);
         final_log(&h).await;
         let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn privacy_comment_before_failed_and_incomplete() {
+        for kind in ["response.failed", "response.incomplete"] {
+            let h = harness(&format!("comment-{kind}")).await;
+            let (up_tx, mut body) =
+                start_stream_in_format(&h, email_map(), FormatLabel::OpenAiResponses);
+            let frame = format!(
+                "event: {kind}\ndata: {}\n\n",
+                json!({ "type": kind, "response": { "status": "failed" } })
+            );
+            up_tx.send(Ok(Bytes::from(frame))).await.unwrap();
+            let seen = read_until(&mut body, kind).await;
+            assert_eq!(seen.matches(": x-routrix-privacy").count(), 1, "{kind}");
+            assert!(
+                seen.contains(&format!("unresolved=0\n\nevent: {kind}\n")),
+                "{kind}: comment is not right before the final frame"
+            );
+            drop(up_tx);
+            final_log(&h).await;
+            let _ = std::fs::remove_dir_all(&h.root);
+        }
     }
 
     #[tokio::test]

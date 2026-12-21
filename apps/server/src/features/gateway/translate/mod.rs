@@ -123,6 +123,17 @@ pub struct StreamTranslatorState {
     responses_items: sse_to_client::ResponsesItems,
 }
 
+impl StreamTranslatorState {
+    /// A fresh state whose warn logs carry the gateway request id.
+    pub fn for_request(request_id: &str) -> Self {
+        Self {
+            claude_blocks: sse_to_client::ClaudeBlocks::with_request_id(request_id),
+            responses_items: sse_to_client::ResponsesItems::with_request_id(request_id),
+            ..Self::default()
+        }
+    }
+}
+
 pub fn translate_request(
     from: FormatLabel,
     to: FormatLabel,

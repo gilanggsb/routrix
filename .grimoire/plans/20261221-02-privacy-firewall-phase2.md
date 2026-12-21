@@ -20,7 +20,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Previous phase:** .grimoire/plans/20261221-01-privacy-firewall-phase1.md
 **Approved:** 2026-12-21, all tasks CODER native (user)
 **Created:** 2026-12-21 16:20 (+07:00)
-**Updated:** 2026-12-21 21:07 (+07:00)
+**Updated:** 2026-12-21 21:28 (+07:00)
 
 ## Tasks
 
@@ -103,6 +103,15 @@ _Run or resume: read `references/plan-execute.md`._
 - Interface: backslash parity for JSON-text lanes is tracked per lane across released text, so a run of any length never changes whether `\u003c` is an escape; when the map is not empty, one SSE comment line `: x-routrix-privacy redacted=N;restored=N;unresolved=N` is sent right before the stream's final frame (comments are ignored by SSE clients).
 - Test: `backslash_run_longer_than_window_keeps_parity` (stream and split at every byte), `stream_ends_with_privacy_comment`, `no_comment_when_nothing_redacted`; existing SDK-shape tests still parse the stream.
 - Edge cases: client disconnect before the end: no comment, no panic.
+- Verify: `make test-rust` -> pass
+
+### [x] T10. Close the last stream edge cases (CODER: native)
+
+- Waits on: T9
+- Files: `features/gateway/translate/sse_to_client.rs`, `features/gateway/translate/tests.rs`, `features/gateway/streaming.rs`, `features/privacy/stream_restore.rs`, `api_tests/privacy_gateway_tests.rs` (edit)
+- Interface: a tool block's `content_block_start` (Claude) and `output_item.added` (Responses) wait until the tool name is known, buffering its argument deltas; a tool that ends with no name still opens with an empty name, and a warn is logged; translator warn logs carry the gateway request id; the `x-routrix-privacy` comment is also sent before `response.failed` and `response.incomplete`.
+- Test: `late_tool_name_is_kept` (name arrives after the first argument deltas, both formats), `translator_warn_uses_gateway_request_id`, `privacy_comment_before_failed_and_incomplete`.
+- Edge cases: name never arrives: empty name and one warn, no lost arguments.
 - Verify: `make test-rust` -> pass
 
 ## Review focus

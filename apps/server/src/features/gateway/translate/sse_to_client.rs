@@ -50,6 +50,18 @@ impl<'a> ToolDelta<'a> {
     }
 }
 
+/// Log line for a tool call that ended with no name, so the client gets an empty one.
+fn warn_nameless_tool(request_id: &str, call_index: usize) {
+    let mut entry = LogEntry::warn(
+        "gateway",
+        format!("tool call {call_index} ended with no name; it is sent with an empty name"),
+    );
+    if !request_id.is_empty() {
+        entry = entry.request_id(request_id);
+    }
+    console_log().push_stderr(entry);
+}
+
 /// The `delta.tool_calls` entries of one OpenAI chunk choice.
 fn tool_deltas(choice: &Value) -> impl Iterator<Item = ToolDelta<'_>> {
     choice
@@ -112,7 +124,9 @@ impl ClaudeTool {
 ///   call deltas across indices, so this is not rare.
 /// - Text that arrives while a tool block is still receiving arguments is held and written as
 ///   a new text block after it.
-/// - A tool call is not started before its name or its first arguments are known.
+/// - A tool call is not started before its name is known. Its argument deltas are kept and
+///   written right after the start. A call that never gets a name starts at `finish` with an
+///   empty name, and a warn is logged.
 ///
 /// The open tool block closes early when something waits and its own arguments are complete
 /// JSON (no delta follows), so the usual one-call-after-another stream still flows live.
@@ -125,11 +139,18 @@ pub(super) struct ClaudeBlocks {
     tools: Vec<ClaudeTool>,
     /// Text that arrived while a tool block was open.
     held_text: String,
-    /// Id of the message, for log lines.
-    message_id: String,
+    /// Gateway request id, for log lines.
+    request_id: String,
 }
 
 impl ClaudeBlocks {
+    pub(super) fn with_request_id(request_id: &str) -> Self {
+        Self {
+            request_id: request_id.to_owned(),
+            ..Self::default()
+        }
+    }
+
     fn start(
         &mut self,
         tool: Option<usize>,
@@ -213,15 +234,18 @@ impl ClaudeBlocks {
     }
 
     fn warn(&self, message: &str) {
-        let entry = LogEntry::warn("gateway", message).request_id(self.message_id.as_str());
+        let mut entry = LogEntry::warn("gateway", message);
+        if !self.request_id.is_empty() {
+            entry = entry.request_id(self.request_id.as_str());
+        }
         console_log().push_stderr(entry);
     }
 
-    /// The first waiting tool call that can start: its name or some arguments are known.
+    /// The first waiting tool call that can start: its name is known.
     fn next_ready_tool(&self) -> Option<usize> {
-        self.tools.iter().position(|t| {
-            t.state == ToolState::Waiting && (!t.name.is_empty() || !t.arguments.is_empty())
-        })
+        self.tools
+            .iter()
+            .position(|t| t.state == ToolState::Waiting && !t.name.is_empty())
     }
 
     /// Closes the open block when it is done and opens what waits: tool calls first, then
@@ -249,6 +273,9 @@ impl ClaudeBlocks {
     fn open_tool(&mut self, position: usize, out: &mut Vec<SseFrame>) {
         let tool = &mut self.tools[position];
         tool.state = ToolState::Open;
+        if tool.name.is_empty() {
+            warn_nameless_tool(&self.request_id, tool.call_index);
+        }
         let content_block =
             json!({ "type": "tool_use", "id": tool.id, "name": tool.name, "input": {} });
         let arguments = tool.arguments.clone();
@@ -277,8 +304,7 @@ impl ClaudeBlocks {
         }
     }
 
-    /// End of the message: writes every waiting tool call (also one with no name and no
-    /// arguments) and the held text, then closes the last block.
+    /// End of the message: writes every waiting tool call (also one with no name) and the held text, then closes the last block.
     fn finish(&mut self, out: &mut Vec<SseFrame>) {
         loop {
             self.close(out);
@@ -324,7 +350,6 @@ pub(super) fn openai_sse_to_claude(
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or("msg_stream");
-        state.claude_blocks.message_id = id.to_owned();
         let model = val.get("model").and_then(Value::as_str).unwrap_or("");
         out.push(sse_event(
             "message_start",
@@ -369,17 +394,24 @@ struct ToolItem {
     output_index: usize,
     call_id: String,
     name: String,
+    /// Everything received so far, also while the item is not announced.
     arguments: String,
+    /// `output_item.added` was sent. `output_index` is only set then.
+    announced: bool,
 }
 
 impl ToolItem {
     fn item(&self, status: &str) -> Value {
+        self.item_with_arguments(status, &self.arguments)
+    }
+
+    fn item_with_arguments(&self, status: &str, arguments: &str) -> Value {
         json!({
             "type": "function_call",
             "id": self.call_id,
             "call_id": self.call_id,
             "name": self.name,
-            "arguments": self.arguments,
+            "arguments": arguments,
             "status": status,
         })
     }
@@ -475,9 +507,18 @@ pub(super) struct ResponsesItems {
     next_output_index: usize,
     message: Option<MessageItem>,
     tools: Vec<ToolItem>,
+    /// Gateway request id, for log lines.
+    request_id: String,
 }
 
 impl ResponsesItems {
+    pub(super) fn with_request_id(request_id: &str) -> Self {
+        Self {
+            request_id: request_id.to_owned(),
+            ..Self::default()
+        }
+    }
+
     fn next_index(&mut self) -> usize {
         let index = self.next_output_index;
         self.next_output_index += 1;
@@ -499,46 +540,83 @@ impl ResponsesItems {
         }
     }
 
+    /// A tool item is announced (`output_item.added`) once its name is known, so the client
+    /// never sees a nameless item. Argument deltas that come earlier are kept and sent right
+    /// after the announcement.
     fn push_tool(&mut self, call: &ToolDelta, out: &mut Vec<SseFrame>) {
         let position = match self.tools.iter().position(|t| t.call_index == call.index) {
             Some(position) => position,
             None => {
-                let item = ToolItem {
+                self.tools.push(ToolItem {
                     call_index: call.index,
-                    output_index: self.next_index(),
+                    output_index: 0,
                     call_id: call.call_id(),
-                    name: call.name.unwrap_or("").to_owned(),
+                    name: String::new(),
                     arguments: String::new(),
-                };
-                out.push(sse_event(
-                    "response.output_item.added",
-                    json!({
-                        "type": "response.output_item.added",
-                        "output_index": item.output_index,
-                        "item": item.item("in_progress"),
-                    }),
-                ));
-                self.tools.push(item);
+                    announced: false,
+                });
                 self.tools.len() - 1
             }
         };
-        if !call.arguments.is_empty() {
-            let item = &mut self.tools[position];
-            item.arguments.push_str(call.arguments);
-            out.push(sse_event(
-                "response.function_call_arguments.delta",
-                json!({
-                    "type": "response.function_call_arguments.delta",
-                    "item_id": item.call_id,
-                    "output_index": item.output_index,
-                    "delta": call.arguments,
-                }),
-            ));
+        let item = &mut self.tools[position];
+        if item.name.is_empty() {
+            item.name = call.name.unwrap_or("").to_owned();
+        }
+        item.arguments.push_str(call.arguments);
+        if item.announced {
+            if !call.arguments.is_empty() {
+                Self::arguments_delta(&self.tools[position], call.arguments, out);
+            }
+        } else if !item.name.is_empty() {
+            self.announce(position, out);
+        }
+    }
+
+    /// Sends `output_item.added` and the arguments kept so far.
+    fn announce(&mut self, position: usize, out: &mut Vec<SseFrame>) {
+        let output_index = self.next_index();
+        let item = &mut self.tools[position];
+        item.announced = true;
+        item.output_index = output_index;
+        out.push(sse_event(
+            "response.output_item.added",
+            json!({
+                "type": "response.output_item.added",
+                "output_index": item.output_index,
+                "item": item.item_with_arguments("in_progress", ""),
+            }),
+        ));
+        if !item.arguments.is_empty() {
+            Self::arguments_delta(&self.tools[position], &self.tools[position].arguments, out);
+        }
+    }
+
+    fn arguments_delta(item: &ToolItem, delta: &str, out: &mut Vec<SseFrame>) {
+        out.push(sse_event(
+            "response.function_call_arguments.delta",
+            json!({
+                "type": "response.function_call_arguments.delta",
+                "item_id": item.call_id,
+                "output_index": item.output_index,
+                "delta": delta,
+            }),
+        ));
+    }
+
+    /// At the end of the message: announces every tool item that still has no name, with an
+    /// empty name and a warn, so no arguments are lost.
+    fn announce_nameless(&mut self, out: &mut Vec<SseFrame>) {
+        for position in 0..self.tools.len() {
+            if !self.tools[position].announced {
+                warn_nameless_tool(&self.request_id, self.tools[position].call_index);
+                self.announce(position, out);
+            }
         }
     }
 
     /// `.done` events of every item, in `output_index` order.
-    fn finish_items(&self, out: &mut Vec<SseFrame>) {
+    fn finish_items(&mut self, out: &mut Vec<SseFrame>) {
+        self.announce_nameless(out);
         let mut done: Vec<(usize, Vec<SseFrame>)> = Vec::new();
         if let Some(message) = &self.message {
             let mut frames = Vec::new();

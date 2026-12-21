@@ -303,7 +303,8 @@ impl StreamRestorer {
     }
 
     /// True for the frame that ends the stream: `[DONE]` (OpenAI), `message_stop`
-    /// (Anthropic), `response.completed` (Responses). Ask before `on_frame`.
+    /// (Anthropic), `response.completed`, `response.failed` or `response.incomplete`
+    /// (Responses). Ask before `on_frame`.
     pub fn is_final_frame(&self, frame: &SseFrame) -> bool {
         if frame.is_done() {
             return true;

@@ -1377,6 +1377,20 @@ fn long_backslash_run_with_partial_escape_at_the_end_is_held() {
 }
 
 #[test]
+fn responses_failed_and_incomplete_are_final() {
+    let restorer = restorer(FormatLabel::OpenAiResponses);
+    for kind in ["response.failed", "response.incomplete"] {
+        let frame = sse(Some(kind), json!({ "type": kind, "response": {} }));
+        assert!(restorer.is_final_frame(&frame), "{kind}");
+    }
+    let created = sse(
+        Some("response.created"),
+        json!({ "type": "response.created", "response": {} }),
+    );
+    assert!(!restorer.is_final_frame(&created));
+}
+
+#[test]
 fn only_the_final_frame_is_final() {
     for format in FORMATS {
         let restorer = restorer(format);

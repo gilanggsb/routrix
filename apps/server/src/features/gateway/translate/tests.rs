@@ -1116,20 +1116,128 @@ fn openai_stream_to_claude_waits_for_the_tool_name() {
     assert_eq!(start["content_block"]["id"], "call_a");
 }
 
+fn parsed(frames: &[SseFrame]) -> Vec<Value> {
+    frames
+        .iter()
+        .map(|f| serde_json::from_str(&f.data).unwrap())
+        .collect()
+}
+
+/// Name arrives after the first argument deltas. The start event carries the name, and the
+/// buffered arguments follow it whole.
 #[test]
-fn openai_stream_to_claude_logs_a_name_that_arrives_after_the_start() {
-    // Index 7 is used by no other test, so the log line below is this test's own.
+fn late_tool_name_is_kept() {
     let input = [
-        tool_chunk(7, Some("call_late"), None, "{\"a\":"),
-        tool_chunk(7, None, Some("late_name"), "1}"),
+        tool_chunk(0, Some("call_late"), None, "{\"a\":"),
+        tool_chunk(0, None, None, "1,"),
+        tool_chunk(0, None, Some("late_name"), "\"b\":2}"),
         chunk(json!({}), Some("tool_calls")),
         done_frame(),
     ];
-    let frames = translate_all(FormatLabel::Claude, &input);
-    assert_one_open_block_at_a_time(&frames);
-    let logged = crate::shared::console_log::console_log()
+    let args = "{\"a\":1,\"b\":2}";
+
+    let claude = parsed(&translate_all(FormatLabel::Claude, &input));
+    let start = claude
+        .iter()
+        .find(|v| v["type"] == "content_block_start")
+        .unwrap();
+    assert_eq!(start["content_block"]["name"], "late_name");
+    assert_eq!(start["content_block"]["id"], "call_late");
+    let partial: String = claude
+        .iter()
+        .filter_map(|v| v["delta"]["partial_json"].as_str())
+        .collect();
+    assert_eq!(partial, args);
+
+    let responses = parsed(&translate_all(FormatLabel::OpenAiResponses, &input));
+    let added: Vec<&Value> = responses
+        .iter()
+        .filter(|v| v["type"] == "response.output_item.added")
+        .collect();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0]["item"]["name"], "late_name");
+    let partial: String = responses
+        .iter()
+        .filter(|v| v["type"] == "response.function_call_arguments.delta")
+        .filter_map(|v| v["delta"].as_str())
+        .collect();
+    assert_eq!(partial, args);
+    let done = responses
+        .iter()
+        .find(|v| v["type"] == "response.completed")
+        .unwrap();
+    assert_eq!(done["response"]["output"][0]["name"], "late_name");
+    assert_eq!(done["response"]["output"][0]["arguments"], args);
+}
+
+/// The name never arrives: one empty-name start, every argument kept, one warn.
+#[test]
+fn tool_without_a_name_opens_empty_at_the_end() {
+    // Indices 11 and 12 are used by no other test, so each log line is this test's own.
+    for (to, index) in [
+        (FormatLabel::Claude, 11),
+        (FormatLabel::OpenAiResponses, 12),
+    ] {
+        let input = [
+            tool_chunk(index, Some("call_x"), None, "{\"a\":"),
+            tool_chunk(index, None, None, "1}"),
+            chunk(json!({}), Some("tool_calls")),
+            done_frame(),
+        ];
+        let frames = parsed(&translate_all(to, &input));
+        let (starts, partial): (usize, String) = if to == FormatLabel::Claude {
+            let starts = frames
+                .iter()
+                .filter(|v| v["type"] == "content_block_start" && v["content_block"]["name"] == "")
+                .count();
+            let partial = frames
+                .iter()
+                .filter_map(|v| v["delta"]["partial_json"].as_str())
+                .collect();
+            (starts, partial)
+        } else {
+            let starts = frames
+                .iter()
+                .filter(|v| v["type"] == "response.output_item.added" && v["item"]["name"] == "")
+                .count();
+            let partial = frames
+                .iter()
+                .filter(|v| v["type"] == "response.function_call_arguments.delta")
+                .filter_map(|v| v["delta"].as_str())
+                .collect();
+            (starts, partial)
+        };
+        assert_eq!(starts, 1, "{to:?}");
+        assert_eq!(partial, "{\"a\":1}", "{to:?}");
+        let warns = crate::shared::console_log::console_log()
+            .snapshot()
+            .into_iter()
+            .filter(|e| {
+                e.message
+                    .starts_with(&format!("tool call {index} ended with no name"))
+            })
+            .count();
+        assert_eq!(warns, 1, "{to:?}");
+    }
+}
+
+#[test]
+fn translator_warn_uses_gateway_request_id() {
+    // Index 13 is used by no other test.
+    let input = [
+        tool_chunk(13, Some("call_x"), None, "{}"),
+        chunk(json!({}), Some("tool_calls")),
+        done_frame(),
+    ];
+    let mut state = StreamTranslatorState::for_request("req-gateway-13");
+    for frame in &input {
+        translate_sse_event(FormatLabel::OpenAi, FormatLabel::Claude, frame, &mut state);
+    }
+    let entry = crate::shared::console_log::console_log()
         .snapshot()
         .into_iter()
-        .any(|e| e.message == "tool call 7 got its name after its block started; the name is lost");
-    assert!(logged);
+        .find(|e| e.message.starts_with("tool call 13 ended with no name"))
+        .expect("warn is logged");
+    // Not the upstream message id (`chatcmpl-t`).
+    assert_eq!(entry.request_id.as_deref(), Some("req-gateway-13"));
 }
