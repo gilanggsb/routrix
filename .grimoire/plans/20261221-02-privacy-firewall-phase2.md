@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 2 of 5
 -->
 # Plan: Privacy firewall phase 2 (reversible redaction)
@@ -20,7 +20,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Previous phase:** .grimoire/plans/20261221-01-privacy-firewall-phase1.md
 **Approved:** 2026-12-21, all tasks CODER native (user)
 **Created:** 2026-12-21 16:20 (+07:00)
-**Updated:** 2026-12-21 20:34 (+07:00)
+**Updated:** 2026-12-21 21:07 (+07:00)
 
 ## Tasks
 
