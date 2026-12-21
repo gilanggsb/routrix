@@ -1,0 +1,468 @@
+# Routrix privacy firewall design
+
+Dec 21, 2026 · @Gilang
+
+Routrix can act as a privacy firewall with a single redaction point. Every inference request is already converted to `NormalizedChatRequest` before it is rendered to the provider format, so detection and placeholder replacement go there, and the original values are restored on the response path (JSON and SSE). Phases 1 and 2 use the Betterleaks secret catalog (508 rules) plus custom Indonesian personal-data patterns, all inside the Rust binary, for about 40 to 65 MB of extra RAM and about 2 ms per 100 KB prompt.
+
+This document refers to branch `development` at commit `d75ffba`.
+
+## Goals and non-goals
+
+Goals:
+
+- Secrets (API keys, tokens, private keys, connection strings) and personal data (email, Indonesian phone numbers, NIK, card numbers) do not reach the AI provider in their original form.
+- Clients do not change. Responses carry the original values, including in tool call arguments, so agents such as Claude Code or Codex still run commands with the correct values.
+- Sensitive values are never written to disk, logs, usage tables, or request details.
+- Low overhead, still a single binary, no required sidecar.
+
+Non-goals:
+
+- This is not perfect DLP. Pattern-based detection will miss some values, mainly person names and addresses (covered in phase 3).
+- No redaction of images or files. Routrix already drops non-text content during normalization (`collect_claude_block` and `extract_text_field` only take text), so no images are sent to providers.
+- No protection for data sent before the feature is turned on.
+
+## Market comparison
+
+Open-source tools that redact data before it reaches an LLM, sorted by GitHub stars (checked Dec 21, 2026). Sentiment comes from GitHub issues and docs, because no relevant HN or Reddit threads were found.
+
+| Tool | Stars | How it works | Reversible | Notes |
+| --- | --- | --- | --- | --- |
+| LangChain `PIIMiddleware` | 151k | Built-in types (email, card, IP, URL) and custom patterns; block, redact, mask, hash | No | Output check is off by default |
+| LiteLLM (Presidio guardrail) | 65.4k | Presidio; `pre_call`, `during_call`, `logging_only` modes | Yes (`output_parse_pii`) | Unmask broke on the native Anthropic path, streaming and non-streaming (issue #22821, closed) |
+| LlamaIndex (PII postprocessor) | 53.3k | HF NER, LLM, or Presidio | Yes, mapping in node metadata | NER is weak on highly sensitive content |
+| Kong `ai-sanitizer` | 44.5k | Separate NLP service plus custom regex | Request and response | Enterprise only |
+| gitleaks | 32.0k | Regex and entropy | Not applicable (secrets) | Security patches only; the author moved to Betterleaks |
+| TruffleHog | 30.3k | 700+ detectors with live verification | No | AGPL |
+| Portkey gateway | 13.5k | 40+ guardrails | Not stated | PII redaction is Enterprise only |
+| Presidio | 12.4k | Regex, spaCy NER, checksums | Depends on the anonymizer | FAQ admits false positives; digit strings are often tagged as phone numbers |
+| NeMo Guardrails | 7.7k | Detect or mask on input, output, and retrieved content | Not stated | `stream_first` option: low latency versus check before send |
+| LLM Guard | 3.2k | Anonymize and Deanonymize pair | Yes | Archived Jul 9, 2026 |
+
+Cloudflare AI Gateway is left out: it is not open source, and its DLP only flags or blocks, it does not redact.
+
+Patterns:
+
+- **Most wanted features:** reversible masking, custom rules and allowlists, and a log-only mode separate from the request path. This design has all three (`Restorer`, `allowlist`, `log_only`).
+- **Most common complaints:** false positives, streaming unmask bugs, PII features behind a paywall, and abandoned projects.
+- **Routrix position:** open-source reversible redaction, a single Rust binary with no Python sidecar, and Indonesian personal-data patterns (NIK, +62 phone numbers). Large competitors put this feature in Enterprise editions or depend on Presidio with 1 GiB of RAM or more.
+
+## Integration points in the code
+
+Facts from the current code:
+
+- All inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, the `/api/v1/*` aliases, and the dashboard Local Chat) end in `execute_gateway_chat` (`features/gateway/executor.rs`).
+- `build_upstream_request` (`executor_io.rs`) calls `translate_request` for each candidate. That function always runs `parse_request` and then `render_request`, even when the client format matches the provider format. So all outgoing text comes from `NormalizedChatRequest` fields: `system`, `messages[].content`, `reasoning_content`, `tool_calls[].arguments`, and `tools[].description` / `parameters`.
+- Non-streaming responses go through `decode_non_streaming_response`, which calls `translate_response`, or `aggregate_sse_to_client_json` when upstream sends SSE.
+- Streaming responses go through `stream_gateway_response`, then `relay_upstream_chunks`, `emit_translated_sse_frames`, and `translate_sse_event`. When the upstream format matches the client, frames pass through unchanged. When upstream does not send SSE but the client asked for a stream, `finalize_stream_tail` renders the JSON as frames through `render_json_as_sse_frames`.
+- Request details in the database only store the model and headers (`record_success_usage`, `record_stream_usage`), not prompt content. The firewall must keep this property.
+- `scrub_inline_error_secrets` in `shared/security/redaction.rs` already masks `Bearer` and `sk-*` in error bodies. It is for logs, not prompts, so it is not reused as a detector.
+- `/v1/messages/count_tokens` is a local estimate and `/v1/web/fetch` does not touch an AI provider, so both are out of scope.
+
+Proposed changes:
+
+| Location | Change |
+| --- | --- |
+| `translate/mod.rs` | Split `translate_request` so the executor can call `parse_request` and `render_request` separately. |
+| `executor.rs` (`execute_gateway_chat`) | After validation and before `run_candidate_loop`: normalize once, run the firewall once, store the redacted request and the `RedactionMap` in `ExecutionContext`. Bonus: the request is no longer parsed again per candidate on failover. |
+| `executor_io.rs` (`build_upstream_request`) | Render from the redacted request, not from the raw body. |
+| `executor_io.rs` (`finish_successful_candidate`) | Restore the original values in the client JSON before sending it. |
+| `streaming.rs` | `StreamRelayState` gets a `Restorer`, called for every frame that `translate_sse_event` emits and in `finalize_stream_tail`. |
+| `features/privacy/` (new module) | Detector, policy, placeholder, restorer, catalog loader. |
+| `shared/db_core/migrations.rs` | Column `apiKeys.privacyPolicy` (JSON, NULL means use global). Global settings go into JSON in the existing `settings` table. |
+
+## Request flow
+
+1. Authentication, the 32 MiB body limit, and validation run as they do now.
+2. `parse_request(client_format, body)` runs once and produces a `NormalizedChatRequest`.
+3. The policy comes from the API key, or from the global settings if the key has no override. In `off` mode the flow is exactly the same as now.
+4. All text fields are scanned (see Detection). The result is a list of findings with type, byte range, and rule id.
+5. The allowlist and false-positive filters are applied.
+6. The policy picks the action: `block` returns 400 without naming the values, `log_only` records the findings and sends the original text, `redact` replaces the values with placeholders.
+7. Every candidate is rendered from the same redacted request, so failover uses the same placeholders.
+8. The response goes through the `Restorer`, then the count and types of findings are recorded in the request details.
+
+```mermaid
+flowchart TD
+    A["Client request<br/>/v1/chat/completions, /v1/messages, /v1/responses"] --> B["Auth, 32 MiB body limit, validation"]
+    B --> C["parse_request once<br/>NormalizedChatRequest"]
+    C --> D{"Policy<br/>API key or global"}
+    D -- off --> R1["Render from original request"]
+    D -- "log_only / redact / block" --> E["Scan all text fields<br/>Aho-Corasick + regex + PII patterns"]
+    E --> F["Allowlist and false-positive filters"]
+    F --> G{"Action"}
+    G -- block --> X["400 privacy_blocked<br/>no values"]
+    G -- log_only --> R1
+    G -- redact --> H["Replace with placeholders<br/>store RedactionMap in ExecutionContext"]
+    H --> R2["Render per candidate<br/>from redacted request"]
+    R1 --> U["Upstream provider"]
+    R2 --> U
+    U --> T["translate_response / translate_sse_event<br/>to client format"]
+    T --> S{"RedactionMap present?"}
+    S -- no --> K["Response to client"]
+    S -- yes --> Q["Restorer<br/>JSON or SSE per channel"]
+    Q --> K
+    K --> L["Record count and types of findings<br/>in request details, no values"]
+```
+
+Example block response:
+
+```json
+{"error": "sensitive data blocked", "code": "privacy_blocked", "types": ["secret", "nik"]}
+```
+
+## Placeholders
+
+Proposed format: `<RTX_EMAIL_1>`, `<RTX_PHONE_2>`, `<RTX_NIK_1>`, `<RTX_CARD_1>`, `<RTX_SECRET_3>`. All start with `<RTX_`, so the streaming restorer only holds back a text tail that matches that prefix. The style is close to the common Presidio placeholders (`<EMAIL_ADDRESS>`), so models tend to copy them intact. They are ASCII with no quotes or backslashes, so they are safe inside JSON strings.
+
+Rules:
+
+- **Deterministic:** numbering follows the order of first appearance from the start of the conversation (system, then messages in order). The same value always gets the same placeholder within one request.
+- **No random salt:** the same input gives the same output, so provider prompt caching still hits. Agents resend the whole conversation every turn and the conversation only grows at the end, so numbers for old values do not shift.
+- **One secret type:** all Betterleaks findings become `SECRET`. The model does not need to know the vendor, and the vendor type is still logged.
+- **Collisions:** numbers that already appear as literal text in the input are skipped. The restorer only replaces placeholders that are in this request's map; placeholders the model invents are left as is.
+- **Map lifetime:** the map lives only in memory for one request (in `ExecutionContext` and the streaming task), then it is dropped. Values are held in a type that wipes its content on drop, using the existing `zeroize_bytes` in `shared/security`.
+- **Hint to the model:** if there is at least one placeholder, one short sentence is added at the end of the system prompt, for example “Values like \<RTX\_EMAIL\_1> are redacted placeholders; copy them exactly when you need the value.” The policy can turn this off.
+
+### Tool call arguments in the request
+
+`NormalizedToolCall.arguments` holds JSON text. If it is valid, the arguments are parsed, each string value is scanned in decoded form, and the JSON is serialized again only if there are findings. This matters for PEM private keys, which are written with `\n` inside JSON. If the arguments are not valid JSON, they are scanned as plain text. Tool results (`tool` role messages, for example the content of a `.env` file the agent read) are scanned as normal message content, and they are the most common source of leaks.
+
+## Restoring values in the response
+
+The restorer runs after translation, on data that is already in the client format. So the restorer only needs to understand the three client formats (OpenAI Chat, Anthropic Messages, OpenAI Responses), and the passthrough case is covered too.
+
+The replacement context decides the value's form:
+
+- In plain text fields (`content`, `text`, `thinking`), the value is inserted as is.
+- In fields that hold JSON text (`function.arguments`, `partial_json`, Responses arguments), the value is inserted JSON-escaped without quotes, so the arguments stay valid if the value contains quotes or backslashes.
+- In the non-streaming Anthropic tool\_use `input`, which is already a JSON object, the value is inserted as is into the matching string.
+
+### Non-streaming
+
+The client JSON is walked and every placeholder that is in the map is replaced. One recursive function over `serde_json::Value` is enough, with a list of keys that hold JSON text.
+
+### Streaming
+
+The problem: a placeholder can be split between two deltas, for example `<RTX_EM` and then `AIL_1>`. The restorer keeps a small buffer per channel:
+
+| Client format | Channel | Delta field | End of channel |
+| --- | --- | --- | --- |
+| OpenAI Chat | `choices[i]` | `delta.content`, `delta.reasoning_content`, `delta.tool_calls[j].function.arguments` | `finish_reason` or `[DONE]` |
+| Anthropic Messages | block `index` | `text_delta.text`, `thinking_delta.thinking`, `input_json_delta.partial_json` | `content_block_stop` |
+| OpenAI Responses | `item_id` + `content_index` | `response.output_text.delta`, `response.function_call_arguments.delta` | `.done` event or `response.completed` |
+
+How it works:
+
+1. The new delta is appended to the channel buffer.
+2. Complete placeholders are replaced.
+3. A tail that may be the start of a placeholder (`<`, `<R`, `<RTX_EM`, up to a maximum of about 32 characters) is held back. The rest is sent as the delta in the same frame.
+4. If the held tail passes the maximum length without `>`, it is released as is.
+5. At the end of the channel, the rest of the buffer is sent as one extra delta before the closing frame.
+
+```mermaid
+sequenceDiagram
+    participant P as Provider
+    participant T as translate_sse_event
+    participant R as Restorer (buffer per channel)
+    participant C as Client
+
+    P->>T: delta "Send to <RTX_EM"
+    T->>R: delta in client format
+    Note over R: "<RTX_EM" may start a placeholder, hold it
+    R->>C: delta "Send to "
+    P->>T: delta "AIL_1> now"
+    T->>R: delta in client format
+    Note over R: buffer is "<RTX_EMAIL_1> now"<br/>placeholder complete, replace from RedactionMap
+    R->>C: delta "budi@contoh.id now"
+    P->>T: end of channel
+    T->>R: content_block_stop / finish_reason / .done
+    Note over R: send the rest of the buffer, if any
+    R->>C: closing frame
+```
+
+Events that carry the full text (`response.output_text.done`, `response.output_item.done`, `response.completed`, `message_start`) are replaced in full, like non-streaming JSON. The extra delay is at most one placeholder, about 20 characters, so users do not notice it. Token usage extraction in `emit_translated_sse_frames` is not affected because it reads the `usage` field.
+
+## Detection
+
+### Secrets: the Betterleaks catalog
+
+Gitleaks now only takes security patches, and its author moved to Betterleaks (MIT). The catalog is used as is, without running its Go code.
+
+- **Source:** `config/betterleaks.toml` from commit `774597e9e5bc6ea4216babd67abcedaafbbb22f5`, copied into the repo (for example `apps/server/assets/privacy/betterleaks.toml`) with its license. Updates go through a script that pulls a new commit, and the diff is reviewed.
+- **Content:** 508 rules with regex and 681 keywords.
+- **Prefilter:** Aho-Corasick over all keywords (case-insensitive). Only rules whose keywords appear run their regex.
+- **Regex:** `regex::bytes::RegexBuilder` with `.unicode(false)`, which matches the ASCII semantics of RE2 in Go. In the default Unicode mode, 4 rules exceed the size limit and RAM rises to about 690 MB. In ASCII mode, the 508 rules compile in about 0.2 seconds with about 39 MB extra. Regexes compile lazily when their keyword first hits.
+- **Filters:** 460 rules have a `FilterExpr`, and 125 of them use `tokenRatio` (secret length divided by the cl100k token count, dropped at 2.5 or more). `failsTokenEfficiency` also drops candidates that contain a 5-letter English word (for strings under 12 characters, the threshold is 2.1 if there is a 4-letter word). This needs `tiktoken-rs` cl100k\_base and the Betterleaks word list.
+
+`tokenRatio` values tested in Rust:
+
+| String | Ratio | Result |
+| --- | --- | --- |
+| `your_api_key_here` | 4.25 | dropped |
+| `changeme_password_example` | 6.25 | dropped |
+| `AKIAIOSFODNN7EXAMPLE` | 2.50 | dropped (exactly at the threshold) |
+| random GitHub token | 1.03 | kept |
+| 32-character hex | 1.00 | kept |
+
+`FilterExpr` is written in the Betterleaks expression language (`internal/exprruntime`). The first implementation step is an inventory of the functions those 460 expressions use, then an implementation in Rust. Rules with expressions that are not supported yet still run, but are lowered to `log_only` until supported, so they do not cause false redactions.
+
+Validation has started: 1,766 test cases were extracted statically from `rules/*.go` (Match and NoMatch literals). Rust regex results are identical to Go in both modes. Regex alone finds 923 of 936 expected Matches, while 208 of 830 NoMatches are still caught by regex and only disappear after filtering. This suite goes into CI as a catalog test, with the target that all Matches pass and all NoMatches are clean after filtering.
+
+Alternatives considered: Kingfisher (MongoDB, Rust, Apache-2.0) imports the Betterleaks catalog plus about 83 rules of its own and can be an extra source later. TruffleHog was rejected (AGPL, detectors are Go code), secrets-patterns-db was rejected (beta, conflicting license), detect-secrets was rejected (27 Python plugins).
+
+### Credentials known to Routrix
+
+Routrix stores the upstream keys of all providers and its own API keys. All those values go into a separate Aho-Corasick automaton and are matched exactly, whatever their format, including vendors that are not in the catalog. Category `secret`, rule id `routrix-known-credential`, default `block`, because there is no valid reason to send gateway credentials to a provider.
+
+- The automaton is rebuilt when a key is added, changed, or deleted. Values are held in a type that is zeroized on drop.
+- Values shorter than 12 characters are skipped so they do not match normal text.
+- No false positives, because the match is on exact values.
+
+### Custom rules
+
+For internal formats or vendors that are not in the catalog yet, admins add their own rules on the Privacy page:
+
+```json
+{"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret"}
+```
+
+- `keywords` is required and goes into the same Aho-Corasick prefilter, so custom rules do not slow down unrelated text.
+- The regex compiles with the same size limit as the catalog. Rules that fail to compile or are too large are rejected on save.
+- Custom rules skip the `tokenRatio` filter, because the admin already knows the format.
+- Each rule can be tested directly in the Test text tab before saving.
+
+### Key-shape heuristic
+
+Catches vendor keys that are not in the catalog and have no custom rule yet, based on the common shape “vendor prefix, environment marker, random value”:
+
+```
+\b[a-z]{2,6}[_-](live|test|prod|dev|ult|st|sk|pk|rk|key|tok)[_-][A-Za-z0-9]{8,}\b
+```
+
+- Rule id `heuristic-key-shape`, category `secret`, default `log_only` because it can catch function or variable names by mistake (for example `get_live_status_handler`).
+- Extra filters to cut false positives: the value part must mix letters and digits or pass `tokenRatio`, and candidates that are plain `snake_case` identifiers (all segments are English words) are dropped.
+- The prefilter uses environment-marker keywords (`_live_`, `-live-`, `_test_`, and so on), so the heuristic uses the same Aho-Corasick flow.
+- Heuristic findings show in the Findings tab with a **Make custom rule** button, which fills the custom rule form with the found prefix (for example `wz_live_`). After confirmation, the custom rule can be set to `redact` or `block`, while the heuristic stays at `log_only`.
+
+### Personal data: own patterns
+
+There are no ready-made rules for NIK or Indonesian phone numbers, so these patterns are written in-house, kept small, and tested with fake sample data.
+
+| Type | Pattern | Extra validation | Default |
+| --- | --- | --- | --- |
+| EMAIL | `local@domain.tld` | TLD at least 2 letters; sample domains such as `example.com` are skipped | redact |
+| PHONE | `+62`, `62`, or `0`, then `8`, then 8 to 11 digits, with optional spaces, dots, or hyphens | total length 10 to 13 digits | redact |
+| NIK | 16 digits | province code 11 to 94, valid DDMMYY birth date (plus 40 for women), sequence number not 0000; the word “NIK” or “KTP” nearby raises confidence | redact |
+| CARD | 13 to 19 digits, with optional separators | Luhn and known card network prefixes | redact |
+| IP | IPv4 | skip loopback, `0.0.0.0`, and version-like strings | log\_only |
+
+NPWP can be added with its format pattern. Bank account numbers have no reliable pattern, so they are not covered.
+
+### False positives in code
+
+Long hashes (git SHAs, lockfile checksums), UUIDs, and base64 data often look like secrets. Mitigations: the `tokenRatio` filter, known noisy rules (for example `generic-api-key`) set to `log_only` by default, and a per-key allowlist of literals or regexes.
+
+## Policy
+
+Policy shape (JSON):
+
+```json
+{
+  "mode": "redact",
+  "categories": {"secret": "redact", "email": "redact", "phone": "redact", "nik": "redact", "card": "redact", "ip": "log_only"},
+  "disabledRules": ["generic-api-key"],
+  "allowlist": {"literals": ["support@perusahaan.co.id"], "regex": ["^sk-test-"]},
+  "customRules": [{"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret", "mode": "redact", "enabled": true}],
+  "systemHint": true,
+  "onGuardFailure": "fail_closed"
+}
+```
+
+- `mode` is `off`, `log_only`, `redact`, or `block`, and can be overridden per category.
+- Global settings are stored as JSON in the `settings` table under the `privacyFirewall` key, with no migration.
+- Per-key overrides are stored in a new `apiKeys.privacyPolicy` column through a migration (schema version bump). NULL means use global.
+- The dashboard Local Chat has no key and uses the global settings.
+- Default for existing installs: `off`, so behavior does not change silently after an update. The dashboard offers a “Recommended” preset (all categories redact, IP log\_only).
+
+## Logs and dashboard
+
+- `requestDetails.data` gets a `privacy` object with the mode, count per type, block status, and scan time, for example `{"mode": "redact", "findings": {"secret:aws-access-token": 1, "email": 2}, "blocked": false, "scanMs": 2.1}`. No values and no value hashes, because hashes of short values such as phone numbers can be brute-forced.
+- Console Log gets one line per request, for example “privacy: 3 findings redacted (secret 1, email 2)”.
+- The Usage page shows a badge with the finding count per request.
+- New dashboard page **Privacy** with four tabs. The API key modal only offers “use global” or an override.
+  - **Policy:** presets, mode per category, disabled catalog rules, allowlist, `onGuardFailure`.
+  - **Custom rules:** rule list (id, keywords, regex, category, mode, enabled, finding count over 7 days). The add and edit form validates the regex while typing, rejects rules without keywords or that fail to compile, and has a live test box. Rules can be exported and imported as JSON.
+  - **Test text:** paste text and see the ranges and types of findings from all sources (catalog, Routrix credentials, heuristic, custom, PII). Processed locally, not stored.
+  - **Findings:** charts per type, per rule, and per API key, plus a list of heuristic findings with a “Make custom rule” button.
+- Dashboard endpoint `POST /api/privacy/scan` for the Test text box: returns the ranges and types of findings, processed locally, not sent upstream, not stored. Useful to tune the allowlist.
+- Optional: response header `X-Routrix-Redactions: 3` to the client for debugging. `x-routrix-*` headers are already never forwarded upstream (`request_builder.rs`).
+
+## Validation, tracing, and incident handling
+
+Principle: an error is better than a leak, and a placeholder is better than broken JSON. Routrix never silently sends the original text as a fallback.
+
+### Safe by design
+
+- Redaction works on `NormalizedChatRequest` fields, not raw bytes. The body to the provider is still rendered through serde, so the JSON is always valid.
+- Placeholders are ASCII with no quotes or backslashes, safe in any JSON string.
+- Tool call arguments are parsed, only string values are replaced, and the JSON is serialized again. The structure is not touched.
+
+### Runtime guards
+
+| Side | Check | On failure |
+| --- | --- | --- |
+| Request | The rendered request parses; a rescan finds zero findings | `fail_closed` (default): reject with `privacy_internal_error`. `fail_open`: send the original, only if the policy allows it |
+| Request | Round-trip identity: `restore(redact(x)) == x` | Same as above |
+| Response | The client JSON stays valid after restore | Send the placeholder version, record the error |
+| Response | Tool arguments that were valid before restore stay valid after it | Send the arguments with placeholders, record the error |
+| Response | Remaining placeholders from the map count as `unresolved`; similar forms (`<rtx_email_1>`) count as `nearMiss` | Recorded, does not block |
+
+The `onGuardFailure` field (`fail_closed` or `fail_open`) is added to the policy.
+
+### Rollout and tests
+
+- **Shadow mode:** in `log_only`, redaction and restore still run silently and the round trip is checked, but the request is sent as the original. Bugs show up from real traffic with no risk.
+- **Kill switch:** global and per key, no restart.
+- **Tests:** round trip for 3 client formats times 3 provider formats (streaming and non-streaming, including passthrough), SSE split at every byte position, `proptest` property tests (random text plus secrets, the round trip must be identical), and fixtures from real provider responses that are already redacted.
+
+### Tracing without values
+
+- `requestDetails.data.privacy` is extended: `policySource` (key or global), `catalogVersion`, findings per rule with the field location (for example `messages[4].content`), `placeholders`, `restored`, `unresolved`, `nearMiss`, `scanMs`, `restoreMs`, and `guardError`.
+- Response header `X-Routrix-Privacy: redacted=2;restored=2;unresolved=0`.
+- Error codes separate from upstream errors: `privacy_blocked` and `privacy_internal_error`. When upstream returns a 4xx, a `redacted=true` flag is recorded, so the error rate of redacted requests can be compared with the rest.
+- **Opt-in debug per key with a TTL:** stores the redacted request and the response before restore for replay. Sensitive values are already placeholders, but the rest of the prompt is still user data, so it must be opt-in and deleted automatically.
+
+### Incident handling
+
+| Event | Automatic | Admin action |
+| --- | --- | --- |
+| Request guard fails | Request rejected, nothing sent | Check the trace, reproduce in Test text, fix; meanwhile set the key to `log_only` |
+| Provider returns 4xx after redaction | Error forwarded with `redacted=true`, not retried with the original text | Replay through opt-in debug |
+| Restore makes tool arguments invalid | Send the placeholder version | Fix escaping, add a test |
+| Model changes the placeholder | Client sees the placeholder | Allowlist that value or set the key to `log_only`; if frequent, loose matching (phase 4) |
+| Leak (false negative) | None | Rotate the secret (the only real fix), add a rule or custom regex |
+| Widespread bug after an update | — | Global kill switch to `off` or roll back |
+
+General runbook:
+
+1. **Detect:** alert when the rate of `privacy_internal_error`, `unresolved`, or 4xx on redacted requests rises compared with normal requests.
+2. **Contain:** kill switch, or set the affected keys to `log_only`.
+3. **Diagnose:** request details, Test text, debug replay.
+4. **Fix:** rules, allowlist, or code. Every incident becomes a regression test.
+5. **Recover:** turn it back on through shadow mode first, then `redact`.
+
+## Performance
+
+Prototype measurements in a cloud sandbox (4 cores) with the Aho-Corasick prefilter, ASCII regex, and the tokenizer filter:
+
+| Prompt size | Scan time | Rules run |
+| --- | --- | --- |
+| 100 KB of code | about 2 ms | 12 |
+| 1 MB | about 33 ms | 24 |
+
+RAM after loading the catalog and tokenizer is about 62 to 65 MB, startup 0.26 seconds. For comparison, the current Routrix image is 57.5 MB and RAM is about 20 to 60 MiB after login. All four planted fake secrets were found, and the tokenizer dropped 2 false candidates. The image size increase is not measured yet.
+
+Planned optimizations:
+
+- **Lazy regex compilation:** regexes compile when their keyword first appears, so startup and initial RAM are smaller.
+- **Per-message cache:** agents resend the whole conversation every turn. An in-memory LRU cache keyed by the SHA-256 of the message content plus the catalog and policy versions stores the list of ranges (offset, length, type), without values. Old messages are not scanned again. Limit, for example, 16 MB.
+- **Large bodies:** scans above about 256 KB run through `spawn_blocking` so tokio workers are not held. The 32 MiB maximum body is expected to take about 1 second without the cache.
+
+More on CPU and latency:
+
+- `off` mode adds no cost: scanning and restore are skipped entirely.
+- The parse-once refactor reduces work on failover, because the request is no longer parsed again per candidate.
+- Streaming restore only holds a buffer of about 32 bytes per channel.
+- A benchmark of 100 KB under 5 ms becomes a CI guard.
+
+### RAM
+
+| Component | Estimate | Notes |
+| --- | --- | --- |
+| Catalog regexes (ASCII) | up to about 39 MB | Compiled lazily, so much smaller at first |
+| cl100k tokenizer for `tokenRatio` | about 20 MB | The rest of the measured 62 to 65 MB total. Loaded lazily when a `tokenRatio` rule first hits |
+| Routrix credentials, custom rules, heuristic | under 1 MB | Small automata |
+| Per-message LRU cache | at most 16 MB | Configurable |
+| Per request: redacted text and `RedactionMap` | the size of the request text | Temporary. A 32 MiB body means about 32 MiB extra while the request runs |
+
+### Logs
+
+- One line per request in Console Log (in-memory buffer, 500 lines, `shared/console_log.rs`), only counts and types of findings.
+- Tracing spans `privacy.scan` and `privacy.restore` with durations.
+- Heuristic finding logs are aggregated per minute so the console is not flooded.
+- Original values, partial values, and value hashes are never written.
+
+### SQLite
+
+Current state (checked on `development` `d75ffba`):
+
+- sqlx 0.9.1, one `SqlitePool` with 4 connections for reads and writes, WAL, `synchronous=Normal`, `busy_timeout` 5 seconds (`shared/db_core/mod.rs:155-164`).
+- No write queue or batching. Every finished request opens one transaction in `record_usage_and_detail` (`features/usage/repo.rs:49-106`): insert `usageHistory`, update key usage, roll up `usageDaily`, then `requestDetails`, then commit.
+- In WAL, readers (Usage page, SSE feed) are not blocked by writers. Only writers queue behind each other.
+
+Privacy design:
+
+- **No periodic flush and no new write transaction.** Privacy data is written in the same `record_usage_and_detail` transaction, following the `upsert_daily_usage_rollup` pattern. No extra writer queues, and privacy data commits or rolls back with usage.
+- The `privacy` object in `requestDetails.data` adds about 200 to 500 bytes per request and follows the existing retention.
+- New table `privacyFindingsDaily` (`day`, `apiKeyId`, `ruleId`, `category`, `action`, `count`), with a composite primary key on all columns except `count`, 90-day retention. The Findings tab reads from this table, not from `requestDetails` JSON.
+- New table `privacyHeuristicPrefixes` (`prefix`, `count`, `lastSeenAt`) for the “Make custom rule” button. Only prefixes such as `wz_live_` are stored, not values.
+- All privacy writes use `INSERT ... ON CONFLICT DO UPDATE`, not SELECT then UPDATE. sqlx transactions are `DEFERRED` by default, and a transaction that starts with a read and then upgrades to a write can fail with `SQLITE_BUSY` at once, without waiting for `busy_timeout`.
+- The opt-in debug table is the only separate write: 24-hour TTL, size limit per key. Today the only periodic DB job is the pricing scheduler (`features/usage/catalog_sync.rs:237-275`), so TTL cleanup and the 90-day retention need a new job with the same pattern, or run now and then during writes.
+- Existing limits that do not come from this feature: the 4-connection pool is shared, and every usage SSE event runs a query per subscriber. Usage write failures are only logged to the console without retry, and privacy data inherits that behavior.
+
+### Storage
+
+- Binary and image: the Betterleaks TOML, the cl100k BPE file (about 1.7 MB), and the word list. Estimated 3 to 5 MB extra, not measured yet.
+- Settings and custom rules: a few KB in the `settings` table.
+- Database: about 200 to 500 bytes per request in `requestDetails`, plus aggregate tables that grow per day, per key, and per rule, not per request.
+
+## Phased plan
+
+| Phase | Scope | How to verify |
+| --- | --- | --- |
+| 1. Foundation | Parse-once and render-per-candidate refactor, `privacy` module, placeholders and restorer (JSON and SSE for 3 client formats), EMAIL, PHONE, NIK, CARD patterns, global policy, request detail records | Round-trip tests for 3 client formats times 3 provider formats, streams with placeholders split at every byte position, check that no values are in the database |
+| 2. Secret catalog | Copy the Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` and `failsTokenEfficiency` filters, `FilterExpr` inventory, credentials known to Routrix, key-shape heuristic, custom rules, per-key policy, block mode, Privacy page (4 tabs), per-message cache | 1,766-case suite in CI, 100 KB benchmark under 5 ms |
+| 3. Optional NER | `Detector` trait for external detectors: HTTP adapter to the Presidio analyzer, or GLiNER through the `gline-rs` crate behind a Cargo feature flag; opt-in per key, timeout with a fail-closed or fail-open choice | Test Indonesian names and addresses, measure RAM and latency |
+| 4. Tuning | Looser placeholder matching if models often change them, finding count metrics, tuning of noisy rules | Request detail data from real use |
+
+NER options for phase 3:
+
+| Option | Size | Notes |
+| --- | --- | --- |
+| Presidio (Microsoft, MIT) | chart requests 1 GiB RAM and 1 CPU, limit 2 GiB; spaCy model `en_core_web_lg` about 750 MB; English image about 500 MB | Too heavy as a default, fits as an optional sidecar |
+| spaCy `xx_ent_wiki_sm` | 11 MB | Multilingual, PER/LOC/ORG, F about 83; still needs a Python container; no Indonesian pipeline |
+| GLiNER multi PII (ONNX int8) | smallest file 349 MB | Can run in Rust through `gline-rs`; RAM and latency not measured |
+
+## Risks
+
+- **The model changes the placeholder** (lowercase, missing brackets, translated), so the value does not come back. Mitigation: short ASCII format, system prompt hint, tests on the models in use, and loose matching in phase 4.
+- **The model loses context.** Tasks that need the value (checking an email format, debugging an expired token) can fail. Mitigation: allowlist or `log_only` mode per key.
+- **Values split by the model** (for example an email spelled letter by letter) cannot be restored.
+- **False negatives:** new secret formats and free-form PII such as names and addresses pass through until phase 3.
+- **False positives in code** replace strings that are actually safe; the model sees a placeholder, and the original value is restored in the response, so the damage is limited.
+- **Prompt caching:** deterministic redaction keeps the cache, but the system hint that appears on the first finding breaks the cache once.
+- **Large bodies** slow down the first request before the cache fills.
+- **Restore bugs on specific paths:** LiteLLM once failed to restore values on the native Anthropic path (issue #22821). Mitigation: round-trip tests cover every client and provider format pair, including passthrough, in streaming and non-streaming modes.
+- **Licenses:** Betterleaks MIT (include the license notice), `tiktoken-rs` MIT, `aho-corasick` and `regex` MIT or Apache-2.0, compatible with Routrix's Apache-2.0.
+
+## Open decisions
+
+1. Placeholder format `<RTX_EMAIL_1>` or another form.
+2. Default for new installs: `off` (proposed) or `log_only`.
+3. NIK and card numbers: redact (proposed) or block.
+4. Do phase 3, or stop at phase 2.
+5. Phase order. Alternative for a faster release: start with secret detection in `log_only` and `block` modes only, because neither needs the `Restorer`. Reversible redaction and SSE restore, the hardest part, come later. The downside: the parse-once refactor still has to be done first.
+
+## References
+
+- [Betterleaks](https://github.com/betterleaks/betterleaks)
+- [Kingfisher](https://github.com/mongodb/kingfisher)
+- [Microsoft Presidio](https://github.com/microsoft/presidio)
+- [gline-rs](https://crates.io/crates/gline-rs)
+- [LiteLLM PII masking](https://docs.litellm.ai/docs/proxy/guardrails/pii_masking_v2) and [issue #22821](https://github.com/BerriAI/litellm/issues/22821)
+- [LLM Guard](https://github.com/protectai/llm-guard)
+- [NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails)
+- [Kong ai-sanitizer](https://developer.konghq.com/plugins/ai-sanitizer/)
+- [LangChain PIIMiddleware](https://reference.langchain.com/python/langchain/agents/middleware/pii/PIIMiddleware)
+- [tiktoken-rs](https://crates.io/crates/tiktoken-rs)
+- Routrix code: `apps/server/src/features/gateway/` and `docs/request-flow.md`
