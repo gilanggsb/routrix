@@ -74,7 +74,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: policy `off` still masks previews (storage hygiene, not traffic); non-UTF-8 body keeps today's behavior.
 - Verify: `make test-rust` -> pass
 
-### [ ] T7. Keep tool_calls in the OpenAI Chat stream fallback (CODER: native)
+### [x] T7. Keep tool_calls in the OpenAI Chat stream fallback (CODER: native)
 
 - Waits on: none
 - Files: `features/gateway/translate/sse_to_client.rs`, translate tests (edit)

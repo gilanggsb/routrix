@@ -150,16 +150,66 @@ pub fn render_json_as_sse_frames(client_format: FormatLabel, client_json: &Value
     let usage = openai.get("usage").cloned();
 
     match client_format {
-        FormatLabel::OpenAi => vec![
-            openai_chunk_frame(
-                id,
-                model,
-                json!({ "role": "assistant", "content": text }),
-                Some(finish),
-                usage,
-            ),
-            done_frame(),
-        ],
+        FormatLabel::OpenAi => {
+            let tool_deltas: Vec<Value> = choice
+                .and_then(|c| c.get("message"))
+                .and_then(|m| m.get("tool_calls"))
+                .and_then(Value::as_array)
+                .map(|calls| {
+                    calls
+                        .iter()
+                        .enumerate()
+                        .map(|(i, call)| {
+                            let func = call.get("function");
+                            json!({
+                                "index": i,
+                                "id": call.get("id").cloned().unwrap_or_else(|| json!(format!("call_{i}"))),
+                                "type": "function",
+                                "function": {
+                                    "name": func.and_then(|f| f.get("name")).cloned().unwrap_or_else(|| json!("")),
+                                    "arguments": func.and_then(|f| f.get("arguments")).cloned().unwrap_or_else(|| json!("")),
+                                },
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if tool_deltas.is_empty() {
+                vec![
+                    openai_chunk_frame(
+                        id,
+                        model,
+                        json!({ "role": "assistant", "content": text }),
+                        Some(finish),
+                        usage,
+                    ),
+                    done_frame(),
+                ]
+            } else {
+                let mut frames = Vec::new();
+                let mut tool_delta = json!({ "tool_calls": tool_deltas });
+                if text.is_empty() {
+                    tool_delta["role"] = json!("assistant");
+                } else {
+                    frames.push(openai_chunk_frame(
+                        id,
+                        model,
+                        json!({ "role": "assistant", "content": text }),
+                        None,
+                        None,
+                    ));
+                }
+                frames.push(openai_chunk_frame(
+                    id,
+                    model,
+                    tool_delta,
+                    Some("tool_calls"),
+                    usage,
+                ));
+                frames.push(done_frame());
+                frames
+            }
+        }
         FormatLabel::Claude => render_claude_sse_frames(id, model, text, finish, client_json),
         FormatLabel::OpenAiResponses => vec![
             sse_event(
