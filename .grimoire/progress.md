@@ -9,13 +9,15 @@ Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (in-progress
 
 **Plan:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
 **Branch:** feat/privacy-firewall-phase2 (from feat/privacy-firewall-phase1)
-**Next:** T4 non-streaming restore.
+**Next:** T5 streaming restorer core.
 
 ### Log
 - 2026-12-21: Plan approved, all tasks native.
 - 2026-12-21: T1 native (single agent, no reviewer, small task); make test-rust passed (348). Redact acts like log_only until T3. Frontend privacy-pure.ts rejects "redact" until T7.
 - 2026-12-21: T2 native APPROVED; main asked one fix round (tool args byte-identical when no valid span; overlap tie-break = earliest start, then lowest Category, doc matches). make test-rust passed (369). known.rs SecretString now pub(super) + Clone/Eq/Hash.
 - 2026-12-21: T3 native APPROVED on first review; make test-rust passed per coder, privacy lib tests 78 passed after main renamed the phase 1 panic test (a scan panic is now a guard failure, HTTP 500 privacy_internal_error, not 502). Streaming map carried but unused until T6. Clippy --all-targets has errors in untouched test files (pre-existing).
+- 2026-12-21: T4 native APPROVED; main asked one fix round for a restore_invalid test (cfg(test) hook). make test-rust passed (398). Main made one vacuous assertion strict. Header adds `;restore_invalid=N` only when N>0.
+- Ruling: restore_client_json has no ClientFormat parameter - one walk covers 3 formats - cost if wrong: add it later (2026-12-21).
 
 ### Decisions
 

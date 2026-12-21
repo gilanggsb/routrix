@@ -43,6 +43,15 @@ async fn set_policy(db: &Database, policy: Value) {
 }
 
 async fn seed(db: &Database, keys: &dyn crate::keys::ExternalKeyProvider, port: u16) {
+    seed_provider(db, keys, port, "openai").await;
+}
+
+async fn seed_provider(
+    db: &Database,
+    keys: &dyn crate::keys::ExternalKeyProvider,
+    port: u16,
+    provider: &str,
+) {
     db.upsert_api_key(
         keys,
         &ApiKeyInput {
@@ -62,7 +71,7 @@ async fn seed(db: &Database, keys: &dyn crate::keys::ExternalKeyProvider, port: 
         keys,
         &ProviderConnectionInput {
             id: "conn-rl".to_owned(),
-            provider: "openai".to_owned(),
+            provider: provider.to_owned(),
             auth_type: "apikey".to_owned(),
             name: "RL".to_owned(),
             email: None,
@@ -811,5 +820,241 @@ async fn local_chat_redacts_with_global_policy() {
     assert!(!planted().iter().any(|value| upstream.contains(value)));
     assert!(upstream.contains("<RTX_EMAIL_1>"));
     assert!(!db_contains_planted(&f.db).await);
+    finish(f).await;
+}
+
+// ---- Redaction (phase 2, non-streaming restore) ----
+
+/// A scripted upstream answer in the provider's own format. The text and the tool call both
+/// carry the email placeholder, and the tool argument value is wrapped in JSON quotes.
+fn provider_answer(provider: &str) -> Value {
+    match provider {
+        "claude" => json!({"id":"m1","type":"message","role":"assistant","model":"gpt-primary",
+            "content":[
+                {"type":"text","text":"mail <RTX_EMAIL_1> done"},
+                {"type":"tool_use","id":"tu1","name":"send","input":{"to":"<RTX_EMAIL_1>"}}],
+            "stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":1}}),
+        "openai-responses" => {
+            json!({"id":"r1","object":"response","model":"gpt-primary","status":"completed",
+            "output":[
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"mail <RTX_EMAIL_1> done"}]},
+                {"type":"function_call","call_id":"c1","name":"send","arguments":"{\"to\":\"<RTX_EMAIL_1>\"}"}],
+            "usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}})
+        }
+        _ => json!({"id":"t","object":"chat.completion","model":"gpt-primary",
+            "choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
+                "content":"mail <RTX_EMAIL_1> done",
+                "tool_calls":[{"id":"c1","type":"function","function":{"name":"send","arguments":"{\"to\":\"<RTX_EMAIL_1>\"}"}}]}}],
+            "usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}),
+    }
+}
+
+/// Sends a non-streaming request to the endpoint of `client` format.
+async fn send_client(router: &Router, client: &str, model: &str, text: &str) -> Reply {
+    let (uri, body) = match client {
+        "claude" => (
+            "/v1/messages",
+            json!({"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": text}]}),
+        ),
+        "openai-responses" => ("/v1/responses", json!({"model": model, "input": text})),
+        _ => (
+            "/v1/chat/completions",
+            json!({"model": model, "messages": [{"role": "user", "content": text}]}),
+        ),
+    };
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(AUTHORIZATION, "Bearer sk-live-wire")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let header = response
+        .headers()
+        .get("x-routrix-privacy")
+        .map(|v| v.to_str().unwrap().to_owned());
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    Reply {
+        status,
+        header,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+/// The tool call argument object of a client format response: JSON text for OpenAI Chat
+/// and Responses, an object for Claude.
+fn tool_arguments(client: &str, body: &Value) -> Value {
+    let text_or_object = |value: &Value| match value {
+        Value::String(text) => serde_json::from_str(text).expect("tool arguments are valid JSON"),
+        other => other.clone(),
+    };
+    match client {
+        "claude" => text_or_object(&body["content"][1]["input"]),
+        "openai-responses" => text_or_object(&body["output"][1]["arguments"]),
+        _ => {
+            text_or_object(&body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+        }
+    }
+}
+
+fn answer_text(client: &str, body: &Value) -> String {
+    match client {
+        "claude" => body["content"][0]["text"].as_str(),
+        "openai-responses" => body["output"][0]["content"][0]["text"].as_str(),
+        _ => body["choices"][0]["message"]["content"].as_str(),
+    }
+    .unwrap_or_default()
+    .to_owned()
+}
+
+#[tokio::test]
+async fn restores_text_and_tool_args_for_each_client_format() {
+    let formats = ["openai", "claude", "openai-responses"];
+    let mut key_byte = 100u8;
+    for client in formats {
+        for provider in formats {
+            key_byte += 1;
+            let name = format!("privacy-restore-{client}-{provider}");
+            let wire = json_wire(&provider_answer(provider).to_string());
+            let (port, hits, server) = spawn_http_script_server(vec![wire]).await;
+            let (root, db, keys, router) = setup_outbound_db_router(
+                &name,
+                key_byte,
+                1_765_325_000,
+                "127.0.0.1:4315",
+                vec![localhost_entry("rl.example")],
+                vec![port],
+            )
+            .await;
+            seed_provider(&db, keys.as_ref(), port, provider).await;
+            set_policy(&db, redact_all()).await;
+            let f = Fixture {
+                root,
+                db,
+                router,
+                hits,
+                server,
+            };
+
+            let model = format!("{provider}/gpt-primary");
+            let reply = send_client(&f.router, client, &model, &format!("mail {EMAIL}")).await;
+            let case = format!("{client} client, {provider} provider");
+            assert_eq!(reply.status, StatusCode::OK, "{case}");
+            assert!(!upstream_body(&f).contains(EMAIL), "{case}");
+
+            let body: Value = serde_json::from_str(&reply.body).expect("json body");
+            assert!(!reply.body.contains("RTX_"), "{case}: placeholder left");
+            assert_eq!(
+                answer_text(client, &body),
+                format!("mail {EMAIL} done"),
+                "{case}"
+            );
+            assert_eq!(
+                tool_arguments(client, &body)["to"].as_str() == Some(EMAIL),
+                true,
+                "{case}: tool arguments"
+            );
+            assert_eq!(
+                reply.header.as_deref(),
+                Some("redacted=1;restored=2;unresolved=0"),
+                "{case}"
+            );
+            let rows = wait_for_rows(&f).await;
+            assert_eq!(rows[0].1["privacy"]["restore"]["restored"], 2, "{case}");
+            assert_eq!(rows[0].1["privacy"]["restore"]["restoreInvalid"], 0);
+            assert!(!db_contains_planted(&f.db).await, "{case}");
+            finish(f).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn invented_and_lowercase_placeholders_are_counted_not_restored() {
+    let answer = json!({"id":"t","object":"chat.completion","model":"gpt-primary",
+        "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
+            "content":"<RTX_EMAIL_1> <RTX_EMAIL_9> <rtx_email_1>"}}],
+        "usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}});
+    let f = fixture(
+        "privacy-restore-unresolved",
+        120,
+        Some(redact_all()),
+        json_wire(&answer.to_string()),
+    )
+    .await;
+    let reply = send_text(&f.router, false, &format!("mail {EMAIL}")).await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        body["choices"][0]["message"]["content"],
+        format!("{EMAIL} <RTX_EMAIL_9> <rtx_email_1>")
+    );
+    assert_eq!(
+        reply.header.as_deref(),
+        Some("redacted=1;restored=1;unresolved=1")
+    );
+    let rows = wait_for_rows(&f).await;
+    assert_eq!(rows[0].1["privacy"]["restore"]["nearMiss"], 1);
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn log_only_response_is_not_touched_by_restore() {
+    let f = fixture("privacy-restore-logonly", 121, None, json_wire(&ok_json())).await;
+    let reply = send_text(&f.router, false, &user_text()).await;
+    assert_eq!(
+        reply.header.as_deref(),
+        Some("redacted=0;restored=0;unresolved=0")
+    );
+    let rows = details(&f.db).await;
+    assert!(rows[0].1["privacy"].get("restore").is_none());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn restore_invalid_keeps_placeholders_and_is_reported() {
+    let answer = json!({"id":"t","object":"chat.completion","model":"gpt-primary",
+        "choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
+            "content":"mail <RTX_EMAIL_1> done",
+            "tool_calls":[{"id":"c1","type":"function","function":{"name":"send",
+                "arguments":"{\"to\":\"<RTX_EMAIL_1>\",\"m\":\"__force_restore_invalid__\"}"}}]}}],
+        "usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}});
+    let f = fixture(
+        "privacy-restore-invalid",
+        122,
+        Some(redact_all()),
+        json_wire(&answer.to_string()),
+    )
+    .await;
+    let reply = send_text(&f.router, false, &format!("mail {EMAIL}")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    // Restored once, in `content`; the invalid tool arguments keep the placeholder.
+    assert_eq!(
+        reply.body.matches(EMAIL).count(),
+        1,
+        "value restored only in content"
+    );
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    let message = &body["choices"][0]["message"];
+    assert_eq!(message["content"], format!("mail {EMAIL} done"));
+    let arguments = message["tool_calls"][0]["function"]["arguments"]
+        .as_str()
+        .unwrap();
+    assert!(arguments.contains("<RTX_EMAIL_1>"));
+    assert!(!arguments.contains(EMAIL));
+    assert_eq!(
+        reply.header.as_deref(),
+        Some("redacted=1;restored=1;unresolved=0;restore_invalid=1")
+    );
+    let rows = wait_for_rows(&f).await;
+    assert_eq!(rows[0].1["privacy"]["restore"]["restoreInvalid"], 1);
+    assert_eq!(rows[0].1["privacy"]["restore"]["restored"], 1);
+    assert!(!db_contains_planted(&f.db).await);
+    assert!(!console_contains_planted());
     finish(f).await;
 }

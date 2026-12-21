@@ -3,6 +3,7 @@ pub mod known;
 pub mod pii;
 pub mod policy;
 pub mod redact;
+pub mod restore;
 pub mod types;
 pub mod walk;
 
@@ -15,11 +16,14 @@ mod policy_tests;
 #[cfg(test)]
 mod redact_tests;
 #[cfg(test)]
+mod restore_tests;
+#[cfg(test)]
 mod tests;
 
 pub use guard::{GuardError, GuardReason};
 pub use pii::Detectors;
 pub use redact::RedactionMap;
+pub use restore::{RestoreStats, restore_client_json};
 pub use types::{Category, FieldPath, Finding};
 
 use crate::translate::NormalizedChatRequest;
@@ -79,9 +83,22 @@ impl PrivacyReport {
         !self.findings.is_empty()
     }
 
-    /// The value of the `X-Routrix-Privacy` response header. Restore counts come later.
+    /// The value of the `X-Routrix-Privacy` response header with no restore counts yet
+    /// (streaming).
     pub fn header_value(&self) -> String {
-        format!("redacted={};restored=0;unresolved=0", self.redacted)
+        self.header_value_with(RestoreStats::default())
+    }
+
+    /// The `X-Routrix-Privacy` header value with the restore counts of a finished response.
+    pub fn header_value_with(&self, restore: RestoreStats) -> String {
+        let mut value = format!(
+            "redacted={};restored={};unresolved={}",
+            self.redacted, restore.restored, restore.unresolved
+        );
+        if restore.restore_invalid > 0 {
+            value.push_str(&format!(";restore_invalid={}", restore.restore_invalid));
+        }
+        value
     }
 
     /// The `privacy` object stored in the request detail.

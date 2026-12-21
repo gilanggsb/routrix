@@ -20,7 +20,10 @@ use crate::{
     stream::collect_sse_frames,
 };
 
-use crate::features::privacy::{PrivacyReport, known::KnownCredentials, mask_text};
+use crate::features::privacy::{
+    PrivacyReport, RedactionMap, RestoreStats, known::KnownCredentials, mask_text,
+    restore_client_json,
+};
 
 use super::{
     admission,
@@ -183,13 +186,29 @@ async fn record_privacy_rejection(
     ctx.state.live_usage.notify_update();
 }
 
+/// Adds the `restore` counts to the `privacy` detail when this request was redacted.
+fn with_restore_detail(
+    privacy: Option<Value>,
+    restore: RestoreStats,
+    map: &RedactionMap,
+) -> Option<Value> {
+    let mut privacy = privacy?;
+    if !map.is_empty()
+        && let Some(object) = privacy.as_object_mut()
+    {
+        object.insert("restore".to_owned(), restore.to_detail_json());
+    }
+    Some(privacy)
+}
+
 /// Sets `X-Routrix-Privacy` when the firewall scanned the request.
 pub(super) fn with_privacy_header(
     mut response: Response,
     report: Option<&PrivacyReport>,
+    restore: RestoreStats,
 ) -> Response {
     if let Some(report) = report
-        && let Ok(value) = HeaderValue::from_str(&report.header_value())
+        && let Ok(value) = HeaderValue::from_str(&report.header_value_with(restore))
     {
         response
             .headers_mut()
@@ -414,7 +433,7 @@ pub(super) async fn finish_successful_candidate(
         return response;
     }
 
-    let client_json = match decode_non_streaming_response(
+    let mut client_json = match decode_non_streaming_response(
         byte_stream,
         candidate.format,
         ctx.client_format,
@@ -444,7 +463,11 @@ pub(super) async fn finish_successful_candidate(
         }
     };
 
-    if let Err(error) = record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await
+    // Usage counts are numbers, so restoring text first does not change them. The stats go
+    // to the request detail and the response header.
+    let restore = restore_client_json(&mut client_json, &ctx.redaction_map);
+    if let Err(error) =
+        record_success_usage(ctx, &candidate, &client_json, resp_headers_json, restore).await
     {
         guard.finish_error();
         console_log().push_stderr(
@@ -493,6 +516,7 @@ pub(super) async fn finish_successful_candidate(
     let response = with_privacy_header(
         (StatusCode::OK, Json(client_json)).into_response(),
         ctx.privacy.as_ref(),
+        restore,
     );
     match permit {
         Some(owner) => admission::attach(response, owner),
@@ -505,6 +529,7 @@ async fn record_success_usage(
     candidate: &ExecutionCandidate,
     client_json: &Value,
     resp_headers_json: Value,
+    restore: RestoreStats,
 ) -> Result<(), DbError> {
     let (prompt_tokens, completion_tokens, cached_tokens) =
         extract_usage_tokens_with_cached(ctx.client_format, client_json);
@@ -546,7 +571,7 @@ async fn record_success_usage(
                     },
                     "provider": { "response": { "headers": resp_headers_json, "status": 200 } }
                 }),
-                ctx.privacy_detail(),
+                with_restore_detail(ctx.privacy_detail(), restore, &ctx.redaction_map),
             ),
         })
         .await;
