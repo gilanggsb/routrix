@@ -69,7 +69,7 @@ use crate::{
     routes,
     shared::http::{
         ProductionState, production_state_with_outbound, production_state_with_persistence,
-        with_http_observability,
+        production_state_with_persistence_and_monitoring, with_http_observability,
     },
 };
 
@@ -315,6 +315,7 @@ pub fn production_router_with_client_ip_policy(
         trust_cf_connecting_ip,
         trusted_proxies,
         None,
+        None,
     )
 }
 
@@ -328,10 +329,25 @@ pub fn production_router_with_client_ip_policy_and_connections(
     trust_cf_connecting_ip: bool,
     trusted_proxies: crate::shared::http::TrustedProxies,
     active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    monitoring: Option<(
+        Arc<crate::shared::http::MonitoringTracker>,
+        Arc<crate::features::monitoring::HealthProbe>,
+        Arc<dyn crate::features::monitoring::persistence::PersistenceCoordinator>,
+    )>,
 ) -> Router {
-    let mut state = production_state_with_persistence(config, db, keys, clock)
-        .with_trust_cf_connecting_ip(trust_cf_connecting_ip)
-        .with_trusted_proxies(trusted_proxies);
+    let mut state = match monitoring {
+        Some((tracker, health, coordinator)) => production_state_with_persistence_and_monitoring(
+            config,
+            db,
+            keys,
+            clock,
+            Some((tracker, health)),
+        )
+        .with_monitoring_persistence(coordinator),
+        None => production_state_with_persistence(config, db, keys, clock),
+    }
+    .with_trust_cf_connecting_ip(trust_cf_connecting_ip)
+    .with_trusted_proxies(trusted_proxies);
     if let Some(counter) = active_connections {
         state = state.with_active_connections(counter);
     }

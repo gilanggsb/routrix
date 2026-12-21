@@ -49,7 +49,7 @@ pub use legacy_fixture::{AliasService, ChatCompletionsRequest, DashboardAuthVeri
 #[cfg(test)]
 pub(crate) use legacy_fixture::{ApiState, router_with_state};
 pub(crate) use live_usage::{ActiveRequestGuard, UsageLiveTracker};
-pub(crate) use monitoring::MonitoringTracker;
+pub use monitoring::{MonitoringRequest, MonitoringTracker, RequestOutcome};
 pub use observability::{
     REQUEST_ID_HEADER, RequestId, http_error_category, is_valid_request_id, with_http_observability,
 };
@@ -65,7 +65,7 @@ pub(crate) use state::production_state_with_outbound_and_limiter;
 pub use state::resolve_auth_config_path;
 pub(crate) use state::{
     Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
-    production_state_with_persistence,
+    production_state_with_persistence, production_state_with_persistence_and_monitoring,
 };
 pub use trusted_proxy::TrustedProxies;
 

@@ -48,8 +48,15 @@ impl Worker {
     pub(super) async fn bootstrap(&mut self, policy: Result<PersistencePolicy, DbError>) {
         if let Ok(policy) = policy {
             self.apply_policy(policy);
-            self.restore_pending = policy.interval.is_some();
-            if self.restore_pending && self.load_checkpoint(true).await.is_err() {
+            if policy.interval.is_none() {
+                if self.db.delete_monitoring_checkpoint().await.is_err() {
+                    self.report_error();
+                }
+                self.publish_storage();
+                return;
+            }
+            self.restore_pending = true;
+            if self.load_checkpoint(true).await.is_err() {
                 self.report_error();
             }
         } else {

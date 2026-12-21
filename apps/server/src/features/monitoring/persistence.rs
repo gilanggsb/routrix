@@ -103,7 +103,7 @@ fn policy_field(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PersistenceError {
+pub enum PersistenceError {
     Closed,
     AlreadyRunning,
     Database(DbError),
@@ -123,13 +123,13 @@ pub(crate) enum StorageStatus {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Summary {
+pub struct Summary {
     pub(crate) status: StorageStatus,
     pub(crate) last_saved_at_ms: Option<u64>,
     pub(crate) last_cleanup_at_ms: Option<u64>,
 }
 
-pub(crate) trait PersistenceCoordinator: Send + Sync {
+pub trait PersistenceCoordinator: Send + Sync {
     fn summary(&self) -> Summary;
     fn clear(&self) -> Pin<Box<dyn Future<Output = Result<(), PersistenceError>> + Send + '_>>;
     fn reconfigure(
@@ -145,7 +145,7 @@ pub(crate) trait PersistenceCoordinator: Send + Sync {
 }
 
 #[derive(Clone)]
-pub(crate) struct Coordinator {
+pub struct Coordinator {
     tx: mpsc::Sender<Command>,
     summary: watch::Receiver<Summary>,
 }
@@ -187,8 +187,8 @@ impl PersistenceCoordinator for Coordinator {
 }
 
 impl Coordinator {
-    /// Call after migration and before serving traffic. The returned task owns
-    /// the database lease until it exits; await it before closing the pool.
+    #[cfg(test)]
+    /// Call after migration and before serving traffic in persistence tests.
     pub(crate) async fn start(
         db: Arc<Database>,
         tracker: Arc<MonitoringTracker>,
@@ -196,6 +196,26 @@ impl Coordinator {
         policy: Result<PersistencePolicy, DbError>,
     ) -> Result<(Self, JoinHandle<()>), PersistenceError> {
         Self::launch(db, tracker, health, policy, Arc::new(wall_ms), None).await
+    }
+
+    pub async fn start_from_settings(
+        db: Arc<Database>,
+        tracker: Arc<MonitoringTracker>,
+        health: Arc<HealthProbe>,
+    ) -> Result<(Self, JoinHandle<()>), PersistenceError> {
+        let policy = match db.get_settings_projected().await {
+            Ok(settings) => settings
+                .as_object()
+                .ok_or(DbError::InvalidInput)
+                .and_then(PersistencePolicy::from_settings),
+            Err(error) => Err(error),
+        };
+        Self::launch(db, tracker, health, policy, Arc::new(wall_ms), None)
+            .await
+            .map_err(|error| match error {
+                PersistenceError::Database(error) => PersistenceError::Database(error),
+                other => other,
+            })
     }
 
     async fn launch(
@@ -233,10 +253,6 @@ impl Coordinator {
         *self.summary.borrow()
     }
 
-    pub(crate) fn subscribe_summary(&self) -> watch::Receiver<Summary> {
-        self.summary.clone()
-    }
-
     pub(crate) async fn reconfigure(
         &self,
         patch: Map<String, Value>,
@@ -259,7 +275,7 @@ impl Coordinator {
             .await
     }
 
-    pub(crate) async fn shutdown(&self) -> Result<(), PersistenceError> {
+    pub async fn shutdown(&self) -> Result<(), PersistenceError> {
         self.request(Command::Shutdown).await
     }
 

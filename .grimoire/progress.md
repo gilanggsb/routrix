@@ -13,7 +13,7 @@ Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md 
 **Started:** 2026-12-20 18:27 +07:00
 **Goal:** Restore bounded recent dashboard history after restart; the previous dashboard entry below is historical context for the same work.
 **Plan:** .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md
-**Next:** T5 — production startup restore and bounded graceful shutdown flush. T4 independently approved; monitoring settings 8/8, frontend precedence 93/93, check 0 diagnostics, formatting and diff checks passed.
+**Next:** T6 — Monitoring settings and retention UI/history display. T5 independently approved; production restart matrix 10/10, full workspace passed, and formatting/diff checks passed.
 
 ### Decisions
 
@@ -514,3 +514,21 @@ Implemented the approved T6 interaction behaviors on top of T5: chart hover/focu
 
 **Completed:** 2026-12-06 | **Started:** 2026-12-06
 **Summary:** Mencatat keputusan scope MVP, estimasi provisional, batas bukti dan otorisasi, serta menambahkan tautan minimal dari README audit; dokumentasi saja tanpa eksekusi.
+
+## T5 recovery: launcher shutdown coordination and private interface warnings
+
+**Updated:** 2026-12-20
+
+- Recovered T5 baseline from the existing T4 wiring: production startup now creates one monitoring tracker/health probe/coordinator after migration and legacy import, before listener bind; DB-less fixtures remain without a persistence worker.
+- Shutdown now preserves Tokio SIGINT/Ctrl-C/SIGTERM behavior, awaits the bounded coordinator shutdown command, then awaits worker completion with a bounded timeout and safe warning output.
+- Resolved the `Summary`/coordinator private-interface compile warning by making the injected coordinator seam and returned types visible across the library/binary boundary. Updated startup test call sites for the existing monitoring argument.
+- Focused `cargo test --workspace --offline --locked monitoring_restart` passed (no matching tests existed; compile and all filtered targets completed). Remaining T5 acceptance matrix coverage is still unimplemented in this checkout and should be added before T5 closure.
+
+## T5 recovery round 1: production launcher restart matrix
+
+**Updated:** 2026-12-21
+
+- Added the real isolated-DB child-process integration suite in `apps/server/tests/monitoring_restart.rs`; it launches only owned production children and covers restore/active exclusion, Off deletion, expired and corrupt checkpoint discard, crash-before-flush retention, DB-lock shutdown, SIGTERM/SIGINT with an open authenticated monitoring SSE, cancellation, and bounded drain assertions.
+- Fixed Off boot behavior so enabled persistence is never started for an Off policy and any durable monitoring checkpoint is deleted during bootstrap.
+- Applied one shared six-second shutdown budget after the five-second Axum drain bound; coordinator shutdown and worker join consume the remaining budget.
+- Evidence: focused restart filter runs 8 nonzero tests; full offline locked workspace passes. One earlier assertion-red run caught SSE frame buffering and was corrected before green.

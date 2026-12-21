@@ -308,10 +308,20 @@ pub(crate) fn production_state_with_persistence(
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     clock: Arc<dyn Clock>,
 ) -> ProductionState {
+    production_state_with_persistence_and_monitoring(config, db, keys, clock, None)
+}
+
+pub(crate) fn production_state_with_persistence_and_monitoring(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    monitoring: Option<(Arc<MonitoringTracker>, Arc<HealthProbe>)>,
+) -> ProductionState {
     let outbound = Arc::new(
         OutboundClient::new(Arc::new(SystemDnsResolver)).expect("valid TLS client configuration"),
     );
-    production_state_with_outbound(config, db, keys, outbound, clock)
+    production_state_with_outbound_and_monitoring(config, db, keys, outbound, clock, monitoring)
 }
 
 pub(crate) fn production_state_with_outbound(
@@ -331,6 +341,25 @@ pub(crate) fn production_state_with_outbound(
     )
 }
 
+pub(crate) fn production_state_with_outbound_and_monitoring(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+    monitoring: Option<(Arc<MonitoringTracker>, Arc<HealthProbe>)>,
+) -> ProductionState {
+    production_state_with_outbound_and_limiter_and_monitoring(
+        config,
+        db,
+        keys,
+        outbound,
+        clock,
+        Arc::new(MemoryLimiter::default()),
+        monitoring,
+    )
+}
+
 pub(crate) fn production_state_with_outbound_and_limiter(
     config: Option<AuthConfig>,
     db: Option<Arc<Database>>,
@@ -339,7 +368,32 @@ pub(crate) fn production_state_with_outbound_and_limiter(
     clock: Arc<dyn Clock>,
     key_limiter: Arc<dyn Limiter>,
 ) -> ProductionState {
+    production_state_with_outbound_and_limiter_and_monitoring(
+        config,
+        db,
+        keys,
+        outbound,
+        clock,
+        key_limiter,
+        None,
+    )
+}
+
+fn production_state_with_outbound_and_limiter_and_monitoring(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+    key_limiter: Arc<dyn Limiter>,
+    monitoring: Option<(Arc<MonitoringTracker>, Arc<HealthProbe>)>,
+) -> ProductionState {
     let monitoring_started = Instant::now();
+    let (monitoring, monitoring_health_probe) = monitoring.unwrap_or_else(|| {
+        let probe = Arc::new(HealthProbe::default());
+        probe.prime_baseline();
+        (Arc::new(MonitoringTracker::new()), probe)
+    });
     // The change-password gate: a flagged config (generated first-run password)
     // or one that still uses the public default password.
     let default_password = config.as_ref().is_some_and(|cfg| {
@@ -365,14 +419,10 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
         live_usage: Arc::new(UsageLiveTracker::new()),
         monitoring_started,
-        monitoring: Arc::new(MonitoringTracker::new()),
+        monitoring,
         monitoring_sse_clients: Arc::default(),
         monitoring_active_connections: None,
-        monitoring_health_probe: {
-            let probe = Arc::new(HealthProbe::default());
-            probe.prime_baseline();
-            probe
-        },
+        monitoring_health_probe,
         monitoring_persistence: None,
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,

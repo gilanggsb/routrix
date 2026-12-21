@@ -63,7 +63,7 @@ Path relatif: `S = apps/server/src`, `W = frontend/web`, `F = W/src/features`. U
 - Test: `monitoring_settings_auth`, `monitoring_settings_policy`: denied/cross-origin tanpa efek, enum invalid termasuk float/string/null, settings lama, rollback, import policy, bytes benar, TTL turun segera, clear menjaga usage/billing dan active.
 - Verify: `cargo test --workspace --offline --locked monitoring_settings` dan `cargo test --workspace --offline --locked settings` → lulus.
 
-### [ ] T5. Restore saat boot dan final flush berbatas waktu
+### [x] T5. Restore saat boot dan final flush berbatas waktu
 
 - Waits on: T4
 - Files: `apps/server/Cargo.toml`, `Cargo.lock`, `S/{main,api}.rs`, `S/shared/http/state.rs`, `S/features/monitoring/{persistence,stream}.rs`, baru `apps/server/tests/monitoring_restart.rs`.

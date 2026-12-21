@@ -112,7 +112,7 @@ impl Default for HealthState {
     }
 }
 
-pub(crate) struct HealthProbe {
+pub struct HealthProbe {
     probe: Box<dyn OsHealthProbe>,
     state: Mutex<HealthState>,
 }
@@ -168,7 +168,7 @@ impl HealthProbe {
 
     /// Capture an initial CPU/network baseline at server startup so the first
     /// dashboard snapshot taken >= 1s after boot already reports real rates.
-    pub(crate) fn prime_baseline(&self) {
+    pub fn prime_baseline(&self) {
         let now = Instant::now();
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.rate_baseline.is_some() {
