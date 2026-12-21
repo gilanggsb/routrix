@@ -282,7 +282,7 @@ Policy shape (JSON):
 - Global settings are stored as JSON in the `settings` table under the `privacyFirewall` key, with no migration.
 - Per-key overrides are stored in a new `apiKeys.privacyPolicy` column through a migration (schema version bump). NULL means use global.
 - The dashboard Local Chat has no key and uses the global settings.
-- Default for existing installs: `off`, so behavior does not change silently after an update. The dashboard offers a “Recommended” preset (all categories redact, IP log\_only).
+- Default for existing and new installs: `log_only`, which records findings but does not change traffic. The Settings card warns while the mode is not `off`, and a confirmation dialog appears on every mode change. The dashboard offers a “Recommended” preset (phase 1: Routrix credentials block, the rest log\_only; from phase 2: all categories redact, IP log\_only).
 
 ## Logs and dashboard
 
@@ -416,16 +416,29 @@ Privacy design:
 - Settings and custom rules: a few KB in the `settings` table.
 - Database: about 200 to 500 bytes per request in `requestDetails`, plus aggregate tables that grow per day, per key, and per rule, not per request.
 
-## Phased plan
+## Roadmap
+
+Detection ships first, so false-positive data comes from real traffic before anything is rewritten. Each phase leaves Routrix releasable.
 
 | Phase | Scope | How to verify |
 | --- | --- | --- |
-| 1. Foundation | Parse-once and render-per-candidate refactor, `privacy` module, placeholders and restorer (JSON and SSE for 3 client formats), EMAIL, PHONE, NIK, CARD patterns, global policy, request detail records | Round-trip tests for 3 client formats times 3 provider formats, streams with placeholders split at every byte position, check that no values are in the database |
-| 2. Secret catalog | Copy the Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` and `failsTokenEfficiency` filters, `FilterExpr` inventory, credentials known to Routrix, key-shape heuristic, custom rules, per-key policy, block mode, Privacy page (4 tabs), per-message cache | 1,766-case suite in CI, 100 KB benchmark under 5 ms |
-| 3. Optional NER | `Detector` trait for external detectors: HTTP adapter to the Presidio analyzer, or GLiNER through the `gline-rs` crate behind a Cargo feature flag; opt-in per key, timeout with a fail-closed or fail-open choice | Test Indonesian names and addresses, measure RAM and latency |
-| 4. Tuning | Looser placeholder matching if models often change them, finding count metrics, tuning of noisy rules | Request detail data from real use |
+| 1. Detection | Parse-once refactor, `privacy` module, EMAIL, PHONE, NIK, CARD, IP patterns, credentials known to Routrix, global policy with `off`, `log_only`, `block`, request detail records, error-preview scrub, Settings card with warning and confirmation dialog, Usage badge, fix for `tool_calls` in the OpenAI Chat stream fallback. Plan: `.grimoire/plans/20261221-01-privacy-firewall-phase1.md` | No planted value in the DB or logs in any mode, `block` sends nothing upstream, existing gateway tests unchanged |
+| 2. Reversible redaction | Placeholders, `RedactionMap`, restorer for JSON and SSE in 3 client formats, runtime guards, `onGuardFailure`, shadow round-trip check in `log_only`, system hint | Round trip for 3 client formats times 3 provider formats, streams split at every byte position, `proptest` round trip |
+| 3. Secret catalog | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` and `failsTokenEfficiency`, `FilterExpr` inventory, key-shape heuristic, custom rules, per-message cache | 1,766-case suite in CI, 100 KB benchmark under 5 ms |
+| 4. Per-key policy and Privacy page | Schema v8 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job | Migration and import tests, Findings tab reads only aggregate tables |
+| 5. Optional NER and tuning | `Detector` trait for external detectors (Presidio HTTP adapter or GLiNER through `gline-rs` behind a Cargo feature), looser placeholder matching, noisy-rule tuning | Indonesian names and addresses, RAM and latency measured, request detail data from real use |
 
-NER options for phase 3:
+Code facts that shape the phases (checked on `b8af5ed`):
+
+- The request is parsed up to three times today: once in `validate_chat_request` (`executor.rs:149`) and once per candidate in `build_upstream_request` (`executor_io.rs:46`). Phase 1 parses once.
+- `parse_request` already keeps only 7 fields, so rendering from the normalized request does not drop more than today.
+- No SSE frame is forwarded as raw bytes: same-format frames are still re-serialized (`streaming.rs:406`). The restorer needs hooks only in `emit_translated_sse_frames` and `finalize_stream_tail`.
+- No type wipes secrets on drop yet; `zeroize_bytes` is a free function. Phase 1 adds that type.
+- Provider error bodies (up to 4 KB) are stored in `requestDetails` after only a bearer and `sk-` scrub (`executor_io.rs:87`). Phase 1 runs the detectors on them.
+- Routrix API keys are stored only as hashes, so they are matched by format (`sk-` plus three groups of 12 hex characters) and then confirmed by hash lookup. Provider credentials are already decrypted per request in `load_active_connections_decrypted`, so no credential cache is needed.
+- Settings are not cached and the gateway does not read them today. Phase 1 adds a policy cache in `ProductionState`.
+
+NER options for phase 5:
 
 | Option | Size | Notes |
 | --- | --- | --- |
@@ -445,13 +458,20 @@ NER options for phase 3:
 - **Restore bugs on specific paths:** LiteLLM once failed to restore values on the native Anthropic path (issue #22821). Mitigation: round-trip tests cover every client and provider format pair, including passthrough, in streaming and non-streaming modes.
 - **Licenses:** Betterleaks MIT (include the license notice), `tiktoken-rs` MIT, `aho-corasick` and `regex` MIT or Apache-2.0, compatible with Routrix's Apache-2.0.
 
-## Open decisions
+## Decisions
 
-1. Placeholder format `<RTX_EMAIL_1>` or another form.
-2. Default for new installs: `off` (proposed) or `log_only`.
-3. NIK and card numbers: redact (proposed) or block.
-4. Do phase 3, or stop at phase 2.
-5. Phase order. Alternative for a faster release: start with secret detection in `log_only` and `block` modes only, because neither needs the `Restorer`. Reversible redaction and SSE restore, the hardest part, come later. The downside: the parse-once refactor still has to be done first.
+Settled on Dec 21, 2026:
+
+- Phase order: detection first (`log_only` and `block`), reversible redaction in phase 2.
+- Default for existing and new installs: `log_only`. The Settings card shows a persistent warning while the mode is not `off`, and a confirmation dialog appears when the mode changes.
+- Credentials known to Routrix default to `log_only`; the “Recommended” preset sets them to `block`.
+- Phase 1 configuration is a Settings card; the Privacy page comes in phase 4.
+
+Still open:
+
+1. Placeholder format `<RTX_EMAIL_1>` or another form (decide at the start of phase 2).
+2. NIK and card numbers in phase 2: redact (proposed) or block.
+3. Do phase 5, or stop at phase 4.
 
 ## References
 
