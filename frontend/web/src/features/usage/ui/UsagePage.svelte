@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { page } from '$app/state';
   import { Activity, FileText } from '@lucide/svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { USAGE_PERIOD_OPTIONS, UsageState } from '../state/usage-state.svelte';
@@ -12,14 +13,118 @@
   import UsageBreakdown from './UsageBreakdown.svelte';
   import './UsagePage.css';
 
-  const state = new UsageState();
+  const usageState = new UsageState();
+  let target = $derived(page.url.searchParams.get('target'));
+  let breakdownTarget = $derived(page.url.searchParams.get('tab') === 'breakdown' && target === 'models');
+  let focusedTarget = $state('');
+  let highlightGeneration = 0;
+  let highlightTimer: number | undefined;
+  let navigationKey = $derived(`${page.url.pathname}?${page.url.searchParams.toString()}`);
+  let focusedNavigationKey = $state('');
 
-  onMount(() => state.mount());
+  function nextFrame(signal: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve(false);
+        return;
+      }
+      const frame = requestAnimationFrame(() => {
+        signal.removeEventListener('abort', cancel);
+        resolve(!signal.aborted);
+      });
+      const cancel = () => {
+        cancelAnimationFrame(frame);
+        signal.removeEventListener('abort', cancel);
+        resolve(false);
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+  }
+
+  async function focusTarget(id: string, signal: AbortSignal): Promise<boolean> {
+    const element = document.getElementById(id);
+    if (!element || signal.aborted) return false;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let stableFrames = 0;
+    let previousHeight = element.getBoundingClientRect().height;
+    while (stableFrames < 4) {
+      if (!await nextFrame(signal)) return false;
+      if (signal.aborted) return false;
+      const currentHeight = element.getBoundingClientRect().height;
+      stableFrames = Math.abs(currentHeight - previousHeight) < 0.5 ? stableFrames + 1 : 0;
+      previousHeight = currentHeight;
+    }
+    if (signal.aborted || !document.getElementById(id)) return false;
+    element.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' });
+    if (!await nextFrame(signal) || !await nextFrame(signal)) return false;
+    if (signal.aborted) return false;
+    const focusable = element.querySelector<HTMLElement>('[tabindex], h2, h3') ?? element;
+    if (!focusable.hasAttribute('tabindex')) focusable.setAttribute('tabindex', '-1');
+    if (signal.aborted) return false;
+    focusable.focus({ preventScroll: true });
+    if (signal.aborted) return false;
+    const generation = ++highlightGeneration;
+    if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
+    focusedTarget = id;
+    highlightTimer = window.setTimeout(() => {
+      if (generation === highlightGeneration) {
+        focusedTarget = '';
+        highlightTimer = undefined;
+      }
+    }, 900);
+    return true;
+  }
+
+  $effect(() => {
+    const requested = page.url.searchParams.get('tab') === 'details' ? 'request-details' :
+      page.url.searchParams.get('tab') === 'breakdown' && page.url.searchParams.get('target') === 'models' ? 'usage-breakdown' :
+      page.url.searchParams.get('target') === 'chart' ? 'usage-chart' : '';
+    const key = navigationKey;
+    if (!requested || focusedNavigationKey === key) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const observer = new MutationObserver(() => {
+      if (signal.aborted || !document.getElementById(requested)) return;
+      observer.disconnect();
+      void tick().then(async () => {
+        if (signal.aborted) return;
+        const focused = await focusTarget(requested, signal);
+        if (focused && !signal.aborted) focusedNavigationKey = key;
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    void tick().then(async () => {
+      if (signal.aborted || !document.getElementById(requested)) return;
+      observer.disconnect();
+      const focused = await focusTarget(requested, signal);
+      if (focused && !signal.aborted) focusedNavigationKey = key;
+    });
+    return () => {
+      controller.abort();
+      observer.disconnect();
+      if (navigationKey !== key) {
+        if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
+        highlightTimer = undefined;
+        focusedTarget = '';
+      }
+    };
+  });
+
+  onMount(() => {
+    if (page.url.searchParams.get('tab') === 'details') usageState.activeTab = 'details';
+    return usageState.mount();
+  });
+
+  onDestroy(() => {
+    if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
+    highlightTimer = undefined;
+    focusedTarget = '';
+  });
 </script>
 
 <div class="usage-page">
-  <StatusBanner errorMsg={state.ui.errorMsg} notice={state.ui.notice} />
-  {#each [state.statsError, state.historyError, state.breakdownError] as error}
+  <StatusBanner errorMsg={usageState.ui.errorMsg} notice={usageState.ui.notice} />
+  {#each [usageState.statsError, usageState.historyError, usageState.breakdownError] as error}
     {#if error}<div class="rx-banner error" role="alert">{error}</div>{/if}
   {/each}
 
@@ -28,10 +133,10 @@
       <button
         type="button"
         role="tab"
-        aria-selected={state.activeTab === 'overview'}
+        aria-selected={usageState.activeTab === 'overview'}
         class="usage-seg-btn"
-        class:active={state.activeTab === 'overview'}
-        onclick={() => { state.activeTab = 'overview'; }}
+        class:active={usageState.activeTab === 'overview'}
+        onclick={() => { usageState.activeTab = 'overview'; }}
       >
         <Activity size={15} />
         <span>Overview</span>
@@ -39,15 +144,15 @@
       <button
         type="button"
         role="tab"
-        aria-selected={state.activeTab === 'details'}
+        aria-selected={usageState.activeTab === 'details'}
         class="usage-seg-btn"
-        class:active={state.activeTab === 'details'}
-        onclick={() => { state.activeTab = 'details'; }}
+        class:active={usageState.activeTab === 'details'}
+        onclick={() => { usageState.activeTab = 'details'; }}
       >
         <FileText size={15} />
         <span>Details</span>
-        {#if state.detailsPagination}
-          <span class="usage-tab-badge">{state.detailsPagination.total}</span>
+        {#if usageState.detailsPagination}
+          <span class="usage-tab-badge">{usageState.detailsPagination.total}</span>
         {/if}
       </button>
     </div>
@@ -56,10 +161,10 @@
       {#each USAGE_PERIOD_OPTIONS as opt}
         <button
           type="button"
-          aria-pressed={state.period === opt.value}
+          aria-pressed={usageState.period === opt.value}
           class="usage-seg-btn"
-          class:active={state.period === opt.value}
-          onclick={() => state.selectPeriod(opt.value)}
+          class:active={usageState.period === opt.value}
+          onclick={() => usageState.selectPeriod(opt.value)}
         >
           {opt.label}
         </button>
@@ -67,51 +172,58 @@
     </div>
   </div>
 
-  {#if state.activeTab === 'overview'}
-    <UsageStatsCards stats={state.stats} loading={state.statsLoading} />
+  {#if usageState.activeTab === 'overview'}
+    <UsageStatsCards stats={usageState.stats} loading={usageState.statsLoading} />
     <div class="usage-live-grid">
       <ProviderTopology
-        providers={state.topologyProviders}
-        activeRequests={state.liveSnapshot?.activeRequests ?? []}
-        lastProvider={state.liveSnapshot?.lastProvider ?? null}
-        errorProvider={state.liveSnapshot?.errorProvider ?? null}
-        loading={state.topologyLoading}
+        providers={usageState.topologyProviders}
+        activeRequests={usageState.liveSnapshot?.activeRequests ?? []}
+        lastProvider={usageState.liveSnapshot?.lastProvider ?? null}
+        errorProvider={usageState.liveSnapshot?.errorProvider ?? null}
+        loading={usageState.topologyLoading}
       />
       <RecentRequestsFeed
-        requests={state.recentFeed}
-        loading={state.statsLoading && !state.liveSnapshot}
+        requests={usageState.recentFeed}
+        loading={usageState.statsLoading && !usageState.liveSnapshot}
       />
     </div>
-    <DailyUsageChart stats={state.stats} loading={state.statsLoading} period={state.period} />
+    <div id="usage-chart" class:usage-target-highlight={focusedTarget === 'usage-chart'}>
+      <DailyUsageChart stats={usageState.stats} loading={usageState.statsLoading} period={usageState.period} />
+    </div>
+    <div id="usage-breakdown" class:usage-target-highlight={focusedTarget === 'usage-breakdown'}>
     <UsageBreakdown
-      breakdown={state.breakdown}
-      loading={state.breakdownLoading}
-      error={state.breakdownError}
+      breakdown={usageState.breakdown}
+      loading={usageState.breakdownLoading}
+      error={usageState.breakdownError}
+      initialDimension={breakdownTarget ? 'models' : undefined}
     />
+    </div>
   {:else}
+    <div id="request-details" class:usage-target-highlight={focusedTarget === 'request-details'}>
     <RequestDetailsPanel
-      details={state.details}
-      filters={state.detailFilters}
-      providerOptions={state.detailOptions.providers}
-      modelOptions={state.detailOptions.models}
-      optionsLoading={state.optionsLoading}
-      optionsError={state.optionsError}
-      pagination={state.detailsPagination}
-      loading={state.detailsLoading}
-      error={state.detailsError}
-      onfilter={state.changeDetailFilters}
-      onpage={state.changeDetailPage}
+      details={usageState.details}
+      filters={usageState.detailFilters}
+      providerOptions={usageState.detailOptions.providers}
+      modelOptions={usageState.detailOptions.models}
+      optionsLoading={usageState.optionsLoading}
+      optionsError={usageState.optionsError}
+      pagination={usageState.detailsPagination}
+      loading={usageState.detailsLoading}
+      error={usageState.detailsError}
+      onfilter={usageState.changeDetailFilters}
+      onpage={usageState.changeDetailPage}
       onrefresh={() =>
-        void state.refreshDetails(state.detailFilters, state.detailsPagination?.page ?? 1)}
-      onoptionsrefresh={() => void state.refreshDetailOptions()}
+        void usageState.refreshDetails(usageState.detailFilters, usageState.detailsPagination?.page ?? 1)}
+      onoptionsrefresh={() => void usageState.refreshDetailOptions()}
     />
+    </div>
     <UsageHistoryTable
-      history={state.history}
-      pagination={state.pagination}
-      loading={state.historyLoading}
-      error={state.historyError}
-      onpage={state.changePage}
-      onrefresh={() => void state.refresh()}
+      history={usageState.history}
+      pagination={usageState.pagination}
+      loading={usageState.historyLoading}
+      error={usageState.historyError}
+      onpage={usageState.changePage}
+      onrefresh={() => void usageState.refresh()}
     />
   {/if}
 </div>

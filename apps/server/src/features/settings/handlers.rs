@@ -57,7 +57,7 @@ fn ensure_restorable_size(envelope: &Value) -> Result<(), ApiError> {
         .map_err(|_| ApiError::Internal)?
         .len();
     if size > MAX_DATABASE_IMPORT_BYTES {
-        return Err(ApiError::TooLarge);
+        return Err(ApiError::BackupTooLarge);
     }
     Ok(())
 }
@@ -224,7 +224,15 @@ pub(crate) async fn database_import_route(
         Err(error) => return error.into_response(),
     };
     let result = async {
-        let payload = request_json_limited(request, MAX_DATABASE_IMPORT_BYTES).await?;
+        let payload = request_json_limited(request, MAX_DATABASE_IMPORT_BYTES)
+            .await
+            .map_err(|error| {
+                if error == ApiError::TooLarge {
+                    ApiError::BackupTooLarge
+                } else {
+                    error
+                }
+            })?;
         if is_bundle_v2(&payload) {
             // Open the envelope first: a wrong passphrase must fail before the DB is touched.
             let passphrase = backup_passphrase(&headers)?;
@@ -295,6 +303,9 @@ mod tests {
         let fits = json!({"ciphertext": "a".repeat(MAX_DATABASE_IMPORT_BYTES - 64)});
         assert!(ensure_restorable_size(&fits).is_ok());
         let too_big = json!({"ciphertext": "a".repeat(MAX_DATABASE_IMPORT_BYTES)});
-        assert_eq!(ensure_restorable_size(&too_big), Err(ApiError::TooLarge));
+        assert_eq!(
+            ensure_restorable_size(&too_big),
+            Err(ApiError::BackupTooLarge)
+        );
     }
 }

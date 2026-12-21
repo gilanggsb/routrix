@@ -8,6 +8,72 @@ import {
   needsOffConfirmation,
   type MonitoringRetentionValues
 } from '../src/features/settings/logic/monitoring-retention-pure.ts';
+import { clientBaseUrl, configurationChecklist, copyApiPath, overviewCost, topModels } from '../src/features/dashboard/logic/overview-pure.ts';
+
+it('keeps ambiguous pricing unknown and ranks truncated models by requests', () => {
+  assert.equal(overviewCost(0, 2), '—');
+  assert.equal(overviewCost(0, 0), '$0.0000');
+  assert.equal(overviewCost(0.5, 2), '$0.5000');
+  const items = [{ label: 'b', requests: 2 }, { label: 'a', requests: 8 }];
+  assert.deepEqual(topModels(items), [items[1], items[0]]);
+  assert.deepEqual(topModels([]), []);
+});
+
+import { providerOverview, displayProvider, displayRequestModel, recentOverviewRequests, validateLiveSnapshot } from '../src/features/dashboard/logic/overview-live.ts';
+
+it('summarizes enabled connections and limits snapshot activity without inventing model routes', () => {
+  assert.deepEqual(providerOverview([{ provider: 'a', isActive: true }, { provider: 'a', isActive: false }, { provider: 'b', isActive: false }]), [
+    { provider: 'a', enabled: 1, total: 2 }, { provider: 'b', enabled: 0, total: 1 }
+  ]);
+  assert.equal(displayRequestModel('alias', 'model'), 'alias → model');
+  assert.equal(displayRequestModel('model', 'model'), 'model');
+  assert.equal(displayRequestModel('alias', null), 'alias');
+  assert.equal(displayRequestModel(null, null), 'Unknown model');
+  assert.equal(displayRequestModel('alias', 'raw-id', [{ model: 'raw-id', requestedModel: 'alias' }]), 'alias → raw-id');
+  assert.equal(displayProvider('ALPHA', { alpha: 'Alpha Connection' }), 'Alpha Connection');
+  assert.equal(displayProvider('unknown', { alpha: 'Alpha Connection' }), 'unknown');
+  assert.equal(displayProvider('alpha', { ALPHA: 42, alpha: '  ' }), 'alpha');
+  assert.equal(displayProvider(null), 'Unknown provider');
+  const entries = Array.from({ length: 7 }, (_, i) => ({ timestamp: String(i), provider: null, model: 'm', status: 200, promptTokens: 0, completionTokens: 0, cachedTokens: 0 }));
+  assert.deepEqual(recentOverviewRequests(entries), entries.slice(0, 5));
+});
+
+it('validates every required stream field without rejecting nullable server fields', () => {
+  const active = { provider: '', model: '', requestedModel: null, startedAt: 0 };
+  const recent = { timestamp: '', provider: null, model: null, requestedModel: null, promptTokens: 0, completionTokens: 0, cachedTokens: 0, status: 0 };
+  const valid = { activeRequests: [active], recentRequests: [recent], lastProvider: null, errorProvider: null };
+  assert.equal(validateLiveSnapshot(valid), true);
+  for (const key of Object.keys(active)) assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(recent)) assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(valid)) assert.equal(validateLiveSnapshot({ ...valid, [key]: undefined }), false, key);
+  assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, status: NaN }] }), false);
+  assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, startedAt: Infinity }] }), false);
+});
+
+describe('dashboard overview', () => {
+
+  it('shows configuration checklist only with known incomplete counts', () => {
+    assert.deepEqual(configurationChecklist(0, 0), { providers: true, keys: true });
+    assert.deepEqual(configurationChecklist(1, 0), { providers: false, keys: true });
+    assert.equal(configurationChecklist(1, 1), null);
+    assert.equal(configurationChecklist(null, 0), null);
+    assert.equal(configurationChecklist(0, null), null);
+  });
+
+  it('reports clipboard failure instead of pretending success', async () => {
+    assert.equal(await copyApiPath('/v1', { writeText: async () => {} }), true);
+    assert.equal(await copyApiPath('/v1', { writeText: async () => { throw new Error('denied'); } }), false);
+    assert.equal(await copyApiPath('/v1', undefined), false);
+  });
+
+  it('derives Base URL only from pure http/https origins and falls back to /v1', () => {
+    assert.deepEqual(clientBaseUrl('https://routrix.example.com'), { label: 'Base URL', value: 'https://routrix.example.com/v1' });
+    assert.deepEqual(clientBaseUrl('http://127.0.0.1:20127/'), { label: 'Base URL', value: 'http://127.0.0.1:20127/v1' });
+    for (const invalid of [null, undefined, '', 'not-a-url', 'ftp://routrix.example.com', 'https://routrix.example.com/api', 'https://user:pass@routrix.example.com', 'https://routrix.example.com?x=1', 'https://routrix.example.com#hash']) {
+      assert.deepEqual(clientBaseUrl(invalid), { label: 'API Path', value: '/v1' }, String(invalid));
+    }
+  });
+});
 
 import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
 import { buildTopologyLayout, deduplicateTopologyProviders, formatRelativeAge, normalizeLiveSnapshot } from '../src/features/usage/logic/topology.ts';
@@ -25,6 +91,13 @@ import {
   probeHealth
 } from '../src/features/dashboard/logic/shell.ts';
 import {
+  getProviderIconSrc,
+  markProviderIconMissing,
+  resetMissingProviderIcons,
+  resolveProviderIconId
+} from '../src/features/providers/logic/provider-icon.ts';
+import {
+  BUILTIN_PROVIDER_DEFS,
   appendModelsPathIfEligible,
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
@@ -40,6 +113,7 @@ import {
   nodeDraftFromModel,
   normalizeProviderModelIds,
   parseFetchedModelIds,
+  resolveBaseUrlForProviderChange,
   resolveProviderModelPrefix,
   summarizeProviderStats
 } from '../src/features/providers/logic/providers-pure.ts';
@@ -495,6 +569,67 @@ describe('providers and keys pure logic', () => {
     assert.equal(filterProviderCards(catalog.customCards, 'premkey', 'connected').length, 1);
     assert.equal(filterProviderCards(catalog.builtinCards, '', 'disabled').map((c) => c.id).join(','), 'custom-legacy');
     assert.equal(filterProviderCards(catalog.builtinCards, 'claude', 'empty').length, 1);
+  });
+
+  it('exposes expanded built-in providers grouped into freeTierCards and apiKeyCards with connected-first sorting', () => {
+    const ids = BUILTIN_PROVIDER_DEFS.map((d) => d.id);
+    assert.ok(ids.length >= 28);
+    assert.equal(new Set(ids).size, ids.length, 'provider IDs must be unique');
+    assert.ok(ids.includes('openrouter'));
+    assert.ok(ids.includes('deepseek'));
+    assert.ok(ids.includes('gemini'));
+    assert.ok(ids.includes('groq'));
+
+    const catalog = buildProviderCatalog(
+      [
+        {
+          id: 'c-ds-1',
+          provider: 'deepseek',
+          authType: 'apikey',
+          name: 'DS Main',
+          email: null,
+          priority: 1,
+          isActive: true,
+          data: { baseUrl: 'https://api.deepseek.com' },
+          createdAt: '',
+          updatedAt: ''
+        },
+        {
+          id: 'c-gq-1',
+          provider: 'groq',
+          authType: 'apikey',
+          name: 'Groq Free',
+          email: null,
+          priority: 1,
+          isActive: true,
+          data: { baseUrl: 'https://api.groq.com/openai/v1' },
+          createdAt: '',
+          updatedAt: ''
+        }
+      ],
+      []
+    );
+
+    assert.ok(catalog.freeTierCards.length >= 8);
+    assert.ok(catalog.apiKeyCards.length >= 20);
+    assert.equal(catalog.freeTierCards[0].id, 'groq', 'connected free-tier provider sorts first');
+    assert.equal(catalog.apiKeyCards[0].id, 'deepseek', 'connected api-key provider sorts first');
+    assert.equal(catalog.freeTierCards.find((c) => c.id === 'openrouter')?.iconId, 'openrouter');
+  });
+
+  it('auto-syncs baseUrl when switching provider unless user entered a custom URL', () => {
+    assert.equal(
+      resolveBaseUrlForProviderChange('openai', 'deepseek', 'https://api.openai.com/v1'),
+      'https://api.deepseek.com'
+    );
+    assert.equal(
+      resolveBaseUrlForProviderChange('openai', 'openrouter', ''),
+      'https://openrouter.ai/api/v1'
+    );
+    assert.equal(
+      resolveBaseUrlForProviderChange('openai', 'deepseek', 'https://my-custom-proxy.example.com/v1'),
+      'https://my-custom-proxy.example.com/v1'
+    );
   });
 
   it('builds api key draft and converts blank accessAllow to null', () => {
@@ -1771,6 +1906,29 @@ describe('shared user-timezone datetime helpers and detail blocks', () => {
     assert.ok(blocks.errorBodyText?.includes('Invalid API key'));
     assert.ok(blocks.requestSummary.includes('Fast → cx/gpt-6.1-sol'));
     assert.ok(blocks.responseSummary.includes('Error body captured'));
+  });
+
+  it('resolves provider icon aliases, sanitizes unsafe IDs, and caches missing icons', () => {
+    resetMissingProviderIcons();
+    assert.equal(resolveProviderIconId('openai'), 'openai');
+    assert.equal(resolveProviderIconId('openai-compatible'), 'oai-cc');
+    assert.equal(resolveProviderIconId('openai-responses'), 'oai-r');
+    assert.equal(resolveProviderIconId('anthropic-compatible'), 'anthropic-m');
+    assert.equal(resolveProviderIconId('vercel-ai-gateway'), 'vercel');
+    assert.equal(resolveProviderIconId('  DeepSeek  '), 'deepseek');
+    assert.equal(getProviderIconSrc('openai-compatible'), '/providers/oai-cc.png');
+
+    // Path traversal or unsafe characters are rejected
+    assert.equal(resolveProviderIconId('../secret'), '');
+    assert.equal(getProviderIconSrc('foo/bar'), null);
+    assert.equal(getProviderIconSrc(''), null);
+
+    // Session cache remembers 404s for both original ID and its alias
+    markProviderIconMissing('vercel-ai-gateway');
+    assert.equal(getProviderIconSrc('vercel-ai-gateway'), null);
+    assert.equal(getProviderIconSrc('vercel'), null);
+    resetMissingProviderIcons();
+    assert.equal(getProviderIconSrc('vercel-ai-gateway'), '/providers/vercel.png');
   });
 });
 

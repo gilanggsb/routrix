@@ -124,7 +124,7 @@ export async function loadImportJsonFile(ui: ActionState, file: File): Promise<s
   ui.errorMsg = '';
   ui.notice = '';
   if (file.size > MAX_IMPORT_FILE_BYTES) {
-    ui.errorMsg = 'Selected JSON file exceeds the 16 MiB import limit.';
+    ui.errorMsg = 'Selected JSON file exceeds the 32 MiB import limit.';
     return null;
   }
   const text = await file.text();

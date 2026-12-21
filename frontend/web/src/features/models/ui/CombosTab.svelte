@@ -15,6 +15,7 @@
     onstrategyChange: (combo: ComboItem, nextKind: string) => void;
     ondelete: (id: string) => void;
     ondeleteSelected: (ids: string[]) => void;
+    highlightedId?: string | null;
   }
 
   let {
@@ -25,7 +26,8 @@
     onedit,
     onstrategyChange,
     ondelete,
-    ondeleteSelected
+    ondeleteSelected,
+    highlightedId = null
   }: Props = $props();
 
   let searchQuery = $state('');
@@ -122,6 +124,7 @@
       {#each filteredCombos as combo (combo.id)}
         <ComboRow
           {combo}
+          highlighted={highlightedId === combo.id}
           selected={visibleSelectedIds.includes(combo.id)}
           {busy}
           ontoggleSelect={toggleSelectOne}

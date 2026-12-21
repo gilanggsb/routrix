@@ -1,5 +1,5 @@
 export const DATABASE_EXPORT_FILENAME = 'routrix-database-export.json';
-export const MAX_IMPORT_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_IMPORT_FILE_BYTES = 32 * 1024 * 1024;
 export const MIN_BACKUP_PASSPHRASE_LENGTH = 12;
 
 export type DefaultFallbackStrategy = 'fallback' | 'round-robin';
