@@ -34,7 +34,8 @@ fn gateway_key_regex() -> &'static Regex {
 }
 
 /// A secret string that is overwritten with zeros when dropped.
-struct SecretString(String);
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct SecretString(pub(super) String);
 
 impl Drop for SecretString {
     fn drop(&mut self) {

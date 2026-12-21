@@ -22,16 +22,28 @@ impl Category {
             Self::Credential => "credential",
         }
     }
+
+    /// Type name used inside redaction placeholders, for example `EMAIL` in `<RTX_EMAIL_1>`.
+    pub fn placeholder_type(self) -> &'static str {
+        match self {
+            Self::Email => "EMAIL",
+            Self::Phone => "PHONE",
+            Self::Nik => "NIK",
+            Self::Card => "CARD",
+            Self::Ip => "IP",
+            Self::Credential => "SECRET",
+        }
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Segment {
     Key(String),
     Index(usize),
 }
 
 /// Location of a scanned string inside a request, rendered like `messages[4].content`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct FieldPath(Vec<Segment>);
 
 impl FieldPath {

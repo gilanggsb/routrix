@@ -30,7 +30,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: stored phase 1 policy without `redact`: parses unchanged.
 - Verify: `make test-rust` -> pass
 
-### [ ] T2. Placeholders, RedactionMap, and in-place redaction (CODER: native)
+### [x] T2. Placeholders, RedactionMap, and in-place redaction (CODER: native)
 
 - Waits on: T1
 - Files: `features/privacy/redact.rs`, `redact_tests.rs` (new), `walk.rs`, `types.rs`, `mod.rs` (edit)

@@ -1,6 +1,7 @@
 pub mod known;
 pub mod pii;
 pub mod policy;
+pub mod redact;
 pub mod types;
 pub mod walk;
 
@@ -8,6 +9,8 @@ pub mod walk;
 mod known_tests;
 #[cfg(test)]
 mod policy_tests;
+#[cfg(test)]
+mod redact_tests;
 #[cfg(test)]
 mod tests;
 

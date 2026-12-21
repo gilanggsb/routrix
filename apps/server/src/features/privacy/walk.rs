@@ -58,3 +58,85 @@ fn walk_value(value: &Value, path: &mut FieldPath, visit: &mut dyn FnMut(&FieldP
         Value::Bool(_) | Value::Null => {}
     }
 }
+
+/// Same fields, same order, and same decoded text as `walk_request`, but `visit` may rewrite
+/// the text. `visit` returns `true` when it changed the text. Finding ranges from
+/// `walk_request` therefore line up with the text passed here.
+///
+/// Tool call arguments are parsed, string leaves are visited decoded, and the JSON is
+/// serialized again only when a leaf changed. Invalid JSON is visited as raw text.
+pub fn walk_request_mut(
+    req: &mut NormalizedChatRequest,
+    visit: &mut dyn FnMut(&FieldPath, &mut String) -> bool,
+) {
+    if let Some(system) = &mut req.system {
+        visit(&FieldPath::new().key("system"), system);
+    }
+    for (i, message) in req.messages.iter_mut().enumerate() {
+        let base = FieldPath::new().key("messages").index(i);
+        visit(&base.clone().key("content"), &mut message.content);
+        if let Some(reasoning) = &mut message.reasoning_content {
+            visit(&base.clone().key("reasoning_content"), reasoning);
+        }
+        for (j, call) in message.tool_calls.iter_mut().enumerate() {
+            let call_path = base.clone().key("tool_calls").index(j);
+            visit(&call_path.clone().key("id"), &mut call.id);
+            visit(&call_path.clone().key("name"), &mut call.name);
+            let args_path = call_path.key("arguments");
+            match serde_json::from_str::<Value>(&call.arguments) {
+                Ok(mut value) => {
+                    if walk_value_mut(&mut value, &mut args_path.clone(), visit) {
+                        call.arguments = value.to_string();
+                    }
+                }
+                Err(_) => {
+                    visit(&args_path, &mut call.arguments);
+                }
+            }
+        }
+    }
+    for (i, tool) in req.tools.iter_mut().enumerate() {
+        let base = FieldPath::new().key("tools").index(i);
+        visit(&base.clone().key("name"), &mut tool.name);
+        if let Some(description) = &mut tool.description {
+            visit(&base.clone().key("description"), description);
+        }
+        walk_value_mut(&mut tool.parameters, &mut base.key("parameters"), visit);
+    }
+}
+
+/// Returns `true` when any leaf changed.
+fn walk_value_mut(
+    value: &mut Value,
+    path: &mut FieldPath,
+    visit: &mut dyn FnMut(&FieldPath, &mut String) -> bool,
+) -> bool {
+    let mut changed = false;
+    match value {
+        Value::String(text) => changed = visit(path, text),
+        Value::Number(number) => {
+            // A number is visited as text. A rewritten number becomes a JSON string.
+            let mut text = number.to_string();
+            if visit(path, &mut text) {
+                *value = Value::String(text);
+                changed = true;
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter_mut().enumerate() {
+                path.push_index(i);
+                changed |= walk_value_mut(item, path, visit);
+                path.pop();
+            }
+        }
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                path.push_key(key);
+                changed |= walk_value_mut(item, path, visit);
+                path.pop();
+            }
+        }
+        Value::Bool(_) | Value::Null => {}
+    }
+    changed
+}
