@@ -461,7 +461,12 @@ async fn preheader_failure_holds_admission(timeout_failure: bool) {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let expected = if timeout_failure {
+        StatusCode::GATEWAY_TIMEOUT
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    assert_eq!(response.status(), expected);
     let _ = to_bytes(response.into_body(), 65536).await.unwrap();
     if timeout_failure {
         close_tx.take().unwrap().send(()).unwrap();

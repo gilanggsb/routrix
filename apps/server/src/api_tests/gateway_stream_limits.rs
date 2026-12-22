@@ -281,3 +281,66 @@ async fn faulty_upstreams_end_with_one_error_in_every_protocol() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// Asks the two-candidate combo. The upstream never answers the first
+/// `silent` connections and sends 502 on the others.
+async fn ask_slow_upstream(silent: usize, stream: bool) -> (StatusCode, String, usize) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let upstream = tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            if held.len() >= silent {
+                let mut request = [0; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+            held.push(socket);
+        }
+    });
+    let limits = StreamLimits {
+        handshake_timeout: Duration::from_millis(300),
+        ..Default::default()
+    };
+    let (router, db, root, monitoring) = gateway(port, limits).await;
+    let raw = json!({
+        "model": "smart",
+        "stream": stream,
+        "messages": [{"role": "user", "content": "hi"}]
+    })
+    .to_string();
+    let mut request: Request<Body> =
+        production_request(Method::POST, routes::V1_CHAT_COMPLETIONS, &raw);
+    request
+        .headers_mut()
+        .insert(AUTHORIZATION, "Bearer sk-live-wire".parse().unwrap());
+    let response = router.oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let trace = serde_json::to_value(monitoring.snapshot().recent_requests).unwrap();
+    let attempts = trace[0].to_string().matches("\"attempt\"").count();
+    upstream.abort();
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+    (status, String::from_utf8(body.to_vec()).unwrap(), attempts)
+}
+
+#[tokio::test]
+async fn candidates_that_all_time_out_end_in_504() {
+    for stream in [true, false] {
+        let (status, body, attempts) = ask_slow_upstream(2, stream).await;
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "stream: {stream}");
+        assert!(body.contains("upstream request timed out"), "{body}");
+        assert_eq!(attempts, 2);
+    }
+}
+
+#[tokio::test]
+async fn a_timeout_followed_by_another_failure_stays_502() {
+    let (status, body, _) = ask_slow_upstream(1, true).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(body.contains("upstream request failed"), "{body}");
+}

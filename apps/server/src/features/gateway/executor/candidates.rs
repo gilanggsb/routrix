@@ -39,6 +39,7 @@ pub(super) async fn run_candidate_loop(
 ) -> Response {
     let mut saw_rate_limit = false;
     let mut last_upstream_rejection: Option<StatusCode> = None;
+    let mut timeouts = 0;
 
     let total = candidates.len();
     for (index, candidate) in candidates.into_iter().enumerate() {
@@ -61,6 +62,10 @@ pub(super) async fn run_candidate_loop(
         .await
         {
             AttemptControl::RetryNext(status, detail) => (status, detail),
+            AttemptControl::TimedOut => {
+                timeouts += 1;
+                (None, Some(OutboundError::Timeout.to_string()))
+            }
             AttemptControl::Respond(resp) => return resp,
             AttemptControl::Ready(mut byte_stream, guard) => {
                 // Held back only while another candidate can still take over.
@@ -107,7 +112,11 @@ pub(super) async fn run_candidate_loop(
         log_retry(ctx, &candidate, status, has_next, detail);
     }
 
-    let response = exhausted_candidates_response(saw_rate_limit, last_upstream_rejection);
+    let response = if total > 0 && timeouts == total {
+        ApiError::GatewayTimeout.into_response()
+    } else {
+        exhausted_candidates_response(saw_rate_limit, last_upstream_rejection)
+    };
     log_exhausted(ctx, &response);
     response
 }
@@ -239,6 +248,10 @@ async fn open_upstream(
             Err(AttemptControl::Respond(
                 ApiError::InvalidInput.into_response(),
             ))
+        }
+        Err(OutboundError::Timeout) => {
+            guard.finish_error();
+            Err(AttemptControl::TimedOut)
         }
         Err(error) => {
             guard.finish_error();

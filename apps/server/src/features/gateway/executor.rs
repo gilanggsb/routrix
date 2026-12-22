@@ -108,6 +108,8 @@ impl<'a> ExecutionContext<'a> {
 
 enum AttemptControl {
     RetryNext(Option<StatusCode>, Option<String>),
+    /// The upstream did not answer in time. Moves on like `RetryNext`.
+    TimedOut,
     Respond(Response),
     Ready(OutboundByteStream, ActiveRequestGuard),
 }
