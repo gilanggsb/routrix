@@ -24,6 +24,8 @@ pub(super) enum Lane {
     ReasoningSummary(u64),
     Refusal(u64),
     ToolArgs(u64),
+    /// The tool name (`function.name`). It is plain text, not JSON text.
+    ToolName(u64),
 }
 
 /// One stream of deltas that is restored on its own: choice, block, or output item `group`.
@@ -95,6 +97,8 @@ impl Adapter for OpenAiChat {
             for (field, lane) in [
                 ("content", Lane::Text(0)),
                 ("reasoning_content", Lane::Reasoning(0)),
+                // Some OpenAI-compatible providers send `reasoning` instead, or next to it.
+                ("reasoning", Lane::Reasoning(1)),
             ] {
                 if is_string(choice, &format!("/delta/{field}")) {
                     slots.push(Slot {
@@ -108,8 +112,18 @@ impl Adapter for OpenAiChat {
                 .pointer("/delta/tool_calls")
                 .and_then(Value::as_array);
             for (k, call) in calls.into_iter().flatten().enumerate() {
+                let j = number(call, "index").unwrap_or(k as u64);
+                if is_string(call, "/function/name") {
+                    slots.push(Slot {
+                        key: ChannelKey {
+                            group,
+                            lane: Lane::ToolName(j),
+                        },
+                        pointer: format!("{delta}/tool_calls/{k}/function/name"),
+                        json_text: false,
+                    });
+                }
                 if is_string(call, "/function/arguments") {
-                    let j = number(call, "index").unwrap_or(k as u64);
                     slots.push(Slot {
                         key: ChannelKey {
                             group,
@@ -154,7 +168,9 @@ impl Adapter for OpenAiChat {
                         call.remove("id");
                         call.remove("type");
                     }
+                    // A name slot is emptied by the restorer when it is not the flushed one.
                     if let Some(function) = call.get_mut("function").and_then(Value::as_object_mut)
+                        && function.get("name").and_then(Value::as_str) == Some("")
                     {
                         function.remove("name");
                     }

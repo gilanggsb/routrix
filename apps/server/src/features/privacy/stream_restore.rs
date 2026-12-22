@@ -216,8 +216,11 @@ pub struct StreamRestorer {
     channels: BTreeMap<ChannelKey, Channel>,
     /// Counts from delta channels.
     delta_stats: RestoreStats,
-    /// Counts from full-text frames. They repeat what the deltas said, so `stats` takes the
-    /// larger of the two per field instead of adding them.
+    /// Counts from full-text frames, as the largest single frame per field. Full-text frames
+    /// (`.done` events, `response.completed`) repeat what the deltas and each other said, so
+    /// they are never added up: a frame that only repeats content adds nothing, and the
+    /// final frame that holds the whole output sets the bar. `stats` takes the larger of this
+    /// and the delta counts per field.
     full_stats: RestoreStats,
     unparsed: u32,
 }
@@ -359,11 +362,11 @@ impl StreamRestorer {
 
     fn restore_full_text(&mut self, json: &mut Value) -> bool {
         let stats = restore_client_json(json, &self.map);
-        let total = &mut self.full_stats;
-        total.restored += stats.restored;
-        total.unresolved += stats.unresolved;
-        total.near_miss += stats.near_miss;
-        total.restore_invalid += stats.restore_invalid;
+        let largest = &mut self.full_stats;
+        largest.restored = largest.restored.max(stats.restored);
+        largest.unresolved = largest.unresolved.max(stats.unresolved);
+        largest.near_miss = largest.near_miss.max(stats.near_miss);
+        largest.restore_invalid = largest.restore_invalid.max(stats.restore_invalid);
         stats.restored > 0
     }
 
@@ -409,7 +412,6 @@ impl StreamRestorer {
     /// only this channel's text set.
     fn tail_frame(&self, flushed: Flushed) -> Option<SseFrame> {
         let Template { mut frame, event } = flushed.template?;
-        self.adapter.strip_identity(&mut frame);
         for slot in self.adapter.slots(&frame) {
             if let Some(Value::String(text)) = frame.pointer_mut(&slot.pointer) {
                 *text = if slot.key == flushed.key {
@@ -419,6 +421,8 @@ impl StreamRestorer {
                 };
             }
         }
+        // Identity goes after the slots are set: an emptied tool name is dropped with it.
+        self.adapter.strip_identity(&mut frame);
         Some(SseFrame {
             event,
             data: frame.to_string(),
