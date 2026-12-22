@@ -436,6 +436,24 @@
   color: var(--rx-text);
 }
 
+.reply-reasoning {
+  display: grid;
+  justify-items: start;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.reply-body.reply-reasoning-body {
+  color: var(--rx-text-muted);
+  border-left: 1px solid var(--rx-border-strong);
+  padding-left: 0.65rem;
+}
+
+.reply-note {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
 .playground-alert {
   padding: 0.65rem 0.85rem;
   border-left: 0.25rem solid #f87171;

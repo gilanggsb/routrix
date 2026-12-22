@@ -7,16 +7,19 @@ import {
   loadChatModels,
   selectableModelCategory,
   sendGatewayChatAction,
-  type ChatCompletionMessage,
+  type ChatTurn,
   type ChatUsageSummary,
   type SelectableModelOption
 } from '../logic/chat';
 import { dashboardSession } from './dashboard-session.svelte';
 
 export interface ChatPaneState {
-  turns: ChatCompletionMessage[];
+  turns: ChatTurn[];
   streamingDraft: string;
+  streamingReasoning: string;
   failedPrompt: string;
+  /** Partial reply of a failed turn. Shown only, never part of the history. */
+  failedReply: { content: string; reasoning: string } | null;
   errorMsg: string;
   replyModel: string | null;
   usage: ChatUsageSummary | null;
@@ -26,7 +29,9 @@ export function createPaneState(): ChatPaneState {
   return {
     turns: [],
     streamingDraft: '',
+    streamingReasoning: '',
     failedPrompt: '',
+    failedReply: null,
     errorMsg: '',
     replyModel: null,
     usage: null
@@ -111,27 +116,39 @@ export class ChatState {
     try {
       const outcome = await sendGatewayChatAction(request, (delta) => {
         pane.streamingDraft = delta.content;
+        pane.streamingReasoning = delta.reasoning ?? '';
         if (delta.model) pane.replyModel = delta.model;
         if (delta.usage) pane.usage = delta.usage;
       });
       if (outcome.kind === 'signed-out') return 'signed-out';
       if (outcome.kind === 'error') {
         pane.streamingDraft = '';
+        pane.streamingReasoning = '';
         pane.failedPrompt = promptText;
+        pane.failedReply = outcome.partial ?? null;
         pane.errorMsg = `Gateway error (${outcome.status}): ${outcome.error}`;
         return 'done';
       }
       pane.turns = [
         ...pane.turns,
         { role: 'user', content: promptText },
-        { role: 'assistant', content: outcome.content }
+        {
+          role: 'assistant',
+          content: outcome.content,
+          ...(outcome.reasoning ? { reasoning: outcome.reasoning } : {})
+        }
       ];
       pane.streamingDraft = '';
+      pane.streamingReasoning = '';
       pane.replyModel = outcome.model ?? request.model;
       pane.usage = outcome.usage;
       return 'done';
     } catch (error) {
+      if (pane.streamingDraft || pane.streamingReasoning) {
+        pane.failedReply = { content: pane.streamingDraft, reasoning: pane.streamingReasoning };
+      }
       pane.streamingDraft = '';
+      pane.streamingReasoning = '';
       pane.failedPrompt = promptText;
       pane.errorMsg =
         error instanceof Error && error.message
@@ -144,8 +161,10 @@ export class ChatState {
   sendMessage = async (): Promise<void> => {
     this.paneA.errorMsg = '';
     this.paneA.failedPrompt = '';
+    this.paneA.failedReply = null;
     this.paneB.errorMsg = '';
     this.paneB.failedPrompt = '';
+    this.paneB.failedReply = null;
 
     const promptText = this.userPrompt.trim();
     if (!this.modelInput.trim() || !promptText) {
@@ -162,6 +181,8 @@ export class ChatState {
     this.userPrompt = '';
     this.paneA.streamingDraft = '';
     this.paneB.streamingDraft = '';
+    this.paneA.streamingReasoning = '';
+    this.paneB.streamingReasoning = '';
 
     try {
       const results = await Promise.all([

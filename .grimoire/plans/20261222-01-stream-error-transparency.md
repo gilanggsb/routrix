@@ -50,7 +50,7 @@ Path Rust relatif ke `apps/server/src/`, path frontend relatif ke `frontend/web/
 - Edge cases: data tanpa alasan: tampil seperti sekarang; alasan tidak dikenal: teks umum; Completed dan Cancelled: tanpa alasan
 - Verify: `cargo test --workspace --offline --locked`, `npm run check`, `npm run test:unit` -> lulus
 
-### [ ] T4. Playground: teks parsial, error, dan reasoning
+### [x] T4. Playground: teks parsial, error, dan reasoning
 
 - CODER: native
 - Waits on: T2

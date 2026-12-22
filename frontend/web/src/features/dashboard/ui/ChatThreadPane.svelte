@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import type { ChatCompletionMessage, ChatUsageSummary } from '../logic/chat';
+  import { tick, untrack } from 'svelte';
+  import { ChevronDown, ChevronRight } from '@lucide/svelte';
+  import type { ChatTurn, ChatUsageSummary } from '../logic/chat';
 
   interface Props {
     modelLabel: string;
     emptyText: string;
-    turns: readonly ChatCompletionMessage[];
+    turns: readonly ChatTurn[];
     pendingPrompt: string;
     streamingDraft: string;
+    streamingReasoning: string;
     failedPrompt: string;
+    failedReply: { content: string; reasoning: string } | null;
     errorMsg: string;
     usage: ChatUsageSummary | null;
   }
@@ -19,17 +22,29 @@
     turns,
     pendingPrompt,
     streamingDraft,
+    streamingReasoning,
     failedPrompt,
+    failedReply,
     errorMsg,
     usage
   }: Props = $props();
 
   let threadEl: HTMLDivElement | undefined = $state();
 
+  const uid = $props.id();
+  // Reasoning panels start closed. Keyed by the turn index, so a panel opened
+  // while streaming stays open once the turn is complete.
+  let openReasoning = $state<Record<number, boolean>>({});
+
+  $effect(() => {
+    if (pendingPrompt) untrack(() => delete openReasoning[turns.length + 1]);
+  });
+
   $effect(() => {
     void turns.length;
     void pendingPrompt;
     void streamingDraft;
+    void streamingReasoning;
     void failedPrompt;
     void errorMsg;
     void tick().then(() => {
@@ -37,6 +52,26 @@
     });
   });
 </script>
+
+{#snippet reasoningPanel(key: number, text: string)}
+  <div class="reply-reasoning">
+    <button
+      type="button"
+      class="system-prompt-toggle"
+      aria-expanded={openReasoning[key] === true}
+      aria-controls="{uid}-reasoning-{key}"
+      onclick={() => (openReasoning[key] = !openReasoning[key])}
+    >
+      {#if openReasoning[key]}
+        <ChevronDown size={15} />
+      {:else}
+        <ChevronRight size={15} />
+      {/if}
+      <span>Reasoning</span>
+    </button>
+    <pre id="{uid}-reasoning-{key}" class="reply-body reply-reasoning-body" hidden={!openReasoning[key]}>{text}</pre>
+  </div>
+{/snippet}
 
 <section class="rx-card chat-pane" aria-live="polite">
   <div class="chat-pane-head">
@@ -59,7 +94,16 @@
     {#each turns as turn, idx (idx)}
       <div class="reply-turn" class:user={turn.role === 'user'}>
         <span class="turn-role">{turn.role}</span>
-        <pre class="reply-body">{turn.content || '(empty response)'}</pre>
+        {#if turn.reasoning}
+          {@render reasoningPanel(idx, turn.reasoning)}
+        {/if}
+        {#if turn.content}
+          <pre class="reply-body">{turn.content}</pre>
+        {:else if turn.reasoning}
+          <p class="rx-muted reply-note">The model returned reasoning but no answer.</p>
+        {:else}
+          <pre class="reply-body">(empty response)</pre>
+        {/if}
       </div>
     {/each}
 
@@ -68,10 +112,17 @@
         <span class="turn-role">user</span>
         <pre class="reply-body">{pendingPrompt}</pre>
       </div>
-      {#if streamingDraft !== ''}
+      {#if streamingDraft !== '' || streamingReasoning !== ''}
         <div class="reply-turn">
           <span class="turn-role">assistant (streaming…)</span>
-          <pre class="reply-body">{streamingDraft}</pre>
+          {#if streamingReasoning}
+            {@render reasoningPanel(turns.length + 1, streamingReasoning)}
+          {/if}
+          {#if streamingDraft}
+            <pre class="reply-body">{streamingDraft}</pre>
+          {:else}
+            <span class="thinking-indicator">Reasoning…</span>
+          {/if}
         </div>
       {:else}
         <div class="reply-turn thinking">
@@ -85,6 +136,18 @@
       <div class="reply-turn user">
         <span class="turn-role">user</span>
         <pre class="reply-body">{failedPrompt}</pre>
+      </div>
+    {/if}
+
+    {#if failedReply}
+      <div class="reply-turn">
+        <span class="turn-role">assistant (incomplete)</span>
+        {#if failedReply.reasoning}
+          {@render reasoningPanel(turns.length + 1, failedReply.reasoning)}
+        {/if}
+        {#if failedReply.content}
+          <pre class="reply-body">{failedReply.content}</pre>
+        {/if}
       </div>
     {/if}
 

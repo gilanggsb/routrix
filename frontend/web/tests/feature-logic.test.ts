@@ -1954,3 +1954,109 @@ describe('pricing catalog sync settings helpers', () => {
     });
   });
 });
+
+describe('playground stream outcomes', () => {
+  const payload = { model: 'fast', messages: [{ role: 'user' as const, content: 'hi' }], stream: true };
+  const sse = (data: unknown) => `data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
+  const delta = (value: Record<string, unknown>, finish: string | null = null) =>
+    sse({ choices: [{ delta: value, finish_reason: finish }] });
+
+  function send(chunks: string[], failure?: Error, onDelta?: Parameters<typeof sendGatewayChatAction>[1]) {
+    const queue = [...chunks];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = queue.shift();
+        if (next !== undefined) controller.enqueue(new TextEncoder().encode(next));
+        else if (failure) controller.error(failure);
+        else controller.close();
+      }
+    });
+    return sendGatewayChatAction(payload, onDelta, {
+      mutate: async () => ({
+        kind: 'response',
+        response: new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+      })
+    });
+  }
+
+  const ok = { kind: 'ok', status: 200, content: 'Hel', model: null, usage: null };
+
+  it('keeps partial text and the reason when the gateway reports an error mid-stream', async () => {
+    const outcome = await send([
+      delta({ content: 'Hel' }),
+      sse({ error: { message: 'Upstream stalled.', type: 'api_error', code: 'idle_timeout' } }),
+      sse('[DONE]')
+    ]);
+    assert.deepEqual(outcome, {
+      kind: 'error',
+      status: 504,
+      error: 'Upstream stalled.',
+      code: 'idle_timeout',
+      partial: { content: 'Hel', reasoning: '' }
+    });
+  });
+
+  it('catches an accounting error that follows [DONE]', async () => {
+    const outcome = await send([
+      delta({ content: 'Hel' }, 'stop'),
+      sse('[DONE]'),
+      `event: error\n${sse({ error: 'usage accounting persistence failed', code: 'usage_persistence_failed' })}`
+    ]);
+    assert.equal(outcome.kind, 'error');
+    assert.equal(outcome.kind === 'error' && outcome.code, 'usage_persistence_failed');
+    assert.equal(outcome.kind === 'error' && outcome.partial?.content, 'Hel');
+  });
+
+  it('treats EOF without [DONE] or finish_reason as an interrupted stream', async () => {
+    for (const chunks of [[delta({ content: 'Hel' })], [delta({ content: 'Hel' }), 'data: {"cho']]) {
+      assert.deepEqual(await send(chunks), {
+        kind: 'error',
+        status: 502,
+        error: 'The response stream was interrupted before it finished.',
+        partial: { content: 'Hel', reasoning: '' }
+      });
+    }
+    assert.deepEqual(await send([delta({ content: 'Hel' }, 'stop')]), ok);
+    assert.deepEqual(await send([delta({ content: 'Hel' }), sse('[DONE]')]), ok);
+  });
+
+  it('keeps partial text when the network read throws, and treats a user abort as success', async () => {
+    const broken = await send([delta({ content: 'Hel' })], new TypeError('network error'));
+    assert.equal(broken.kind, 'error');
+    assert.equal(broken.kind === 'error' && broken.partial?.content, 'Hel');
+
+    const abort = new DOMException('stopped', 'AbortError');
+    assert.deepEqual(await send([delta({ content: 'Hel' })], abort), ok);
+  });
+
+  it('separates reasoning from the answer and shows a refusal as the answer', async () => {
+    assert.equal(extractSseDelta('{"choices":[{"delta":{"reasoning_content":"think"}}]}').reasoningDelta, 'think');
+    assert.equal(extractSseDelta('{"choices":[{"delta":{"refusal":"No."}}]}').refusalDelta, 'No.');
+
+    const seen: (string | undefined)[] = [];
+    const outcome = await send(
+      [delta({ reasoning_content: 'a' }), delta({ reasoning: 'b' }), delta({ refusal: 'No.' }, 'stop'), sse('[DONE]')],
+      undefined,
+      (value) => seen.push(value.reasoning)
+    );
+    assert.deepEqual(outcome, { ...ok, content: 'No.', reasoning: 'ab' });
+    assert.deepEqual(seen, ['a', 'ab', 'ab']);
+  });
+
+  it('reads reasoning and refusal from non-stream responses', () => {
+    const reasoned = extractChatResponse({
+      choices: [{ message: { content: null, reasoning_content: 'think' } }]
+    });
+    assert.equal(reasoned.ok && reasoned.reasoning, 'think');
+    assert.equal(reasoned.content, '');
+    assert.equal(extractChatResponse({ choices: [{ message: { content: null, refusal: 'No.' } }] }).content, 'No.');
+  });
+
+  it('never sends reasoning back in the next request', () => {
+    const history = [{ role: 'assistant' as const, content: 'Answer', reasoning: 'secret' }];
+    assert.deepEqual(buildChatCompletionRequest('fast', 'next', '', history)?.messages, [
+      { role: 'assistant', content: 'Answer' },
+      { role: 'user', content: 'next' }
+    ]);
+  });
+});

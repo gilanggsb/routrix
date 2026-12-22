@@ -578,3 +578,56 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(runtimeConsoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test('playground keeps partial text, toggles reasoning by keyboard, and reports an interrupted stream', async ({ page }) => {
+  const sse = (data: unknown) => `data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
+  const delta = (value: Record<string, unknown>) => sse({ choices: [{ delta: value }] });
+  const replies = [
+    delta({ reasoning_content: 'Weighing the options.' }) +
+      delta({ content: 'Partial answer' }) +
+      sse({ error: { message: 'Upstream stalled.', type: 'api_error', code: 'idle_timeout' } }) +
+      sse('[DONE]'),
+    delta({ content: 'Cut off here' })
+  ];
+  const requests: string[] = [];
+  await page.route('**/api/combos', (route) =>
+    route.fulfill({ json: { combos: [{ id: 'combo-stream', name: 'stream-test', kind: 'fallback', models: [] }] } })
+  );
+  await page.route('**/api/dashboard/chat/completions', (route) => {
+    requests.push(route.request().postData() ?? '');
+    return route.fulfill({ contentType: 'text/event-stream', body: replies[requests.length - 1] });
+  });
+
+  await page.goto('/dashboard/chat');
+  await expect(page).toHaveURL(/\/dashboard\/login$/);
+  await safePasswordSubmit(page, password);
+  await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  await expect(page.locator('#chat-model-input')).toContainText('stream-test');
+
+  await page.locator('#chat-prompt').fill('First');
+  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await expect(page.getByRole('alert')).toContainText('Gateway error (504): Upstream stalled.');
+  await expect(page.locator('.reply-body', { hasText: 'Partial answer' })).toBeVisible();
+
+  const toggle = page.getByRole('button', { name: 'Reasoning' });
+  const panel = page.locator('.reply-reasoning-body');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toBeHidden();
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveText('Weighing the options.');
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.keyboard.press('Space');
+  await expect(panel).toBeHidden();
+
+  await page.locator('#chat-prompt').fill('Second');
+  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await expect(page.getByRole('alert')).toContainText('The response stream was interrupted before it finished.');
+  await expect(page.locator('.reply-body', { hasText: 'Cut off here' })).toBeVisible();
+  // The failed turn is not part of the history of the next request.
+  expect(JSON.parse(requests[1]).messages).toEqual([{ role: 'user', content: 'Second' }]);
+});
