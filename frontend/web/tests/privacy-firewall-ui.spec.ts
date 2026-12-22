@@ -465,6 +465,20 @@ async function mockRuleApi(page: Page, options: { rejectRuleId?: string } = {}) 
     if (path === '/api/privacy/scan' && request.method() === 'POST') {
       const body = request.postDataJSON() as { text: string; rules: StoredRule[] };
       state.scanBodies.push(body);
+      for (const rule of body.rules) {
+        try {
+          new RegExp(rule.regex);
+        } catch {
+          return route.fulfill({
+            status: 400,
+            json: {
+              error: 'invalid privacy policy',
+              ruleId: rule.id,
+              reason: 'regex does not compile or is too large'
+            }
+          });
+        }
+      }
       const findings: unknown[] = [];
       for (const rule of body.rules) {
         for (const m of body.text.matchAll(new RegExp(rule.regex, 'g'))) {
@@ -547,6 +561,28 @@ test('custom rule form blocks a short keyword and shows the server error under t
   const row = card.locator('[data-rule-id="acme-token"]');
   await expect(row.getByRole('alert')).toContainText("custom rule 'acme-token'");
   await expect(row.getByRole('alert')).toContainText('regex does not compile');
+});
+
+test('custom rule dialog rejects a broken regex on the server and stays open', async ({ page }) => {
+  const state = await mockRuleApi(page);
+  await page.goto('/dashboard/settings');
+
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Rule id').fill('acme-token');
+  await dialog.getByLabel('Keywords').fill('acme');
+  await dialog.getByLabel('Regex').fill('acme_[');
+  await dialog.getByRole('button', { name: 'Add rule' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('regex does not compile');
+  await expect(dialog).toBeVisible();
+  expect(state.scanBodies).toEqual([
+    { text: '', rules: [expect.objectContaining({ id: 'acme-token', regex: 'acme_[' })] }
+  ]);
+
+  await dialog.getByLabel('Regex').fill('acme_[0-9]+');
+  await dialog.getByRole('button', { name: 'Add rule' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-rule-id="acme-token"]')).toBeVisible();
 });
 
 test('settings page with rules has no horizontal overflow at 390 px', async ({ page }) => {

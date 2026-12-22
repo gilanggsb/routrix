@@ -347,6 +347,12 @@ export function ruleIdFromServerError(message: string): string | null {
   return match ? match[1] : null;
 }
 
+/** Short dialog message from a server rule error: drops the "invalid privacy policy: custom rule 'id':" prefix. */
+export function ruleDialogError(message: string): string {
+  const match = /custom rule '[^']*':\s*(.+)$/.exec(message);
+  return match ? match[1] : message;
+}
+
 export interface PrivacyScanFinding {
   category: string;
   ruleId: string;

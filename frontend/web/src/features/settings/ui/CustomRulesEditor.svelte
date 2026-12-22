@@ -1,12 +1,14 @@
 <script lang="ts">
   import { Pencil, Plus, Trash2 } from '@lucide/svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import { scanPrivacyText } from '../services/settings-api';
   import {
     CUSTOM_RULE_LIMITS,
     draftToRule,
     emptyRuleDraft,
     isPrivacyCategory,
     PRIVACY_CATEGORY_META,
+    ruleDialogError,
     ruleToDraft,
     validateCustomRule,
     type CustomRuleDraft,
@@ -28,6 +30,7 @@
   let editingId = $state<string | null>(null);
   let draft = $state<CustomRuleDraft>(emptyRuleDraft());
   let formError = $state('');
+  let checking = $state(false);
 
   function categoryLabel(id: string): string {
     return PRIVACY_CATEGORY_META.find((c) => c.id === id)?.label ?? id;
@@ -51,7 +54,9 @@
     dialogOpen = false;
   }
 
-  function submitDraft() {
+  async function submitDraft() {
+    if (checking) return;
+    formError = '';
     const rule = draftToRule(draft);
     const others = rules.filter((r) => r.id !== editingId).map((r) => r.id);
     if (editingId === null && rules.length >= CUSTOM_RULE_LIMITS.maxRules) {
@@ -63,6 +68,15 @@
       formError = problem;
       return;
     }
+    // The server compiles the regex: an empty-text scan with only this rule checks it.
+    checking = true;
+    const result = await scanPrivacyText('', [rule]);
+    checking = false;
+    if (!result.ok) {
+      formError = ruleDialogError(result.error);
+      return;
+    }
+    if (!dialogOpen) return;
     onchange(
       editingId === null ? [...rules, rule] : rules.map((r) => (r.id === editingId ? rule : r))
     );
@@ -81,7 +95,7 @@
     // Enter in a text input must not submit the surrounding settings form.
     if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') {
       event.preventDefault();
-      submitDraft();
+      void submitDraft();
     }
   }
 </script>
@@ -216,8 +230,8 @@
     {/if}
     <div class="rx-actions rx-modal-actions">
       <button class="rx-btn secondary" type="button" onclick={closeDialog}>Cancel</button>
-      <button class="rx-btn" type="button" onclick={submitDraft}>
-        {editingId === null ? 'Add rule' : 'Update rule'}
+      <button class="rx-btn" type="button" disabled={checking} onclick={() => void submitDraft()}>
+        {#if checking}Checking…{:else}{editingId === null ? 'Add rule' : 'Update rule'}{/if}
       </button>
     </div>
   </div>

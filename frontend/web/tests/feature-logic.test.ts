@@ -1932,6 +1932,7 @@ import {
   emptyRuleDraft,
   parseScanFindings,
   ruleIdFromServerError,
+  ruleDialogError,
   validateCustomRule,
   validateCustomRuleList,
   extractPrivacyBadgeInfo,
@@ -2279,6 +2280,14 @@ describe('privacy custom rules logic', () => {
     );
     assert.equal(ruleIdFromServerError('invalid privacy policy: at most 50 rules'), null);
     assert.equal(ruleIdFromServerError(''), null);
+  });
+
+  it('shortens a server rule error for the dialog', () => {
+    assert.equal(
+      ruleDialogError("invalid privacy policy: custom rule 'my-rule': regex does not compile or is too large"),
+      'regex does not compile or is too large'
+    );
+    assert.equal(ruleDialogError('Network error'), 'Network error');
   });
 
   it('parses scan findings and builds highlight segments from UTF-16 offsets', () => {
