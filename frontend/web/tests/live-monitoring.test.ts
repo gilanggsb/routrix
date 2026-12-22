@@ -130,6 +130,10 @@ it('computes window axis ticks and stacked breakdown segments without NaN', () =
     system: 10, history: 50, tools: 20, results: 10, input: 10, total: 100, contextWindowMax: 200
   });
   assert.equal(segments.length, 5);
+  assert.deepEqual(
+    segments.map((segment) => segment.label),
+    ['System prompt', 'History (assistant)', 'Tool schemas', 'Tool results', 'User input']
+  );
   assert.equal(segments[0].x, 0);
   assert.equal(segments[0].width, 32);
   assert.equal(segments[1].x, 32);

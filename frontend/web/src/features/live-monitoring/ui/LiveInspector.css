@@ -315,16 +315,16 @@
   margin: 0.65rem 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.35rem 0.9rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.42rem;
 }
 
 .breakdown-rows li {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem;
-  font-size: 0.72rem;
+  gap: 0.6rem;
+  font-size: 0.74rem;
   color: var(--rx-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -332,7 +332,7 @@
 .breakdown-name {
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
+  gap: 0.42rem;
   min-width: 0;
 }
 
@@ -357,8 +357,17 @@
 
 .breakdown-rows small {
   color: var(--rx-text-muted);
-  font-size: 0.67rem;
-  margin-left: 0.15rem;
+  font-size: 0.7rem;
+  font-weight: 500;
+  margin-left: 0.35rem;
+}
+
+.breakdown-empty-note {
+  margin: 0.55rem 0 0;
+  font-size: 0.69rem;
+  line-height: 1.4;
+  color: var(--rx-text-muted);
+  opacity: 0.8;
 }
 
 .io-pair {

@@ -192,11 +192,11 @@ export interface StackedSegment {
 }
 
 const BREAKDOWN_META: Array<{ key: StackedSegment['key']; label: string }> = [
-  { key: 'system', label: 'System' },
-  { key: 'history', label: 'History' },
-  { key: 'tools', label: 'Tools' },
-  { key: 'results', label: 'Results' },
-  { key: 'input', label: 'Input' }
+  { key: 'system', label: 'System prompt' },
+  { key: 'history', label: 'History (assistant)' },
+  { key: 'tools', label: 'Tool schemas' },
+  { key: 'results', label: 'Tool results' },
+  { key: 'input', label: 'User input' }
 ];
 
 export function buildStackedSegments(breakdown: ContextBreakdown | null, totalWidth = 320): StackedSegment[] {

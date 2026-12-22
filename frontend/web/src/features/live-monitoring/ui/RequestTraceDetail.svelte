@@ -14,6 +14,8 @@
   let { request }: { request: MonitoringRequest } = $props();
 
   const segments = $derived(buildStackedSegments(request.contextBreakdown, 320));
+  const activeSegments = $derived(segments.filter((segment) => segment.value > 0));
+  const emptySegments = $derived(segments.filter((segment) => segment.value === 0));
   const totalContext = $derived(request.contextBreakdown?.total ?? 0);
   const contextMax = $derived(request.contextBreakdown?.contextWindowMax ?? null);
   const contextRatio = $derived(contextMax && contextMax > 0 ? Math.min(1, totalContext / contextMax) : 0);
@@ -126,17 +128,24 @@
             {/if}
           {/each}
         </svg>
-        <ul class="breakdown-rows">
-          {#each segments as segment}
-            <li>
-              <span class="breakdown-name">
-                <i class={`breakdown-swatch seg-${segment.key}`} aria-hidden="true"></i>
-                {segment.label}
-              </span>
-              <strong>{formatTokensCompact(segment.value)}<small>{segment.percent}%</small></strong>
-            </li>
-          {/each}
-        </ul>
+        {#if totalContext > 0}
+          <ul class="breakdown-rows">
+            {#each activeSegments as segment}
+              <li>
+                <span class="breakdown-name">
+                  <i class={`breakdown-swatch seg-${segment.key}`} aria-hidden="true"></i>
+                  {segment.label}
+                </span>
+                <strong>{formatTokensCompact(segment.value)} tok<small>({segment.percent}%)</small></strong>
+              </li>
+            {/each}
+          </ul>
+          {#if emptySegments.length > 0}
+            <p class="breakdown-empty-note">Not present: {emptySegments.map((segment) => segment.label).join(', ')}</p>
+          {/if}
+        {:else}
+          <p class="breakdown-empty-note">No context breakdown recorded yet.</p>
+        {/if}
       </div>
     </section>
 
