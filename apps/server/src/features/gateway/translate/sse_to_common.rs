@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::shared::console_log::{LogEntry, console_log};
+
 use super::{FormatLabel, extract_usage_tokens_with_cached};
 
 /// Text and arguments one stream may hold back before the relay gives up.
@@ -102,4 +104,17 @@ impl StreamUsage {
             self.cached_tokens = cached;
         }
     }
+}
+
+/// Log line for a tool call that ended with no name, so the client gets an empty one.
+pub(super) fn warn_nameless_tool(request_id: &str, call: &ToolCall, position: usize) {
+    let index = call.index.map_or(position, |index| index as usize);
+    let mut entry = LogEntry::warn(
+        "gateway",
+        format!("tool call {index} ended with no name; it is sent with an empty name"),
+    );
+    if !request_id.is_empty() {
+        entry = entry.request_id(request_id);
+    }
+    console_log().push_stderr(entry);
 }

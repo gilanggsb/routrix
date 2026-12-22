@@ -86,6 +86,13 @@ impl SseFrame {
     }
 }
 
+/// One SSE comment line (`: text`) with the blank line after it. Clients ignore it. A
+/// newline in `text` would end the comment early, so it is replaced by a space.
+pub fn sse_comment_bytes(text: &str) -> Vec<u8> {
+    let text = text.replace(['\r', '\n'], " ");
+    format!(": {text}\n\n").into_bytes()
+}
+
 #[derive(Debug)]
 pub struct SseLineParser {
     /// Cap on the bytes buffered for the event being parsed.

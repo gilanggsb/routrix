@@ -4,6 +4,12 @@ use crate::stream::SseFrame;
 
 use super::*;
 
+mod fallback_tests;
+mod render_matrix_tests;
+mod stream_support;
+mod stream_to_claude_tests;
+mod stream_to_responses_tests;
+
 #[test]
 fn translate_roundtrip_openai_claude_and_responses_requests_tools_and_streams() {
     let openai_req = json!({
@@ -972,7 +978,7 @@ fn claude_tool_block_waits_for_its_name_and_gets_an_id() {
         tool_chunk(json!([{ "index": 0, "function": { "arguments": "{\"a\":" } }])),
         text_chunk("later"),
         tool_chunk(json!([{ "index": 0, "function": { "name": "read", "arguments": "1}" } }])),
-        // A call that never gets a name cannot be written.
+        // A call that never gets a name is written at the end with an empty one.
         tool_chunk(json!([{ "index": 1, "id": "call_x", "function": { "arguments": "{}" } }])),
         finish_chunk("tool_calls"),
     ]);
@@ -985,6 +991,9 @@ fn claude_tool_block_waits_for_its_name_and_gets_an_id() {
             text_start(1),
             text_piece(1, "later"),
             block_stop(1),
+            tool_start(2, "call_x", ""),
+            json_piece(2, "{}"),
+            block_stop(2),
         ]
     );
 
@@ -1332,7 +1341,7 @@ fn responses_interleaved_arguments_stream_live_and_text_after_a_tool_is_new() {
 }
 
 #[test]
-fn responses_tool_item_waits_for_its_name_and_unnamed_calls_are_left_out() {
+fn responses_tool_item_waits_for_its_name_and_unnamed_calls_come_last() {
     let events = responses_events(&[
         tool_chunk(json!([{ "index": 0, "function": { "arguments": "{\"a\":" } }])),
         tool_chunk(json!([call(1, "call_b", "grep", "{}")])),
@@ -1349,13 +1358,14 @@ fn responses_tool_item_waits_for_its_name_and_unnamed_calls_are_left_out() {
         .iter()
         .map(|e| e["output_index"].as_u64().unwrap())
         .collect();
-    assert_eq!(added, [0, 1, 2]);
+    assert_eq!(added, [0, 1, 2, 3]);
     assert_eq!(
         closing(&events)["response"]["output"],
         json!([
             tool_item(0, "completed", "call_b", "grep", "{} "),
             tool_item(1, "completed", "call_0", "read", "{\"a\":1} "),
             message_item(2, "completed", Some("end")),
+            tool_item(3, "completed", "call_x", "", "{}"),
         ])
     );
 }

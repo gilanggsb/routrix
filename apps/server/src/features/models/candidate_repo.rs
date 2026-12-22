@@ -14,10 +14,10 @@ use crate::{
     translate::FormatLabel,
 };
 
-struct ActiveConnectionRow {
-    id: String,
-    provider: String,
-    data: Value,
+pub(crate) struct DecryptedConnection {
+    pub(crate) id: String,
+    pub(crate) provider: String,
+    pub(crate) data: Value,
 }
 
 impl Database {
@@ -26,6 +26,18 @@ impl Database {
         key_provider: &dyn ExternalKeyProvider,
         requested_model: &str,
     ) -> Result<Vec<ExecutionCandidate>, DbError> {
+        self.resolve_execution_candidates_with_connections(key_provider, requested_model)
+            .await
+            .map(|(candidates, _)| candidates)
+    }
+
+    /// Same as `resolve_execution_candidates`, and also returns the decrypted active
+    /// connections so the privacy firewall can match their secrets. Drop them with the request.
+    pub(crate) async fn resolve_execution_candidates_with_connections(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        requested_model: &str,
+    ) -> Result<(Vec<ExecutionCandidate>, Vec<DecryptedConnection>), DbError> {
         let trimmed = requested_model.trim();
         if trimmed.is_empty() {
             return Err(DbError::InvalidInput);
@@ -40,7 +52,7 @@ impl Database {
         for spec in &model_specs {
             append_spec_candidates(spec, &connections, &nodes, &active_pools, &mut candidates);
         }
-        Ok(candidates)
+        Ok((candidates, connections))
     }
 
     async fn resolve_alias_chain(&self, initial: &str) -> Result<String, DbError> {
@@ -57,10 +69,10 @@ impl Database {
         Ok(target_name)
     }
 
-    async fn load_active_connections_decrypted(
+    pub(crate) async fn load_active_connections_decrypted(
         &self,
         key_provider: &dyn ExternalKeyProvider,
-    ) -> Result<Vec<ActiveConnectionRow>, DbError> {
+    ) -> Result<Vec<DecryptedConnection>, DbError> {
         let rows = sqlx::query(
             "SELECT id, provider, data FROM providerConnections WHERE isActive = 1 ORDER BY priority DESC, createdAt ASC, id ASC",
         )
@@ -72,7 +84,7 @@ impl Database {
             let mut data: Value =
                 serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
             let _ = open_sensitive_json_fields(&mut data, key_provider, false)?;
-            out.push(ActiveConnectionRow {
+            out.push(DecryptedConnection {
                 id: row.get("id"),
                 provider: row.get("provider"),
                 data,
@@ -84,7 +96,7 @@ impl Database {
 
 fn append_spec_candidates(
     spec: &str,
-    connections: &[ActiveConnectionRow],
+    connections: &[DecryptedConnection],
     nodes: &[ProviderNodeRecord],
     active_pools: &[(String, ProxyEndpointConfig)],
     candidates: &mut Vec<ExecutionCandidate>,
@@ -242,7 +254,7 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
         }];
-        let connections = vec![ActiveConnectionRow {
+        let connections = vec![DecryptedConnection {
             id: "conn-1".to_owned(),
             provider: node_id.to_owned(),
             data: json!({"apiKey": "k"}),

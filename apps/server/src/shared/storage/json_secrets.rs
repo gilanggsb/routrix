@@ -34,6 +34,30 @@ pub(super) fn is_sensitive_field(name: &str) -> bool {
     SENSITIVE_FIELD_NAMES.contains(&lower.as_str())
 }
 
+/// Calls `visit` with every non-empty string stored in a sensitive field, at any depth.
+pub fn for_each_sensitive_string(value: &Value, visit: &mut dyn FnMut(&str)) {
+    match value {
+        Value::Object(map) => {
+            for (field, inner) in map {
+                match inner {
+                    Value::String(text) if is_sensitive_field(field) => {
+                        if !text.is_empty() {
+                            visit(text);
+                        }
+                    }
+                    _ => for_each_sensitive_string(inner, visit),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                for_each_sensitive_string(item, visit);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn seal_sensitive_json_fields(
     value: &mut Value,
     key: &KeyMaterial,

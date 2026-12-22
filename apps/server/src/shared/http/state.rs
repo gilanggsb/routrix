@@ -23,6 +23,10 @@ use crate::{
     },
 };
 
+mod privacy;
+
+pub(crate) use privacy::{ActivePrivacy, PrivacyCache};
+
 use super::{
     AliasService, ApiError, Clock, LOGIN_FAILURE_THRESHOLD, LOGIN_FAILURE_WINDOW_SECS,
     LOGIN_LOCKOUT_SECS, MonitoringTracker, PBKDF2_MAX_CONCURRENCY, TrustedProxies,
@@ -91,6 +95,8 @@ pub(crate) struct ProductionState {
     pub(crate) trust_cf_connecting_ip: bool,
     /// Reverse proxies whose `X-Forwarded-For` names the client.
     pub(crate) trusted_proxies: Arc<TrustedProxies>,
+    /// Cached global privacy policy and the invalidation generation it was loaded at.
+    pub(crate) privacy_cache: Arc<PrivacyCache>,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -435,5 +441,6 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),
+        privacy_cache: Arc::new(PrivacyCache::default()),
     }
 }

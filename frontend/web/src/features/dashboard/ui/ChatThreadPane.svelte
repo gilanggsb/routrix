@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronRight } from '@lucide/svelte';
   import type { ChatTurn, ChatUsageSummary } from '../logic/chat';
+  import ChatMarkdown from './ChatMarkdown.svelte';
 
   interface Props {
     modelLabel: string;
@@ -98,7 +99,11 @@
           {@render reasoningPanel(idx, turn.reasoning)}
         {/if}
         {#if turn.content}
-          <pre class="reply-body">{turn.content}</pre>
+          {#if turn.role === 'assistant'}
+            <ChatMarkdown content={turn.content} />
+          {:else}
+            <pre class="reply-body">{turn.content}</pre>
+          {/if}
         {:else if turn.reasoning}
           <p class="rx-muted reply-note">The model returned reasoning but no answer.</p>
         {:else}
@@ -119,7 +124,7 @@
             {@render reasoningPanel(turns.length + 1, streamingReasoning)}
           {/if}
           {#if streamingDraft}
-            <pre class="reply-body">{streamingDraft}</pre>
+            <ChatMarkdown content={streamingDraft} />
           {:else}
             <span class="thinking-indicator">Reasoning…</span>
           {/if}

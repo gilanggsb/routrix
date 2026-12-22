@@ -134,6 +134,19 @@ pub(crate) async fn settings_patch_route(
     let result = async {
         let value = request_json(request).await?;
         let object = value.as_object().ok_or(ApiError::InvalidInput)?;
+        if let Err(error) = crate::features::privacy::policy::validate_settings_patch_detail(object)
+        {
+            // Names the rule id and a fixed reason, never keyword or regex text.
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "invalid privacy policy",
+                    "ruleId": error.rule_id,
+                    "reason": error.reason,
+                })),
+            )
+                .into_response());
+        }
         crate::features::settings::repo::validate_monitoring_settings_patch(object)
             .map_err(map_db_error)?;
         let projected = if let Some(coordinator) = state.monitoring_persistence.as_ref()
@@ -152,6 +165,7 @@ pub(crate) async fn settings_patch_route(
         } else {
             db.patch_settings(object).await.map_err(map_db_error)?
         };
+        state.invalidate_privacy_policy();
         Ok::<Response, ApiError>((StatusCode::OK, Json(projected)).into_response())
     }
     .await;
@@ -287,6 +301,8 @@ pub(crate) async fn database_import_route(
                 .await
                 .map_err(map_db_error)?;
         }
+        state.invalidate_privacy_policy();
+        state.invalidate_known_credentials();
         state.live_usage.notify_update();
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({"imported": true}))).into_response())
     }

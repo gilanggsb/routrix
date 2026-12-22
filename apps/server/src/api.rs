@@ -42,6 +42,7 @@ use crate::{
             history::{monitoring_history_delete_route, monitoring_history_get_route},
             monitoring_stream_route,
         },
+        privacy::handlers::privacy_scan_route,
         providers::{
             provider_nodes_delete_id_route, provider_nodes_get_route, provider_nodes_post_route,
             provider_nodes_put_id_route, provider_nodes_validate_route, providers_delete_id_route,
@@ -125,6 +126,7 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::SETTINGS, patch(settings_patch_route))
         .route(routes::SETTINGS_DATABASE, get(database_export_route))
         .route(routes::SETTINGS_DATABASE, post(database_import_route))
+        .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
 }
 
 fn provider_and_pool_routes() -> Router<ProductionState> {
@@ -263,6 +265,18 @@ pub fn production_router_with_persistence(
     clock: Arc<dyn Clock>,
 ) -> Router {
     production_router_with_persistence_and_auth_path(config, None, db, keys, clock)
+}
+
+/// Test-only: the router plus a handle to the state it serves.
+#[cfg(test)]
+pub(crate) fn production_router_and_state_for_test(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+) -> (Router, ProductionState) {
+    let state = production_state_with_persistence(config, db, keys, clock);
+    (production_router_from_state(state.clone()), state)
 }
 
 pub fn production_router_with_persistence_and_auth_path(

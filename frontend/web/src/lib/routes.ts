@@ -57,7 +57,8 @@ export const API_ROUTES = {
   monitoringHistory: '/api/monitoring/history',
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',
-  settingsDatabase: '/api/settings/database'
+  settingsDatabase: '/api/settings/database',
+  privacyScan: '/api/privacy/scan'
 } as const;
 
 export const AUTH_HEADERS = {

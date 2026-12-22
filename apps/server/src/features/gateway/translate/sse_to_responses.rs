@@ -7,7 +7,7 @@ use crate::stream::SseFrame;
 use super::{
     responses_item::{Item, output_text},
     sse_to_client::sse_event,
-    sse_to_common::{MAX_HELD_BYTES, StreamUsage, ToolCall, ToolDelta},
+    sse_to_common::{MAX_HELD_BYTES, StreamUsage, ToolCall, ToolDelta, warn_nameless_tool},
 };
 
 #[derive(Debug, Default)]
@@ -27,9 +27,18 @@ pub(super) struct ResponsesStream {
     finish: Option<String>,
     usage: StreamUsage,
     closed: bool,
+    /// Gateway request id, for log lines.
+    request_id: String,
 }
 
 impl ResponsesStream {
+    pub(super) fn for_request(request_id: &str) -> Self {
+        Self {
+            request_id: request_id.to_owned(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn write(&mut self, chunk: &SseFrame) -> Vec<SseFrame> {
         if chunk.is_done() {
             return self.close();
@@ -74,6 +83,9 @@ impl ResponsesStream {
         };
         // Clients run a call on its `output_item.done`, so a partial one gets none.
         let calls_complete = self.finish.is_some() && cut_reason.is_none();
+        if calls_complete {
+            self.add_nameless_calls(&mut out);
+        }
         for position in self.added_positions() {
             let item = &self.items[position];
             if !item.done && (item.call.is_none() || calls_complete) {
@@ -200,12 +212,29 @@ impl ResponsesStream {
                 self.emit_delta(position, arguments, out);
             }
         } else if named {
-            self.add_item(position, out);
-            // Arguments that waited for the name.
-            let held = self.items[position].content.clone();
-            if !held.is_empty() {
-                self.emit_delta(position, &held, out);
+            self.add_held_call(position, out);
+        }
+    }
+
+    /// Adds a call together with the arguments that waited for its name.
+    fn add_held_call(&mut self, position: usize, out: &mut Vec<SseFrame>) {
+        self.add_item(position, out);
+        let held = self.items[position].content.clone();
+        if !held.is_empty() {
+            self.emit_delta(position, &held, out);
+        }
+    }
+
+    /// No name came for these calls, so they are sent with an empty one.
+    fn add_nameless_calls(&mut self, out: &mut Vec<SseFrame>) {
+        for position in 0..self.items.len() {
+            if self.items[position].output_index.is_some() {
+                continue;
             }
+            if let Some(call) = &self.items[position].call {
+                warn_nameless_tool(&self.request_id, call, position);
+            }
+            self.add_held_call(position, out);
         }
     }
 

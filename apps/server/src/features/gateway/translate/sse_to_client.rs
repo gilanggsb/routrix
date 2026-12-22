@@ -21,12 +21,15 @@ pub(super) fn sse_event(event: &str, data: Value) -> SseFrame {
 pub fn render_json_as_sse_frames(client_format: FormatLabel, client_json: &Value) -> Vec<SseFrame> {
     let openai =
         response_to_openai(client_format, client_json).unwrap_or_else(|_| client_json.clone());
-    let answer = answer_chunk(&openai);
+    let answer = answer_chunks(&openai);
     let mut state = StreamTranslatorState::default();
     let mut frames = match client_format {
-        FormatLabel::OpenAi => vec![answer],
-        FormatLabel::Claude => state.claude.write(&answer),
-        FormatLabel::OpenAiResponses => state.responses.write(&answer),
+        FormatLabel::OpenAi => answer,
+        FormatLabel::Claude => answer.iter().flat_map(|c| state.claude.write(c)).collect(),
+        FormatLabel::OpenAiResponses => answer
+            .iter()
+            .flat_map(|c| state.responses.write(c))
+            .collect(),
     };
     frames.extend(finish_frames_for(client_format, &mut state));
     if client_format == FormatLabel::OpenAiResponses {
@@ -35,13 +38,14 @@ pub fn render_json_as_sse_frames(client_format: FormatLabel, client_json: &Value
     frames
 }
 
-/// The whole answer as one Chat chunk.
-fn answer_chunk(openai: &Value) -> SseFrame {
+/// The whole answer as Chat chunks: the text, then the tool calls.
+fn answer_chunks(openai: &Value) -> Vec<SseFrame> {
     let text_at = |path: &str| openai.pointer(path).and_then(Value::as_str);
-    let mut delta = json!({
-        "role": "assistant",
-        "content": text_at("/choices/0/message/content").unwrap_or(""),
-    });
+    let id = text_at("/id").unwrap_or("chatcmpl-single");
+    let model = text_at("/model").unwrap_or("");
+    let text = text_at("/choices/0/message/content").unwrap_or("");
+    let mut delta = json!({ "role": "assistant", "content": text });
+    let mut chunks = Vec::new();
     let calls = openai
         .pointer("/choices/0/message/tool_calls")
         .and_then(Value::as_array)
@@ -53,15 +57,21 @@ fn answer_chunk(openai: &Value) -> SseFrame {
                 call.insert("index".to_owned(), json!(index));
             }
         }
-        delta["tool_calls"] = Value::Array(calls);
+        if text.is_empty() {
+            delta = json!({ "role": "assistant", "tool_calls": calls });
+        } else {
+            chunks.push(openai_chunk_frame(id, model, delta, None, None));
+            delta = json!({ "tool_calls": calls });
+        }
     }
-    openai_chunk_frame(
-        text_at("/id").unwrap_or("chatcmpl-single"),
-        text_at("/model").unwrap_or(""),
+    chunks.push(openai_chunk_frame(
+        id,
+        model,
         delta,
         Some(text_at("/choices/0/finish_reason").unwrap_or("stop")),
         openai.get("usage").cloned(),
-    )
+    ));
+    chunks
 }
 
 /// The upstream body has fields and items, such as reasoning, that the stream does not carry.

@@ -227,6 +227,7 @@ pub(crate) async fn patch_settings_in(
         return Err(DbError::InvalidInput);
     }
     crate::features::usage::catalog_sync::validate_pricing_sync_settings_patch(patch)?;
+    crate::features::privacy::policy::validate_settings_patch(patch)?;
     let raw: Option<String> = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
         .fetch_optional(&mut *conn)
         .await?;

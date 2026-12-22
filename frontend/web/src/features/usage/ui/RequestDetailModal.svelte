@@ -107,6 +107,20 @@
       </div>
     </div>
 
+    {#if blocks.responseRows}
+      <div class="detail-response-block">
+        <span class="detail-summary-label">Response summary</span>
+        <div class="detail-kv-list">
+          {#each blocks.responseRows as row}
+            <div class="detail-kv-row">
+              <span>{row.label}</span>
+              <span class="rx-mono">{row.value}</span>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
     {#if blocks.errorBodyText}
       <div class="detail-error-callout">
         <span class="detail-summary-label">Upstream Error Body (Sanitized)</span>

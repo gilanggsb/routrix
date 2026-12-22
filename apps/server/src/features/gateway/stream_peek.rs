@@ -20,7 +20,31 @@ use super::{
 };
 
 /// Upstream items read while holding the stream, for the relay to send first.
-pub(super) type Replay = VecDeque<Result<Bytes, OutboundError>>;
+#[derive(Debug, Default)]
+pub(super) struct Replay {
+    items: VecDeque<Result<Bytes, OutboundError>>,
+    first_byte_at: Option<std::time::Instant>,
+}
+
+impl Replay {
+    fn push_back(&mut self, item: Result<Bytes, OutboundError>) {
+        if item.is_ok() {
+            self.first_byte_at
+                .get_or_insert_with(std::time::Instant::now);
+        }
+        self.items.push_back(item);
+    }
+
+    pub(super) fn pop_front(&mut self) -> Option<Result<Bytes, OutboundError>> {
+        self.items.pop_front()
+    }
+
+    /// Milliseconds from `started` to the first upstream byte that was held.
+    pub(super) fn first_byte_ms(&self, started: std::time::Instant) -> Option<u64> {
+        let waited = self.first_byte_at?.saturating_duration_since(started);
+        Some(u64::try_from(waited.as_millis()).unwrap_or(u64::MAX))
+    }
+}
 
 const REPORTED_ERROR: &str = "upstream reported an error in a successful response";
 const UNREADABLE: &str = "upstream stream could not be read";
@@ -45,7 +69,7 @@ pub(super) async fn peek_stream(
     let deadline = Instant::now() + limits.first_content_timeout;
     let is_sse = is_event_stream(&stream.headers);
     let mut parser = SseLineParser::with_max_event_bytes(limits.max_event_bytes);
-    let mut replay = Replay::new();
+    let mut replay = Replay::default();
     let mut json_body = Vec::new();
     let mut read = 0usize;
     loop {
@@ -206,7 +230,7 @@ mod tests {
         let mut sent = items.clone();
         sent.extend(pieces("data: unread\n\n"));
         let replay = peek(FormatLabel::OpenAi, sent).await.unwrap();
-        assert_eq!(Vec::from(replay), items);
+        assert_eq!(Vec::from(replay.items), items);
     }
 
     #[tokio::test]
@@ -218,7 +242,7 @@ mod tests {
         ] {
             let result = peek(FormatLabel::OpenAi, vec![Err(error.clone())]).await;
             match result {
-                Ok(replay) => assert_eq!(Vec::from(replay), [Err(error)]),
+                Ok(replay) => assert_eq!(Vec::from(replay.items), [Err(error)]),
                 Err(_) => assert!(moves_on, "{error:?}"),
             }
         }

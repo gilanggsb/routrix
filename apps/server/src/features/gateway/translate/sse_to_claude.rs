@@ -6,7 +6,9 @@ use crate::stream::SseFrame;
 
 use super::{
     sse_to_client::sse_event,
-    sse_to_common::{MAX_HELD_BYTES, StreamItem, StreamUsage, ToolCall, ToolDelta},
+    sse_to_common::{
+        MAX_HELD_BYTES, StreamItem, StreamUsage, ToolCall, ToolDelta, warn_nameless_tool,
+    },
 };
 
 #[derive(Debug, Default)]
@@ -15,7 +17,7 @@ pub(super) struct ClaudeStream {
     items: Vec<Item>,
     head: usize,
     head_open: bool,
-    /// Index of the open or next block. Items that are never written take none.
+    /// Index of the open or next block.
     block_index: usize,
     held_bytes: usize,
     /// Replaces `MAX_HELD_BYTES` in tests.
@@ -25,6 +27,8 @@ pub(super) struct ClaudeStream {
     finish: Option<String>,
     usage: StreamUsage,
     closed: bool,
+    /// Gateway request id, for log lines.
+    request_id: String,
 }
 
 #[derive(Debug, Default)]
@@ -42,6 +46,13 @@ impl StreamItem for Item {
 }
 
 impl ClaudeStream {
+    pub(super) fn for_request(request_id: &str) -> Self {
+        Self {
+            request_id: request_id.to_owned(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn write(&mut self, chunk: &SseFrame) -> Vec<SseFrame> {
         if chunk.is_done() {
             return self.close();
@@ -107,10 +118,7 @@ impl ClaudeStream {
     }
 
     fn stop_reason(&self) -> &'static str {
-        let called = self
-            .items
-            .iter()
-            .any(|item| item.call.as_ref().is_some_and(|c| !c.name.is_empty()));
+        let called = self.items.iter().any(|item| item.call.is_some());
         match self.finish.as_deref() {
             Some("length") => "max_tokens",
             // A cut-off answer: its tool calls must not be run.
@@ -199,13 +207,9 @@ impl ClaudeStream {
         let count = self.items.len();
         while self.head < count {
             if !self.head_open {
-                let Some(block) = self.head_block() else {
-                    // A tool without a name blocks the rest until the end.
-                    if !at_end {
-                        return;
-                    }
-                    self.head += 1;
-                    continue;
+                // A tool without a name blocks the rest until the end.
+                let Some(block) = self.head_block(at_end) else {
+                    return;
                 };
                 out.push(block_event(
                     "content_block_start",
@@ -241,17 +245,24 @@ impl ClaudeStream {
     }
 
     /// The `content_block` that opens the head item, once it can be opened.
-    fn head_block(&self) -> Option<Value> {
+    fn head_block(&self, at_end: bool) -> Option<Value> {
         let Some(call) = &self.items[self.head].call else {
             return Some(json!({ "type": "text", "text": "" }));
         };
+        let earlier_calls = self.items[..self.head]
+            .iter()
+            .filter(|item| item.call.is_some())
+            .count();
         if call.name.is_empty() {
-            return None;
+            if !at_end {
+                return None;
+            }
+            warn_nameless_tool(&self.request_id, call, earlier_calls);
         }
-        let id = call.id.clone().unwrap_or_else(|| {
-            let earlier = self.items[..self.head].iter().filter(|i| i.call.is_some());
-            format!("call_{}", earlier.count())
-        });
+        let id = call
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("call_{earlier_calls}"));
         Some(json!({ "type": "tool_use", "id": id, "name": call.name, "input": {} }))
     }
 }

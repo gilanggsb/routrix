@@ -8,6 +8,8 @@ export default defineConfig({
     'dashboard-management.spec.ts',
     'live-monitoring.spec.ts',
     'feature-logic.test.ts',
+    'privacy-logic.test.ts',
+    'usage-detail-logic.test.ts',
     'usage-ui.spec.ts',
     'live-usage-smoke.spec.ts',
     'monitoring-persistence.spec.ts'

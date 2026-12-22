@@ -1,0 +1,100 @@
+export type PrivacyMode = 'off' | 'log_only' | 'redact' | 'block';
+export type PrivacyAction = 'log_only' | 'redact' | 'block';
+
+export const PRIVACY_CATEGORIES = [
+  'email',
+  'phone',
+  'nik',
+  'card',
+  'ip',
+  'credential',
+  'secret'
+] as const;
+
+export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
+export type PrivacyCategories = Record<PrivacyCategory, PrivacyAction>;
+
+/** One custom detection rule, as stored in `privacyFirewall.customRules`. */
+export interface PrivacyCustomRule {
+  id: string;
+  keywords: string[];
+  regex: string;
+  category: PrivacyCategory;
+  enabled: boolean;
+}
+
+export interface PrivacyFirewallConfig {
+  mode: PrivacyMode;
+  categories: PrivacyCategories;
+  customRules: PrivacyCustomRule[];
+}
+
+/** Limits mirror apps/server/src/features/privacy/custom_rules.rs. */
+export const CUSTOM_RULE_LIMITS = {
+  maxRules: 50,
+  maxKeywords: 20,
+  minKeywordChars: 3,
+  maxKeywordBytes: 100,
+  maxRegexBytes: 500,
+  maxIdBytes: 40
+} as const;
+
+export interface PrivacyCategoryMeta {
+  id: PrivacyCategory;
+  label: string;
+  description: string;
+}
+
+export const PRIVACY_CATEGORY_META: readonly PrivacyCategoryMeta[] = [
+  { id: 'email', label: 'Email', description: 'Email addresses' },
+  { id: 'phone', label: 'Phone', description: 'Phone numbers' },
+  { id: 'nik', label: 'NIK', description: 'Indonesian national ID numbers' },
+  { id: 'card', label: 'Card', description: 'Payment card numbers' },
+  { id: 'ip', label: 'IP address', description: 'IPv4 and IPv6 addresses' },
+  { id: 'credential', label: 'Credential', description: 'Provider and Routrix API keys' },
+  { id: 'secret', label: 'Secret', description: 'Other keys and tokens found by shape or custom rules' }
+];
+
+export interface ModeChangeDialogState {
+  open: boolean;
+  currentMode: PrivacyMode;
+  pendingMode: PrivacyMode | null;
+}
+
+export interface ModeChangeCopy {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  danger: boolean;
+}
+
+export interface PrivacyGuardErrorInfo {
+  stage: string;
+  reason: string;
+  field: string;
+  category: string | null;
+}
+
+export interface PrivacyShadowInfo {
+  ok: boolean;
+  stage: string;
+  reason: string;
+}
+
+export interface PrivacyRestoreInfo {
+  restored: number;
+  unresolved: number;
+}
+
+export interface PrivacyBadgeInfo {
+  mode: string;
+  count: number;
+  blocked: boolean;
+  scanMs: number | null;
+  findings: Record<string, number>;
+  redacted: number;
+  restore: PrivacyRestoreInfo | null;
+  shadow: PrivacyShadowInfo | null;
+  guardError: PrivacyGuardErrorInfo | null;
+}
+

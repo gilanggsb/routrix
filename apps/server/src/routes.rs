@@ -20,6 +20,8 @@ pub const MODELS_ALIAS_BY_NAME: &str = "/api/models/alias/{alias}";
 pub const SETTINGS: &str = "/api/settings";
 pub const SETTINGS_DATABASE: &str = "/api/settings/database";
 
+pub const PRIVACY_SCAN: &str = "/api/privacy/scan";
+
 pub const PROVIDERS: &str = "/api/providers";
 pub const PROVIDER_BY_ID: &str = "/api/providers/{id}";
 pub const PROVIDER_MODELS_BY_ID: &str = "/api/providers/{id}/models";
