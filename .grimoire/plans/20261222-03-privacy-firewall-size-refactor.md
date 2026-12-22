@@ -131,6 +131,23 @@ _Run or resume: read `references/plan-execute.md`._
 - `make test-rust` twice, `npm run test:unit`, `npm run check`, `npm run build`, privacy Playwright.
 - Line count report: every listed file ≤ ~300, prod functions ≤ ~50, with any exceptions named.
 
+### [x] R13. Last long functions (found in the final check)
+
+- CODER: native
+- Files: gateway/executor.rs (`execute_gateway_chat` 60 -> ~47), privacy/rules.rs (`dedupe_findings` 66 -> 15), privacy/handlers.rs (`privacy_scan_route` 53 -> ~43)
+- Verify: make test-rust -> 1133 passed, 0 failed, 2 ignored
+
+## Result and named exceptions
+
+- Final check: make test-rust 1133 passed, 0 failed, 2 ignored (after R12 twice, after R13 once); unit 111; check 0; build ok; privacy Playwright 10/10.
+- Files still over ~300 lines, all over the limit on `development` already, with small growth from this branch (left as is, refactor MUST 1 / Out of scope):
+  - frontend/web/src/features/usage/ui/UsagePage.css 1734 (1719 on development)
+  - apps/server/src/features/gateway/translate/tests.rs 519 (513): pre-existing tests stay in place (R9)
+  - apps/server/src/api.rs 397 (383)
+  - apps/server/src/features/keys/repo.rs 371 (362)
+  - apps/server/src/shared/http/state.rs 352 (345)
+- Prod functions still over ~50 lines: `database_import_route` in settings/handlers.rs (~62; ~60 on development, branch added 2 lines). Test functions over 50 lines that predate this branch or would need new test names to split (e.g. `render_from_normalized_matches_translate_request`) are left as is.
+
 ## Review focus
 
 - Moved tests changed meaning or got dropped: covered by "same test count" in each Verify.
