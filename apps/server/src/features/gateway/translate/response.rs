@@ -33,7 +33,8 @@ fn claude_response_to_openai(
     let (text_parts, thinking_parts, tool_calls) = extract_claude_response_blocks(blocks);
     let finish_reason = match obj.get("stop_reason").and_then(Value::as_str) {
         Some("tool_use") => "tool_calls",
-        Some("max_tokens") => "length",
+        Some("max_tokens" | "model_context_window_exceeded") => "length",
+        Some("refusal") => "content_filter",
         Some("end_turn") | Some("stop_sequence") | None => "stop",
         Some(other) => other,
     };
@@ -102,10 +103,15 @@ fn responses_response_to_openai(
         .and_then(Value::as_array)
         .ok_or(TranslationError::InvalidPayload)?;
     let (text_parts, thinking_parts, tool_calls) = extract_responses_output_items(output);
-    let finish_reason = if tool_calls.is_empty() {
-        "stop"
-    } else {
-        "tool_calls"
+    let cut_short = obj.get("status").and_then(Value::as_str) == Some("incomplete");
+    let finish_reason = match body
+        .pointer("/incomplete_details/reason")
+        .and_then(Value::as_str)
+    {
+        Some("content_filter") if cut_short => "content_filter",
+        _ if cut_short => "length",
+        _ if tool_calls.is_empty() => "stop",
+        _ => "tool_calls",
     };
     let (prompt_tokens, completion_tokens, cached_tokens) =
         extract_usage_tokens_with_cached(FormatLabel::OpenAiResponses, body);

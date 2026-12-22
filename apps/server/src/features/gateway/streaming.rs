@@ -352,7 +352,8 @@ async fn finalize_stream_tail(
 ) {
     if ctx.upstream_is_sse {
         match relay.parser.finish() {
-            Ok(tail_frames) => {
+            Ok(mut tail_frames) => {
+                tail_frames.extend(relay.translator_state.missing_done_frame());
                 if !tail_frames.is_empty()
                     && !emit_translated_sse_frames(tx, tail_frames, ctx, relay).await
                 {
@@ -553,6 +554,10 @@ async fn emit_translated_sse_frames(
                 relay.done_forwarded |= terminal;
             }
         }
+        if relay.translator_state.exceeded() {
+            fail(tx, ctx, relay, StreamFailure::ResponseTooLarge).await;
+            return !relay.disconnected;
+        }
         relay.upstream_finished |= finished;
     }
     true
@@ -695,39 +700,51 @@ mod tests {
             cleanup: None,
             cleanup_owner: None,
         };
+        let ctx = context(
+            h,
+            upstream_format,
+            client_format,
+            upstream_is_sse,
+            monitoring,
+        );
+        let resp = stream_gateway_response(upstream, None, ctx, Replay::new());
+        (up_tx, resp.into_body().into_data_stream())
+    }
+
+    fn context(
+        h: &Harness,
+        upstream_format: FormatLabel,
+        client_format: FormatLabel,
+        upstream_is_sse: bool,
+        monitoring: Option<MonitoringGuard>,
+    ) -> StreamResponseContext {
         let live_usage = Arc::new(UsageLiveTracker::new());
         let guard = live_usage.begin("prov-1".to_owned(), "m".to_owned(), None, 0);
-        let resp = stream_gateway_response(
-            upstream,
-            None,
-            StreamResponseContext {
-                db: Arc::clone(&h.db),
-                live_usage,
-                active_guard: Some(guard),
-                monitoring,
-                client_format,
-                upstream_format,
-                provider: "prov-1".to_owned(),
-                provider_name: "Prov".to_owned(),
-                upstream_model: "m".to_owned(),
-                connection_id: "conn-1".to_owned(),
-                requested_model: "m".to_owned(),
-                api_key_id: None,
-                api_key_name: None,
-                endpoint: "/v1/chat/completions",
-                now_secs: 1,
-                timestamp: "2026-12-10T01:00:00Z".to_owned(),
-                date_key: "2026-12-10".to_owned(),
-                req_headers_json: json!({}),
-                resp_headers_json: json!({}),
-                upstream_is_sse,
-                max_event_bytes: TEST_MAX_EVENT_BYTES,
-                request_id: h.request_id.clone(),
-                started: Instant::now(),
-            },
-            Replay::new(),
-        );
-        (up_tx, resp.into_body().into_data_stream())
+        StreamResponseContext {
+            db: Arc::clone(&h.db),
+            live_usage,
+            active_guard: Some(guard),
+            monitoring,
+            client_format,
+            upstream_format,
+            provider: "prov-1".to_owned(),
+            provider_name: "Prov".to_owned(),
+            upstream_model: "m".to_owned(),
+            connection_id: "conn-1".to_owned(),
+            requested_model: "m".to_owned(),
+            api_key_id: None,
+            api_key_name: None,
+            endpoint: "/v1/chat/completions",
+            now_secs: 1,
+            timestamp: "2026-12-10T01:00:00Z".to_owned(),
+            date_key: "2026-12-10".to_owned(),
+            req_headers_json: json!({}),
+            resp_headers_json: json!({}),
+            upstream_is_sse,
+            max_event_bytes: TEST_MAX_EVENT_BYTES,
+            request_id: h.request_id.clone(),
+            started: Instant::now(),
+        }
     }
 
     async fn final_log(h: &Harness) -> LogEntry {
@@ -1199,5 +1216,56 @@ mod tests {
             h.db.close().await;
             std::fs::remove_dir_all(&h.root).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn eof_after_finish_reason_closes_the_claude_stream_once() {
+        let items = vec![ok(CHUNK), ok(FINISH), ok(USAGE)];
+        let (body, status) = relay(FormatLabel::OpenAi, FormatLabel::Claude, true, items).await;
+        for event in ["content_block_stop", "message_delta", "message_stop"] {
+            assert_eq!(count(&body, &format!("event: {event}\n")), 1, "{body}");
+        }
+        assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn eof_without_finish_reason_does_not_complete_the_claude_answer() {
+        let (body, status) = relay(
+            FormatLabel::OpenAi,
+            FormatLabel::Claude,
+            true,
+            vec![ok(CHUNK)],
+        )
+        .await;
+        assert!(body.contains("event: content_block_delta"), "{body}");
+        for event in ["content_block_stop", "message_delta", "message_stop"] {
+            assert_eq!(count(&body, &format!("event: {event}\n")), 0, "{body}");
+        }
+        assert_one_error(FormatLabel::Claude, &body, "upstream_disconnected");
+        assert_eq!(status, 502);
+    }
+
+    #[tokio::test]
+    async fn holding_more_than_the_limit_fails_the_stream_with_502() {
+        let (tx, mut rx) = mpsc::channel(32);
+        let h = harness("held-limit").await;
+        let ctx = context(&h, FormatLabel::OpenAi, FormatLabel::Claude, true, None);
+        let mut relay = StreamRelayState::default();
+        relay.translator_state.limit_held_bytes(1);
+        let frames = SseLineParser::new()
+            .feed(
+                b"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            )
+            .unwrap();
+        assert!(emit_translated_sse_frames(&tx, frames, &ctx, &mut relay).await);
+        close_client_stream(&tx, &ctx, &mut relay).await;
+        drop(tx);
+        let mut body = String::new();
+        while let Some(chunk) = rx.recv().await {
+            body.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+        }
+        assert_one_error(FormatLabel::Claude, &body, "response_too_large");
+        assert_eq!(relay.failure.map(StreamFailure::status), Some(502));
+        let _ = std::fs::remove_dir_all(&h.root);
     }
 }

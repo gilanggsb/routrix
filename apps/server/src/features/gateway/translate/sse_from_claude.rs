@@ -4,7 +4,10 @@ use crate::stream::SseFrame;
 
 use super::{
     StreamTranslatorState,
-    sse_from_upstream::{done_frame, emit_done_once, openai_chunk_frame},
+    sse_from_upstream::{
+        done_frame, emit_done_once, normal_finish, open_tool_call, openai_chunk_frame,
+        tool_arguments_frame, tool_position,
+    },
 };
 
 pub(super) fn claude_sse_to_openai(
@@ -62,6 +65,7 @@ pub(super) fn claude_sse_to_openai(
         }
         "content_block_start" => claude_block_start(&val, &id, &model, state),
         "content_block_delta" => claude_block_delta(&val, &id, &model, state),
+        "content_block_stop" => claude_block_stop(&val, &id, &model, state),
         "message_delta" => claude_message_delta(&val, &id, &model, state),
         "message_stop" => emit_done_once(state),
         _ => Vec::new(),
@@ -81,40 +85,41 @@ fn claude_block_start(
     if blk.get("type").and_then(Value::as_str) != Some("tool_use") {
         return Vec::new();
     }
-    let tc_id = blk
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("call_0")
-        .to_owned();
-    let name = blk
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    state
-        .tool_ids_by_index
-        .push((idx, tc_id.clone(), name.clone()));
-    vec![openai_chunk_frame(
-        id,
-        model,
-        json!({
-            "tool_calls": [{
-                "index": idx,
-                "id": tc_id,
-                "type": "function",
-                "function": { "name": name, "arguments": "" }
-            }]
-        }),
-        None,
-        None,
-    )]
+    let call_id = blk.get("id").and_then(Value::as_str);
+    let name = blk.get("name").and_then(Value::as_str).unwrap_or("");
+    let frame = open_tool_call(state, idx, call_id, name, id, model);
+    if let Some(call) = state.tool_calls.last_mut() {
+        call.start_input = blk
+            .get("input")
+            .filter(|input| input.as_object().is_some_and(|o| !o.is_empty()))
+            .map(Value::to_string);
+    }
+    vec![frame]
+}
+
+/// Sends the block start `input` when no `input_json_delta` carried the arguments.
+fn claude_block_stop(
+    val: &Value,
+    id: &str,
+    model: &str,
+    state: &mut StreamTranslatorState,
+) -> Vec<SseFrame> {
+    let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let Some(index) = tool_position(state, idx) else {
+        return Vec::new();
+    };
+    state.tool_calls[index]
+        .start_input
+        .take()
+        .map(|input| vec![tool_arguments_frame(id, model, index, &input)])
+        .unwrap_or_default()
 }
 
 fn claude_block_delta(
     val: &Value,
     id: &str,
     model: &str,
-    state: &StreamTranslatorState,
+    state: &mut StreamTranslatorState,
 ) -> Vec<SseFrame> {
     let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
     let Some(delta) = val.get("delta").and_then(Value::as_object) else {
@@ -151,32 +156,19 @@ fn claude_input_json_delta(
     idx: usize,
     id: &str,
     model: &str,
-    state: &StreamTranslatorState,
+    state: &mut StreamTranslatorState,
 ) -> Vec<SseFrame> {
     let part = delta
         .get("partial_json")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let tc_id = state
-        .tool_ids_by_index
-        .iter()
-        .find(|(i, _, _)| *i == idx)
-        .map(|(_, tid, _)| tid.clone())
-        .unwrap_or_else(|| format!("call_{idx}"));
-    vec![openai_chunk_frame(
-        id,
-        model,
-        json!({
-            "tool_calls": [{
-                "index": idx,
-                "id": tc_id,
-                "type": "function",
-                "function": { "arguments": part }
-            }]
-        }),
-        None,
-        None,
-    )]
+    let Some(index) = tool_position(state, idx) else {
+        return Vec::new();
+    };
+    if !part.is_empty() {
+        state.tool_calls[index].start_input = None;
+    }
+    vec![tool_arguments_frame(id, model, index, part)]
 }
 
 fn claude_message_delta(
@@ -191,7 +183,10 @@ fn claude_message_delta(
         .and_then(Value::as_str);
     let finish = match stop {
         Some("tool_use") => "tool_calls",
-        Some("max_tokens") => "length",
+        Some("max_tokens" | "model_context_window_exceeded") => "length",
+        Some("refusal") => "content_filter",
+        Some("end_turn" | "stop_sequence") | None => normal_finish(state),
+        // An unknown reason is not proof that a tool call is complete.
         _ => "stop",
     };
     let usage = val.get("usage").and_then(Value::as_object).map(|u| {
@@ -222,13 +217,23 @@ fn claude_message_delta(
         }
         Value::Object(usage_obj)
     });
-    let mut frames = vec![openai_chunk_frame(
+    // Providers may leave out `content_block_stop`.
+    let mut frames: Vec<SseFrame> = state
+        .tool_calls
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(index, call)| {
+            let input = call.start_input.take()?;
+            Some(tool_arguments_frame(id, model, index, &input))
+        })
+        .collect();
+    frames.push(openai_chunk_frame(
         id,
         model,
         json!({}),
         Some(finish),
         usage,
-    )];
+    ));
     if !state.sent_done {
         state.sent_done = true;
         frames.push(done_frame());

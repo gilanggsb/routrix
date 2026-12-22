@@ -4,10 +4,14 @@ mod request_parse_helpers;
 mod request_render;
 mod response;
 mod response_from_openai;
+mod responses_item;
 mod sse_from_claude;
 mod sse_from_responses;
 mod sse_from_upstream;
+mod sse_to_claude;
 mod sse_to_client;
+mod sse_to_common;
+mod sse_to_responses;
 #[cfg(test)]
 mod tests;
 mod tool_schema_debug;
@@ -26,8 +30,10 @@ use response::response_to_openai;
 use response_from_openai::openai_to_response;
 use sse_from_claude::claude_sse_to_openai;
 use sse_from_responses::responses_sse_to_openai;
+use sse_to_claude::ClaudeStream;
+use sse_to_client::finish_frames_for;
 pub use sse_to_client::render_json_as_sse_frames;
-use sse_to_client::{finish_frames_for, openai_sse_to_claude, openai_sse_to_responses};
+use sse_to_responses::ResponsesStream;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatLabel {
@@ -100,9 +106,45 @@ pub struct StreamTranslatorState {
     pub model: Option<String>,
     pub input_tokens: i64,
     pub cached_tokens: i64,
-    pub started: bool,
     pub sent_done: bool,
-    pub tool_ids_by_index: Vec<(usize, String, String)>,
+    pub tool_calls: Vec<UpstreamToolCall>,
+    claude: ClaudeStream,
+    responses: ResponsesStream,
+}
+
+impl StreamTranslatorState {
+    /// The `[DONE]` an upstream left out when it ended after its finish reason.
+    pub(super) fn missing_done_frame(&self) -> Option<SseFrame> {
+        (self.claude.awaits_end() || self.responses.awaits_end()).then(done_frame)
+    }
+
+    /// The stream had to hold back more than it may.
+    pub(super) fn exceeded(&self) -> bool {
+        self.claude.exceeded || self.responses.exceeded
+    }
+
+    #[cfg(test)]
+    pub(super) fn limit_held_bytes(&mut self, limit: usize) {
+        self.claude.held_limit = Some(limit);
+        self.responses.held_limit = Some(limit);
+    }
+
+    /// A later failure frame must name the response the client was told about.
+    fn keep_response_id(&mut self) {
+        if let Some(id) = self.responses.response_id() {
+            self.response_id = Some(id.to_owned());
+        }
+    }
+}
+
+/// A tool call read from a non-Chat upstream. Its position in
+/// `StreamTranslatorState::tool_calls` is the Chat `index`.
+#[derive(Debug, Default)]
+pub struct UpstreamToolCall {
+    pub upstream_index: usize,
+    pub arguments_sent: usize,
+    /// Claude `input` from the block start, held until no delta replaces it.
+    pub start_input: Option<String>,
 }
 
 pub fn translate_request(
@@ -141,7 +183,9 @@ pub fn translate_sse_event(
             return Vec::new();
         }
         state.sent_done = true;
-        return finish_frames_for(to, state);
+        let out = finish_frames_for(to, state);
+        state.keep_response_id();
+        return out;
     }
 
     let openai_frames = match from {
@@ -154,12 +198,16 @@ pub fn translate_sse_event(
         FormatLabel::OpenAi => openai_frames,
         FormatLabel::Claude => openai_frames
             .iter()
-            .flat_map(|oa| openai_sse_to_claude(oa, state))
+            .flat_map(|oa| state.claude.write(oa))
             .collect(),
-        FormatLabel::OpenAiResponses => openai_frames
-            .iter()
-            .flat_map(|oa| openai_sse_to_responses(oa, state))
-            .collect(),
+        FormatLabel::OpenAiResponses => {
+            let out = openai_frames
+                .iter()
+                .flat_map(|oa| state.responses.write(oa))
+                .collect();
+            state.keep_response_id();
+            out
+        }
     }
 }
 
