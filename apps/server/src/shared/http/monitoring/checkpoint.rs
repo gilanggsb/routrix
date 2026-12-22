@@ -10,7 +10,9 @@ use crate::features::monitoring::{
 use super::{
     super::{
         monitoring_loop::LoopSignal,
-        monitoring_metadata::{FailureDetail, FallbackReason, safe_model_display_name},
+        monitoring_metadata::{
+            FailureDetail, FallbackReason, bounded_display_text, safe_model_display_name,
+        },
     },
     ContextBreakdown, MAX_LOOP_FINGERPRINTS, MAX_RECENT_REQUESTS, MonitoringRequest,
     MonitoringTracker, RequestLifecycle, RequestOutcome, RequestSnapshot, RequestTelemetry,
@@ -48,6 +50,10 @@ struct SavedRecent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    api_key_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     ttft_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output_tokens: Option<u64>,
@@ -70,10 +76,12 @@ struct SavedStage {
     event: SavedEvent,
     elapsed_ms: u64,
     delta_ms: u64,
+    /// Attempt stages only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
 }
 
-// Stages carry no names. A row keeps its model and provider names, but API key
-// labels, client hints and free-form notes never belong on disk.
+// Display names are kept, but raw keys and free-form notes never belong on disk.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum SavedEvent {
@@ -269,6 +277,8 @@ impl SavedRecent {
             status: failure.status,
             reason: failure.reason.map(str::to_owned),
             provider: row.metadata.provider().map(str::to_owned),
+            api_key_label: row.metadata.api_key_label().map(str::to_owned),
+            client: row.metadata.client().map(str::to_owned),
             ttft_ms: row.telemetry.ttft_ms,
             output_tokens: row.telemetry.output_tokens,
             generation_ms: row
@@ -311,10 +321,13 @@ impl SavedRecent {
         if let Some(StageEvent::Error(detail)) = stages.last_mut().map(|stage| &mut stage.event) {
             *detail = failure;
         }
-        let mut metadata =
-            MonitoringRequest::from_saved_names(self.model.as_deref(), self.provider.as_deref());
-        if let Some((header, body)) = self.request_bytes {
-            metadata = metadata.with_saved_sizes(header, body);
+        let mut metadata = MonitoringRequest::from_saved_names(
+            self.model.as_deref(),
+            self.provider.as_deref(),
+            self.api_key_label.as_deref(),
+        );
+        if let Some(sizes) = self.request_bytes {
+            metadata = metadata.with_saved_ingress(self.client.as_deref(), sizes);
         }
         let generating_for = self.generation_ms.filter(|&ms| ms > 0);
         RequestSnapshot {
@@ -358,6 +371,10 @@ impl SavedStage {
             event,
             elapsed_ms: stage.elapsed_ms,
             delta_ms: stage.delta_ms,
+            provider: match &stage.event {
+                StageEvent::Attempt { provider, .. } => provider.clone(),
+                _ => None,
+            },
         }
     }
 
@@ -366,7 +383,7 @@ impl SavedStage {
             SavedEvent::Received => StageEvent::Received,
             SavedEvent::Routing => StageEvent::Routing,
             SavedEvent::Attempt(warning) => StageEvent::Attempt {
-                provider: None,
+                provider: self.provider.as_deref().and_then(bounded_display_text),
                 warning,
             },
             SavedEvent::Fallback(reason) => StageEvent::Fallback { reason },

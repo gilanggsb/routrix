@@ -127,11 +127,12 @@ configured under **Settings → Monitoring history retention**:
   recent history TTL **24 hours** (`monitoringRecentRetentionHours`). Allowed
   intervals are `{0, 1, 5, 15, 30, 60}` minutes (`0` = Off) and TTL values are
   `{1, 6, 12, 24, 72, 168}` hours.
-- **Stored data:** metadata only (model and provider names, time to first token,
+- **Stored data:** metadata only (model and provider names, API key labels,
+  recognized client names, time to first token,
   output token count and rate, request and response sizes, chunk count, estimated
   context size, allowlisted stage timings, error status and reason,
   concurrency bucket peaks with downtime gap markers, and health history samples).
-  Prompts, tool payloads, raw API keys, API key labels, client names, headers, and
+  Prompts, tool payloads, raw API keys, headers, and
   active in-flight requests are never written to the checkpoint.
 - **Logical caps vs file size:** recent history holds up to **100** completed
   requests and the checkpoint value is capped at **1 MiB** (`1,048,576` UTF-8

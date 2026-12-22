@@ -17,11 +17,13 @@ prune-to: summary
 - Follow-up: a 200 body that holds an upstream error is now a failure (`upstream_error` frame for streaming clients, 502 for non-stream clients). Red first on two tests; default workspace 443 passed, `server/e2e-fixture` 444 passed.
 - Follow-up: the monitoring checkpoint now keeps model and provider names, TTFT and output tokens, so restored rows no longer show Unknown for them. Red first on two tests; default workspace 445 passed, `server/e2e-fixture` 446 passed.
 - Follow-up: the context window max now comes from the synced models.dev catalog for the resolved model (`pricing_catalog` / `context_windows`), with the built-in list as fallback. The checkpoint also keeps context size, request and response sizes, chunks and token rate. Red first on three tests; default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 115 and build passed. Not checked in a browser or against the live catalog.
+- Follow-up: the checkpoint also keeps API key labels, recognized client names and the provider of each attempt stage. The live catalog sync was confirmed in the dev database (`deepseek-v4.1-flash` = 1,048,576). Tests were updated with the change, without a red run; default workspace 447 passed, `server/e2e-fixture` 448 passed.
 
 ### Decisions
 
 - 2026-12-22: User approved the plan and chose the current branch, no new branch.
 - 2026-12-22: User approved saving user-written model and provider names in the checkpoint. This replaces the privacy rule of plan 20261220-02 for those two names only; API key labels and client names stay off disk.
+- 2026-12-22: User then approved saving API key labels and recognized client names too. Raw keys, headers and prompts stay off disk.
 - Ruling: the 60s handshake and 120s idle limits also apply to non-stream gateway requests - they share one upstream call - cost if wrong: slower fallback for non-stream requests (2026-12-22)
 - Ruling: a failed Playground turn keeps its partial text on screen until the next send and never enters the history - matches the existing failed prompt behaviour - cost if wrong: a small state change (2026-12-22)
 

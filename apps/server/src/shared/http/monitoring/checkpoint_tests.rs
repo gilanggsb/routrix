@@ -57,8 +57,6 @@ fn checkpoint_privacy() {
         "example.invalid",
         "fingerprint",
         "note",
-        "apiKeyLabel",
-        "clientHint",
         "activeRequests",
     ] {
         assert!(!encoded.contains(forbidden));
@@ -81,7 +79,7 @@ fn checkpoint_privacy() {
         );
     }
     let mut bad = value;
-    bad["recent"][0]["apiKeyLabel"] = json!("fixture-label");
+    bad["recent"][0]["apiKey"] = json!("fixture-raw-key");
     assert!(MonitoringCheckpointV1::decode(&bad.to_string()).is_err());
 }
 
@@ -388,7 +386,8 @@ fn checkpoint_keeps_names_and_measurements_across_restart() {
         2048,
         std::time::Instant::now(),
     );
-    let guard = tracker.begin(MonitoringRequest::default().with_ingress(ingress));
+    let label = super::super::ApiKeyLabel::from_saved(Some("Laptop key"));
+    let guard = tracker.begin(MonitoringRequest::new(label).with_ingress(ingress));
     guard.attempt(&ExecutionCandidate {
         connection_id: "fixture-connection".into(),
         provider: "fixture-provider-id".into(),
@@ -432,18 +431,27 @@ fn checkpoint_keeps_names_and_measurements_across_restart() {
     assert_eq!(row["requestBodyBytes"], 2048);
     assert_eq!(row["contextBreakdown"]["total"], 8);
     assert_eq!(row["contextBreakdown"]["contextWindowMax"], 1_000_000);
-    assert!(row["clientHint"].is_null());
+    assert_eq!(row["clientHint"], "curl");
+    assert_eq!(row["apiKeyLabel"], "Laptop key");
+    assert_eq!(row["stages"][1]["stage"], "attempt");
+    assert_eq!(row["stages"][1]["provider"], "My Provider");
     assert_eq!(row["restored"], true);
 }
 
 #[test]
-fn checkpoint_drops_an_invalid_provider_but_keeps_the_row() {
+fn checkpoint_drops_invalid_names_but_keeps_the_row() {
     let mut saved: Value = serde_json::from_str(&old_checkpoint()).unwrap();
     for invalid in ["", "line\nbreak", &"x".repeat(65)] {
         saved["recent"][0]["provider"] = json!(invalid);
+        saved["recent"][0]["apiKeyLabel"] = json!(invalid);
+        saved["recent"][0]["client"] = json!("fixture-client");
+        saved["recent"][0]["requestBytes"] = json!([1, 2]);
         let row = restored_row(&saved.to_string());
         assert_eq!(row["model"], "gpt-4");
         assert!(row.get("provider").is_none());
+        assert_eq!(row["apiKeyLabel"], "anonymous");
+        assert!(row["clientHint"].is_null());
+        assert_eq!(row["requestBodyBytes"], 2);
     }
 }
 

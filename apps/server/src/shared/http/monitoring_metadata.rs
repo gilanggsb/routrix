@@ -16,6 +16,10 @@ impl ApiKeyLabel {
         Self(key.and_then(|key| bounded_display_text(&key.name)))
     }
 
+    pub(super) fn from_saved(name: Option<&str>) -> Self {
+        Self(name.and_then(bounded_display_text))
+    }
+
     pub(super) fn as_str(&self) -> &str {
         self.0.as_deref().unwrap_or("anonymous")
     }
@@ -52,17 +56,26 @@ impl MonitoringRequest {
     }
 
     /// Rebuild the names kept by a checkpoint. Unsafe text is dropped.
-    pub(super) fn from_saved_names(model: Option<&str>, provider: Option<&str>) -> Self {
+    pub(super) fn from_saved_names(
+        model: Option<&str>,
+        provider: Option<&str>,
+        api_key_label: Option<&str>,
+    ) -> Self {
         Self {
+            api_key_label: ApiKeyLabel::from_saved(api_key_label),
             model: model.and_then(safe_model_display_name),
             provider: provider.and_then(bounded_display_text),
             ..Self::default()
         }
     }
 
-    pub(super) fn with_saved_sizes(mut self, header_bytes: usize, body_bytes: usize) -> Self {
+    pub(super) fn with_saved_ingress(
+        mut self,
+        client: Option<&str>,
+        (header_bytes, body_bytes): (usize, usize),
+    ) -> Self {
         self.ingress = Some(IngressMetadata {
-            client_hint: None,
+            client_hint: client.and_then(known_client),
             request_header_bytes: header_bytes,
             request_body_bytes: body_bytes,
             received_at: Instant::now(),
@@ -75,6 +88,14 @@ impl MonitoringRequest {
         self.ingress
             .as_ref()
             .map(|ingress| (ingress.request_header_bytes, ingress.request_body_bytes))
+    }
+
+    pub(super) fn client(&self) -> Option<&'static str> {
+        self.ingress.as_ref()?.client_hint
+    }
+
+    pub(super) fn api_key_label(&self) -> Option<&str> {
+        self.api_key_label.0.as_deref()
     }
 
     pub(super) fn model(&self) -> Option<&str> {
@@ -142,25 +163,7 @@ impl IngressMetadata {
             .and_then(|v| v.to_str().ok())
             .and_then(|ua| ua.split_ascii_whitespace().next())
             .map(|token| token.split('/').next().unwrap_or_default())
-            .and_then(|product| {
-                // Only recognizable products, never an arbitrary header token (which could be a secret).
-                [
-                    "Mozilla",
-                    "curl",
-                    "Wget",
-                    "OpenAI",
-                    "Anthropic",
-                    "python-requests",
-                    "python-httpx",
-                    "PostmanRuntime",
-                    "node",
-                    "undici",
-                    "Claude-Code",
-                    "Codex",
-                ]
-                .into_iter()
-                .find(|name| name.eq_ignore_ascii_case(product))
-            });
+            .and_then(known_client);
         Self {
             client_hint,
             request_header_bytes,
@@ -170,7 +173,27 @@ impl IngressMetadata {
     }
 }
 
-fn bounded_display_text(text: &str) -> Option<String> {
+/// Only recognizable products, never an arbitrary header token (which could be a secret).
+fn known_client(product: &str) -> Option<&'static str> {
+    [
+        "Mozilla",
+        "curl",
+        "Wget",
+        "OpenAI",
+        "Anthropic",
+        "python-requests",
+        "python-httpx",
+        "PostmanRuntime",
+        "node",
+        "undici",
+        "Claude-Code",
+        "Codex",
+    ]
+    .into_iter()
+    .find(|name| name.eq_ignore_ascii_case(product))
+}
+
+pub(super) fn bounded_display_text(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty() && text.len() <= 64 && !text.chars().any(char::is_control))
         .then(|| text.to_owned())
