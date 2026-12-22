@@ -1,6 +1,6 @@
 # Plan: Response metadata in Inspect JSON + compact request table
 
-- Status: in progress
+- Status: done
 - Branch: feat/privacy-firewall-phase2 (user choice)
 - Size: Medium (3 tasks, no DB migration)
 
