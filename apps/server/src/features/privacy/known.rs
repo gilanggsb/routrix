@@ -62,7 +62,8 @@ fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
 
-#[derive(Default)]
+/// Cloning is cheap: the matcher is shared. The secret values are not kept after build.
+#[derive(Default, Clone)]
 pub struct KnownCredentials {
     secrets: Option<AhoCorasick>,
     /// SHA-256 hashes of gateway keys found in the request that exist in the database.

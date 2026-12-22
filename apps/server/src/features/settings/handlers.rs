@@ -259,6 +259,7 @@ pub(crate) async fn database_import_route(
                 .map_err(map_db_error)?;
         }
         state.invalidate_privacy_policy();
+        state.invalidate_known_credentials();
         state.live_usage.notify_update();
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({"imported": true}))).into_response())
     }

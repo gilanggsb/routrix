@@ -14,11 +14,11 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
-        privacy::{RuleSet, policy::PrivacyPolicy},
+        privacy::{RuleSet, known::KnownCredentials, policy::PrivacyPolicy},
         usage::PricingSyncCoordinator,
     },
     shared::{
-        db_core::Database,
+        db_core::{Database, DbError},
         keys::ExternalKeyProvider,
         outbound::{OutboundClient, SystemDnsResolver},
     },
@@ -99,6 +99,9 @@ pub(crate) struct ActivePrivacy {
 pub(crate) struct PrivacyCache {
     active: RwLock<Option<Arc<ActivePrivacy>>>,
     generation: AtomicU64,
+    /// Matcher over the provider secrets of ALL active connections, plus its own generation.
+    known: RwLock<Option<Arc<KnownCredentials>>>,
+    known_generation: AtomicU64,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -150,6 +153,38 @@ impl ProductionState {
         let cache = &self.privacy_cache;
         cache.generation.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = cache.active.write() {
+            *guard = None;
+        }
+    }
+
+    /// Known provider secrets of every active connection, whatever model is requested.
+    /// Cached; the connections are decrypted only on a cache miss.
+    pub(crate) async fn known_credentials(&self) -> Result<KnownCredentials, DbError> {
+        let cache = &self.privacy_cache;
+        if let Some(known) = cache.known.read().ok().and_then(|g| g.clone()) {
+            return Ok((*known).clone());
+        }
+        let (Some(db), Some(keys)) = (self.db.as_ref(), self.keys.as_ref()) else {
+            return Ok(KnownCredentials::default());
+        };
+        let generation = cache.known_generation.load(Ordering::SeqCst);
+        let connections = db.load_active_connections_decrypted(keys.as_ref()).await?;
+        let known = Arc::new(KnownCredentials::from_connections(&connections));
+        drop(connections);
+        if let Ok(mut guard) = cache.known.write()
+            && cache.known_generation.load(Ordering::SeqCst) == generation
+        {
+            *guard = Some(known.clone());
+        }
+        Ok((*known).clone())
+    }
+
+    /// Drops the cached provider secrets. Call after any write to provider connections
+    /// (create, update, activate, deactivate, delete) and after a restore/import.
+    pub(crate) fn invalidate_known_credentials(&self) {
+        let cache = &self.privacy_cache;
+        cache.known_generation.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = cache.known.write() {
             *guard = None;
         }
     }

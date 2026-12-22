@@ -16,11 +16,14 @@ use serde_json::{Value, json};
 
 use super::{
     custom_rules,
+    known::KnownCredentials,
     policy::{Action, PrivacyPolicy},
     rules::RuleSet,
     types::{FieldPath, Finding},
 };
-use crate::shared::http::{ApiError, ProductionState, authorize_mutation, request_json_limited};
+use crate::shared::http::{
+    ApiError, ProductionState, authorize_mutation, map_db_error, request_json_limited,
+};
 
 /// Longest text the endpoint scans, in bytes of UTF-8.
 pub const MAX_SCAN_TEXT_BYTES: usize = 64 * 1024;
@@ -52,14 +55,20 @@ fn utf16_offsets(text: &str) -> Vec<u32> {
 /// Scans `text` with `rules` and reports each finding under `policy`.
 ///
 /// Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
-/// Overlapping findings are merged like the gateway does. Credentials known to Routrix
-/// (gateway and provider keys) are not part of this preview: it checks rules, not secrets
-/// stored in the database.
-pub fn scan_preview(text: &str, policy: &PrivacyPolicy, rules: &RuleSet) -> Value {
+/// Overlapping findings are merged like the gateway does. Provider secrets of active
+/// connections are matched through `known`. Gateway keys are not: they need a database
+/// lookup per request.
+pub fn scan_preview(
+    text: &str,
+    policy: &PrivacyPolicy,
+    rules: &RuleSet,
+    known: &KnownCredentials,
+) -> Value {
     let field = FieldPath::new();
     let findings: Vec<Finding> = rules
         .scan_text(text)
         .into_iter()
+        .chain(known.scan_text(text))
         .map(|hit| Finding {
             category: hit.category,
             rule_id: hit.rule_id,
@@ -114,8 +123,9 @@ pub(crate) async fn privacy_scan_route(
             return Err(ApiError::TooLarge);
         }
         let active = state.privacy_active().await;
+        let known = state.known_credentials().await.map_err(map_db_error)?;
         let body = match object.get("rules") {
-            None | Some(Value::Null) => scan_preview(text, &active.policy, &active.rules),
+            None | Some(Value::Null) => scan_preview(text, &active.policy, &active.rules, &known),
             Some(raw) => {
                 // Unsaved rules, validated like a settings PATCH. The error names the rule
                 // id and a fixed reason, never keyword, regex or text.
@@ -136,7 +146,7 @@ pub(crate) async fn privacy_scan_route(
                 let mut policy = (*active.policy).clone();
                 policy.custom_rules = specs;
                 let rules = RuleSet::from_policy(&policy);
-                scan_preview(text, &policy, &rules)
+                scan_preview(text, &policy, &rules, &known)
             }
         };
         Ok::<Response, ApiError>((StatusCode::OK, Json(body)).into_response())

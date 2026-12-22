@@ -91,7 +91,7 @@ pub(crate) async fn execute_gateway_chat(
         return ApiError::InvalidInput.into_response();
     };
 
-    let (candidates, connections) = match db
+    let (candidates, _) = match db
         .resolve_execution_candidates_with_connections(keys, &requested_model)
         .await
     {
@@ -108,14 +108,17 @@ pub(crate) async fn execute_gateway_chat(
 
     // The request is redacted in place here, before the upstream body is rendered from it.
     let active = state.privacy_active().await;
+    // Provider secrets of every active connection, not only the candidates of this model.
+    let known = match state.known_credentials().await {
+        Ok(known) => known,
+        Err(error) => return map_db_error(error).into_response(),
+    };
     let (privacy, redaction_map) =
-        match scan_privacy(db, &active, &mut normalized_request, &connections).await {
+        match scan_privacy(db, &active, &mut normalized_request, known.clone()).await {
             Ok(Some(RedactionOutcome { report, map })) => (Some(report), Arc::new(map)),
             Ok(None) => (None, Arc::default()),
             Err(response) => return response,
         };
-    let known = KnownCredentials::from_connections(&connections);
-    drop(connections);
 
     let now_secs = state.clock.now();
     let (date_key, timestamp) = format_epoch_utc(now_secs);
@@ -183,13 +186,12 @@ async fn scan_privacy(
     db: &Arc<Database>,
     active: &ActivePrivacy,
     normalized: &mut NormalizedChatRequest,
-    connections: &[crate::features::models::candidate_repo::DecryptedConnection],
+    mut known: KnownCredentials,
 ) -> Result<Option<RedactionOutcome>, Response> {
     let policy = &active.policy;
     if policy.mode == privacy::policy::Mode::Off {
         return Ok(None);
     }
-    let mut known = KnownCredentials::from_connections(connections);
     if let Err(error) = known.confirm_gateway_keys(db, normalized).await {
         return Err(map_db_error(error).into_response());
     }

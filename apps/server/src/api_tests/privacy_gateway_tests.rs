@@ -1915,3 +1915,118 @@ async fn combo_guard_failure_reaches_the_client_without_fallback() {
     combo_dashboard_block("combo-guard-json", 98, false, true).await;
     combo_dashboard_block("combo-guard-sse", 99, true, true).await;
 }
+
+const OTHER_SECRET: &str = "other-secret-fedcba9876543210";
+const KNOWN_KEY: &str = "credential:routrix-known-credential";
+
+/// An active connection of another provider: not a candidate of `openai/gpt-primary`.
+async fn seed_non_candidate(db: &Database, keys: &dyn crate::keys::ExternalKeyProvider) {
+    db.upsert_provider_connection(
+        keys,
+        &ProviderConnectionInput {
+            id: "conn-other".to_owned(),
+            provider: "anthropic".to_owned(),
+            auth_type: "apikey".to_owned(),
+            name: "Other".to_owned(),
+            email: None,
+            priority: 5,
+            is_active: true,
+            data: json!({ "baseUrl": "http://other.example:1/v1", "apiKey": OTHER_SECRET }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+async fn send_other_secret(f: &Fixture) -> (StatusCode, Value) {
+    let body = json!({
+        "model": "openai/gpt-primary",
+        "messages": [{"role": "user", "content": format!("use {OTHER_SECRET} here")}]
+    });
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/v1/chat/completions")
+                .header(AUTHORIZATION, "Bearer sk-live-wire")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn secret_of_a_non_candidate_connection_is_blocked_then_forgotten_on_deactivate() {
+    let policy = json!({"mode": "block", "categories": {"credential": "block"}});
+    let f = fixture(
+        "privacy-non-candidate",
+        100,
+        Some(policy),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let keys = crate::keys::InMemoryKeyProvider::single(1, [100; 32]).unwrap();
+    seed_non_candidate(&f.db, &keys).await;
+
+    let (status, body) = send_other_secret(&f).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "privacy_blocked");
+    assert!(f.hits.lock().unwrap().is_empty());
+    let rows = details(&f.db).await;
+    let findings = rows[0].1["privacy"]["findings"].as_object().unwrap();
+    assert!(findings.keys().any(|k| k == KNOWN_KEY));
+
+    // Deactivate through the API: the cached secrets must be dropped.
+    let cookie = cookie_from(&login(&f.router, PASSWORD).await);
+    let csrf = csrf_for(&f.router, &cookie).await;
+    let put = json!({
+        "provider": "anthropic", "authType": "apikey", "name": "Other", "isActive": false,
+        "data": {}
+    });
+    let response = f
+        .router
+        .clone()
+        .oneshot(authed_request(
+            Method::PUT,
+            "/api/providers/conn-other",
+            &cookie,
+            &csrf,
+            &put.to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let _ = send_other_secret(&f).await;
+    let mut rows = details(&f.db).await;
+    for _ in 0..50 {
+        if rows.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        rows = details(&f.db).await;
+    }
+    assert_eq!(rows.len(), 2);
+    let known_rows = rows
+        .iter()
+        .filter(|(_, row)| {
+            row["privacy"]["findings"]
+                .as_object()
+                .is_some_and(|m| m.keys().any(|k| k == KNOWN_KEY))
+        })
+        .count();
+    assert_eq!(known_rows, 1);
+    finish(f).await;
+}

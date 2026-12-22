@@ -197,3 +197,57 @@ async fn scan_text_is_not_stored_or_logged() {
     });
     assert!(!logged);
 }
+
+#[tokio::test]
+async fn scan_flags_provider_secrets_until_the_connection_is_deleted() {
+    let f = fixture("privacy-scan-known").await;
+    let keys = InMemoryKeyProvider::single(1, [43; 32]).unwrap();
+    f.db.upsert_provider_connection(
+        &keys,
+        &crate::db::ProviderConnectionInput {
+            id: "conn-known".to_owned(),
+            provider: "openai".to_owned(),
+            auth_type: "apikey".to_owned(),
+            name: "Known".to_owned(),
+            email: None,
+            priority: 1,
+            is_active: true,
+            data: json!({ "apiKey": "stored-secret-0123456789" }),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+            updated_at: "2026-12-10T00:00:00Z".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    let body = json!({"text": "use stored-secret-0123456789 now"});
+    let (status, found) = f.scan(&body).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = found["findings"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|i| i["ruleId"] == "routrix-known-credential" && i["category"] == "credential")
+    );
+
+    let response = f
+        .router
+        .clone()
+        .oneshot(authed_request(
+            Method::DELETE,
+            "/api/providers/conn-known",
+            &f.cookie,
+            &f.csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (_, after) = f.scan(&body).await;
+    assert!(
+        after["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["ruleId"] != "routrix-known-credential")
+    );
+}
