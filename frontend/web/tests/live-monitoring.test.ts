@@ -14,6 +14,7 @@ import {
   formatTokensCompact,
   formatUptime,
   matchesFilters,
+  newestFirst,
   smoothPath,
   steppedPath,
   windowBucketCount,
@@ -25,6 +26,7 @@ import { API_ROUTES } from '../src/lib/routes.ts';
 
 const request: MonitoringRequest = {
   id: 42,
+  startedAtMs: 1000,
   model: 'gpt-4o',
   provider: 'openai',
   apiKeyLabel: 'Example.*[team]',
@@ -51,6 +53,17 @@ const snapshot: MonitoringSnapshot = {
   },
   health: null
 };
+
+it('request list puts active requests first, then the newest', () => {
+  const row = (id: number, status: MonitoringRequest['status'], startedAtMs: number) => ({ ...request, id, status, startedAtMs });
+  const ordered = newestFirst({
+    ...snapshot,
+    activeRequests: [row(1, 'active', 100), row(4, 'active', 400)],
+    recentRequests: [row(2, 'completed', 200), row(3, 'error', 500), row(5, 'completed', 300)]
+  });
+  assert.deepEqual(ordered.map(({ id }) => id), [4, 1, 3, 5, 2]);
+  assert.deepEqual(newestFirst(null), []);
+});
 
 it('stepped paths stay horizontal until each discrete change, without curves or overshoot', () => {
   const points = [{ x: 0, y: 10 }, { x: 5, y: 0 }, { x: 10, y: 10 }];

@@ -6,6 +6,7 @@
     formatContextWindowMax,
     formatDuration,
     formatRate,
+    formatRequestStart,
     formatStageDetail,
     formatTokensCompact
   } from '../logic/monitoring-pure.ts';
@@ -46,6 +47,9 @@
   </div>
 
   <div class="trace-meta-row">
+    {#if request.startedAtMs !== undefined}
+      <span class="trace-meta-item"><span>Started</span><strong>{formatRequestStart(request.startedAtMs)}</strong></span>
+    {/if}
     <span class="trace-meta-item"><span>Provider</span><strong>{request.provider ?? 'Unknown'}</strong></span>
     <span class="trace-meta-item"><span>Key</span><strong class="mono">{request.apiKeyLabel}</strong></span>
     <span class="trace-meta-item"><span>Client</span><strong class="mono">{request.clientHint ?? 'Unknown'}</strong></span>

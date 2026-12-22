@@ -814,6 +814,12 @@
   font-size: 0.72rem;
 }
 
+.request-time {
+  color: var(--rx-text-muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .request-meta-text {
   overflow: hidden;
   text-overflow: ellipsis;

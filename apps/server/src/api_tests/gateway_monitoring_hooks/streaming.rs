@@ -78,6 +78,9 @@ async fn gateway_monitoring_hooks_stream_progress_and_disconnect() {
         ["received", "routing", "attempt", "first_token", "streaming"]
     );
     assert!(entry["ttftMs"].as_u64().unwrap() >= 10);
+    let started_ms = entry["startedAtMs"].as_u64().expect("start time");
+    let running_ms = live["serverTimeMs"].as_u64().unwrap() - started_ms;
+    assert!((200..5_000).contains(&running_ms), "{running_ms}");
     assert_eq!(entry["responseBytes"], bytes);
     assert_eq!(entry["responseChunks"], 3);
     assert_eq!(entry["outputTokens"], 7);

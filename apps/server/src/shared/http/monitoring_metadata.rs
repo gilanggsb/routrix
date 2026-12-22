@@ -260,6 +260,8 @@ pub enum RequestOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequestSnapshot {
     pub(super) id: u64,
+    #[serde(rename = "startedAtMs")]
+    pub(super) started_at_ms: u64,
     #[serde(skip)]
     pub(super) completed_at_ms: Option<u64>,
     #[serde(skip)]

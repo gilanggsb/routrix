@@ -1,4 +1,5 @@
-import type { ContextBreakdown, MonitoringFilter, MonitoringRequest, StageEvent } from './types.ts';
+import { formatUserDate } from '../../../lib/datetime.ts';
+import type { ContextBreakdown, MonitoringFilter, MonitoringRequest, MonitoringSnapshot, StageEvent } from './types.ts';
 
 type Point = { x: number; y: number };
 function validPoint(point: Point): boolean { return Number.isFinite(point.x) && Number.isFinite(point.y); }
@@ -101,6 +102,11 @@ export function formatClockTime(epochMs: number, includeSeconds = true): string 
   const time = [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, '0'));
   if (includeSeconds) time.push(String(date.getSeconds()).padStart(2, '0'));
   return time.join(':');
+}
+
+/** Local date and time, short enough for a request row. */
+export function formatRequestStart(epochMs: number): string {
+  return `${formatUserDate(new Date(epochMs).toISOString())} ${formatClockTime(epochMs)}`;
 }
 
 export function formatBytes(bytes: number | null | undefined): string {
@@ -241,6 +247,13 @@ export function formatTokensCompact(tokens: number | null | undefined): string {
   if (tokens === null || tokens === undefined || !Number.isFinite(tokens)) return '0';
   if (tokens >= 1000) return `${(tokens / 1000).toFixed(tokens >= 100_000 ? 0 : 1)}k`;
   return String(Math.round(Math.max(0, tokens)));
+}
+
+/** Active requests first, then finished ones, each with the latest start on top. */
+export function newestFirst(snapshot: MonitoringSnapshot | null): MonitoringRequest[] {
+  const latest = (rows: MonitoringRequest[]) =>
+    [...rows].sort((a, b) => (b.startedAtMs ?? 0) - (a.startedAtMs ?? 0) || b.id - a.id);
+  return snapshot ? [...latest(snapshot.activeRequests), ...latest(snapshot.recentRequests)] : [];
 }
 
 export function matchesFilters(request: MonitoringRequest, filters: MonitoringFilter): boolean {

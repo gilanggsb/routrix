@@ -317,6 +317,7 @@ impl SavedRecent {
 
     fn restore(self) -> RequestSnapshot {
         let failure = FailureDetail::new(self.status, self.reason.as_deref());
+        let elapsed_ms = self.stages.last().map_or(0, |stage| stage.elapsed_ms);
         let mut stages: Vec<_> = self.stages.into_iter().map(SavedStage::restore).collect();
         if let Some(StageEvent::Error(detail)) = stages.last_mut().map(|stage| &mut stage.event) {
             *detail = failure;
@@ -332,6 +333,7 @@ impl SavedRecent {
         let generating_for = self.generation_ms.filter(|&ms| ms > 0);
         RequestSnapshot {
             id: 0,
+            started_at_ms: self.completed_at_ms.saturating_sub(elapsed_ms),
             completed_at_ms: Some(self.completed_at_ms),
             stream_bucket_key: None,
             restored: true,

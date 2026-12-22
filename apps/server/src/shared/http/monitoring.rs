@@ -207,6 +207,7 @@ impl MonitoringTracker {
     }
     pub fn begin(&self, request: MonitoringRequest) -> MonitoringGuard {
         let received_at = request.received_at().unwrap_or_else(Instant::now);
+        let started_at_ms = now_ms().saturating_sub(received_at.elapsed().as_millis()) as u64;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.active.len() >= MAX_ACTIVE_REQUESTS {
             return MonitoringGuard::new(None, received_at);
@@ -214,6 +215,7 @@ impl MonitoringTracker {
         let id = state.allocate_id();
         state.active.push(RequestSnapshot {
             id,
+            started_at_ms,
             completed_at_ms: None,
             stream_bucket_key: None,
             restored: false,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MonitoringFilter, MonitoringRequest } from '../logic/types.ts';
-  import { formatDuration, matchesFilters } from '../logic/monitoring-pure.ts';
+  import { formatDuration, formatRequestStart, matchesFilters } from '../logic/monitoring-pure.ts';
   import CardInfoButton from './CardInfoButton.svelte';
 
   let {
@@ -92,6 +92,9 @@
               <span class={`request-state ${request.stage}`}>{request.stage}</span>
             </span>
           </div>
+          {#if request.startedAtMs !== undefined}
+            <time class="request-time" datetime={new Date(request.startedAtMs).toISOString()}>{formatRequestStart(request.startedAtMs)}</time>
+          {/if}
         </button>
       {/each}
     </div>

@@ -432,6 +432,7 @@ fn checkpoint_keeps_names_and_measurements_across_restart() {
     assert_eq!(row["contextBreakdown"]["total"], 8);
     assert_eq!(row["contextBreakdown"]["contextWindowMax"], 1_000_000);
     assert_eq!(row["clientHint"], "curl");
+    assert_eq!(row["startedAtMs"], NOW - elapsed);
     assert_eq!(row["apiKeyLabel"], "Laptop key");
     assert_eq!(row["stages"][1]["stage"], "attempt");
     assert_eq!(row["stages"][1]["provider"], "My Provider");

@@ -19,6 +19,7 @@ export interface ContextBreakdown {
 export interface LoopSignal { level: LoopLevel; repeats: number; note: string }
 export interface MonitoringRequest {
   id: number;
+  startedAtMs?: number;
   model?: string;
   provider?: string;
   apiKeyLabel: string;

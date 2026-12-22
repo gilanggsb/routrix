@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MonitoringFilter, MonitoringRequest } from '../logic/types.ts';
-  import { formatDuration, matchesFilters } from '../logic/monitoring-pure.ts';
+  import { formatDuration, formatRequestStart, matchesFilters } from '../logic/monitoring-pure.ts';
   import RequestTraceDetail from './RequestTraceDetail.svelte';
 
   let {
@@ -126,6 +126,9 @@
               <span class={`request-state ${request.stage}`}>{request.status}</span>
             </span>
           </div>
+          {#if request.startedAtMs !== undefined}
+            <time class="request-time" datetime={new Date(request.startedAtMs).toISOString()}>{formatRequestStart(request.startedAtMs)}</time>
+          {/if}
         </button>
       {:else}
         <div class="empty-state">

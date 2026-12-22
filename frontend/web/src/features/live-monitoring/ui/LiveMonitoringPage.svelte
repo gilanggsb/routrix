@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { MonitoringState } from '../state/monitoring.svelte.ts';
+  import { newestFirst } from '../logic/monitoring-pure.ts';
   import ActiveStreamsChart from './ActiveStreamsChart.svelte';
   import OverviewRequestsCard from './OverviewRequestsCard.svelte';
   import OverviewMetricsGrid from './OverviewMetricsGrid.svelte';
@@ -15,10 +16,7 @@
   const monitorState = new MonitoringState();
   let tab = $state<MonitoringTab>('overview');
   let inspectedRequestId = $state<number | null>(null);
-  const requests = $derived([
-    ...(monitorState.snapshot?.activeRequests ?? []),
-    ...(monitorState.snapshot?.recentRequests ?? [])
-  ]);
+  const requests = $derived(newestFirst(monitorState.snapshot));
 
   const TABS: Array<{ id: MonitoringTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
