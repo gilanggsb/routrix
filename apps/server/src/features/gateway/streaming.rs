@@ -31,6 +31,7 @@ use super::{
     executor_io::{
         PRIVACY_HEADER, build_usage_meta, elapsed_ms, with_privacy, with_restore_detail,
     },
+    response_meta::{finish_reason, response_detail},
     translate::{
         FormatLabel, SseToolArgsTraceAccumulator, StreamTranslatorState, extract_sse_usage_tokens,
         extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
@@ -73,6 +74,10 @@ struct StreamRelayState {
     prompt_tokens: i64,
     completion_tokens: i64,
     cached_tokens: i64,
+    /// Last finish reason seen in a client-format frame.
+    finish_reason: Option<String>,
+    /// Milliseconds from admission to the first upstream chunk.
+    first_byte_ms: Option<u64>,
     disconnected: bool,
     /// The `[DONE]` frame was forwarded to the client. A later client close is not an error.
     done_forwarded: bool,
@@ -94,6 +99,8 @@ impl StreamRelayState {
             prompt_tokens: 0,
             completion_tokens: 0,
             cached_tokens: 0,
+            finish_reason: None,
+            first_byte_ms: None,
             disconnected: false,
             done_forwarded: false,
             client_gone: false,
@@ -264,6 +271,9 @@ async fn relay_upstream_chunks(
                 break;
             }
         };
+        relay
+            .first_byte_ms
+            .get_or_insert_with(|| elapsed_ms(ctx.started));
         if !ctx.upstream_is_sse {
             relay.raw_json_buf.extend_from_slice(&chunk);
             if relay.raw_json_buf.len() > 2 * 1024 * 1024 {
@@ -313,6 +323,7 @@ async fn finalize_stream_tail(
         relay.prompt_tokens = p;
         relay.completion_tokens = c;
         relay.cached_tokens = cached;
+        relay.finish_reason = finish_reason(&client_json);
         for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
             if !send_restored(tx, relay, frame).await {
                 relay.disconnected = true;
@@ -388,7 +399,15 @@ async fn record_stream_usage(
                         "resolvedModel": ctx.upstream_model,
                         "headers": ctx.req_headers_json
                     },
-                    "provider": { "response": { "headers": ctx.resp_headers_json, "disconnected": relay.disconnected } }
+                    "provider": { "response": { "headers": ctx.resp_headers_json, "disconnected": relay.disconnected } },
+                    "response": response_detail(
+                        u16::try_from(final_status).unwrap_or(500),
+                        true,
+                        relay.finish_reason.as_deref(),
+                        (relay.prompt_tokens, relay.completion_tokens, relay.cached_tokens),
+                        ctx.started,
+                        relay.first_byte_ms,
+                    )
                 }),
                 stream_privacy_detail(ctx, relay),
             ),
@@ -504,6 +523,9 @@ async fn emit_translated_sse_frames(
             if !out_frame.is_done()
                 && let Ok(val) = serde_json::from_str::<Value>(&out_frame.data)
             {
+                if let Some(reason) = finish_reason(&val) {
+                    relay.finish_reason = Some(reason);
+                }
                 let (p, c, cached) = extract_sse_usage_tokens(ctx.client_format, &val);
                 if p > 0 {
                     relay.prompt_tokens = p;

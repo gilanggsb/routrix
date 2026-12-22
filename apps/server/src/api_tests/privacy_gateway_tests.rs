@@ -1749,3 +1749,95 @@ async fn stream_restore_survives_tiny_tcp_chunks() {
         finish(f).await;
     }
 }
+
+#[tokio::test]
+async fn non_stream_success_records_response_metadata() {
+    let f = fixture("response-meta-json", 91, None, json_wire(&ok_json())).await;
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = details(&f.db).await;
+    let response = &rows[0].1["response"];
+    assert_eq!(response["status"], 200);
+    assert_eq!(response["stream"], false);
+    assert_eq!(response["finishReason"], "stop");
+    assert_eq!(
+        response["usage"],
+        json!({"prompt": 3, "completion": 1, "cached": 0})
+    );
+    assert!(response["latencyMs"].is_number());
+    assert!(response["firstByteMs"].is_null());
+    assert!(rows[0].1["provider"]["response"]["headers"].is_object());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn non_stream_without_finish_reason_or_usage_records_nulls() {
+    let bare = json!({"id":"t","object":"chat.completion","model":"gpt-primary",
+        "choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]})
+    .to_string();
+    let f = fixture("response-meta-bare", 92, None, json_wire(&bare)).await;
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = details(&f.db).await;
+    let response = &rows[0].1["response"];
+    assert_eq!(response["status"], 200);
+    assert!(response["finishReason"].is_null());
+    assert!(response["usage"].is_null());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn stream_success_records_response_metadata() {
+    let f = fixture("response-meta-stream", 93, None, ok_sse()).await;
+    let (status, _) = send(&f.router, true).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = wait_for_rows(&f).await;
+    let response = &rows[0].1["response"];
+    assert_eq!(response["status"], 200);
+    assert_eq!(response["stream"], true);
+    assert_eq!(response["finishReason"], "stop");
+    assert!(response["usage"].is_null());
+    assert!(response["latencyMs"].is_number());
+    assert!(response["firstByteMs"].is_number());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn upstream_error_records_response_metadata() {
+    let f = fixture(
+        "response-meta-error",
+        94,
+        None,
+        bad_request_wire(r#"{"error":"nope"}"#),
+    )
+    .await;
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let rows = details(&f.db).await;
+    let response = &rows[0].1["response"];
+    assert_eq!(response["status"], 400);
+    assert_eq!(response["stream"], false);
+    assert!(response["finishReason"].is_null() && response["usage"].is_null());
+    assert!(!rows[0].1["provider"]["response"]["body"].is_null());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn privacy_block_records_response_metadata() {
+    let policy = json!({"mode": "block", "categories": {"email": "block", "credential": "block", "phone": "log_only", "nik": "log_only", "card": "log_only", "ip": "log_only"}});
+    let f = fixture(
+        "response-meta-block",
+        95,
+        Some(policy),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let (status, _) = send(&f.router, true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let rows = details(&f.db).await;
+    let response = &rows[0].1["response"];
+    assert_eq!(response["status"], 400);
+    assert_eq!(response["stream"], true);
+    assert!(response["usage"].is_null() && response["firstByteMs"].is_null());
+    finish(f).await;
+}

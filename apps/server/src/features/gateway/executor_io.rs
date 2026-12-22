@@ -28,6 +28,7 @@ use crate::features::privacy::{
 use super::{
     admission,
     executor::ExecutionContext,
+    response_meta::{finish_reason, response_detail},
     streaming::{StreamResponseContext, stream_gateway_response},
     translate::{
         FormatLabel, NormalizedChatRequest, aggregate_sse_to_client_json,
@@ -167,7 +168,15 @@ async fn record_privacy_rejection(
                         "requestId": ctx.request_id,
                         "requestedModel": ctx.requested_model,
                         "headers": ctx.req_headers_json
-                    }
+                    },
+                    "response": response_detail(
+                        status.as_u16(),
+                        ctx.normalized_request.stream,
+                        None,
+                        (0, 0, 0),
+                        ctx.started,
+                        None,
+                    )
                 }),
                 Some(report.to_detail_json()),
             ),
@@ -267,7 +276,15 @@ pub(super) async fn record_client_error_detail(
                         "resolvedModel": candidate.upstream_model,
                         "headers": ctx.req_headers_json
                     },
-                    "provider": { "response": provider_response }
+                    "provider": { "response": provider_response },
+                    "response": response_detail(
+                        status.as_u16(),
+                        ctx.normalized_request.stream,
+                        None,
+                        (0, 0, 0),
+                        ctx.started,
+                        None,
+                    )
                 }),
                 ctx.privacy_detail(),
             ),
@@ -569,7 +586,15 @@ async fn record_success_usage(
                         "resolvedModel": candidate.upstream_model,
                         "headers": ctx.req_headers_json
                     },
-                    "provider": { "response": { "headers": resp_headers_json, "status": 200 } }
+                    "provider": { "response": { "headers": resp_headers_json, "status": 200 } },
+                    "response": response_detail(
+                        200,
+                        false,
+                        finish_reason(client_json).as_deref(),
+                        (prompt_tokens, completion_tokens, cached_tokens),
+                        ctx.started,
+                        None,
+                    )
                 }),
                 with_restore_detail(ctx.privacy_detail(), restore, &ctx.redaction_map),
             ),
