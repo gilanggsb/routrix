@@ -173,7 +173,7 @@ import {
   formatUserDateTime,
   formatUserTimeZoneLabel
 } from '../src/lib/datetime.ts';
-import { extractRequestDetailBlocks } from '../src/features/usage/logic/detail-blocks.ts';
+import { extractRequestDetailBlocks, extractResponseSummary } from '../src/features/usage/logic/detail-blocks.ts';
 import {
   buildExportSummary,
   buildPricingSyncPatch,
@@ -1857,6 +1857,46 @@ describe('shared user-timezone datetime helpers and detail blocks', () => {
     assert.ok(blocks.errorBodyText?.includes('Invalid API key'));
     assert.ok(blocks.requestSummary.includes('Fast → cx/gpt-6.1-sol'));
     assert.ok(blocks.responseSummary.includes('Error body captured'));
+  });
+
+  it('extractResponseSummary parses full, partial, restore-only, and old rows', () => {
+    const val = (rows: Array<{ label: string; value: string }> | null, label: string) =>
+      rows?.find((r) => r.label === label)?.value;
+
+    const full = extractResponseSummary({
+      response: {
+        status: 200,
+        stream: true,
+        finishReason: 'stop',
+        usage: { prompt: 10, completion: 20, cached: 5 },
+        latencyMs: 900,
+        firstByteMs: 120
+      },
+      privacy: { restore: { restored: 3, unresolved: 1, restoreInvalid: 0, nearMiss: 0 } }
+    });
+    assert.equal(val(full, 'Status'), 'HTTP 200');
+    assert.equal(val(full, 'Finish reason'), 'stop');
+    assert.equal(val(full, 'Tokens'), '10 / 20 / 5');
+    assert.equal(val(full, 'Latency'), '900 ms · first byte 120 ms');
+    assert.equal(val(full, 'Stream'), 'yes');
+    assert.equal(val(full, 'Restore'), '3 restored / 1 unresolved / 0 invalid');
+
+    const partial = extractResponseSummary({
+      response: { status: 200, stream: false, finishReason: null, usage: null, latencyMs: 40, firstByteMs: null }
+    });
+    assert.equal(val(partial, 'Finish reason'), '—');
+    assert.equal(val(partial, 'Tokens'), '—');
+    assert.equal(val(partial, 'Latency'), '40 ms');
+    assert.equal(val(partial, 'Stream'), 'no');
+    assert.equal(val(partial, 'Restore'), undefined);
+
+    const restoreOnly = extractResponseSummary({
+      privacy: { restore: { restored: 1, unresolved: 0, restoreInvalid: 2 } }
+    });
+    assert.deepEqual(restoreOnly?.map((r) => r.label), ['Restore']);
+
+    assert.equal(extractResponseSummary({ request: {} }), null);
+    assert.equal(extractResponseSummary(null), null);
   });
 
   it('resolves provider icon aliases, sanitizes unsafe IDs, and caches missing icons', () => {

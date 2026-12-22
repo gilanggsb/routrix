@@ -1577,6 +1577,17 @@
   white-space: nowrap;
 }
 
+.detail-response-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(12, 19, 34, 0.72);
+  margin-bottom: 12px;
+}
+
 .detail-error-callout {
   display: flex;
   flex-direction: column;
