@@ -3,7 +3,19 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261222-02-privacy-firewall-phase3a.md (done)
+Latest plan: .grimoire/plans/20261222-03-privacy-firewall-size-refactor.md (done)
+
+## Done: Privacy firewall size refactor
+
+**Plan:** .grimoire/plans/20261222-03-privacy-firewall-size-refactor.md
+**Branch:** feat/privacy-firewall-phase2
+**Next:** user pushes and opens the PR to `development`; then phase 3b on a new branch.
+
+### Log
+- 2026-12-22: F1 native, commit 87e1bdb: Usage tables scroll inside their card.
+- 2026-12-22: R1–R12 native, commits dbf3957..4aa4ceb: files this branch made or grew split by job; tests moved verbatim.
+- 2026-12-22: Final check: make test-rust x2 = 1133 passed, 0 failed, 2 ignored; unit 111; check 0; build ok; privacy Playwright 10/10.
+- Still over 300 lines (pre-existing, small growth only): UsagePage.css, translate/tests.rs, api.rs, keys/repo.rs, shared/http/state.rs (352 vs 345).
 
 ## Done: Privacy firewall phase 3a
 

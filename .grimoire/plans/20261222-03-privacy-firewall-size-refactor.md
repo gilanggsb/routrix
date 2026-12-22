@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Split oversized files from the privacy firewall branch
@@ -28,7 +28,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ## Tasks
 
-### [ ] F1. Usage tables scroll inside their card
+### [x] F1. Usage tables scroll inside their card
 
 - Waits on: none
 - CODER: native
@@ -37,7 +37,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: Playwright usage/privacy specs still pass; add a check that the details table wrapper's scrollWidth overflow stays inside the card (wrapper `overflow-x` computed = `auto`) at 1280px width.
 - Verify: `npm run check`, `npm run build`, privacy Playwright config -> pass
 
-### [ ] R1. Frontend unit tests split
+### [x] R1. Frontend unit tests split
 
 - Waits on: none
 - CODER: native
@@ -45,14 +45,14 @@ _Run or resume: read `references/plan-execute.md`._
 - Change: move the blocks this branch added (privacy firewall pure logic, request detail / response summary, privacy chip) to new files. Split the 182-line "privacy firewall pure logic" block into describe blocks by job.
 - Verify: `npm run test:unit` -> same test count as before (111), all pass; Playwright default run does not pick up the new unit files.
 
-### [ ] R2. Privacy Playwright spec split
+### [x] R2. Privacy Playwright spec split
 
 - Waits on: R1
 - CODER: native
 - Files: frontend/web/tests/privacy-firewall-ui.spec.ts (edit), new spec files by area (card/policy, custom rules, test text, usage badge), shared mock helper file, privacy-firewall-playwright.config.ts testMatch
 - Verify: privacy Playwright config -> same test count (9 + F1 check), all pass
 
-### [ ] R3. Frontend privacy logic and components
+### [x] R3. Frontend privacy logic and components
 
 - Waits on: R2
 - CODER: native
@@ -60,21 +60,21 @@ _Run or resume: read `references/plan-execute.md`._
 - Change: extract named child components (e.g. category action list, rule dialog, privacy chip) and move logic out of components into logic files.
 - Verify: `npm run test:unit`, `npm run check`, `npm run build`, privacy Playwright -> pass
 
-### [ ] R4. ProductionState split
+### [x] R4. ProductionState split
 
 - Waits on: none
 - CODER: native
 - Files: apps/server/src/shared/http/state.rs (468) -> state.rs + sibling modules for privacy policy cache and known-credentials cache (separate `impl ProductionState` blocks)
 - Verify: `cargo check -p server`, `make test-rust` -> pass
 
-### [ ] R5. Privacy core: mod, redact, pii
+### [x] R5. Privacy core: mod, redact, pii
 
 - Waits on: R4
 - CODER: native
 - Files: features/privacy/mod.rs (406), redact.rs (365), pii.rs (303); split `run_pipeline` (52)
 - Verify: `cargo test -p server privacy` and `make test-rust` -> pass, same test count
 
-### [ ] R6. Privacy stream restore, adapters, custom rules
+### [x] R6. Privacy stream restore, adapters, custom rules
 
 - Waits on: R5
 - CODER: native
@@ -82,35 +82,35 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: `HoldBuffer`, `MAX_HELD_BYTES` imported by tests: paths keep resolving.
 - Verify: `cargo test -p server privacy` -> pass, same count
 
-### [ ] R7. Privacy unit tests split
+### [x] R7. Privacy unit tests split
 
 - Waits on: R6
 - CODER: native
 - Files: features/privacy/stream_restore_tests.rs (1900), redact_tests.rs (545) -> test files per topic with a shared helper module
 - Verify: `cargo test -p server privacy` -> same test count, all pass
 
-### [ ] R8. Privacy gateway API tests split
+### [x] R8. Privacy gateway API tests split
 
 - Waits on: R7
 - CODER: native
 - Files: api_tests/privacy_gateway_tests.rs (2032) -> files per topic (block, redact/restore non-stream, stream, combo, response meta) + shared fixtures; split `provider_stream` helper (128)
 - Verify: `make test-rust` -> same test count, all pass
 
-### [ ] R9. Translate tests split
+### [x] R9. Translate tests split
 
 - Waits on: R8
 - CODER: native
 - Files: gateway/translate/tests.rs (1243) -> move the tests this branch added into sibling test files; split the 164- and 149-line tests only if this branch wrote them
 - Verify: `cargo test -p server translate` -> same count, all pass
 
-### [ ] R10. Translate SSE-to-client split
+### [x] R10. Translate SSE-to-client split
 
 - Waits on: R9
 - CODER: native
 - Files: gateway/translate/sse_to_client.rs (896), translate/mod.rs (307, `extract_usage_tokens_with_cached` 63); split `render_json_as_sse_frames` (70)
 - Verify: `cargo test -p server translate`, `make test-rust` -> pass
 
-### [ ] R11. Executor split
+### [x] R11. Executor split
 
 - Waits on: R10
 - CODER: native
@@ -118,7 +118,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: order of side effects (privacy scan, guard, request log write, fallback decision) stays the same.
 - Verify: `make test-rust` -> pass, twice
 
-### [ ] R12. Streaming split
+### [x] R12. Streaming split
 
 - Waits on: R11
 - CODER: native
