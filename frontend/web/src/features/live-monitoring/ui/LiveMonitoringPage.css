@@ -868,10 +868,10 @@
 .request-state.error,
 .request-state.cancelled { color: var(--rx-danger); }
 
-/* Metric grid (4-col desktop matching mockup) */
+/* Metric grid (one row on desktop) */
 .compact-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 1rem;
 }
 
@@ -937,6 +937,10 @@
 
   .compact-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metric-card:last-child {
+    grid-column: 1 / -1;
   }
 
   .chart-detail-grid {

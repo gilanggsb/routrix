@@ -20,6 +20,10 @@ prune-to: summary
 - Follow-up: the checkpoint also keeps API key labels, recognized client names and the provider of each attempt stage. The live catalog sync was confirmed in the dev database (`deepseek-v4.1-flash` = 1,048,576). Tests were updated with the change, without a red run; default workspace 447 passed, `server/e2e-fixture` 448 passed.
 - Follow-up: the token rate now runs from the start of the current upstream attempt, not from the first content, so silent reasoning and buffered answers no longer show thousands of tok/s. Red first (25,559 tok/s in the fixture); default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 115 and build passed.
 - Follow-up: request lists show active requests first, then the newest, and each row and the detail show the local start time (`startedAtMs`). Red first on three tests; default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 116 and build passed. Checked in a browser with mock data at 375px and 1440px.
+- Follow-up: the context breakdown now reads Claude `system` and `tool_result` blocks, Responses `instructions` and `input` items, and Chat `tool_calls`; encoded media is not counted. Red first on three tests.
+- Follow-up: the Playground has a Stop button. Text received so far stays in the thread as `(stopped)`; a stop before any text gives the prompt back. The Queue depth and Rate limit cards are gone because the server never measures them, and "Active requests" is now "Requests". Red first on one unit test; checked in a browser with mock data at 375px and 1440px.
+- Follow-up: `live-monitoring.spec.ts` moved from the default Playwright config to the dashboard suite, which owns a credential, and it now accepts only `401` resource messages before sign-in. This replaces the "1 failed" line above.
+- Checks for the three items: default workspace 450 passed, `server/e2e-fixture` 451 passed, `npm run check`, `test:unit` 117 and build passed; `test:e2e:dashboard` 3/3 and default Playwright 26/26, both run in a scratch copy on another port because the dev server held 20127.
 
 ### Decisions
 

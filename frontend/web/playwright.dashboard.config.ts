@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: 'dashboard-management.spec.ts',
+  testMatch: ['dashboard-management.spec.ts', 'live-monitoring.spec.ts'],
   fullyParallel: false,
   workers: 1,
   retries: 0,

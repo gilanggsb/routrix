@@ -19,12 +19,6 @@
       tone: ''
     },
     {
-      label: 'Queue depth',
-      value: metrics?.queueDepth === null || metrics?.queueDepth === undefined ? 'Unknown' : String(metrics.queueDepth),
-      info: 'Requests queued waiting for a provider slot. Shows Unknown when no queue counter is exposed.',
-      tone: ''
-    },
-    {
       label: 'Retries',
       value: metrics?.retries === null || metrics?.retries === undefined ? 'Unknown' : String(metrics.retries),
       info: 'Observed retry/fallback attempts across currently active tracked requests.',
@@ -41,12 +35,6 @@
       value: metrics?.providerHealth ?? 'Unknown',
       info: 'Derived from tracked active fallbacks and recent error ratio.',
       tone: metrics?.providerHealth ?? ''
-    },
-    {
-      label: 'Rate limit',
-      value: metrics?.rateLimitPercent === null || metrics?.rateLimitPercent === undefined ? 'Unknown' : `${Math.round(metrics.rateLimitPercent)}%`,
-      info: 'Rate-limit budget consumed. Shows Unknown when no upstream quota header is tracked.',
-      tone: ''
     }
   ]);
 </script>

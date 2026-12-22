@@ -30,7 +30,7 @@
 <section class="monitor-card has-info" aria-live="polite">
   <header class="card-head">
     <div class="card-head-title">
-      <h3>Active requests <span class="count-badge">{activeCount}</span></h3>
+      <h3>Requests <span class="count-badge">{activeCount} active</span></h3>
     </div>
     <div class="card-head-actions">
       <span class="request-list-live"><span class="status-dot" aria-hidden="true"></span>LIVE</span>
@@ -38,7 +38,7 @@
     </div>
   </header>
 
-  <div class="list-filter-strip" aria-label="Filter active requests">
+  <div class="list-filter-strip" aria-label="Filter requests">
     <label class="sr-only" for="ov-provider-filter">Overview provider filter</label>
     <select id="ov-provider-filter" value={filter.provider ?? ''} onchange={(e) => setFilter('provider', e.currentTarget.value)}>
       <option value="">All providers</option>
@@ -69,7 +69,7 @@
   </div>
 
   {#if filtered.length > 0}
-    <div class="compact-request-scroll" aria-label="Active request list">
+    <div class="compact-request-scroll" aria-label="Request list">
       {#each filtered as request (request.id)}
         <button type="button" class="compact-request-row" onclick={() => onInspect(request.id)}>
           <div class="request-row-top">

@@ -80,7 +80,7 @@ const snapshot = (id: number, model: string, serverTimeMs: number, apiKeyLabel =
 test('authenticated live monitoring matches mockup interactions and stays usable at mobile and desktop widths', async ({ page }) => {
   const credentialPath = process.env.ROUTRIX_TEST_CREDENTIAL_PATH;
   if (credentialPath === undefined) throw new Error('owned runtime unavailable');
-  const password = await readFile(credentialPath, 'utf8');
+  const password = (await readFile(credentialPath, 'utf8')).trim();
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const externalRequests: string[] = [];
@@ -92,6 +92,10 @@ test('authenticated live monitoring matches mockup interactions and stays usable
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   await safePasswordSubmit(page, password);
   await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  // The session check before sign-in answers 401, and the browser logs it.
+  const signedOut = 'Failed to load resource: the server responded with a status of 401';
+  expect(consoleErrors.filter((text) => !text.startsWith(signedOut))).toEqual([]);
+  consoleErrors.length = 0;
 
   const first = snapshot(101, 'gpt-4o', Date.UTC(2026, 0, 1, 12, 0));
   const second = snapshot(202, 'claude-3-5-sonnet', Date.UTC(2026, 0, 1, 12, 1), 'fixture-key-b');
