@@ -4,10 +4,10 @@ use serde_json::{Value, json};
 
 use crate::stream::SseFrame;
 
-use super::{FormatLabel, extract_usage_tokens_with_cached, sse_to_client::sse_event};
-
-/// Text and arguments one stream may hold back before the relay gives up.
-const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
+use super::{
+    sse_to_client::sse_event,
+    sse_to_common::{MAX_HELD_BYTES, StreamItem, StreamUsage, ToolCall, ToolDelta},
+};
 
 #[derive(Debug, Default)]
 pub(super) struct ClaudeStream {
@@ -23,9 +23,7 @@ pub(super) struct ClaudeStream {
     pub(super) exceeded: bool,
     started: bool,
     finish: Option<String>,
-    input_tokens: i64,
-    output_tokens: i64,
-    cached_tokens: i64,
+    usage: StreamUsage,
     closed: bool,
 }
 
@@ -37,11 +35,10 @@ struct Item {
     held: String,
 }
 
-#[derive(Debug, Default)]
-struct ToolCall {
-    index: Option<u64>,
-    id: Option<String>,
-    name: String,
+impl StreamItem for Item {
+    fn tool_call(&self) -> Option<&ToolCall> {
+        self.call.as_ref()
+    }
 }
 
 impl ClaudeStream {
@@ -56,7 +53,7 @@ impl ClaudeStream {
         let Ok(val) = serde_json::from_str::<Value>(&chunk.data) else {
             return out;
         };
-        self.read_usage(&val);
+        self.usage.read(&val);
         self.start(&val, &mut out);
         if let Some(choice) = val.pointer("/choices/0") {
             self.read_choice(choice, &mut out);
@@ -96,12 +93,12 @@ impl ClaudeStream {
     }
 
     fn message_delta(&self) -> SseFrame {
-        let mut usage = json!({ "output_tokens": self.output_tokens });
-        if self.input_tokens > 0 {
-            usage["input_tokens"] = json!(self.input_tokens);
+        let mut usage = json!({ "output_tokens": self.usage.output_tokens });
+        if self.usage.input_tokens > 0 {
+            usage["input_tokens"] = json!(self.usage.input_tokens);
         }
-        if self.cached_tokens > 0 {
-            usage["cache_read_input_tokens"] = json!(self.cached_tokens);
+        if self.usage.cached_tokens > 0 {
+            usage["cache_read_input_tokens"] = json!(self.usage.cached_tokens);
         }
         sse_event(
             "message_delta",
@@ -120,19 +117,6 @@ impl ClaudeStream {
             Some("content_filter") => "end_turn",
             _ if called => "tool_use",
             _ => "end_turn",
-        }
-    }
-
-    fn read_usage(&mut self, val: &Value) {
-        let (input, output, cached) = extract_usage_tokens_with_cached(FormatLabel::OpenAi, val);
-        if input > 0 {
-            self.input_tokens = input;
-        }
-        if output > 0 {
-            self.output_tokens = output;
-        }
-        if cached > 0 {
-            self.cached_tokens = cached;
         }
     }
 
@@ -155,7 +139,7 @@ impl ClaudeStream {
                     "content": [],
                     "stop_reason": null,
                     "stop_sequence": null,
-                    "usage": { "input_tokens": self.input_tokens, "output_tokens": self.output_tokens }
+                    "usage": { "input_tokens": self.usage.input_tokens, "output_tokens": self.usage.output_tokens }
                 }
             }),
         ));
@@ -189,19 +173,11 @@ impl ClaudeStream {
     }
 
     fn read_tool_delta(&mut self, delta: &Value) {
-        let text_at = |path: &str| {
-            delta
-                .pointer(path)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        };
-        let index = delta.get("index").and_then(Value::as_u64);
-        let id = text_at("/id");
-        let name = text_at("/function/name");
-        let position = self.find_call(index, id, name).unwrap_or_else(|| {
+        let delta = ToolDelta::read(delta);
+        let position = delta.find_call(&self.items).unwrap_or_else(|| {
             self.items.push(Item {
                 call: Some(ToolCall {
-                    index,
+                    index: delta.index,
                     ..ToolCall::default()
                 }),
                 held: String::new(),
@@ -209,46 +185,10 @@ impl ClaudeStream {
             self.items.len() - 1
         });
         if let Some(call) = self.items[position].call.as_mut() {
-            if call.id.is_none() {
-                call.id = id.map(str::to_owned);
-            }
-            if call.name.is_empty() {
-                call.name = name.unwrap_or("").to_owned();
-            }
+            delta.fill(call);
         }
-        if let Some(arguments) = text_at("/function/arguments") {
+        if let Some(arguments) = delta.arguments {
             self.hold(position, arguments);
-        }
-    }
-
-    /// The item a tool delta continues. `None` starts a new call.
-    fn find_call(&self, index: Option<u64>, id: Option<&str>, name: Option<&str>) -> Option<usize> {
-        let last = |wanted: &dyn Fn(&ToolCall) -> bool| {
-            self.items
-                .iter()
-                .rposition(|item| item.call.as_ref().is_some_and(wanted))
-        };
-        let same_id = |call: &ToolCall| id.is_some() && call.id.as_deref() == id;
-        // An id that is new for this call can only be its own id arriving late.
-        let may_continue = |position: &usize| {
-            self.items[*position]
-                .call
-                .as_ref()
-                .is_some_and(|c| id.is_none() || c.id.is_none() || name.is_none())
-        };
-        match index {
-            Some(_) => last(&|c| c.index == index && same_id(c))
-                .or_else(|| last(&|c| c.index == index).filter(may_continue)),
-            None if id.is_some() => last(&same_id).or_else(|| {
-                last(&|_| true).filter(|position| {
-                    name.is_none()
-                        && self.items[*position]
-                            .call
-                            .as_ref()
-                            .is_some_and(|c| c.id.is_none())
-                })
-            }),
-            None => last(&|_| true),
         }
     }
 

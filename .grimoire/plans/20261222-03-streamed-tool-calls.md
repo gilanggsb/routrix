@@ -53,7 +53,7 @@ Path relatif ke `apps/server/src/`. Folder `translate/` = `features/gateway/tran
 - Edge cases: `usage` datang setelah `finish_reason`: `message_delta` ditahan sampai akhir supaya usage ikut; argumen dua tool datang selang-seling: blok tetap berurutan, argumen tidak tertukar; `name` atau `id` telat: blok dibuka setelah `name` ada, `id` dibuat bila tidak pernah datang; `index` tidak ada: dipasangkan lewat `id`, atau tool terakhir; finish `stop` padahal ada tool call: `tool_use`; finish `length`: `max_tokens`; jawaban kosong: tanpa blok; provider berhenti setelah `finish_reason` tanpa `[DONE]`: `finalize_stream_tail` mengirim penutup sekali; provider berhenti tanpa `finish_reason`: tidak ada penutup palsu
 - Verify: `cargo test --workspace --offline --locked` -> lulus
 
-### [ ] T3. Penulis stream untuk client Responses
+### [x] T3. Penulis stream untuk client Responses
 
 - CODER: native
 - Waits on: T1

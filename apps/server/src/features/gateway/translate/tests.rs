@@ -1173,3 +1173,329 @@ fn claude_done_without_a_finish_reason_does_not_complete_a_tool_call() {
         ]
     );
 }
+
+fn send_to_responses(state: &mut StreamTranslatorState, frames: &[SseFrame]) -> Vec<Value> {
+    let out: Vec<SseFrame> = frames
+        .iter()
+        .flat_map(|f| {
+            translate_sse_event(FormatLabel::OpenAi, FormatLabel::OpenAiResponses, f, state)
+        })
+        .collect();
+    event_data(&out)
+}
+
+/// The Responses events for a Chat stream that ends with `[DONE]`.
+fn responses_events(chunks: &[SseFrame]) -> Vec<Value> {
+    let mut frames = chunks.to_vec();
+    frames.push(raw_frame("[DONE]"));
+    send_to_responses(&mut StreamTranslatorState::default(), &frames)
+}
+
+fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events.iter().filter(|e| e["type"] == kind).collect()
+}
+
+/// The items of every `output_item.done`.
+fn done_items(events: &[Value]) -> Vec<Value> {
+    of_type(events, ITEM_DONE)
+        .iter()
+        .map(|e| e["item"].clone())
+        .collect()
+}
+
+fn closing(events: &[Value]) -> &Value {
+    events.last().expect("closing event")
+}
+
+fn message_item(n: u64, status: &str, text: Option<&str>) -> Value {
+    let content: Vec<Value> = text.into_iter().map(output_text).collect();
+    json!({ "type": "message", "id": format!("msg_{n}"), "status": status, "role": "assistant", "content": content })
+}
+
+fn output_text(text: &str) -> Value {
+    json!({ "type": "output_text", "text": text, "annotations": [] })
+}
+
+fn tool_item(n: u64, status: &str, call_id: &str, name: &str, arguments: &str) -> Value {
+    json!({ "type": "function_call", "id": format!("fc_{n}"), "call_id": call_id, "name": name, "arguments": arguments, "status": status })
+}
+
+#[test]
+fn responses_client_gets_a_complete_event_sequence_for_text_and_two_tools() {
+    let events = responses_events(&[
+        chat_frame(json!({ "role": "assistant" }), None),
+        text_chunk("Read"),
+        text_chunk("ing"),
+        tool_chunk(json!([call(0, "call_a", "read", "")])),
+        tool_chunk(json!([arguments_delta(0, "{\"path\":")])),
+        tool_chunk(json!([arguments_delta(0, "\"a\"}")])),
+        tool_chunk(json!([call(1, "call_b", "grep", "{\"q\":\"b\"}")])),
+        finish_chunk("tool_calls"),
+    ]);
+    let message = message_item(0, "completed", Some("Reading"));
+    let read = tool_item(1, "completed", "call_a", "read", "{\"path\":\"a\"}");
+    let grep = tool_item(2, "completed", "call_b", "grep", "{\"q\":\"b\"}");
+    let text_event = |kind: &str, field: &str, value: Value| {
+        let mut event =
+            json!({ "type": kind, "item_id": "msg_0", "output_index": 0, "content_index": 0 });
+        event[field] = value;
+        event
+    };
+    let arguments_event = |kind: &str, n: u64, field: &str, value: &str| {
+        let mut event = json!({ "type": format!("response.function_call_arguments.{kind}"), "item_id": format!("fc_{n}"), "output_index": n });
+        event[field] = json!(value);
+        event
+    };
+    let done_arguments = |n: u64, name: &str, arguments: &str| {
+        let mut event = arguments_event("done", n, "arguments", arguments);
+        event["name"] = json!(name);
+        event
+    };
+    let item_event =
+        |kind: &str, n: u64, item: &Value| json!({ "type": kind, "output_index": n, "item": item });
+    let mut expected = vec![
+        json!({ "type": "response.created", "response": { "id": "chatcmpl-1", "object": "response", "status": "in_progress", "model": "gpt", "output": [] } }),
+        item_event(ADDED, 0, &message_item(0, "in_progress", None)),
+        text_event("response.content_part.added", "part", output_text("")),
+        text_event("response.output_text.delta", "delta", json!("Read")),
+        text_event("response.output_text.delta", "delta", json!("ing")),
+        text_event("response.output_text.done", "text", json!("Reading")),
+        text_event("response.content_part.done", "part", output_text("Reading")),
+        item_event(ITEM_DONE, 0, &message),
+        item_event(ADDED, 1, &tool_item(1, "in_progress", "call_a", "read", "")),
+        arguments_event("delta", 1, "delta", "{\"path\":"),
+        arguments_event("delta", 1, "delta", "\"a\"}"),
+        item_event(ADDED, 2, &tool_item(2, "in_progress", "call_b", "grep", "")),
+        arguments_event("delta", 2, "delta", "{\"q\":\"b\"}"),
+        done_arguments(1, "read", "{\"path\":\"a\"}"),
+        item_event(ITEM_DONE, 1, &read),
+        done_arguments(2, "grep", "{\"q\":\"b\"}"),
+        item_event(ITEM_DONE, 2, &grep),
+        json!({ "type": "response.completed", "response": {
+            "id": "chatcmpl-1", "object": "response", "status": "completed", "model": "gpt",
+            "output": [message, read, grep],
+            "usage": { "input_tokens": 0, "output_tokens": 0, "total_tokens": 0 }
+        } }),
+    ];
+    for (number, event) in expected.iter_mut().enumerate() {
+        event["sequence_number"] = json!(number);
+    }
+    assert_eq!(events, expected);
+}
+
+#[test]
+fn responses_interleaved_arguments_stream_live_and_text_after_a_tool_is_new() {
+    let mut state = StreamTranslatorState::default();
+    let mut live = Vec::new();
+    for chunk in [
+        tool_chunk(json!([call(0, "call_a", "read", "{\"path\":")])),
+        tool_chunk(json!([call(1, "call_b", "grep", "{\"q\":")])),
+        text_chunk("after"),
+        tool_chunk(json!([arguments_delta(1, "\"b\"}")])),
+        tool_chunk(json!([arguments_delta(0, "\"a\"}")])),
+    ] {
+        live.extend(send_to_responses(&mut state, &[chunk]));
+    }
+    let deltas: Vec<(u64, &str)> = of_type(&live, "response.function_call_arguments.delta")
+        .iter()
+        .map(|e| {
+            (
+                e["output_index"].as_u64().unwrap(),
+                e["delta"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        [
+            (0, "{\"path\":"),
+            (1, "{\"q\":"),
+            (1, "\"b\"}"),
+            (0, "\"a\"}")
+        ]
+    );
+    assert!(of_type(&live, ITEM_DONE).is_empty());
+
+    let end = send_to_responses(
+        &mut state,
+        &[finish_chunk("tool_calls"), raw_frame("[DONE]")],
+    );
+    assert_eq!(
+        closing(&end)["response"]["output"],
+        json!([
+            tool_item(0, "completed", "call_a", "read", "{\"path\":\"a\"}"),
+            tool_item(1, "completed", "call_b", "grep", "{\"q\":\"b\"}"),
+            message_item(2, "completed", Some("after")),
+        ])
+    );
+    assert_eq!(done_items(&end).len(), 3);
+}
+
+#[test]
+fn responses_tool_item_waits_for_its_name_and_unnamed_calls_are_left_out() {
+    let events = responses_events(&[
+        tool_chunk(json!([{ "index": 0, "function": { "arguments": "{\"a\":" } }])),
+        tool_chunk(json!([call(1, "call_b", "grep", "{}")])),
+        tool_chunk(json!([{ "index": 0, "function": { "name": "read", "arguments": "1}" } }])),
+        // An id that comes after the item was added does not change its `call_id`.
+        tool_chunk(json!([{ "index": 0, "id": "call_late", "function": { "arguments": " " } }])),
+        tool_chunk(json!([{ "index": 2, "id": "call_x", "function": { "arguments": "{}" } }])),
+        // No index: matched by id.
+        tool_chunk(json!([{ "id": "call_b", "function": { "arguments": " " } }])),
+        text_chunk("end"),
+        finish_chunk("tool_calls"),
+    ]);
+    let added: Vec<u64> = of_type(&events, ADDED)
+        .iter()
+        .map(|e| e["output_index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(added, [0, 1, 2]);
+    assert_eq!(
+        closing(&events)["response"]["output"],
+        json!([
+            tool_item(0, "completed", "call_b", "grep", "{} "),
+            tool_item(1, "completed", "call_0", "read", "{\"a\":1} "),
+            message_item(2, "completed", Some("end")),
+        ])
+    );
+}
+
+#[test]
+fn responses_cut_off_answer_is_incomplete_without_a_runnable_tool_call() {
+    for (finish, reason) in [
+        ("length", "max_output_tokens"),
+        ("content_filter", "content_filter"),
+    ] {
+        let events = responses_events(&[
+            text_chunk("Read"),
+            tool_chunk(json!([call(0, "call_a", "read", "{\"path\":")])),
+            text_chunk("cut"),
+            finish_chunk(finish),
+        ]);
+        let messages = [
+            message_item(0, "completed", Some("Read")),
+            message_item(2, "completed", Some("cut")),
+        ];
+        assert_eq!(done_items(&events), messages, "{finish}");
+        assert!(of_type(&events, "response.function_call_arguments.done").is_empty());
+        let last = closing(&events);
+        assert_eq!(last["type"], "response.incomplete");
+        assert_eq!(last["response"]["status"], "incomplete");
+        assert_eq!(last["response"]["incomplete_details"]["reason"], reason);
+        assert_eq!(last["response"]["output"], json!(messages));
+        assert!(of_type(&events, "response.completed").is_empty());
+    }
+}
+
+#[test]
+fn responses_done_without_a_finish_reason_does_not_complete_a_tool_call() {
+    let events = responses_events(&[
+        text_chunk("Read"),
+        tool_chunk(json!([call(0, "call_a", "read", "{\"path\":")])),
+    ]);
+    assert_eq!(
+        done_items(&events),
+        [message_item(0, "completed", Some("Read"))]
+    );
+    let last = closing(&events);
+    assert_eq!(last["type"], "response.incomplete");
+    assert!(last["response"].get("incomplete_details").is_none());
+
+    let events = responses_events(&[text_chunk("Hi")]);
+    assert_eq!(closing(&events)["type"], "response.completed");
+    assert_eq!(done_items(&events).len(), 1);
+}
+
+#[test]
+fn responses_closing_waits_for_late_usage_and_is_sent_once() {
+    let usage = raw_frame(
+        &json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 4, "prompt_tokens_details": { "cached_tokens": 3 } } })
+            .to_string(),
+    );
+    let mut state = StreamTranslatorState::default();
+    let open = send_to_responses(&mut state, &[text_chunk("Hi")]);
+    // Without a finish reason an upstream EOF must not close the stream.
+    assert!(state.missing_done_frame().is_none());
+    assert!(of_type(&open, ITEM_DONE).is_empty());
+
+    let held = send_to_responses(&mut state, &[finish_chunk("stop"), usage]);
+    assert!(held.is_empty(), "{held:?}");
+    let done = state.missing_done_frame().expect("closing is owed");
+
+    let end = send_to_responses(&mut state, &[done, raw_frame("[DONE]")]);
+    assert_eq!(of_type(&end, "response.completed").len(), 1);
+    assert_eq!(closing(&end)["type"], "response.completed");
+    assert_eq!(
+        closing(&end)["response"]["usage"],
+        json!({ "input_tokens": 9, "output_tokens": 4, "total_tokens": 13, "input_tokens_details": { "cached_tokens": 3 } })
+    );
+    assert!(state.missing_done_frame().is_none());
+}
+
+#[test]
+fn responses_stream_keeps_the_id_it_sent_for_later_frames() {
+    let mut state = StreamTranslatorState::default();
+    let events = send_to_responses(&mut state, &[text_chunk("Hi")]);
+    assert_eq!(state.response_id.as_deref(), Some("chatcmpl-1"));
+    assert_eq!(events[0]["response"]["id"], "chatcmpl-1");
+
+    let mut state = StreamTranslatorState::default();
+    let events = send_to_responses(&mut state, &[raw_frame("[DONE]")]);
+    assert_eq!(events[0]["response"]["id"], "resp_stream");
+    assert_eq!(state.response_id.as_deref(), Some("resp_stream"));
+}
+
+#[test]
+fn responses_client_gets_the_tool_call_of_a_claude_upstream() {
+    let mut state = StreamTranslatorState::default();
+    let frames: Vec<SseFrame> = upstream_frames(&[
+        json!({ "type": "message_start", "message": { "id": "msg_up", "model": "claude" } }),
+        claude_tool_block(0, "toolu_a", json!({})),
+        claude_input_delta(0, "{\"path\":\"a\"}"),
+        claude_block_end(0),
+        claude_stop("tool_use"),
+        json!({ "type": "message_stop" }),
+    ])
+    .iter()
+    .flat_map(|f| {
+        translate_sse_event(
+            FormatLabel::Claude,
+            FormatLabel::OpenAiResponses,
+            f,
+            &mut state,
+        )
+    })
+    .collect();
+    let events = event_data(&frames);
+    assert_eq!(
+        closing(&events)["response"]["output"],
+        json!([tool_item(
+            0,
+            "completed",
+            "toolu_a",
+            "read",
+            "{\"path\":\"a\"}"
+        )])
+    );
+}
+
+#[test]
+fn responses_stream_that_holds_too_much_is_marked_and_never_closed() {
+    let mut state = StreamTranslatorState::default();
+    state.limit_held_bytes(8);
+    send_to_responses(&mut state, &[text_chunk("1234")]);
+    send_to_responses(
+        &mut state,
+        &[tool_chunk(json!([call(0, "call_a", "read", "5678")]))],
+    );
+    assert!(!state.exceeded());
+    // The total counts, also for what already reached the client.
+    send_to_responses(&mut state, &[text_chunk("9")]);
+    assert!(state.exceeded());
+    let out = send_to_responses(
+        &mut state,
+        &[finish_chunk("tool_calls"), raw_frame("[DONE]")],
+    );
+    assert!(out.is_empty(), "{out:?}");
+    assert!(state.missing_done_frame().is_none());
+}

@@ -17,50 +17,6 @@ pub(super) fn sse_event(event: &str, data: Value) -> SseFrame {
     }
 }
 
-pub(super) fn openai_sse_to_responses(
-    oa: &SseFrame,
-    state: &mut StreamTranslatorState,
-) -> Vec<SseFrame> {
-    if oa.is_done() {
-        return vec![sse_event(
-            "response.completed",
-            json!({ "type": "response.completed", "response": { "status": "completed" } }),
-        )];
-    }
-    let Ok(val) = serde_json::from_str::<Value>(&oa.data) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    if !state.started {
-        state.started = true;
-        out.push(sse_event(
-            "response.created",
-            json!({
-                "type": "response.created",
-                "response": {
-                    "id": val.get("id").and_then(Value::as_str).unwrap_or("resp_stream"),
-                    "model": val.get("model").and_then(Value::as_str).unwrap_or(""),
-                }
-            }),
-        ));
-    }
-    if let Some(text) = val
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|c| c.first())
-        .and_then(|c| c.get("delta"))
-        .and_then(|d| d.get("content"))
-        .and_then(Value::as_str)
-        && !text.is_empty()
-    {
-        out.push(sse_event(
-            "response.output_text.delta",
-            json!({ "type": "response.output_text.delta", "delta": text }),
-        ));
-    }
-    out
-}
-
 pub fn render_json_as_sse_frames(client_format: FormatLabel, client_json: &Value) -> Vec<SseFrame> {
     let openai =
         response_to_openai(client_format, client_json).unwrap_or_else(|_| client_json.clone());
@@ -168,9 +124,6 @@ pub(super) fn finish_frames_for(
     match to {
         FormatLabel::OpenAi => vec![done_frame()],
         FormatLabel::Claude => state.claude.close(),
-        FormatLabel::OpenAiResponses => vec![sse_event(
-            "response.completed",
-            json!({ "type": "response.completed", "response": { "status": "completed" } }),
-        )],
+        FormatLabel::OpenAiResponses => state.responses.close(),
     }
 }
