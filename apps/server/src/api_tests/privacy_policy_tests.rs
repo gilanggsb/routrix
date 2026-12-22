@@ -131,11 +131,14 @@ async fn privacy_policy_defaults_validates_patches_and_invalidates() {
     assert_eq!(body["privacyFirewall"]["mode"], "block");
 
     // Corrupt stored value: default plus one console warning per load.
-    let before = console_log()
+    // The console log is global and shared with tests running in parallel,
+    // so count only policy-load warnings written after this point.
+    let last_seq = console_log()
         .snapshot()
         .iter()
-        .filter(|e| e.source == "privacy")
-        .count();
+        .map(|e| e.seq)
+        .max()
+        .unwrap_or(0);
     sqlx::query(
         "UPDATE settings SET data = json_set(data, '$.privacyFirewall', 'garbage') WHERE id = 1",
     )
@@ -145,10 +148,14 @@ async fn privacy_policy_defaults_validates_patches_and_invalidates() {
     state.invalidate_privacy_policy();
     assert_eq!(*state.privacy_policy().await, PrivacyPolicy::default());
     assert_eq!(*state.privacy_policy().await, PrivacyPolicy::default());
-    let after = console_log()
+    let policy_warnings = console_log()
         .snapshot()
         .iter()
-        .filter(|e| e.source == "privacy")
+        .filter(|e| {
+            e.seq > last_seq
+                && e.source == "privacy"
+                && e.message.starts_with("privacy policy setting is invalid")
+        })
         .count();
-    assert_eq!(after, before + 1);
+    assert_eq!(policy_warnings, 1);
 }
