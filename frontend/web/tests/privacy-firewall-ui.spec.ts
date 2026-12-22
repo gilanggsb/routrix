@@ -313,6 +313,31 @@ test('request detail without privacy object shows no privacy badge', async ({ pa
   expect(errors).toEqual([]);
 });
 
+test('usage details table wrapper scrolls inside its card at 1280 px', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await mockApi(page, {
+    details: [
+      {
+        id: 'det-scroll',
+        timestamp: '2026-12-21T05:57:00Z',
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        connectionId: 'conn-1',
+        status: 200,
+        data: { request: { requestedModel: 'gpt-4o-mini' } }
+      }
+    ]
+  });
+
+  await page.goto('/dashboard/usage?tab=details');
+  await expect(page.locator('tbody tr', { hasText: 'det-scroll' })).toBeVisible();
+
+  const wrap = page.locator('.details-table-wrap').first();
+  await expect(wrap).toBeVisible();
+  const overflowX = await wrap.evaluate((el) => getComputedStyle(el).overflowX);
+  expect(overflowX).toBe('auto');
+});
+
 test('request details show redact counts, shadow result, and a danger privacy error badge', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));

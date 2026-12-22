@@ -1528,13 +1528,6 @@
   max-width: 8.5rem;
 }
 
-@media (min-width: 1020px) {
-  .history-table-wrap,
-  .details-table-wrap {
-    overflow-x: visible;
-  }
-}
-
 .detail-modal-topbar {
   display: flex;
   align-items: center;
