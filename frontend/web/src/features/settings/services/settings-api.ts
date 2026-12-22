@@ -2,7 +2,10 @@ import { apiRequest, formatApiError, type ApiCallResult } from '../../../lib/api
 import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes';
 import {
   buildPrivacyFirewallPatch,
-  type PrivacyFirewallConfig
+  parseScanFindings,
+  type PrivacyCustomRule,
+  type PrivacyFirewallConfig,
+  type PrivacyScanFinding
 } from '../logic/privacy-pure';
 
 export async function fetchProjectedSettings(): Promise<{
@@ -68,6 +71,22 @@ export async function patchPrivacyFirewall(
   config: PrivacyFirewallConfig
 ): Promise<ApiCallResult<Record<string, unknown>>> {
   return patchSettings(buildPrivacyFirewallPatch(config));
+}
+
+/**
+ * Scan test text with the unsaved rules. The text is sent to the server for this scan only.
+ * Errors name the rule id and a fixed reason.
+ */
+export async function scanPrivacyText(
+  text: string,
+  rules: PrivacyCustomRule[]
+): Promise<ApiCallResult<PrivacyScanFinding[]>> {
+  const res = await apiRequest<unknown>(API_ROUTES.privacyScan, {
+    method: 'POST',
+    body: { text, rules }
+  });
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, data: parseScanFindings(res.data) };
 }
 
 /** Header value for the backup passphrase: URL-encoded so any Unicode passphrase is header-safe. */

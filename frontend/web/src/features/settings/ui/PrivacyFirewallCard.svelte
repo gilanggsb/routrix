@@ -1,9 +1,12 @@
 <script lang="ts">
   import { Save, ShieldAlert, Sparkles } from '@lucide/svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import CustomRulesEditor from './CustomRulesEditor.svelte';
+  import PrivacyTestText from './PrivacyTestText.svelte';
   import {
     buildPrivacyFirewallPatch,
     cancelModeChange,
+    cloneCustomRules,
     clonePrivacyCategories,
     defaultPrivacyFirewall,
     getModeChangeCopy,
@@ -13,10 +16,13 @@
     privacyModeLabel,
     recommendedPrivacyPreset,
     requestModeChange,
+    ruleIdFromServerError,
     shouldShowPrivacyWarning,
+    validateCustomRuleList,
     type ModeChangeDialogState,
     type PrivacyCategories,
     type PrivacyCategory,
+    type PrivacyCustomRule,
     type PrivacyFirewallConfig
   } from '../logic/privacy-pure';
 
@@ -38,9 +44,15 @@
   });
   let pendingCategories = $state<PrivacyCategories | null>(null);
   let presetNotice = $state('');
+  let draftRules = $state<PrivacyCustomRule[]>([]);
+  let rulesError = $state('');
+  let rulesErrorId = $state<string | null>(null);
 
   $effect(() => {
     draftCategories = clonePrivacyCategories(initialValues.categories);
+    draftRules = cloneCustomRules(initialValues.customRules);
+    rulesError = '';
+    rulesErrorId = null;
     modeDialog = {
       open: false,
       currentMode: initialValues.mode,
@@ -52,6 +64,24 @@
 
   let showWarning = $derived(shouldShowPrivacyWarning(initialValues.mode));
   let dialogCopy = $derived(modeDialog.pendingMode ? getModeChangeCopy(modeDialog.pendingMode) : null);
+  // The server error names the rule it rejected, so show it under that rule.
+  let serverRuleId = $derived(ruleIdFromServerError(errorMsg));
+  let shownRuleId = $derived(rulesErrorId ?? serverRuleId);
+  let shownRuleError = $derived(rulesError || (serverRuleId ? errorMsg : ''));
+
+  function checkRules(): boolean {
+    const problem = validateCustomRuleList(draftRules);
+    rulesError = problem?.message ?? '';
+    rulesErrorId = problem?.ruleId ?? null;
+    return problem === null;
+  }
+
+  function handleRulesChange(next: PrivacyCustomRule[]) {
+    presetNotice = '';
+    rulesError = '';
+    rulesErrorId = null;
+    draftRules = next;
+  }
 
   function handleModeSelectChange(event: Event) {
     const select = event.currentTarget as HTMLSelectElement;
@@ -72,8 +102,17 @@
   async function confirmModeChange() {
     if (!modeDialog.pendingMode || busy) return;
     const nextMode = modeDialog.pendingMode;
+    if (!checkRules()) {
+      modeDialog = cancelModeChange(modeDialog);
+      pendingCategories = null;
+      return;
+    }
     const categories = clonePrivacyCategories(pendingCategories ?? draftCategories);
-    const payload = buildPrivacyFirewallPatch({ mode: nextMode, categories }).privacyFirewall;
+    const payload = buildPrivacyFirewallPatch({
+      mode: nextMode,
+      categories,
+      customRules: draftRules
+    }).privacyFirewall;
     const ok = await onsave(payload);
     if (!ok) {
       // Restore the old saved values so the error message pairs with the active state.
@@ -107,9 +146,11 @@
   async function handleSaveCategories(event: SubmitEvent) {
     event.preventDefault();
     presetNotice = '';
+    if (!checkRules()) return;
     const payload = buildPrivacyFirewallPatch({
       mode: initialValues.mode,
-      categories: draftCategories
+      categories: draftCategories,
+      customRules: draftRules
     }).privacyFirewall;
     const ok = await onsave(payload);
     if (!ok) {
@@ -202,6 +243,18 @@
         </div>
       </fieldset>
 
+      <CustomRulesEditor
+        rules={draftRules}
+        {busy}
+        errorRuleId={shownRuleId}
+        errorText={shownRuleError}
+        onchange={handleRulesChange}
+      />
+
+      {#if rulesError && rulesErrorId === null}
+        <div class="rx-banner error privacy-error" role="alert">{rulesError}</div>
+      {/if}
+
       {#if presetNotice}
         <p class="rx-muted privacy-preset-note" role="status">{presetNotice}</p>
       {/if}
@@ -222,6 +275,10 @@
         </button>
       </div>
     </form>
+
+    <div class="privacy-test">
+      <PrivacyTestText rules={draftRules} />
+    </div>
   {/if}
 </section>
 
@@ -278,6 +335,13 @@
   .privacy-form {
     max-width: 42rem;
     min-width: 0;
+  }
+
+  .privacy-test {
+    max-width: 42rem;
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--rx-border);
   }
 
   .privacy-categories {

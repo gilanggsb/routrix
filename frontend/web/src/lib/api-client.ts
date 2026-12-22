@@ -157,6 +157,16 @@ export type ApiCallResult<T> =
   | { ok: true; status: number; data: T }
   | { ok: false; status: number; error: string };
 
+/** Add the fixed `reason` (and rule id) of a privacy policy 400 to its error text. */
+function withPolicyDetail(error: string, body: unknown): string {
+  if (typeof body !== 'object' || body === null) return error;
+  const { reason, ruleId } = body as { reason?: unknown; ruleId?: unknown };
+  if (typeof reason !== 'string' || reason === '') return error;
+  return typeof ruleId === 'string' && ruleId !== ''
+    ? `${error}: custom rule '${ruleId}': ${reason}`
+    : `${error}: ${reason}`;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -212,7 +222,7 @@ export async function apiRequest<T>(
       typeof (parsed as { error: unknown }).error === 'string'
         ? (parsed as { error: string }).error
         : `Request failed with status ${response.status}`;
-    return { ok: false, status: response.status, error: serverError };
+    return { ok: false, status: response.status, error: withPolicyDetail(serverError, parsed) };
   }
 
   return { ok: true, status: response.status, data: parsed as T };

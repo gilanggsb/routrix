@@ -14,10 +14,30 @@ export const PRIVACY_CATEGORIES = [
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
 export type PrivacyCategories = Record<PrivacyCategory, PrivacyAction>;
 
+/** One custom detection rule, as stored in `privacyFirewall.customRules`. */
+export interface PrivacyCustomRule {
+  id: string;
+  keywords: string[];
+  regex: string;
+  category: PrivacyCategory;
+  enabled: boolean;
+}
+
 export interface PrivacyFirewallConfig {
   mode: PrivacyMode;
   categories: PrivacyCategories;
+  customRules: PrivacyCustomRule[];
 }
+
+/** Limits mirror apps/server/src/features/privacy/custom_rules.rs. */
+export const CUSTOM_RULE_LIMITS = {
+  maxRules: 50,
+  maxKeywords: 20,
+  minKeywordChars: 3,
+  maxKeywordBytes: 100,
+  maxRegexBytes: 500,
+  maxIdBytes: 40
+} as const;
 
 export interface PrivacyCategoryMeta {
   id: PrivacyCategory;
@@ -100,7 +120,8 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
       ip: 'log_only',
       credential: 'log_only',
       secret: 'log_only'
-    }
+    },
+    customRules: []
   };
 }
 
@@ -121,7 +142,8 @@ export function recommendedPrivacyPreset(
       ip: 'log_only',
       credential: 'block',
       secret: 'redact'
-    }
+    },
+    customRules: []
   };
 }
 
@@ -162,10 +184,42 @@ export function extractPrivacyFirewallConfig(
     const candidate = rawCats[key];
     categories[key] = isPrivacyAction(candidate) ? candidate : fallbackAction;
   }
-  return { mode: obj.mode, categories };
+  return { mode: obj.mode, categories, customRules: extractCustomRules(obj.customRules) };
 }
 
-/** Build the PATCH /api/settings payload, always including all seven categories. */
+/** Lenient parse of stored rules: entries that are not valid rule objects are skipped. */
+export function extractCustomRules(raw: unknown): PrivacyCustomRule[] {
+  if (!Array.isArray(raw)) return [];
+  const rules: PrivacyCustomRule[] = [];
+  for (const item of raw) {
+    const obj = asRecord(item);
+    if (!obj || typeof obj.id !== 'string' || typeof obj.regex !== 'string') continue;
+    if (!isPrivacyCategory(obj.category)) continue;
+    const keywords = Array.isArray(obj.keywords)
+      ? obj.keywords.filter((k): k is string => typeof k === 'string')
+      : [];
+    rules.push({
+      id: obj.id,
+      keywords,
+      regex: obj.regex,
+      category: obj.category,
+      enabled: obj.enabled !== false
+    });
+  }
+  return rules;
+}
+
+/** Validate whether a value is a supported detection category. */
+export function isPrivacyCategory(value: unknown): value is PrivacyCategory {
+  return typeof value === 'string' && (PRIVACY_CATEGORIES as readonly string[]).includes(value);
+}
+
+/** Copy of the rule list, so a draft never shares objects with saved state. */
+export function cloneCustomRules(rules: readonly PrivacyCustomRule[]): PrivacyCustomRule[] {
+  return rules.map((rule) => ({ ...rule, keywords: [...rule.keywords] }));
+}
+
+/** Build the PATCH /api/settings payload, always including all seven categories and the rules. */
 export function buildPrivacyFirewallPatch(
   config: PrivacyFirewallConfig
 ): { privacyFirewall: PrivacyFirewallConfig } {
@@ -177,9 +231,176 @@ export function buildPrivacyFirewallPatch(
   return {
     privacyFirewall: {
       mode: config.mode,
-      categories
+      categories,
+      customRules: cloneCustomRules(config.customRules ?? []).map((rule) => ({
+        id: rule.id.trim(),
+        keywords: rule.keywords.map((k) => k.trim()),
+        regex: rule.regex,
+        category: rule.category,
+        enabled: rule.enabled
+      }))
     }
   };
+}
+
+/** Form state of the add/edit rule dialog. Keywords are one text box, one per line. */
+export interface CustomRuleDraft {
+  id: string;
+  keywordsText: string;
+  regex: string;
+  category: PrivacyCategory;
+  enabled: boolean;
+}
+
+export function emptyRuleDraft(): CustomRuleDraft {
+  return { id: '', keywordsText: '', regex: '', category: 'secret', enabled: true };
+}
+
+export function ruleToDraft(rule: PrivacyCustomRule): CustomRuleDraft {
+  return {
+    id: rule.id,
+    keywordsText: rule.keywords.join('\n'),
+    regex: rule.regex,
+    category: rule.category,
+    enabled: rule.enabled
+  };
+}
+
+/** Split a keyword box on new lines or commas, trimmed, empty entries dropped. */
+export function parseKeywordsText(text: string): string[] {
+  return text
+    .split(/[\n,]/)
+    .map((k) => k.trim())
+    .filter((k) => k.length > 0);
+}
+
+export function draftToRule(draft: CustomRuleDraft): PrivacyCustomRule {
+  return {
+    id: draft.id.trim(),
+    keywords: parseKeywordsText(draft.keywordsText),
+    regex: draft.regex,
+    category: draft.category,
+    enabled: draft.enabled
+  };
+}
+
+function byteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+function isRuleSlug(id: string): boolean {
+  return (
+    id.length > 0 &&
+    byteLength(id) <= CUSTOM_RULE_LIMITS.maxIdBytes &&
+    /^[a-z0-9][a-z0-9_-]*$/.test(id)
+  );
+}
+
+/**
+ * Client-side checks that mirror the server. Returns the first problem or null.
+ * The regex is only length-checked: the server owns the Rust regex syntax.
+ */
+export function validateCustomRule(
+  rule: PrivacyCustomRule,
+  otherIds: readonly string[]
+): string | null {
+  if (!isRuleSlug(rule.id)) {
+    return "Id must use lowercase letters, digits, '-' or '_' (max 40) and start with a letter or digit.";
+  }
+  if (otherIds.includes(rule.id)) return 'Id is already used by another rule.';
+  if (rule.keywords.length < 1 || rule.keywords.length > CUSTOM_RULE_LIMITS.maxKeywords) {
+    return 'Add 1 to 20 keywords.';
+  }
+  for (const keyword of rule.keywords) {
+    if (
+      [...keyword].length < CUSTOM_RULE_LIMITS.minKeywordChars ||
+      byteLength(keyword) > CUSTOM_RULE_LIMITS.maxKeywordBytes
+    ) {
+      return 'Each keyword needs 3 to 100 characters.';
+    }
+  }
+  if (rule.regex.length === 0 || byteLength(rule.regex) > CUSTOM_RULE_LIMITS.maxRegexBytes) {
+    return 'Regex needs 1 to 500 characters.';
+  }
+  if (!isPrivacyCategory(rule.category)) return 'Pick a category.';
+  return null;
+}
+
+/** Check the whole list (count, unique ids, each rule). Returns the first problem with its rule id. */
+export function validateCustomRuleList(
+  rules: readonly PrivacyCustomRule[]
+): { ruleId: string | null; message: string } | null {
+  if (rules.length > CUSTOM_RULE_LIMITS.maxRules) {
+    return { ruleId: null, message: 'At most 50 custom rules.' };
+  }
+  for (let i = 0; i < rules.length; i += 1) {
+    const others = rules.filter((_, j) => j !== i).map((r) => r.id);
+    const message = validateCustomRule(rules[i], others);
+    if (message) return { ruleId: rules[i].id, message };
+  }
+  return null;
+}
+
+/** Rule id named by a server error such as "custom rule 'my-rule': reason", or null. */
+export function ruleIdFromServerError(message: string): string | null {
+  const match = /custom rule '([^']+)'/.exec(message);
+  return match ? match[1] : null;
+}
+
+export interface PrivacyScanFinding {
+  category: string;
+  ruleId: string;
+  start: number;
+  end: number;
+  action: string;
+}
+
+/** Parse the POST /api/privacy/scan body. Entries with bad offsets are dropped. */
+export function parseScanFindings(body: unknown): PrivacyScanFinding[] {
+  const obj = asRecord(body);
+  if (!obj || !Array.isArray(obj.findings)) return [];
+  const findings: PrivacyScanFinding[] = [];
+  for (const item of obj.findings) {
+    const f = asRecord(item);
+    if (!f || typeof f.start !== 'number' || typeof f.end !== 'number') continue;
+    if (!Number.isInteger(f.start) || !Number.isInteger(f.end) || f.end <= f.start) continue;
+    findings.push({
+      category: text(f.category),
+      ruleId: text(f.ruleId),
+      start: f.start,
+      end: f.end,
+      action: text(f.action)
+    });
+  }
+  return findings;
+}
+
+export interface HighlightSegment {
+  text: string;
+  finding: PrivacyScanFinding | null;
+}
+
+/**
+ * Split text into plain and highlighted segments. Offsets are UTF-16 code units, so they
+ * index the JS string directly. Overlaps and out-of-range findings are clamped.
+ */
+export function buildHighlightSegments(
+  source: string,
+  findings: readonly PrivacyScanFinding[]
+): HighlightSegment[] {
+  const sorted = [...findings].sort((a, b) => a.start - b.start || b.end - a.end);
+  const segments: HighlightSegment[] = [];
+  let cursor = 0;
+  for (const finding of sorted) {
+    const start = Math.max(finding.start, cursor);
+    const end = Math.min(finding.end, source.length);
+    if (start >= end) continue;
+    if (start > cursor) segments.push({ text: source.slice(cursor, start), finding: null });
+    segments.push({ text: source.slice(start, end), finding });
+    cursor = end;
+  }
+  if (cursor < source.length) segments.push({ text: source.slice(cursor), finding: null });
+  return segments;
 }
 
 /** True when the persistent warning should be shown (any mode other than off). */
