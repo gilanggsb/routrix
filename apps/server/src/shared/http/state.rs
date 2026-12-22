@@ -2,10 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     net::IpAddr,
     path::PathBuf,
-    sync::{
-        Arc, Mutex, RwLock, Weak,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, RwLock, Weak},
 };
 
 use tokio::sync::Semaphore;
@@ -14,15 +11,18 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
-        privacy::{RuleSet, known::KnownCredentials, policy::PrivacyPolicy},
         usage::PricingSyncCoordinator,
     },
     shared::{
-        db_core::{Database, DbError},
+        db_core::Database,
         keys::ExternalKeyProvider,
         outbound::{OutboundClient, SystemDnsResolver},
     },
 };
+
+mod privacy;
+
+pub(crate) use privacy::{ActivePrivacy, PrivacyCache};
 
 use super::{
     AliasService, ApiError, Clock, LOGIN_FAILURE_THRESHOLD, LOGIN_FAILURE_WINDOW_SECS,
@@ -88,22 +88,6 @@ pub(crate) struct ProductionState {
     pub(crate) privacy_cache: Arc<PrivacyCache>,
 }
 
-/// The policy and the rule set built from it. They are cached and replaced together, so a
-/// scan and its guard rescan never use rules from a different policy.
-pub(crate) struct ActivePrivacy {
-    pub(crate) policy: Arc<PrivacyPolicy>,
-    pub(crate) rules: Arc<RuleSet>,
-}
-
-#[derive(Default)]
-pub(crate) struct PrivacyCache {
-    active: RwLock<Option<Arc<ActivePrivacy>>>,
-    generation: AtomicU64,
-    /// Matcher over the provider secrets of ALL active connections, plus its own generation.
-    known: RwLock<Option<Arc<KnownCredentials>>>,
-    known_generation: AtomicU64,
-}
-
 /// Resolves a bare relative auth config filename against the current working
 /// directory because atomic private-file replacement requires a parent path.
 pub fn resolve_auth_config_path(path: PathBuf) -> PathBuf {
@@ -121,106 +105,6 @@ pub fn resolve_auth_config_path(path: PathBuf) -> PathBuf {
 }
 
 impl ProductionState {
-    /// Global privacy policy, cached. A missing or corrupt setting gives the default.
-    #[cfg(test)]
-    pub(crate) async fn privacy_policy(&self) -> Arc<PrivacyPolicy> {
-        self.privacy_active().await.policy.clone()
-    }
-
-    /// The cached policy with its rule set.
-    pub(crate) async fn privacy_active(&self) -> Arc<ActivePrivacy> {
-        let cache = &self.privacy_cache;
-        if let Some(active) = cache.active.read().ok().and_then(|g| g.clone()) {
-            return active;
-        }
-        let generation = cache.generation.load(Ordering::SeqCst);
-        let policy = self.load_privacy_policy().await;
-        let rules = Arc::new(RuleSet::from_policy(&policy));
-        let active = Arc::new(ActivePrivacy {
-            policy: Arc::new(policy),
-            rules,
-        });
-        if let Ok(mut guard) = cache.active.write()
-            && cache.generation.load(Ordering::SeqCst) == generation
-        {
-            *guard = Some(active.clone());
-        }
-        active
-    }
-
-    /// Drops the cached policy. Call after a settings patch or restore/import.
-    pub(crate) fn invalidate_privacy_policy(&self) {
-        let cache = &self.privacy_cache;
-        cache.generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut guard) = cache.active.write() {
-            *guard = None;
-        }
-    }
-
-    /// Known provider secrets of every active connection, whatever model is requested.
-    /// Cached; the connections are decrypted only on a cache miss.
-    pub(crate) async fn known_credentials(&self) -> Result<KnownCredentials, DbError> {
-        let cache = &self.privacy_cache;
-        if let Some(known) = cache.known.read().ok().and_then(|g| g.clone()) {
-            return Ok((*known).clone());
-        }
-        let (Some(db), Some(keys)) = (self.db.as_ref(), self.keys.as_ref()) else {
-            return Ok(KnownCredentials::default());
-        };
-        let generation = cache.known_generation.load(Ordering::SeqCst);
-        let connections = db.load_active_connections_decrypted(keys.as_ref()).await?;
-        let known = Arc::new(KnownCredentials::from_connections(&connections));
-        drop(connections);
-        if let Ok(mut guard) = cache.known.write()
-            && cache.known_generation.load(Ordering::SeqCst) == generation
-        {
-            *guard = Some(known.clone());
-        }
-        Ok((*known).clone())
-    }
-
-    /// Drops the cached provider secrets. Call after any write to provider connections
-    /// (create, update, activate, deactivate, delete) and after a restore/import.
-    pub(crate) fn invalidate_known_credentials(&self) {
-        let cache = &self.privacy_cache;
-        cache.known_generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut guard) = cache.known.write() {
-            *guard = None;
-        }
-    }
-
-    async fn load_privacy_policy(&self) -> PrivacyPolicy {
-        let Some(db) = self.db.as_ref() else {
-            return PrivacyPolicy::default();
-        };
-        let loaded = match db.get_settings_projected().await {
-            Ok(settings) => PrivacyPolicy::from_settings_lenient(&settings).map_err(|()| "invalid"),
-            Err(_) => Err("unreadable"),
-        };
-        match loaded {
-            Ok((policy, skipped)) => {
-                // The message names the rule and a fixed reason, never keyword or regex text.
-                for error in skipped {
-                    crate::shared::console_log::console_log().warn(
-                        "privacy",
-                        format!(
-                            "{}; rule skipped, the rest of the policy is enforced",
-                            error.message()
-                        ),
-                    );
-                }
-                policy
-            }
-            Err(reason) => {
-                crate::shared::console_log::console_log().warn(
-                    "privacy",
-                    format!("privacy policy setting is {reason}; using default log_only policy"),
-                );
-                PrivacyPolicy::default()
-            }
-        }
-    }
-
     pub(crate) fn with_auth_config_path(mut self, path: PathBuf) -> Self {
         self.auth_config_path = Some(resolve_auth_config_path(path));
         self
