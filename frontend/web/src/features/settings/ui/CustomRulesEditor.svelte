@@ -1,16 +1,14 @@
 <script lang="ts">
   import { Pencil, Plus, Trash2 } from '@lucide/svelte';
-  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import CustomRuleForm from './CustomRuleForm.svelte';
   import { scanPrivacyText } from '../services/settings-api';
   import {
     CUSTOM_RULE_LIMITS,
-    draftToRule,
     emptyRuleDraft,
-    isPrivacyCategory,
     PRIVACY_CATEGORY_META,
     ruleDialogError,
     ruleToDraft,
-    validateCustomRule,
+    prepareDraftRule,
     type CustomRuleDraft,
     type PrivacyCustomRule
   } from '../logic/privacy-pure';
@@ -57,17 +55,12 @@
   async function submitDraft() {
     if (checking) return;
     formError = '';
-    const rule = draftToRule(draft);
-    const others = rules.filter((r) => r.id !== editingId).map((r) => r.id);
-    if (editingId === null && rules.length >= CUSTOM_RULE_LIMITS.maxRules) {
-      formError = 'At most 50 custom rules.';
+    const prepared = prepareDraftRule(draft, rules, editingId);
+    if (prepared.error !== null) {
+      formError = prepared.error;
       return;
     }
-    const problem = validateCustomRule(rule, others);
-    if (problem) {
-      formError = problem;
-      return;
-    }
+    const rule = prepared.rule;
     // The server compiles the regex: an empty-text scan with only this rule checks it.
     checking = true;
     const result = await scanPrivacyText('', [rule]);
@@ -89,14 +82,6 @@
 
   function toggleRule(id: string, enabled: boolean) {
     onchange(rules.map((r) => (r.id === id ? { ...r, enabled } : r)));
-  }
-
-  function handleDialogKeydown(event: KeyboardEvent) {
-    // Enter in a text input must not submit the surrounding settings form.
-    if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') {
-      event.preventDefault();
-      void submitDraft();
-    }
   }
 </script>
 
@@ -177,65 +162,15 @@
   {/if}
 </div>
 
-<ModalDialog
+<CustomRuleForm
   open={dialogOpen}
-  title={editingId === null ? 'Add custom rule' : 'Edit custom rule'}
-  size="md"
+  editing={editingId !== null}
+  bind:draft
+  {formError}
+  {checking}
+  onsubmit={() => void submitDraft()}
   onclose={closeDialog}
->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="settings-modal-form custom-rule-form" onkeydown={handleDialogKeydown}>
-    <div class="rx-field">
-      <label for="custom-rule-id">Rule id</label>
-      <input id="custom-rule-id" type="text" autocomplete="off" bind:value={draft.id} />
-      <span class="rx-field-hint">Lowercase letters, digits, "-" or "_". Max 40.</span>
-    </div>
-    <div class="rx-field">
-      <label for="custom-rule-keywords">Keywords</label>
-      <textarea id="custom-rule-keywords" rows="3" bind:value={draft.keywordsText}></textarea>
-      <span class="rx-field-hint">One per line, 3 or more characters, up to 20. Not case sensitive.</span>
-    </div>
-    <div class="rx-field">
-      <label for="custom-rule-regex">Regex</label>
-      <input
-        id="custom-rule-regex"
-        type="text"
-        autocomplete="off"
-        spellcheck="false"
-        bind:value={draft.regex}
-      />
-      <span class="rx-field-hint">Rust regex syntax, up to 500 characters.</span>
-    </div>
-    <div class="rx-field">
-      <label for="custom-rule-category">Category</label>
-      <select
-        id="custom-rule-category"
-        value={draft.category}
-        onchange={(e) => {
-          const value = (e.currentTarget as HTMLSelectElement).value;
-          if (isPrivacyCategory(value)) draft.category = value;
-        }}
-      >
-        {#each PRIVACY_CATEGORY_META as item}
-          <option value={item.id}>{item.label}</option>
-        {/each}
-      </select>
-    </div>
-    <label class="custom-rule-toggle">
-      <input type="checkbox" bind:checked={draft.enabled} />
-      <span>Enabled</span>
-    </label>
-    {#if formError}
-      <p class="custom-rule-error" role="alert">{formError}</p>
-    {/if}
-    <div class="rx-actions rx-modal-actions">
-      <button class="rx-btn secondary" type="button" onclick={closeDialog}>Cancel</button>
-      <button class="rx-btn" type="button" disabled={checking} onclick={() => void submitDraft()}>
-        {#if checking}Checking…{:else}{editingId === null ? 'Add rule' : 'Update rule'}{/if}
-      </button>
-    </div>
-  </div>
-</ModalDialog>
+/>
 
 <style>
   .custom-rules {
@@ -324,10 +259,5 @@
     font-size: 0.82rem;
     color: var(--rx-danger);
     overflow-wrap: anywhere;
-  }
-
-  .custom-rule-form {
-    display: grid;
-    gap: 0.85rem;
   }
 </style>

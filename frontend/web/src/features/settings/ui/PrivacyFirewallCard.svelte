@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { Save, ShieldAlert, Sparkles } from '@lucide/svelte';
-  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import { Save, Sparkles } from '@lucide/svelte';
   import CustomRulesEditor from './CustomRulesEditor.svelte';
+  import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
+  import PrivacyFirewallHeader from './PrivacyFirewallHeader.svelte';
+  import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
   import {
     buildPrivacyFirewallPatch,
@@ -12,8 +14,6 @@
     getModeChangeCopy,
     isPrivacyAction,
     isPrivacyMode,
-    PRIVACY_CATEGORY_META,
-    privacyModeLabel,
     recommendedPrivacyPreset,
     requestModeChange,
     ruleIdFromServerError,
@@ -160,27 +160,7 @@
 </script>
 
 <section class="rx-card privacy-card" aria-labelledby="privacy-firewall-heading">
-  <div class="settings-card-header">
-    <div class="settings-card-title">
-      <ShieldAlert size={18} class="settings-card-icon" />
-      <div>
-        <h2 id="privacy-firewall-heading">Privacy Firewall</h2>
-        <p class="rx-muted settings-subtitle">
-          Detect secrets and personal data in prompts without storing matched values.
-        </p>
-      </div>
-    </div>
-
-    <div class="security-flags" aria-label="Privacy firewall status">
-      <span
-        class="rx-badge privacy-mode-badge"
-        class:privacy-mode-info={initialValues.mode === 'log_only' || initialValues.mode === 'redact'}
-        class:privacy-mode-danger={initialValues.mode === 'block'}
-      >
-        <span>Mode: {privacyModeLabel(initialValues.mode)}</span>
-      </span>
-    </div>
-  </div>
+  <PrivacyFirewallHeader mode={initialValues.mode} />
 
   {#if loading}
     <p class="rx-muted">Loading privacy firewall settings…</p>
@@ -221,27 +201,7 @@
         </span>
       </div>
 
-      <fieldset class="privacy-categories" disabled={busy}>
-        <legend class="privacy-legend">Category actions</legend>
-        <div class="privacy-category-grid">
-          {#each PRIVACY_CATEGORY_META as item}
-            <div class="rx-field privacy-category-item">
-              <label for={`privacy-cat-${item.id}`}>{item.label}</label>
-              <select
-                id={`privacy-cat-${item.id}`}
-                value={draftCategories[item.id]}
-                onchange={(e) =>
-                  updateCategory(item.id, (e.currentTarget as HTMLSelectElement).value)}
-              >
-                <option value="log_only">Log only</option>
-                <option value="redact">Redact</option>
-                <option value="block">Block</option>
-              </select>
-              <span class="rx-field-hint">{item.description}</span>
-            </div>
-          {/each}
-        </div>
-      </fieldset>
+      <PrivacyCategoryGrid categories={draftCategories} {busy} onchange={updateCategory} />
 
       <CustomRulesEditor
         rules={draftRules}
@@ -282,48 +242,17 @@
   {/if}
 </section>
 
-<ModalDialog
-  open={modeDialog.open && dialogCopy !== null}
-  title={dialogCopy?.title ?? 'Confirm mode change'}
-  size="md"
+<PrivacyModeChangeDialog
+  open={modeDialog.open}
+  copy={dialogCopy}
+  {busy}
   onclose={closeModeDialog}
->
-  {#if dialogCopy}
-    <div class="settings-modal-form">
-      <p class="privacy-dialog-copy" class:danger={dialogCopy.danger}>
-        {dialogCopy.body}
-      </p>
-      <div class="rx-actions rx-modal-actions">
-        <button class="rx-btn secondary" type="button" disabled={busy} onclick={closeModeDialog}>
-          Cancel
-        </button>
-        <button
-          class="rx-btn"
-          class:danger={dialogCopy.danger}
-          type="button"
-          disabled={busy}
-          onclick={() => void confirmModeChange()}
-        >
-          {dialogCopy.confirmLabel}
-        </button>
-      </div>
-    </div>
-  {/if}
-</ModalDialog>
+  onconfirm={() => void confirmModeChange()}
+/>
 
 <style>
   .privacy-card {
     min-width: 0;
-  }
-
-  .privacy-mode-info {
-    background: rgba(120, 212, 255, 0.14);
-    color: var(--rx-accent);
-  }
-
-  .privacy-mode-danger {
-    background: var(--rx-danger-bg);
-    color: var(--rx-danger);
   }
 
   .privacy-warning,
@@ -344,32 +273,6 @@
     border-top: 1px solid var(--rx-border);
   }
 
-  .privacy-categories {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
-
-  .privacy-legend {
-    padding: 0;
-    margin-bottom: 0.65rem;
-    font-size: 0.85rem;
-    font-weight: 700;
-    color: var(--rx-text-soft);
-  }
-
-  .privacy-category-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.85rem;
-  }
-
-  .privacy-category-item {
-    min-width: 0;
-  }
-
-  .privacy-category-item select,
   .privacy-form select {
     width: 100%;
     min-width: 0;
@@ -380,22 +283,7 @@
     margin: 0;
   }
 
-  .privacy-dialog-copy {
-    margin: 0;
-    font-size: 0.92rem;
-    line-height: 1.55;
-    color: var(--rx-text-soft);
-  }
-
-  .privacy-dialog-copy.danger {
-    color: #ffdce0;
-  }
-
   @media (max-width: 640px) {
-    .privacy-category-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
     .privacy-card .privacy-form .privacy-actions {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
