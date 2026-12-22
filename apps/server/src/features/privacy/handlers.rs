@@ -1,0 +1,146 @@
+//! Dashboard "test text" endpoint: `POST /api/privacy/scan`.
+//!
+//! The text is scanned in memory and dropped. It is never logged, traced, stored in
+//! `requestDetails`, or echoed back in an error. The response holds positions, rule ids,
+//! categories and actions only.
+
+use std::collections::BTreeMap;
+
+use axum::{
+    Json,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+
+use super::{
+    custom_rules,
+    policy::{Action, PrivacyPolicy},
+    rules::RuleSet,
+    types::{FieldPath, Finding},
+};
+use crate::shared::http::{ApiError, ProductionState, authorize_mutation, request_json_limited};
+
+/// Longest text the endpoint scans, in bytes of UTF-8.
+pub const MAX_SCAN_TEXT_BYTES: usize = 64 * 1024;
+/// Body limit: the text plus room for up to 50 unsaved custom rules.
+const MAX_SCAN_BODY_BYTES: usize = 256 * 1024;
+
+fn action_name(action: Option<Action>) -> &'static str {
+    match action {
+        Some(Action::LogOnly) => "log_only",
+        Some(Action::Block) => "block",
+        Some(Action::Redact) => "redact",
+        None => "off",
+    }
+}
+
+/// Offset table: `table[byte_index]` is the UTF-16 code unit index of that byte position
+/// (only meaningful on char boundaries, which is where every finding starts and ends).
+fn utf16_offsets(text: &str) -> Vec<u32> {
+    let mut table = vec![0u32; text.len() + 1];
+    let mut units = 0u32;
+    for (byte, ch) in text.char_indices() {
+        table[byte] = units;
+        units += u32::try_from(ch.len_utf16()).unwrap_or(2);
+    }
+    table[text.len()] = units;
+    table
+}
+
+/// Scans `text` with `rules` and reports each finding under `policy`.
+///
+/// Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
+/// Overlapping findings are merged like the gateway does. Credentials known to Routrix
+/// (gateway and provider keys) are not part of this preview: it checks rules, not secrets
+/// stored in the database.
+pub fn scan_preview(text: &str, policy: &PrivacyPolicy, rules: &RuleSet) -> Value {
+    let field = FieldPath::new();
+    let findings: Vec<Finding> = rules
+        .scan_text(text)
+        .into_iter()
+        .map(|hit| Finding {
+            category: hit.category,
+            rule_id: hit.rule_id,
+            field: field.clone(),
+            range: hit.range,
+        })
+        .collect();
+    let mut findings = rules.dedupe(findings);
+    findings.sort_by_key(|f| (f.range.start, f.range.end));
+    let table = utf16_offsets(text);
+    let mut by_category: BTreeMap<&'static str, u32> = BTreeMap::new();
+    let items: Vec<Value> = findings
+        .iter()
+        .filter(|f| f.range.end <= text.len())
+        .map(|f| {
+            *by_category.entry(f.category.as_str()).or_insert(0) += 1;
+            json!({
+                "category": f.category.as_str(),
+                "ruleId": &*f.rule_id,
+                "start": table[f.range.start],
+                "end": table[f.range.end],
+                "action": action_name(policy.action_for_finding(f)),
+            })
+        })
+        .collect();
+    json!({
+        "findings": items,
+        "counts": { "total": items.len(), "byCategory": by_category },
+        "offsets": "utf16",
+    })
+}
+
+pub(crate) async fn privacy_scan_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let result = async {
+        let value = request_json_limited(request, MAX_SCAN_BODY_BYTES).await?;
+        let object = value.as_object().ok_or(ApiError::InvalidInput)?;
+        if object.keys().any(|k| k != "text" && k != "rules") {
+            return Err(ApiError::InvalidInput);
+        }
+        let text = object
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or(ApiError::InvalidInput)?;
+        if text.len() > MAX_SCAN_TEXT_BYTES {
+            return Err(ApiError::TooLarge);
+        }
+        let active = state.privacy_active().await;
+        let body = match object.get("rules") {
+            None | Some(Value::Null) => scan_preview(text, &active.policy, &active.rules),
+            Some(raw) => {
+                // Unsaved rules, validated like a settings PATCH. The error names the rule
+                // id and a fixed reason, never keyword, regex or text.
+                let specs = match custom_rules::parse_rules(raw) {
+                    Ok(specs) => specs,
+                    Err(error) => {
+                        return Ok((
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({
+                                "error": "invalid privacy policy",
+                                "ruleId": error.rule_id,
+                                "reason": error.reason,
+                            })),
+                        )
+                            .into_response());
+                    }
+                };
+                let mut policy = (*active.policy).clone();
+                policy.custom_rules = specs;
+                let rules = RuleSet::from_policy(&policy);
+                scan_preview(text, &policy, &rules)
+            }
+        };
+        Ok::<Response, ApiError>((StatusCode::OK, Json(body)).into_response())
+    }
+    .await;
+    result.unwrap_or_else(IntoResponse::into_response)
+}

@@ -38,6 +38,7 @@ use crate::{
             production_alias_delete_route, production_alias_get_route, production_alias_put_route,
             v1_models_info_route, v1_models_route, v1beta_models_route,
         },
+        privacy::handlers::privacy_scan_route,
         providers::{
             provider_nodes_delete_id_route, provider_nodes_get_route, provider_nodes_post_route,
             provider_nodes_put_id_route, provider_nodes_validate_route, providers_delete_id_route,
@@ -115,6 +116,7 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::SETTINGS, patch(settings_patch_route))
         .route(routes::SETTINGS_DATABASE, get(database_export_route))
         .route(routes::SETTINGS_DATABASE, post(database_import_route))
+        .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
 }
 
 fn provider_and_pool_routes() -> Router<ProductionState> {
