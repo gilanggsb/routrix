@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { ChatCompletionMessage, ChatUsageSummary } from '../logic/chat';
+  import ChatMarkdown from './ChatMarkdown.svelte';
 
   interface Props {
     modelLabel: string;
@@ -59,7 +60,11 @@
     {#each turns as turn, idx (idx)}
       <div class="reply-turn" class:user={turn.role === 'user'}>
         <span class="turn-role">{turn.role}</span>
-        <pre class="reply-body">{turn.content || '(empty response)'}</pre>
+        {#if turn.role === 'assistant' && turn.content}
+          <ChatMarkdown content={turn.content} />
+        {:else}
+          <pre class="reply-body">{turn.content || '(empty response)'}</pre>
+        {/if}
       </div>
     {/each}
 
@@ -71,7 +76,7 @@
       {#if streamingDraft !== ''}
         <div class="reply-turn">
           <span class="turn-role">assistant (streaming…)</span>
-          <pre class="reply-body">{streamingDraft}</pre>
+          <ChatMarkdown content={streamingDraft} />
         </div>
       {:else}
         <div class="reply-turn thinking">
