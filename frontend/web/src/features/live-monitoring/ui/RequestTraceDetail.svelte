@@ -98,7 +98,7 @@
         <span>{contextMax ? `${Math.round(contextRatio * 100)}% used` : 'Unknown max'}</span>
       </div>
       <div class="context-headline">
-        <strong>{formatTokensCompact(totalContext)}</strong>
+        <strong>{request.contextBreakdown ? formatTokensCompact(totalContext) : 'Unknown'}</strong>
         <span>/ {formatContextWindowMax(contextMax)}</span>
       </div>
       <svg class="svg-meter" viewBox="0 0 320 8" preserveAspectRatio="none" aria-label="Context window usage">
@@ -109,7 +109,7 @@
       <div class="breakdown-wrap">
         <div class="trace-block-head">
           <h4>Context breakdown</h4>
-          <span>{totalContext.toLocaleString('en-US')} est. tok</span>
+          <span>{request.contextBreakdown ? `${totalContext.toLocaleString('en-US')} est. tok` : 'Not recorded'}</span>
         </div>
         <svg class="breakdown-bar" viewBox="0 0 320 10" preserveAspectRatio="none" role="img" aria-label="Stacked context token breakdown">
           <rect class="meter-track" width="320" height="10" rx="5" />

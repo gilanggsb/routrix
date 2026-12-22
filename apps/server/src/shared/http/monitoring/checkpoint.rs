@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::features::monitoring::{
@@ -10,9 +12,9 @@ use super::{
         monitoring_loop::LoopSignal,
         monitoring_metadata::{FailureDetail, FallbackReason, safe_model_display_name},
     },
-    MAX_LOOP_FINGERPRINTS, MAX_RECENT_REQUESTS, MonitoringRequest, MonitoringTracker,
-    RequestLifecycle, RequestOutcome, RequestSnapshot, RequestTelemetry, StageEntry, StageEvent,
-    bucket_at,
+    ContextBreakdown, MAX_LOOP_FINGERPRINTS, MAX_RECENT_REQUESTS, MonitoringRequest,
+    MonitoringTracker, RequestLifecycle, RequestOutcome, RequestSnapshot, RequestTelemetry,
+    StageEntry, StageEvent, bucket_at,
     buckets::BucketHistory,
     guard::MAX_JOURNEY_STAGES,
     recent_at,
@@ -49,6 +51,17 @@ struct SavedRecent {
     ttft_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response_chunks: Option<u64>,
+    /// Header and body bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request_bytes: Option<(usize, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context_breakdown: Option<ContextBreakdown>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -258,6 +271,14 @@ impl SavedRecent {
             provider: row.metadata.provider().map(str::to_owned),
             ttft_ms: row.telemetry.ttft_ms,
             output_tokens: row.telemetry.output_tokens,
+            generation_ms: row
+                .telemetry
+                .tokens_per_second
+                .and_then(|(_, elapsed)| u64::try_from(elapsed.as_millis()).ok()),
+            response_bytes: row.telemetry.response_bytes,
+            response_chunks: row.telemetry.response_chunks,
+            request_bytes: row.metadata.request_sizes(),
+            context_breakdown: row.telemetry.context_breakdown.clone(),
         })
     }
 
@@ -290,21 +311,30 @@ impl SavedRecent {
         if let Some(StageEvent::Error(detail)) = stages.last_mut().map(|stage| &mut stage.event) {
             *detail = failure;
         }
+        let mut metadata =
+            MonitoringRequest::from_saved_names(self.model.as_deref(), self.provider.as_deref());
+        if let Some((header, body)) = self.request_bytes {
+            metadata = metadata.with_saved_sizes(header, body);
+        }
+        let generating_for = self.generation_ms.filter(|&ms| ms > 0);
         RequestSnapshot {
             id: 0,
             completed_at_ms: Some(self.completed_at_ms),
             stream_bucket_key: None,
             restored: true,
-            metadata: MonitoringRequest::from_saved_names(
-                self.model.as_deref(),
-                self.provider.as_deref(),
-            ),
+            metadata,
             lifecycle: RequestLifecycle::finished(self.outcome),
             telemetry: RequestTelemetry {
                 stages,
                 agent_loop: self.loop_repeats.map(summarize_loop),
                 ttft_ms: self.ttft_ms,
                 output_tokens: self.output_tokens,
+                tokens_per_second: self
+                    .output_tokens
+                    .zip(generating_for.map(Duration::from_millis)),
+                response_bytes: self.response_bytes,
+                response_chunks: self.response_chunks,
+                context_breakdown: self.context_breakdown,
                 ..Default::default()
             },
         }

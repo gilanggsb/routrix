@@ -19,6 +19,7 @@ use crate::shared::{
 };
 
 use super::{
+    context_windows::parse_context_windows,
     pricing::{PRICING_CATALOG_KV_SCOPE, PRICING_CATALOG_RATES_KEY},
     pricing_catalog::strip_vendor_prefix,
 };
@@ -164,7 +165,10 @@ impl PricingSyncCoordinator {
             ("accept".to_owned(), "application/json".to_owned()),
             ("user-agent".to_owned(), "routrix-pricing-sync".to_owned()),
         ];
-        if let Some(etag) = meta.etag.as_deref() {
+        // A catalog stored before context windows existed needs one full fetch.
+        if let Some(etag) = meta.etag.as_deref()
+            && db.has_context_windows().await?
+        {
             headers.push(("if-none-match".to_owned(), etag.to_owned()));
         }
 
@@ -202,6 +206,8 @@ impl PricingSyncCoordinator {
                             model_count: rates.len(),
                             last_error: None,
                         };
+                        db.save_context_windows(&parse_context_windows(&resp.body))
+                            .await?;
                         db.save_pricing_catalog(&rates, &meta).await?;
                         backfilled_rows = db.backfill_zero_usage_costs().await.unwrap_or(0);
                     }

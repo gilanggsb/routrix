@@ -10,7 +10,7 @@ use super::{
         ActiveStage, FailureDetail, RequestLifecycle, StageEntry, StageEvent,
     },
     ApiKeyLabel, MonitoringTracker, RequestOutcome, RequestSnapshot, bucket_at,
-    estimate_context_breakdown, now_ms,
+    estimate_context_breakdown, known_model, now_ms,
 };
 
 pub(super) const MAX_JOURNEY_STAGES: usize = 32;
@@ -65,6 +65,16 @@ impl MonitoringGuard {
                 },
                 elapsed_ms,
             );
+        });
+    }
+
+    /// The window belongs to the resolved model, not to the alias the client sent.
+    pub fn context_window(&self, upstream_model: &str, synced: Option<u64>) {
+        let window = synced.or_else(|| known_model(upstream_model).map(|(_, tokens)| tokens));
+        self.update(|item| {
+            if let Some(context) = &mut item.telemetry.context_breakdown {
+                context.context_window_max = window;
+            }
         });
     }
 

@@ -240,6 +240,34 @@ async fn gateway_monitoring_hooks_fallback_and_ingress() {
 }
 
 #[tokio::test]
+async fn gateway_monitoring_hooks_context_window_follows_the_resolved_model() {
+    let limited = wire("429 Too Many Requests", "application/json", "{}");
+    let ok = wire(
+        "200 OK",
+        "application/json",
+        r#"{"type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":9,"output_tokens":3}}"#,
+    );
+    let (primary, _, primary_task) = spawn_http_script_server(vec![limited]).await;
+    let (secondary, _, secondary_task) = spawn_http_script_server(vec![ok]).await;
+    let (router, monitoring, db, root) = fixture([primary, secondary]).await;
+    let windows = [("gpt-primary", 64_000), ("claude-sonnet", 1_000_000)];
+    db.save_context_windows(&windows.map(|(name, size)| (name.to_owned(), size)).into())
+        .await
+        .unwrap();
+
+    let response = router.oneshot(request("smart", false).0).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let entry = &snapshot(&monitoring)["recentRequests"][0];
+    assert_eq!(entry["model"], "claude-sonnet");
+    assert_eq!(entry["contextBreakdown"]["contextWindowMax"], 1_000_000);
+
+    primary_task.abort();
+    secondary_task.abort();
+    db.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn gateway_monitoring_hooks_terminal_error_uses_no_untrusted_names() {
     let (router, monitoring, db, root) = fixture([1, 1]).await;
     let (mut req, _, _) = request("absent-provider/absent-model", false);

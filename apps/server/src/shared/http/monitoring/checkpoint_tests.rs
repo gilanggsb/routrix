@@ -57,10 +57,8 @@ fn checkpoint_privacy() {
         "example.invalid",
         "fingerprint",
         "note",
-        "requestHeaderBytes",
         "apiKeyLabel",
         "clientHint",
-        "contextBreakdown",
         "activeRequests",
     ] {
         assert!(!encoded.contains(forbidden));
@@ -380,9 +378,17 @@ fn checkpoint_keeps_error_status_and_reason_across_restart() {
 }
 
 #[test]
-fn checkpoint_keeps_model_provider_ttft_and_tokens_across_restart() {
+fn checkpoint_keeps_names_and_measurements_across_restart() {
     let tracker = MonitoringTracker::new();
-    let guard = tracker.begin(MonitoringRequest::default());
+    let ingress = super::super::IngressMetadata::from_headers(
+        &axum::http::HeaderMap::from_iter([(
+            axum::http::header::USER_AGENT,
+            axum::http::HeaderValue::from_static("curl/8"),
+        )]),
+        2048,
+        std::time::Instant::now(),
+    );
+    let guard = tracker.begin(MonitoringRequest::default().with_ingress(ingress));
     guard.attempt(&ExecutionCandidate {
         connection_id: "fixture-connection".into(),
         provider: "fixture-provider-id".into(),
@@ -398,6 +404,15 @@ fn checkpoint_keeps_model_provider_ttft_and_tokens_across_restart() {
         let row = &mut state.active[0];
         row.telemetry.ttft_ms = Some(120);
         row.telemetry.output_tokens = Some(42);
+        row.telemetry.tokens_per_second = Some((42, std::time::Duration::from_millis(2000)));
+        row.telemetry.response_bytes = Some(4096);
+        row.telemetry.response_chunks = Some(7);
+        row.telemetry.context_breakdown = Some(super::super::ContextBreakdown {
+            input: 8,
+            total: 8,
+            context_window_max: Some(1_000_000),
+            ..Default::default()
+        });
         (row.id, row.telemetry.stages.last().unwrap().elapsed_ms)
     };
     tracker.finish_at(id, RequestOutcome::Completed, elapsed, NOW);
@@ -410,6 +425,14 @@ fn checkpoint_keeps_model_provider_ttft_and_tokens_across_restart() {
     assert_eq!(row["provider"], "My Provider");
     assert_eq!(row["ttftMs"], 120);
     assert_eq!(row["outputTokens"], 42);
+    assert_eq!(row["tokensPerSecond"], 21.0);
+    assert_eq!(row["responseBytes"], 4096);
+    assert_eq!(row["responseChunks"], 7);
+    assert_eq!(row["requestHeaderBytes"], "user-agentcurl/8".len());
+    assert_eq!(row["requestBodyBytes"], 2048);
+    assert_eq!(row["contextBreakdown"]["total"], 8);
+    assert_eq!(row["contextBreakdown"]["contextWindowMax"], 1_000_000);
+    assert!(row["clientHint"].is_null());
     assert_eq!(row["restored"], true);
 }
 

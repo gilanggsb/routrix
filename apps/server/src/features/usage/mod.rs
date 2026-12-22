@@ -1,5 +1,6 @@
 pub(crate) mod breakdown_repo;
 pub(crate) mod catalog_sync;
+pub(crate) mod context_windows;
 pub(crate) mod handlers;
 pub(crate) mod key_usage;
 pub(crate) mod pricing;

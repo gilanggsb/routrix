@@ -253,6 +253,9 @@ async fn run_candidate_loop(
     for (index, candidate) in candidates.into_iter().enumerate() {
         if let Some(guard) = monitoring.as_ref() {
             guard.attempt(&candidate);
+            // Monitoring only: a failed lookup must not fail the request.
+            let window = ctx.db.model_context_window(&candidate.upstream_model).await;
+            guard.context_window(&candidate.upstream_model, window.ok().flatten());
         }
         match dispatch_candidate(
             ctx,

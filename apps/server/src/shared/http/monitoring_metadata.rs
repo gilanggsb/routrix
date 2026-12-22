@@ -60,6 +60,23 @@ impl MonitoringRequest {
         }
     }
 
+    pub(super) fn with_saved_sizes(mut self, header_bytes: usize, body_bytes: usize) -> Self {
+        self.ingress = Some(IngressMetadata {
+            client_hint: None,
+            request_header_bytes: header_bytes,
+            request_body_bytes: body_bytes,
+            received_at: Instant::now(),
+        });
+        self
+    }
+
+    /// Header and body bytes of the client request.
+    pub(super) fn request_sizes(&self) -> Option<(usize, usize)> {
+        self.ingress
+            .as_ref()
+            .map(|ingress| (ingress.request_header_bytes, ingress.request_body_bytes))
+    }
+
     pub(super) fn model(&self) -> Option<&str> {
         self.model.as_deref()
     }
