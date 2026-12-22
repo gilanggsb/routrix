@@ -1841,3 +1841,77 @@ async fn privacy_block_records_response_metadata() {
     assert!(response["usage"].is_null() && response["firstByteMs"].is_null());
     finish(f).await;
 }
+
+/// A fallback combo whose members all use the connection that holds the planted secret.
+async fn seed_combo(db: &Database) {
+    db.upsert_combo(&crate::db::ComboInput {
+        id: "combo-think".to_owned(),
+        name: "Think".to_owned(),
+        kind: "fallback".to_owned(),
+        models: json!(["openai/gpt-primary", "openai/gpt-fast"]),
+        created_at: "2026-12-10T00:00:00Z".to_owned(),
+        updated_at: "2026-12-10T00:00:00Z".to_owned(),
+    })
+    .await
+    .unwrap();
+}
+
+async fn combo_dashboard_block(name: &str, key_byte: u8, stream: bool, guard_failure: bool) {
+    let policy = if guard_failure {
+        redact_all()
+    } else {
+        json!({"mode": "block", "categories": {"email": "block", "credential": "block", "phone": "log_only", "nik": "log_only", "card": "log_only", "ip": "log_only"}})
+    };
+    let f = fixture(name, key_byte, Some(policy), json_wire(&ok_json())).await;
+    seed_combo(&f.db).await;
+    let cookie = cookie_from(&login(&f.router, PASSWORD).await);
+    let csrf = csrf_for(&f.router, &cookie).await;
+    let content = if guard_failure {
+        format!("{GUARD_MARKER} {}", user_text())
+    } else {
+        format!("please use {PROVIDER_SECRET} for this")
+    };
+    let body = json!({
+        "model": "Think",
+        "apiKeyId": "k-pub",
+        "stream": stream,
+        "messages": [{"role": "user", "content": content}]
+    });
+    let response = f
+        .router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/dashboard/chat/completions",
+            &cookie,
+            &csrf,
+            &body.to_string(),
+        ))
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+    if guard_failure {
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(parsed["code"], "privacy_internal_error");
+    } else {
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(parsed["code"], "privacy_blocked");
+    }
+    assert!(f.hits.lock().unwrap().is_empty());
+    assert_eq!(details(&f.db).await.len(), 1);
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn combo_privacy_block_reaches_the_client_without_fallback() {
+    combo_dashboard_block("combo-block-json", 96, false, false).await;
+    combo_dashboard_block("combo-block-sse", 97, true, false).await;
+}
+
+#[tokio::test]
+async fn combo_guard_failure_reaches_the_client_without_fallback() {
+    combo_dashboard_block("combo-guard-json", 98, false, true).await;
+    combo_dashboard_block("combo-guard-sse", 99, true, true).await;
+}
