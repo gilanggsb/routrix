@@ -4,6 +4,12 @@ use crate::stream::SseFrame;
 
 use super::*;
 
+mod fallback_tests;
+mod render_matrix_tests;
+mod stream_support;
+mod stream_to_claude_tests;
+mod stream_to_responses_tests;
+
 #[test]
 fn translate_roundtrip_openai_claude_and_responses_requests_tools_and_streams() {
     let openai_req = json!({

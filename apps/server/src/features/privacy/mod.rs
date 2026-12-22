@@ -1,0 +1,55 @@
+pub mod custom_rules;
+pub mod guard;
+pub(crate) mod handlers;
+pub mod heuristic;
+pub mod known;
+pub mod pii;
+mod pipeline;
+pub mod policy;
+pub mod redact;
+mod report;
+pub mod restore;
+pub mod rules;
+mod scan;
+mod stream_adapters;
+pub mod stream_restore;
+pub mod types;
+pub mod walk;
+
+#[cfg(test)]
+mod custom_rules_tests;
+#[cfg(test)]
+mod guard_tests;
+#[cfg(test)]
+mod heuristic_tests;
+#[cfg(test)]
+mod known_tests;
+#[cfg(test)]
+mod policy_tests;
+#[cfg(test)]
+mod redact_tests;
+#[cfg(test)]
+mod restore_tests;
+#[cfg(test)]
+mod rules_tests;
+#[cfg(test)]
+mod stream_restore_tests;
+#[cfg(test)]
+mod tests;
+
+pub use guard::{GuardError, GuardReason};
+pub use pii::Detectors;
+pub use pipeline::evaluate_request;
+pub use redact::RedactionMap;
+pub use report::{PrivacyReport, RedactionOutcome, Shadow};
+pub use restore::{RestoreStats, restore_client_json};
+pub use rules::RuleSet;
+pub use scan::{mask_text, scan_request};
+pub use stream_restore::StreamRestorer;
+pub use types::{Category, FieldPath, Finding};
+
+#[cfg(test)]
+use pipeline::run_pipeline;
+#[cfg(test)]
+use scan::scan_all;
+use scan::scan_findings;

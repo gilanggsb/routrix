@@ -248,6 +248,15 @@ impl Database {
         }))
     }
 
+    /// True when an active gateway key has this SHA-256 hash (see `gateway_key_hash`).
+    pub async fn api_key_hash_exists(&self, hash: &str) -> Result<bool, DbError> {
+        let row = sqlx::query("SELECT 1 FROM apiKeys WHERE keyHash = ? AND isActive = 1 LIMIT 1")
+            .bind(hash)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.is_some())
+    }
+
     pub async fn resolve_api_key_for_request(
         &self,
         raw_key: &str,

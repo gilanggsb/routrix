@@ -10,21 +10,42 @@ mod sse_to_client;
 #[cfg(test)]
 mod tests;
 mod tool_schema_debug;
+mod usage;
 
 pub(super) use tool_schema_debug::SseToolArgsTraceAccumulator;
+pub use usage::{extract_sse_usage_tokens, extract_usage_tokens, extract_usage_tokens_with_cached};
 
 use serde_json::Value;
 
 use crate::stream::{SseFrame, StreamError, aggregate_openai_sse_to_json};
 
-use request_parse::parse_request;
-use request_render::render_request;
 use response::response_to_openai;
 use response_from_openai::openai_to_response;
 use sse_from_claude::claude_sse_to_openai;
 use sse_from_responses::responses_sse_to_openai;
 pub use sse_to_client::render_json_as_sse_frames;
 use sse_to_client::{finish_frames_for, openai_sse_to_claude, openai_sse_to_responses};
+
+pub(super) fn parse_request(
+    from: FormatLabel,
+    body: &Value,
+) -> Result<NormalizedChatRequest, TranslationError> {
+    request_parse::parse_request(from, body)
+}
+
+pub(crate) fn render_request(to: FormatLabel, req: &NormalizedChatRequest) -> Value {
+    request_render::render_request(to, req)
+}
+
+pub(super) fn maybe_emit_request_trace(
+    from: FormatLabel,
+    to: FormatLabel,
+    inbound: &Value,
+    normalized: &NormalizedChatRequest,
+    outbound: &Value,
+) {
+    tool_schema_debug::maybe_emit_request_trace(from, to, inbound, normalized, outbound);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatLabel {
@@ -100,6 +121,19 @@ pub struct StreamTranslatorState {
     pub started: bool,
     pub sent_done: bool,
     pub tool_ids_by_index: Vec<(usize, String, String)>,
+    claude_blocks: sse_to_client::ClaudeBlocks,
+    responses_items: sse_to_client::ResponsesItems,
+}
+
+impl StreamTranslatorState {
+    /// A fresh state whose warn logs carry the gateway request id.
+    pub fn for_request(request_id: &str) -> Self {
+        Self {
+            claude_blocks: sse_to_client::ClaudeBlocks::with_request_id(request_id),
+            responses_items: sse_to_client::ResponsesItems::with_request_id(request_id),
+            ..Self::default()
+        }
+    }
 }
 
 pub fn translate_request(
@@ -192,84 +226,4 @@ pub fn aggregate_sse_to_client_json(
     };
     translate_response(FormatLabel::OpenAi, client_fmt, &openai_json)
         .map_err(|_| StreamError::InvalidJson)
-}
-
-pub fn extract_sse_usage_tokens(format: FormatLabel, frame_json: &Value) -> (i64, i64, i64) {
-    let usage_holder = match format {
-        FormatLabel::Claude if frame_json.get("usage").is_none() => frame_json.get("message"),
-        FormatLabel::OpenAiResponses if frame_json.get("usage").is_none() => {
-            frame_json.get("response")
-        }
-        _ => Some(frame_json),
-    };
-    usage_holder.map_or((0, 0, 0), |v| extract_usage_tokens_with_cached(format, v))
-}
-
-pub fn extract_usage_tokens(format: FormatLabel, response_json: &Value) -> (i64, i64) {
-    let (prompt, completion, _) = extract_usage_tokens_with_cached(format, response_json);
-    (prompt, completion)
-}
-
-pub fn extract_usage_tokens_with_cached(
-    format: FormatLabel,
-    response_json: &Value,
-) -> (i64, i64, i64) {
-    let Some(usage) = response_json.get("usage").and_then(Value::as_object) else {
-        return (0, 0, 0);
-    };
-    match format {
-        FormatLabel::OpenAi => (
-            usage
-                .get("prompt_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("completion_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("prompt_tokens_details")
-                .and_then(|d| d.get("cached_tokens"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-        ),
-        FormatLabel::Claude => (
-            usage
-                .get("input_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("output_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("cache_read_input_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-        ),
-        FormatLabel::OpenAiResponses => (
-            usage
-                .get("input_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("output_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("input_tokens_details")
-                .and_then(|d| d.get("cached_tokens"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-        ),
-    }
 }

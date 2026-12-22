@@ -56,7 +56,7 @@ pub(crate) use state::production_state;
 pub(crate) use state::production_state_with_outbound_and_limiter;
 pub use state::resolve_auth_config_path;
 pub(crate) use state::{
-    Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
+    ActivePrivacy, Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
     production_state_with_persistence,
 };
 pub use trusted_proxy::TrustedProxies;

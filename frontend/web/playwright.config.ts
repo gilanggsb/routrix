@@ -7,6 +7,8 @@ export default defineConfig({
     'failure-safety.spec.ts',
     'dashboard-management.spec.ts',
     'feature-logic.test.ts',
+    'privacy-logic.test.ts',
+    'usage-detail-logic.test.ts',
     'usage-ui.spec.ts',
     'live-usage-smoke.spec.ts'
   ],

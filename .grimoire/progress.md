@@ -3,7 +3,85 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261219-01-dashboard-overview.md (done)
+Latest plan: .grimoire/plans/20261222-03-privacy-firewall-size-refactor.md (done)
+
+## Done: Privacy firewall size refactor
+
+**Plan:** .grimoire/plans/20261222-03-privacy-firewall-size-refactor.md
+**Branch:** feat/privacy-firewall-phase2
+**Next:** user pushes and opens the PR to `development`; then phase 3b on a new branch.
+
+### Log
+- 2026-12-22: F1 native, commit 87e1bdb: Usage tables scroll inside their card.
+- 2026-12-22: R1–R12 native, commits dbf3957..4aa4ceb: files this branch made or grew split by job; tests moved verbatim.
+- 2026-12-22: Final check: make test-rust x2 = 1133 passed, 0 failed, 2 ignored; unit 111; check 0; build ok; privacy Playwright 10/10.
+- Still over 300 lines (pre-existing, small growth only): UsagePage.css, translate/tests.rs, api.rs, keys/repo.rs, shared/http/state.rs (352 vs 345).
+
+## Done: Privacy firewall phase 3a
+
+**Plan:** .grimoire/plans/20261222-02-privacy-firewall-phase3a.md
+**Branch:** feat/privacy-firewall-phase2
+**Next:** Phase 3b (Betterleaks catalog, tokenRatio/tiktoken, FilterExpr, 1,766-case suite, benchmark).
+
+### Log
+- 2026-12-22: T1 native, commit aa90b72: `secret` category and per-policy rule set.
+- 2026-12-22: T2 native, commit fb3ddff: key-shape heuristic detector (`heuristic-key-shape`, never blocks).
+- 2026-12-22: T3 native, commit 771a3a5: custom rules in the policy (strict save, lenient load).
+- 2026-12-22: T4 native, commit c8ff910: `POST /api/privacy/scan` for test text.
+- 2026-12-22: T5 native, commit 7ae2166: secret category, custom rules editor and Test text in the Settings card.
+- 2026-12-22: T6 native: docs/privacy-firewall.md matches shipped behavior (committed with this entry). Known limit: keys with `-` or `_` inside the random part may be redacted only partly.
+
+## Done: Privacy firewall phase 2
+
+**Plan:** .grimoire/plans/20261221-02-privacy-firewall-phase2.md
+**Branch:** feat/privacy-firewall-phase2 (from feat/privacy-firewall-phase1)
+**Next:** Phase 3 plan (secret catalog, key-shape heuristic, custom rules).
+
+### Log
+- 2026-12-21: Plan approved, all tasks native.
+- 2026-12-21: T1 native (single agent, no reviewer, small task); make test-rust passed (348). Redact acts like log_only until T3. Frontend privacy-pure.ts rejects "redact" until T7.
+- 2026-12-21: T2 native APPROVED; main asked one fix round (tool args byte-identical when no valid span; overlap tie-break = earliest start, then lowest Category, doc matches). make test-rust passed (369). known.rs SecretString now pub(super) + Clone/Eq/Hash.
+- 2026-12-21: T3 native APPROVED on first review; make test-rust passed per coder, privacy lib tests 78 passed after main renamed the phase 1 panic test (a scan panic is now a guard failure, HTTP 500 privacy_internal_error, not 502). Streaming map carried but unused until T6. Clippy --all-targets has errors in untouched test files (pre-existing).
+- 2026-12-21: T4 native APPROVED; main asked one fix round for a restore_invalid test (cfg(test) hook). make test-rust passed (398). Main made one vacuous assertion strict. Header adds `;restore_invalid=N` only when N>0.
+- 2026-12-21: T5 native APPROVED; main asked one fix round (escaped `\u003c` placeholders in JSON text, stream and non-stream; separate buffers per content/reasoning/tool call, tested interleaved). make test-rust passed (447). Known limit: a backslash run longer than the 40-byte hold window releases the placeholder unrestored (no leak). T6 must record unparsed_frames().
+- 2026-12-21: T6 native APPROVED; main asked one fix round (no planted value in assertion output; 1/3/7-byte TCP chunk test, OpenAI only). make test-rust passed. Stream restore stats go to request details only; the header keeps redacted=N because stream headers are sent first.
+- Follow-up (pre-existing bug, not fixed): stream translators OpenAI->Claude and OpenAI->Responses drop tool calls, so the 3x3 matrix checks tool args only for OpenAI clients or same-format providers.
+- 2026-12-21: T7 native APPROVED after one docs fix round. Final checks: make test-rust exit 0 (0 failed), test:unit 95, check 0 errors, build ok, privacy Playwright 5 passed.
+- 2026-12-21: User asked to close all open items; added T8, T9. T8 native APPROVED after 2 main-requested fix rounds (interleaved tool deltas buffered, full Responses message events, no silent drops; late tool name logged). make test-rust passed (466). Known: the late-name warn log carries the upstream message id in its request_id field, not the gateway request id.
+- 2026-12-21: T9 native APPROVED on first review (SSE comment `: x-routrix-privacy ...` before the final frame; odd trailing backslash held with the next chunk). Final checks: make test-rust exit 0 (0 failed), test:unit 95, privacy Playwright 5 passed. Known: response.failed / response.incomplete streams get no comment (closed by T10).
+- 2026-12-21: User asked why the small items were skipped; added T10. T10 native APPROVED on first review: tool blocks open once the name is known (arguments buffered), translator warns carry the gateway request id, privacy comment also before response.failed/incomplete. make test-rust exit 0 (0 failed).
+- 2026-12-21: Bug found by user test: Recommended preset (mode log_only + redact categories) never redacted, because log_only mode ran only the shadow check. Fixed: each finding follows its category action in any mode except off; shadow runs only when nothing is redacted and some finding is log_only. 3 new api tests; make test-rust 482 passed; test:unit 95, check 0 errors.
+- Ruling: restore_client_json has no ClientFormat parameter - one walk covers 3 formats - cost if wrong: add it later (2026-12-21).
+
+### Decisions
+
+## Done: Privacy firewall phase 1
+
+**Started:** 2026-12-21 10:45 +07:00
+**Goal:** Detect secrets and personal data per request with `log_only` and `block`, no values stored.
+**Plan:** `.grimoire/plans/20261221-01-privacy-firewall-phase1.md`
+**Next:** Phase 2 plan (reversible redaction); decide placeholder format first.
+
+### Log
+
+- 2026-12-21: T1 agy AGY_FAILED (2x KILLED_IDLE on make test-rust); user chose native to continue from agy's partial edits. Native APPROVED on first review; cargo fmt check and both cargo test runs passed (302 tests, 0 failed).
+- 2026-12-21: T2 native APPROVED on first review; privacy tests 14 passed, 1 MB bench under 50 ms, cargo deny ok, make test-rust passed (315 tests).
+- 2026-12-21: T3 native APPROVED on first review; privacy::known 7 passed, cargo deny ok, make test-rust passed (322 tests). Accepted limit: Aho-Corasick pattern bytes and decrypted connection values are not zeroized.
+- 2026-12-21: T4 native APPROVED on first review; make test-rust passed. `privacy_policy()` is async (DB load on cache miss, generation counter guards stale loads). Main checked settings writers: PATCH and import route invalidate; legacy JSON import runs only at startup (main.rs:600) before the cache is used.
+- 2026-12-21: T5 native APPROVED on first review; make test-rust passed (335 tests). Main fixed a T4 bug found while checking T5: `from_value` filled every category with log_only, so `{"mode":"block"}` blocked nothing; it now starts empty so missing categories follow `mode`. Two T5 tests updated to list every category; make test-rust passed again (335). Open notes: inline scan path has no panic guard (only spawn_blocking maps panic to 502); no Local Chat test.
+- 2026-12-21: T6 native APPROVED on first review; make test-rust passed (337 tests). `mask_text(text, &KnownCredentials)` uses the shared detectors. Open notes: cut-boundary test is weak, no multibyte-boundary test, and 8 KiB+ of redaction-heavy text could shrink below 4096 and expose a partial value at the read tail (judged very unlikely).
+- 2026-12-21: T7 native APPROVED on first review; make test-rust passed (340 tests). Missing tool call id falls back to `call_{i}`.
+- 2026-12-21: T8 agy APPROVED on first review (1 run, 154k tokens); test:unit 92 pass, check 0 errors, build pass. 390 px checked by CSS only. Mode badge colors look off (ok for block, redacted for log_only).
+- 2026-12-21: Final checks: make test-rust passed, make test-unit passed (92).
+- 2026-12-21: User asked to close all review notes; added T9 (native) and T10 (agy). T9 APPROVED after one main-requested fix round for read_cut coverage; make test-rust passed (346). A cut preview now drops its last token even when harmless.
+- 2026-12-21: T10 agy DENIED (agy's own permission check refused `npx playwright test`, 111k tokens); user chose native. Native kept agy's edits unchanged; APPROVED on first review. test:unit 92, check 0 errors, build pass, Playwright spec 4 passed (390 and 1440 px, no overflow).
+
+### Decisions
+
+- Ruling: `aho-corasick` moves from T2 to T3 - T2 has no user of it and an unused dependency adds noise - cost if wrong: none, T3 adds it (2026-12-21).
+- Ruling: missing categories in a stored policy follow `mode` (spec wording) - the UI always sends the full map, so only API users see the difference - cost if wrong: one-line revert (2026-12-21).
+- User moved T2-T7 to native after T1 AGY_FAILED; agy stays for T8 (2026-12-21).
+
 
 ## Done: Dashboard Overview V2
 

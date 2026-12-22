@@ -80,6 +80,7 @@ async fn upsert_provider_connection_request(
     db.upsert_provider_connection_with_existing(keys, &input, existing_raw.as_ref())
         .await
         .map_err(map_db_error)?;
+    state.invalidate_known_credentials();
     let saved = db
         .get_provider_connection_redacted(&id)
         .await
@@ -250,7 +251,9 @@ pub(crate) async fn providers_delete_id_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.delete_provider_connection(&id).await {
+    let deleted = db.delete_provider_connection(&id).await;
+    state.invalidate_known_credentials();
+    match deleted {
         Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
         Ok(false) => ApiError::NotFound.into_response(),
         Err(error) => map_db_error(error).into_response(),
