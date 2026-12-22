@@ -257,6 +257,9 @@ async fn relay_upstream_chunks(
             relay.disconnected = true;
             break;
         }
+        if relay.stream_error_status.is_some() {
+            break;
+        }
     }
 }
 
@@ -267,7 +270,8 @@ async fn finalize_stream_tail(
 ) {
     if ctx.upstream_is_sse {
         match relay.parser.finish() {
-            Ok(tail_frames) => {
+            Ok(mut tail_frames) => {
+                tail_frames.extend(relay.translator_state.missing_done_frame());
                 if !tail_frames.is_empty()
                     && !emit_translated_sse_frames(tx, tail_frames, ctx, relay).await
                 {
@@ -413,6 +417,10 @@ async fn emit_translated_sse_frames(
                 relay.client_gone = true;
             }
         }
+        if relay.translator_state.exceeded() {
+            relay.stream_error_status = Some(502);
+            break;
+        }
         if upstream_done && !relay.client_gone {
             relay.done_forwarded = true;
         }
@@ -466,6 +474,16 @@ mod tests {
         mpsc::Sender<Result<Bytes, OutboundError>>,
         impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
     ) {
+        start_stream_for(h, FormatLabel::OpenAi)
+    }
+
+    fn start_stream_for(
+        h: &Harness,
+        client_format: FormatLabel,
+    ) -> (
+        mpsc::Sender<Result<Bytes, OutboundError>>,
+        impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+    ) {
         let (up_tx, up_rx) = mpsc::channel(8);
         let upstream = OutboundByteStream {
             status: StatusCode::OK,
@@ -475,36 +493,36 @@ mod tests {
             cleanup: None,
             cleanup_owner: None,
         };
+        let resp = stream_gateway_response(upstream, None, context(h, client_format));
+        (up_tx, resp.into_body().into_data_stream())
+    }
+
+    fn context(h: &Harness, client_format: FormatLabel) -> StreamResponseContext {
         let live_usage = Arc::new(UsageLiveTracker::new());
         let guard = live_usage.begin("prov-1".to_owned(), "m".to_owned(), None, 0);
-        let resp = stream_gateway_response(
-            upstream,
-            None,
-            StreamResponseContext {
-                db: Arc::clone(&h.db),
-                live_usage,
-                active_guard: Some(guard),
-                client_format: FormatLabel::OpenAi,
-                upstream_format: FormatLabel::OpenAi,
-                provider: "prov-1".to_owned(),
-                provider_name: "Prov".to_owned(),
-                upstream_model: "m".to_owned(),
-                connection_id: "conn-1".to_owned(),
-                requested_model: "m".to_owned(),
-                api_key_id: None,
-                api_key_name: None,
-                endpoint: "/v1/chat/completions",
-                now_secs: 1,
-                timestamp: "2026-12-10T01:00:00Z".to_owned(),
-                date_key: "2026-12-10".to_owned(),
-                req_headers_json: json!({}),
-                resp_headers_json: json!({}),
-                upstream_is_sse: true,
-                request_id: h.request_id.clone(),
-                started: Instant::now(),
-            },
-        );
-        (up_tx, resp.into_body().into_data_stream())
+        StreamResponseContext {
+            db: Arc::clone(&h.db),
+            live_usage,
+            active_guard: Some(guard),
+            client_format,
+            upstream_format: FormatLabel::OpenAi,
+            provider: "prov-1".to_owned(),
+            provider_name: "Prov".to_owned(),
+            upstream_model: "m".to_owned(),
+            connection_id: "conn-1".to_owned(),
+            requested_model: "m".to_owned(),
+            api_key_id: None,
+            api_key_name: None,
+            endpoint: "/v1/chat/completions",
+            now_secs: 1,
+            timestamp: "2026-12-10T01:00:00Z".to_owned(),
+            date_key: "2026-12-10".to_owned(),
+            req_headers_json: json!({}),
+            resp_headers_json: json!({}),
+            upstream_is_sse: true,
+            request_id: h.request_id.clone(),
+            started: Instant::now(),
+        }
     }
 
     async fn final_log(h: &Harness) -> LogEntry {
@@ -580,6 +598,64 @@ mod tests {
         assert_eq!(entry.status, Some(499));
         assert_eq!(usage_status(&h).await.0, 499);
         drop(up_tx);
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    /// What a Claude client receives when the upstream closes after `chunks`.
+    async fn claude_text_until_eof(h: &Harness, chunks: &[&'static str]) -> String {
+        let (up_tx, mut body) = start_stream_for(h, FormatLabel::Claude);
+        for chunk in chunks {
+            up_tx.send(Ok(Bytes::from(*chunk))).await.unwrap();
+        }
+        drop(up_tx);
+        let mut seen = String::new();
+        while let Some(chunk) = body.next().await {
+            seen.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+        }
+        seen
+    }
+
+    const FINISH: &str = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+
+    #[tokio::test]
+    async fn eof_after_finish_reason_closes_the_claude_stream_once() {
+        let h = harness("eof-finish").await;
+        let text = claude_text_until_eof(&h, &[CHUNK, FINISH, USAGE]).await;
+        assert_eq!(text.matches("event: content_block_stop").count(), 1);
+        assert_eq!(text.matches("event: message_delta").count(), 1);
+        assert_eq!(text.matches("event: message_stop").count(), 1);
+        let entry = final_log(&h).await;
+        assert_eq!(entry.status, Some(200));
+        assert_eq!(usage_status(&h).await, (200, 7));
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn eof_without_finish_reason_leaves_the_claude_stream_open() {
+        let h = harness("eof-no-finish").await;
+        let text = claude_text_until_eof(&h, &[CHUNK]).await;
+        assert!(text.contains("event: content_block_delta"));
+        assert!(!text.contains("event: content_block_stop"));
+        assert!(!text.contains("event: message_delta"));
+        assert!(!text.contains("event: message_stop"));
+        let _ = final_log(&h).await;
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn holding_more_than_the_limit_fails_the_stream_with_502() {
+        let (tx, _rx) = mpsc::channel(32);
+        let h = harness("held-limit").await;
+        let ctx = context(&h, FormatLabel::Claude);
+        let mut relay = StreamRelayState::default();
+        relay.translator_state.limit_held_bytes(1);
+        let frames = SseLineParser::new()
+            .feed(
+                b"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]}}]}\n\n",
+            )
+            .unwrap();
+        assert!(emit_translated_sse_frames(&tx, frames, &ctx, &mut relay).await);
+        assert_eq!(relay.stream_error_status, Some(502));
         let _ = std::fs::remove_dir_all(&h.root);
     }
 }

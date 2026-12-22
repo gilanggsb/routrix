@@ -8,77 +8,12 @@ use super::{
     sse_from_upstream::{done_frame, openai_chunk_frame},
 };
 
-fn sse_event(event: &str, data: Value) -> SseFrame {
+pub(super) fn sse_event(event: &str, data: Value) -> SseFrame {
     SseFrame {
         event: Some(event.to_owned()),
         data: data.to_string(),
         id: None,
         retry: None,
-    }
-}
-
-pub(super) fn openai_sse_to_claude(
-    oa: &SseFrame,
-    state: &mut StreamTranslatorState,
-) -> Vec<SseFrame> {
-    if oa.is_done() {
-        return vec![sse_event("message_stop", json!({ "type": "message_stop" }))];
-    }
-    let Ok(val) = serde_json::from_str::<Value>(&oa.data) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    if !state.started {
-        state.started = true;
-        let id = val
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("msg_stream");
-        let model = val.get("model").and_then(Value::as_str).unwrap_or("");
-        out.push(sse_event(
-            "message_start",
-            json!({
-                "type": "message_start",
-                "message": { "id": id, "type": "message", "role": "assistant", "model": model }
-            }),
-        ));
-    }
-    if let Some(choice) = val
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|c| c.first())
-    {
-        append_openai_choice_to_claude(choice, &mut out);
-    }
-    out
-}
-
-fn append_openai_choice_to_claude(choice: &Value, out: &mut Vec<SseFrame>) {
-    if let Some(text) = choice
-        .get("delta")
-        .and_then(|d| d.get("content"))
-        .and_then(Value::as_str)
-        && !text.is_empty()
-    {
-        out.push(sse_event(
-            "content_block_delta",
-            json!({
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": { "type": "text_delta", "text": text }
-            }),
-        ));
-    }
-    if let Some(finish) = choice.get("finish_reason").and_then(Value::as_str) {
-        let stop_reason = match finish {
-            "tool_calls" => "tool_use",
-            "length" => "max_tokens",
-            _ => "end_turn",
-        };
-        out.push(sse_event(
-            "message_delta",
-            json!({ "type": "message_delta", "delta": { "stop_reason": stop_reason } }),
-        ));
     }
 }
 
@@ -226,10 +161,13 @@ fn render_claude_sse_frames(
     ]
 }
 
-pub(super) fn finish_frames_for(to: FormatLabel, _state: &StreamTranslatorState) -> Vec<SseFrame> {
+pub(super) fn finish_frames_for(
+    to: FormatLabel,
+    state: &mut StreamTranslatorState,
+) -> Vec<SseFrame> {
     match to {
         FormatLabel::OpenAi => vec![done_frame()],
-        FormatLabel::Claude => vec![sse_event("message_stop", json!({ "type": "message_stop" }))],
+        FormatLabel::Claude => state.claude.close(),
         FormatLabel::OpenAiResponses => vec![sse_event(
             "response.completed",
             json!({ "type": "response.completed", "response": { "status": "completed" } }),

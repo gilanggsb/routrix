@@ -43,7 +43,7 @@ Path relatif ke `apps/server/src/`. Folder `translate/` = `features/gateway/tran
 - Edge cases: argumen hanya datang di event `done` tanpa delta: tetap terkirim sekali; delta lengkap lalu `done`: tidak dobel; teks sebelum tool call: index tool tetap 0; `response.incomplete`: `length` atau `content_filter` (samakan kodenya dengan `git show feat/live-monitoring-dashboard:apps/server/src/features/gateway/translate/sse_from_responses.rs` supaya merge mudah); tool tanpa argumen: `arguments` kosong
 - Verify: `cargo test --workspace --offline --locked` -> lulus
 
-### [ ] T2. Penulis stream untuk client Claude
+### [x] T2. Penulis stream untuk client Claude
 
 - CODER: native
 - Waits on: T1

@@ -806,3 +806,370 @@ fn claude_start_input_survives_a_missing_block_stop() {
     );
     assert_eq!(finish_reason(&chunks), "tool_calls");
 }
+
+fn chat_frame(delta: Value, finish: Option<&str>) -> SseFrame {
+    SseFrame {
+        event: None,
+        data: json!({ "id": "chatcmpl-1", "model": "gpt", "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
+            .to_string(),
+        id: None,
+        retry: None,
+    }
+}
+
+fn raw_frame(data: &str) -> SseFrame {
+    SseFrame {
+        event: None,
+        data: data.to_owned(),
+        id: None,
+        retry: None,
+    }
+}
+
+fn tool_chunk(calls: Value) -> SseFrame {
+    chat_frame(json!({ "tool_calls": calls }), None)
+}
+
+fn text_chunk(text: &str) -> SseFrame {
+    chat_frame(json!({ "content": text }), None)
+}
+
+fn finish_chunk(reason: &str) -> SseFrame {
+    chat_frame(json!({}), Some(reason))
+}
+
+fn event_data(frames: &[SseFrame]) -> Vec<Value> {
+    frames
+        .iter()
+        .map(|f| {
+            let data: Value = serde_json::from_str(&f.data).unwrap();
+            assert_eq!(f.event.as_deref(), data["type"].as_str());
+            data
+        })
+        .collect()
+}
+
+/// The Claude events for a Chat stream that ends with `[DONE]`.
+fn claude_events(chunks: &[SseFrame]) -> Vec<Value> {
+    let mut state = StreamTranslatorState::default();
+    let done = raw_frame("[DONE]");
+    let frames: Vec<SseFrame> = chunks
+        .iter()
+        .chain([&done])
+        .flat_map(|f| translate_sse_event(FormatLabel::OpenAi, FormatLabel::Claude, f, &mut state))
+        .collect();
+    event_data(&frames)
+}
+
+fn text_start(index: u64) -> Value {
+    json!({ "type": "content_block_start", "index": index, "content_block": { "type": "text", "text": "" } })
+}
+
+fn tool_start(index: u64, id: &str, name: &str) -> Value {
+    json!({ "type": "content_block_start", "index": index, "content_block": { "type": "tool_use", "id": id, "name": name, "input": {} } })
+}
+
+fn text_piece(index: u64, text: &str) -> Value {
+    json!({ "type": "content_block_delta", "index": index, "delta": { "type": "text_delta", "text": text } })
+}
+
+fn json_piece(index: u64, part: &str) -> Value {
+    claude_input_delta(index, part)
+}
+
+fn block_stop(index: u64) -> Value {
+    claude_block_end(index)
+}
+
+/// The content block events, without the message envelope.
+fn blocks(events: &[Value]) -> Vec<Value> {
+    events
+        .iter()
+        .filter(|e| e["type"].as_str().unwrap().starts_with("content_block"))
+        .cloned()
+        .collect()
+}
+
+fn stop_reason(events: &[Value]) -> &str {
+    events
+        .iter()
+        .find_map(|e| e["delta"]["stop_reason"].as_str())
+        .expect("stop_reason")
+}
+
+fn call(index: u64, id: &str, name: &str, arguments: &str) -> Value {
+    json!({ "index": index, "id": id, "type": "function", "function": { "name": name, "arguments": arguments } })
+}
+
+#[test]
+fn claude_client_gets_a_complete_event_sequence_for_text_and_two_tools() {
+    let events = claude_events(&[
+        chat_frame(json!({ "role": "assistant" }), None),
+        text_chunk("Read"),
+        text_chunk("ing"),
+        tool_chunk(json!([call(0, "call_a", "read", "")])),
+        tool_chunk(json!([arguments_delta(0, "{\"path\":")])),
+        tool_chunk(json!([arguments_delta(0, "\"a\"}")])),
+        tool_chunk(json!([call(1, "call_b", "read", "{\"path\":\"b\"}")])),
+        finish_chunk("tool_calls"),
+    ]);
+    assert_eq!(
+        events,
+        vec![
+            json!({ "type": "message_start", "message": {
+                "id": "chatcmpl-1", "type": "message", "role": "assistant", "model": "gpt",
+                "content": [], "stop_reason": null, "stop_sequence": null,
+                "usage": { "input_tokens": 0, "output_tokens": 0 }
+            } }),
+            text_start(0),
+            text_piece(0, "Read"),
+            text_piece(0, "ing"),
+            block_stop(0),
+            tool_start(1, "call_a", "read"),
+            json_piece(1, "{\"path\":"),
+            json_piece(1, "\"a\"}"),
+            block_stop(1),
+            tool_start(2, "call_b", "read"),
+            json_piece(2, "{\"path\":\"b\"}"),
+            block_stop(2),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 0 } }),
+            json!({ "type": "message_stop" }),
+        ]
+    );
+}
+
+#[test]
+fn claude_blocks_stay_sequential_when_tool_arguments_interleave() {
+    let events = claude_events(&[
+        tool_chunk(json!([call(0, "call_a", "read", "{\"path\":")])),
+        tool_chunk(json!([call(1, "call_b", "grep", "{\"q\":")])),
+        text_chunk("after "),
+        tool_chunk(json!([arguments_delta(1, "\"b\"}")])),
+        tool_chunk(json!([arguments_delta(0, "\"a\"}")])),
+        text_chunk("tools"),
+        finish_chunk("tool_calls"),
+    ]);
+    assert_eq!(
+        blocks(&events),
+        vec![
+            tool_start(0, "call_a", "read"),
+            json_piece(0, "{\"path\":"),
+            json_piece(0, "\"a\"}"),
+            block_stop(0),
+            tool_start(1, "call_b", "grep"),
+            json_piece(1, "{\"q\":\"b\"}"),
+            block_stop(1),
+            text_start(2),
+            text_piece(2, "after tools"),
+            block_stop(2),
+        ]
+    );
+}
+
+#[test]
+fn claude_tool_block_waits_for_its_name_and_gets_an_id() {
+    let events = claude_events(&[
+        tool_chunk(json!([{ "index": 0, "function": { "arguments": "{\"a\":" } }])),
+        text_chunk("later"),
+        tool_chunk(json!([{ "index": 0, "function": { "name": "read", "arguments": "1}" } }])),
+        // A call that never gets a name cannot be written.
+        tool_chunk(json!([{ "index": 1, "id": "call_x", "function": { "arguments": "{}" } }])),
+        finish_chunk("tool_calls"),
+    ]);
+    assert_eq!(
+        blocks(&events),
+        vec![
+            tool_start(0, "call_0", "read"),
+            json_piece(0, "{\"a\":1}"),
+            block_stop(0),
+            text_start(1),
+            text_piece(1, "later"),
+            block_stop(1),
+        ]
+    );
+
+    let events = claude_events(&[
+        tool_chunk(json!([{ "index": 0, "function": { "arguments": "{}" } }])),
+        tool_chunk(json!([{ "index": 0, "id": "call_late", "function": { "name": "read" } }])),
+    ]);
+    assert_eq!(blocks(&events)[0], tool_start(0, "call_late", "read"));
+}
+
+#[test]
+fn claude_tool_deltas_without_an_index_keep_their_own_call() {
+    let events = claude_events(&[
+        tool_chunk(
+            json!([{ "id": "call_a", "function": { "name": "read", "arguments": "{\"a\":" } }]),
+        ),
+        tool_chunk(
+            json!([{ "id": "call_b", "function": { "name": "grep", "arguments": "{\"b\":" } }]),
+        ),
+        tool_chunk(json!([{ "id": "call_a", "function": { "arguments": "1}" } }])),
+        tool_chunk(json!([{ "id": "call_b", "function": { "arguments": "2" } }])),
+        // Neither index nor id: the last call.
+        tool_chunk(json!([{ "function": { "arguments": "}" } }])),
+        finish_chunk("tool_calls"),
+    ]);
+    assert_eq!(
+        blocks(&events),
+        vec![
+            tool_start(0, "call_a", "read"),
+            json_piece(0, "{\"a\":"),
+            json_piece(0, "1}"),
+            block_stop(0),
+            tool_start(1, "call_b", "grep"),
+            json_piece(1, "{\"b\":2}"),
+            block_stop(1),
+        ]
+    );
+}
+
+#[test]
+fn claude_tool_calls_that_reuse_an_index_are_not_merged() {
+    let events = claude_events(&[
+        tool_chunk(json!([call(0, "call_a", "read", "{\"a\":1}")])),
+        tool_chunk(json!([call(0, "call_b", "grep", "{\"b\":2}")])),
+        finish_chunk("tool_calls"),
+    ]);
+    assert_eq!(
+        blocks(&events),
+        vec![
+            tool_start(0, "call_a", "read"),
+            json_piece(0, "{\"a\":1}"),
+            block_stop(0),
+            tool_start(1, "call_b", "grep"),
+            json_piece(1, "{\"b\":2}"),
+            block_stop(1),
+        ]
+    );
+}
+
+#[test]
+fn claude_stop_reason_follows_the_finish_and_the_tool_calls() {
+    for (finish, tools, expected) in [
+        ("stop", true, "tool_use"),
+        ("tool_calls", true, "tool_use"),
+        ("content_filter", true, "end_turn"),
+        ("length", true, "max_tokens"),
+        ("stop", false, "end_turn"),
+        ("tool_calls", false, "end_turn"),
+        ("content_filter", false, "end_turn"),
+        ("length", false, "max_tokens"),
+    ] {
+        let mut chunks = vec![finish_chunk(finish)];
+        if tools {
+            chunks.insert(0, tool_chunk(json!([call(0, "call_a", "read", "{}")])));
+        }
+        assert_eq!(
+            stop_reason(&claude_events(&chunks)),
+            expected,
+            "{finish} tools={tools}"
+        );
+    }
+}
+
+#[test]
+fn claude_message_delta_waits_for_late_usage_and_closes_once() {
+    let usage = raw_frame(
+        &json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 4, "prompt_tokens_details": { "cached_tokens": 3 } } })
+            .to_string(),
+    );
+    // The upstream `[DONE]` is followed by the one `claude_events` adds.
+    let events = claude_events(&[finish_chunk("stop"), usage, raw_frame("[DONE]")]);
+    let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["message_start", "message_delta", "message_stop"]);
+    assert_eq!(
+        events[1]["usage"],
+        json!({ "input_tokens": 9, "output_tokens": 4, "cache_read_input_tokens": 3 })
+    );
+}
+
+#[test]
+fn claude_client_gets_one_closing_from_a_responses_upstream() {
+    let mut state = StreamTranslatorState::default();
+    let frames: Vec<SseFrame> = upstream_frames(&[
+        json!({ "type": "response.created", "response": { "id": "resp_1", "model": "gpt-5" } }),
+        function_call_item(0, ADDED, ""),
+        function_call_item(0, ITEM_DONE, "{\"path\":\"a\"}"),
+        json!({ "type": "response.completed", "response": { "usage": { "input_tokens": 5, "output_tokens": 2 } } }),
+    ])
+    .iter()
+    .chain([&raw_frame("[DONE]")])
+    .flat_map(|f| {
+        translate_sse_event(
+            FormatLabel::OpenAiResponses,
+            FormatLabel::Claude,
+            f,
+            &mut state,
+        )
+    })
+    .collect();
+    let events = event_data(&frames);
+    assert_eq!(
+        blocks(&events),
+        vec![
+            tool_start(0, "call_0", "read"),
+            json_piece(0, "{\"path\":\"a\"}"),
+            block_stop(0),
+        ]
+    );
+    assert_eq!(events.len(), 6);
+    assert_eq!(
+        events[4],
+        json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "input_tokens": 5, "output_tokens": 2 } })
+    );
+}
+
+#[test]
+fn claude_stream_that_holds_too_much_is_marked_and_never_closed() {
+    let mut state = StreamTranslatorState::default();
+    state.limit_held_bytes(8);
+    let mut send = |frame: SseFrame| {
+        let out = translate_sse_event(FormatLabel::OpenAi, FormatLabel::Claude, &frame, &mut state);
+        (out, state.exceeded())
+    };
+    // What streams live is not held.
+    let (_, exceeded) = send(tool_chunk(json!([call(0, "call_a", "read", "0123456789")])));
+    assert!(!exceeded);
+    let (_, exceeded) = send(text_chunk("12345678"));
+    assert!(!exceeded);
+    let (_, exceeded) = send(tool_chunk(json!([call(1, "call_b", "read", "9")])));
+    assert!(exceeded);
+    let (out, _) = send(finish_chunk("tool_calls"));
+    assert!(out.is_empty());
+    let (out, _) = send(raw_frame("[DONE]"));
+    assert!(out.is_empty());
+    assert!(state.missing_done_frame().is_none());
+}
+
+#[test]
+fn claude_done_without_a_finish_reason_does_not_complete_a_tool_call() {
+    let message_stop = json!({ "type": "message_stop" });
+    let partial = tool_chunk(json!([call(0, "call_a", "read", "{\"path\":")]));
+    let error = raw_frame(&json!({ "error": { "message": "boom" } }).to_string());
+    for tail in [vec![], vec![error]] {
+        let mut chunks = vec![text_chunk("Read"), partial.clone()];
+        chunks.extend(tail);
+        assert_eq!(
+            claude_events(&chunks)[1..],
+            [
+                text_start(0),
+                text_piece(0, "Read"),
+                block_stop(0),
+                tool_start(1, "call_a", "read"),
+                json_piece(1, "{\"path\":"),
+                message_stop.clone(),
+            ]
+        );
+    }
+    // A text block is still closed.
+    assert_eq!(
+        claude_events(&[text_chunk("Hi")])[1..],
+        [
+            text_start(0),
+            text_piece(0, "Hi"),
+            block_stop(0),
+            message_stop
+        ]
+    );
+}
