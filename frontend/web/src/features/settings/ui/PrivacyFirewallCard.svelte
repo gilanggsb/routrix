@@ -222,7 +222,7 @@
       <div class="rx-actions privacy-actions">
         <button class="rx-btn" type="submit" disabled={busy}>
           <Save size={15} />
-          <span>Save settings</span>
+          <span>Save privacy settings</span>
         </button>
         <button
           class="rx-btn secondary"

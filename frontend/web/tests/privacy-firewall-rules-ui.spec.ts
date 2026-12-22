@@ -24,7 +24,7 @@ test('custom rule: add, test text highlights it, save, reload shows it', async (
   await expect(output).toContainText('<b>plain</b>');
   await expect(output.locator('b')).toHaveCount(0);
 
-  await card.getByRole('button', { name: 'Save settings' }).click();
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
   expect(state.rules.map((r) => r.id)).toEqual(['acme-token']);
   expect(state.rules[0].keywords).toEqual(['acme']);
@@ -50,7 +50,7 @@ test('custom rule form blocks a short keyword and shows the server error under t
   await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  await card.getByRole('button', { name: 'Save settings' }).click();
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
   const row = card.locator('[data-rule-id="acme-token"]');
   await expect(row.getByRole('alert')).toContainText("custom rule 'acme-token'");
   await expect(row.getByRole('alert')).toContainText('regex does not compile');
