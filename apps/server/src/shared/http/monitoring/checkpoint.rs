@@ -8,14 +8,14 @@ use crate::features::monitoring::{
 use super::{
     super::{
         monitoring_loop::LoopSignal,
-        monitoring_metadata::{FailureDetail, FallbackReason},
+        monitoring_metadata::{FailureDetail, FallbackReason, safe_model_display_name},
     },
     MAX_LOOP_FINGERPRINTS, MAX_RECENT_REQUESTS, MonitoringRequest, MonitoringTracker,
     RequestLifecycle, RequestOutcome, RequestSnapshot, RequestTelemetry, StageEntry, StageEvent,
     bucket_at,
     buckets::BucketHistory,
     guard::MAX_JOURNEY_STAGES,
-    known_model, recent_at,
+    recent_at,
 };
 
 pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1_048_576;
@@ -43,6 +43,12 @@ struct SavedRecent {
     status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ttft_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -53,7 +59,8 @@ struct SavedStage {
     delta_ms: u64,
 }
 
-// Neither user-authored key/provider labels nor free-form notes belong on disk.
+// Stages carry no names. A row keeps its model and provider names, but API key
+// labels, client hints and free-form notes never belong on disk.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum SavedEvent {
@@ -231,7 +238,7 @@ impl SavedRecent {
             _ => FailureDetail::default(),
         };
         Some(Self {
-            model: known_model(row.metadata.model_bucket_key()).map(|(name, _)| name.to_owned()),
+            model: row.metadata.model().map(str::to_owned),
             completed_at_ms: row.completed_at_ms?,
             outcome: row.lifecycle.outcome()?,
             stages: row
@@ -248,6 +255,9 @@ impl SavedRecent {
                 .filter(|&repeats| valid_repeats(repeats)),
             status: failure.status,
             reason: failure.reason.map(str::to_owned),
+            provider: row.metadata.provider().map(str::to_owned),
+            ttft_ms: row.telemetry.ttft_ms,
+            output_tokens: row.telemetry.output_tokens,
         })
     }
 
@@ -256,7 +266,7 @@ impl SavedRecent {
             && self
                 .model
                 .as_deref()
-                .is_none_or(|model| known_model(model).is_some())
+                .is_none_or(|model| safe_model_display_name(model).as_deref() == Some(model))
             && self.loop_repeats.is_none_or(valid_repeats)
             && self.stages.len() <= MAX_JOURNEY_STAGES
             && self.stages.first().is_some_and(|s| {
@@ -285,12 +295,16 @@ impl SavedRecent {
             completed_at_ms: Some(self.completed_at_ms),
             stream_bucket_key: None,
             restored: true,
-            metadata: MonitoringRequest::default()
-                .with_model(self.model.as_deref().unwrap_or_default()),
+            metadata: MonitoringRequest::from_saved_names(
+                self.model.as_deref(),
+                self.provider.as_deref(),
+            ),
             lifecycle: RequestLifecycle::finished(self.outcome),
             telemetry: RequestTelemetry {
                 stages,
                 agent_loop: self.loop_repeats.map(summarize_loop),
+                ttft_ms: self.ttft_ms,
+                output_tokens: self.output_tokens,
                 ..Default::default()
             },
         }

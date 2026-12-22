@@ -15,10 +15,12 @@ prune-to: summary
 - Final: default workspace 441 passed, `server/e2e-fixture` 442 passed, `cargo fmt` clean, `npm run check` 0 errors, `test:unit` 115 passed, build passed. Error trace and Playground checked in a browser at 375px and 1440px.
 - Playwright default config: 26 passed, 1 failed. `live-monitoring.spec.ts` needs `ROUTRIX_TEST_CREDENTIAL_PATH`. With credentials its UI checks pass, but its last console check fails on four `401` responses that come from auth calls before login; it passes when those are excluded. The spec was not changed.
 - Follow-up: a 200 body that holds an upstream error is now a failure (`upstream_error` frame for streaming clients, 502 for non-stream clients). Red first on two tests; default workspace 443 passed, `server/e2e-fixture` 444 passed.
+- Follow-up: the monitoring checkpoint now keeps model and provider names, TTFT and output tokens, so restored rows no longer show Unknown for them. Red first on two tests; default workspace 445 passed, `server/e2e-fixture` 446 passed.
 
 ### Decisions
 
 - 2026-12-22: User approved the plan and chose the current branch, no new branch.
+- 2026-12-22: User approved saving user-written model and provider names in the checkpoint. This replaces the privacy rule of plan 20261220-02 for those two names only; API key labels and client names stay off disk.
 - Ruling: the 60s handshake and 120s idle limits also apply to non-stream gateway requests - they share one upstream call - cost if wrong: slower fallback for non-stream requests (2026-12-22)
 - Ruling: a failed Playground turn keeps its partial text on screen until the next send and never enters the history - matches the existing failed prompt behaviour - cost if wrong: a small state change (2026-12-22)
 

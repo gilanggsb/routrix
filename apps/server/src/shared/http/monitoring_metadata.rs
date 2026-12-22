@@ -51,6 +51,23 @@ impl MonitoringRequest {
         self.ingress.as_ref().map(|ingress| ingress.received_at)
     }
 
+    /// Rebuild the names kept by a checkpoint. Unsafe text is dropped.
+    pub(super) fn from_saved_names(model: Option<&str>, provider: Option<&str>) -> Self {
+        Self {
+            model: model.and_then(safe_model_display_name),
+            provider: provider.and_then(bounded_display_text),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    pub(super) fn provider(&self) -> Option<&str> {
+        self.provider.as_deref()
+    }
+
     pub(super) fn model_bucket_key(&self) -> &str {
         self.model.as_deref().unwrap_or("other")
     }
@@ -142,7 +159,7 @@ fn bounded_display_text(text: &str) -> Option<String> {
         .then(|| text.to_owned())
 }
 
-fn safe_model_display_name(text: &str) -> Option<String> {
+pub(super) fn safe_model_display_name(text: &str) -> Option<String> {
     let text = text.trim();
     let lower = text.to_ascii_lowercase();
     (!text.is_empty()

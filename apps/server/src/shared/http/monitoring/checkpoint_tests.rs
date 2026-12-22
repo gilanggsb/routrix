@@ -51,12 +51,15 @@ fn checkpoint_privacy() {
         429
     );
     for forbidden in [
-        "fixture-",
+        "fixture-private-text",
+        "fixture-connection",
+        "fixture-provider-id",
+        "example.invalid",
         "fingerprint",
         "note",
         "requestHeaderBytes",
         "apiKeyLabel",
-        "provider",
+        "clientHint",
         "contextBreakdown",
         "activeRequests",
     ] {
@@ -64,7 +67,7 @@ fn checkpoint_privacy() {
     }
     assert!(MonitoringCheckpointV1::decode(&encoded).is_ok());
     for (pointer, invalid) in [
-        ("/recent/0/model", json!("fixture-arbitrary-model")),
+        ("/recent/0/model", json!("sk-fixture-model")),
         ("/recent/0/stages/2/event", json!("fixture-stage")),
         (
             "/recent/0/stages/2/event/fallback/upstreamStatus",
@@ -374,6 +377,51 @@ fn checkpoint_keeps_error_status_and_reason_across_restart() {
     assert_eq!(terminal["stage"], "error");
     assert_eq!(terminal["status"], 504);
     assert_eq!(terminal["reason"], "idle_timeout");
+}
+
+#[test]
+fn checkpoint_keeps_model_provider_ttft_and_tokens_across_restart() {
+    let tracker = MonitoringTracker::new();
+    let guard = tracker.begin(MonitoringRequest::default());
+    guard.attempt(&ExecutionCandidate {
+        connection_id: "fixture-connection".into(),
+        provider: "fixture-provider-id".into(),
+        provider_name: Some("My Provider".into()),
+        upstream_model: "vendor/custom-model".into(),
+        base_url: "https://example.invalid".into(),
+        api_key: None,
+        format: FormatLabel::OpenAi,
+        proxy: None,
+    });
+    let (id, elapsed) = {
+        let mut state = tracker.lock_state();
+        let row = &mut state.active[0];
+        row.telemetry.ttft_ms = Some(120);
+        row.telemetry.output_tokens = Some(42);
+        (row.id, row.telemetry.stages.last().unwrap().elapsed_ms)
+    };
+    tracker.finish_at(id, RequestOutcome::Completed, elapsed, NOW);
+    let encoded = MonitoringCheckpointV1::capture(&tracker, &HealthProbe::default(), NOW, TTL)
+        .encode()
+        .unwrap();
+
+    let row = restored_row(&encoded);
+    assert_eq!(row["model"], "vendor/custom-model");
+    assert_eq!(row["provider"], "My Provider");
+    assert_eq!(row["ttftMs"], 120);
+    assert_eq!(row["outputTokens"], 42);
+    assert_eq!(row["restored"], true);
+}
+
+#[test]
+fn checkpoint_drops_an_invalid_provider_but_keeps_the_row() {
+    let mut saved: Value = serde_json::from_str(&old_checkpoint()).unwrap();
+    for invalid in ["", "line\nbreak", &"x".repeat(65)] {
+        saved["recent"][0]["provider"] = json!(invalid);
+        let row = restored_row(&saved.to_string());
+        assert_eq!(row["model"], "gpt-4");
+        assert!(row.get("provider").is_none());
+    }
 }
 
 fn restored_row(encoded: &str) -> Value {
