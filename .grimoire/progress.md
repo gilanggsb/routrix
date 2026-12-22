@@ -3,6 +3,18 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Pindah provider saat error datang di dalam `200`
+
+**Completed:** 2026-12-22 | **Branch:** `feat/live-monitoring-dashboard`
+**Plan:** .grimoire/plans/20261222-02-fallback-on-200-errors.md
+**Evidence:**
+- T1 (native, direct): red first on two tests; a non-stream `200` that holds an error or cannot be read moves to the next candidate.
+- T2 (native, task-runner): reviewer approved, 0 fix rounds; red run had 5 failures, one of them a wrong assert. A stream is held until its first content, at most 10 seconds or `max_event_bytes`, and only while another candidate remains.
+- T3 (native, direct): tests only, no production change was needed, so no red run. The trace, console log, all-failed and cancelled cases are covered.
+- Final: default workspace 464 passed, `server/e2e-fixture` 465 passed, `cargo fmt` clean. Not tried against a real provider.
+
+**Open:** streamed tool calls from an OpenAI-format upstream are dropped for Claude and Responses clients (`translate/sse_to_client.rs`). This is older than this plan and was not changed.
+
 ## Done: Error streaming yang jelas dan batas response besar
 
 **Completed:** 2026-12-22 11:49 +07:00 | **Started:** 2026-12-22 10:30 +07:00 | **Branch:** `feat/live-monitoring-dashboard`

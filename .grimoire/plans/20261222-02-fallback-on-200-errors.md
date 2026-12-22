@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Pindah provider saat error datang di dalam `200`
@@ -47,7 +47,7 @@ Path relatif ke `apps/server/src/`.
   - Test masuk ke `api_tests/gateway_error_in_200_tests.rs` (helper `ask` sudah ada: kandidat 1 OpenAI, kandidat 2 Claude).
 - Verify: `cargo test --workspace --features server/e2e-fixture --offline --locked` -> lulus
 
-### [ ] T3. Jejak di Live Monitoring dan Console Log
+### [x] T3. Jejak di Live Monitoring dan Console Log
 
 - CODER: native
 - Waits on: T2

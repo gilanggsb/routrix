@@ -22,7 +22,7 @@ use tokio::{
 };
 use tower::ServiceExt;
 
-use crate::{routes, stream::StreamLimits};
+use crate::{routes, shared::http::MonitoringTracker, stream::StreamLimits};
 
 use super::{
     gateway_stream_limits::gateway,
@@ -253,6 +253,7 @@ struct Streamed {
     body: String,
     upstream_calls: usize,
     recorded: Vec<i64>,
+    trace: Value,
 }
 
 /// Streams one request for `model` to an upstream that answers with `streams`.
@@ -263,7 +264,7 @@ async fn ask_stream(
     limits: StreamLimits,
 ) -> Streamed {
     let upstream = chunked_upstream(streams).await;
-    let (router, db, root, _) = gateway(upstream.port, limits).await;
+    let (router, db, root, monitoring) = gateway(upstream.port, limits).await;
     let response = router.oneshot(stream_request(path, model)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "{path}");
     let body = timeout(
@@ -282,6 +283,7 @@ async fn ask_stream(
         }
         sleep(Duration::from_millis(20)).await;
     }
+    let trace = finished_trace(&monitoring).await;
     let upstream_calls = upstream.calls.load(Ordering::SeqCst);
     upstream.server.abort();
     db.close().await;
@@ -290,7 +292,20 @@ async fn ask_stream(
         body: String::from_utf8_lossy(&body).into_owned(),
         upstream_calls,
         recorded: details.iter().map(|detail| detail.status).collect(),
+        trace,
     }
+}
+
+/// The finished request as Live Monitoring reports it.
+async fn finished_trace(monitoring: &MonitoringTracker) -> Value {
+    for _ in 0..100 {
+        let recent = serde_json::to_value(monitoring.snapshot().recent_requests).unwrap();
+        if let Some(trace) = recent.get(0) {
+            return trace.clone();
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the request never finished in Live Monitoring");
 }
 
 /// Fields the gateway fills from the clock differ between two runs.
@@ -323,6 +338,60 @@ async fn assert_moves_on(first: Stream, limits: StreamLimits) {
             assert!(!reply.body.contains(leaked), "{path}: {}", reply.body);
         }
         assert_eq!(reply.recorded, [200], "{path}");
+        assert_eq!(reply.trace["status"], "completed", "{path}");
+        assert_eq!(
+            stage_names(&reply.trace),
+            [
+                "received",
+                "routing",
+                "attempt",
+                "fallback",
+                "attempt",
+                "first_token",
+                "streaming",
+                "completed"
+            ],
+            "{path}"
+        );
+        assert_eq!(reply.trace["outputTokens"], 6, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn failed_first_stream_is_logged_as_a_retry() {
+    let first = sse(&[ROLE, ERROR_EVENT, DONE]);
+    let streams = vec![first, claude_answer()];
+    ask_stream(PROTOCOLS[0], "smart", streams, StreamLimits::default()).await;
+    let lines = crate::shared::console_log::console_log().snapshot();
+    assert!(lines.iter().any(|line| {
+        line.status == Some(502)
+            && line.message.contains("mencoba berikutnya")
+            && line.detail.as_deref() == Some("upstream reported an error in a successful response")
+    }));
+    assert!(lines.iter().all(|line| {
+        !line.message.contains("private-detail")
+            && !line
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("private-detail")
+    }));
+}
+
+#[tokio::test]
+async fn streams_that_all_fail_end_with_the_reason() {
+    let claude_error = sse(&[
+        "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"private-detail\"}}\n\n",
+    ]);
+    for path in PROTOCOLS {
+        let streams = vec![sse(&[ROLE, ERROR_EVENT, DONE]), claude_error.clone()];
+        let reply = ask_stream(path, "smart", streams, StreamLimits::default()).await;
+        assert_eq!(reply.upstream_calls, 2, "{path}: {}", reply.body);
+        assert_eq!(reply.recorded, [502], "{path}");
+        assert_eq!(reply.trace["status"], "error", "{path}");
+        let last = reply.trace["stages"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["status"], 502, "{path}");
+        assert_eq!(last["reason"], "upstream_error", "{path}");
     }
 }
 
@@ -431,7 +500,7 @@ async fn client_close_during_the_hold_closes_the_upstream() {
     let mut stalled = sse(&[ROLE]);
     stalled.end = End::Hold;
     let mut upstream = chunked_upstream(vec![stalled]).await;
-    let (router, db, root, _) = gateway(upstream.port, StreamLimits::default()).await;
+    let (router, db, root, monitoring) = gateway(upstream.port, StreamLimits::default()).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -459,6 +528,7 @@ async fn client_close_during_the_hold_closes_the_upstream() {
         .await
         .expect("the upstream connection stayed open");
     assert_eq!(upstream.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(finished_trace(&monitoring).await["status"], "cancelled");
 
     server.abort();
     upstream.server.abort();
