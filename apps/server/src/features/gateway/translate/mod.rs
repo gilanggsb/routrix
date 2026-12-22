@@ -99,7 +99,17 @@ pub struct StreamTranslatorState {
     pub cached_tokens: i64,
     pub started: bool,
     pub sent_done: bool,
-    pub tool_ids_by_index: Vec<(usize, String, String)>,
+    pub tool_calls: Vec<UpstreamToolCall>,
+}
+
+/// A tool call read from a non-Chat upstream. Its position in
+/// `StreamTranslatorState::tool_calls` is the Chat `index`.
+#[derive(Debug, Default)]
+pub struct UpstreamToolCall {
+    pub upstream_index: usize,
+    pub arguments_sent: usize,
+    /// Claude `input` from the block start, held until no delta replaces it.
+    pub start_input: Option<String>,
 }
 
 pub fn translate_request(

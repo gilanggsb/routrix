@@ -511,3 +511,298 @@ fn subagent_tool_strict_edge_cases_non_bool_nested_and_claude() {
         }
     }
 }
+
+fn upstream_frames(events: &[Value]) -> Vec<SseFrame> {
+    events
+        .iter()
+        .map(|data| SseFrame {
+            event: data["type"].as_str().map(str::to_owned),
+            data: data.to_string(),
+            id: None,
+            retry: None,
+        })
+        .collect()
+}
+
+fn chat_chunks(from: FormatLabel, events: &[Value]) -> Vec<Value> {
+    let mut state = StreamTranslatorState::default();
+    upstream_frames(events)
+        .iter()
+        .flat_map(|f| translate_sse_event(from, FormatLabel::OpenAi, f, &mut state))
+        .filter_map(|f| serde_json::from_str(&f.data).ok())
+        .collect()
+}
+
+fn tool_deltas(chunks: &[Value]) -> Vec<Value> {
+    chunks
+        .iter()
+        .filter_map(|c| c["choices"][0]["delta"]["tool_calls"].as_array())
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+fn finish_reason(chunks: &[Value]) -> &str {
+    chunks
+        .iter()
+        .find_map(|c| c["choices"][0]["finish_reason"].as_str())
+        .expect("finish_reason")
+}
+
+fn opening_delta(index: u64, id: &str, name: &str) -> Value {
+    json!({ "index": index, "id": id, "type": "function", "function": { "name": name, "arguments": "" } })
+}
+
+fn arguments_delta(index: u64, part: &str) -> Value {
+    json!({ "index": index, "function": { "arguments": part } })
+}
+
+fn function_call_item(output_index: u64, kind: &str, arguments: &str) -> Value {
+    json!({
+        "type": kind,
+        "output_index": output_index,
+        "item": {
+            "type": "function_call",
+            "id": format!("fc_{output_index}"),
+            "call_id": format!("call_{output_index}"),
+            "name": "read",
+            "arguments": arguments
+        }
+    })
+}
+
+fn arguments_event(output_index: u64, kind: &str, field: &str, text: &str) -> Value {
+    let mut event = json!({
+        "type": format!("response.function_call_arguments.{kind}"),
+        "output_index": output_index,
+        "item_id": format!("fc_{output_index}")
+    });
+    event[field] = json!(text);
+    event
+}
+
+const ADDED: &str = "response.output_item.added";
+const ITEM_DONE: &str = "response.output_item.done";
+
+#[test]
+fn responses_tool_calls_get_contiguous_indexes_and_one_id_each() {
+    let events = [
+        json!({ "type": "response.created", "response": { "id": "resp_1", "model": "gpt-5" } }),
+        json!({ "type": ADDED, "output_index": 0, "item": { "type": "reasoning", "id": "rs_1" } }),
+        function_call_item(1, ADDED, ""),
+        arguments_event(1, "delta", "delta", "{\"path\":"),
+        arguments_event(1, "delta", "delta", "\"a\"}"),
+        arguments_event(1, "done", "arguments", "{\"path\":\"a\"}"),
+        function_call_item(1, ITEM_DONE, "{\"path\":\"a\"}"),
+        function_call_item(2, ADDED, ""),
+        arguments_event(2, "delta", "delta", "{\"path\":\"b\"}"),
+        function_call_item(2, ITEM_DONE, "{\"path\":\"b\"}"),
+        json!({ "type": "response.completed", "response": { "id": "resp_1" } }),
+    ];
+    let chunks = chat_chunks(FormatLabel::OpenAiResponses, &events);
+    assert_eq!(
+        tool_deltas(&chunks),
+        vec![
+            opening_delta(0, "call_1", "read"),
+            arguments_delta(0, "{\"path\":"),
+            arguments_delta(0, "\"a\"}"),
+            opening_delta(1, "call_2", "read"),
+            arguments_delta(1, "{\"path\":\"b\"}"),
+        ]
+    );
+    assert_eq!(finish_reason(&chunks), "tool_calls");
+
+    let aggregated = aggregate_sse_to_client_json(
+        FormatLabel::OpenAiResponses,
+        FormatLabel::OpenAi,
+        &upstream_frames(&events),
+    )
+    .unwrap();
+    let choice = &aggregated["choices"][0];
+    assert_eq!(choice["finish_reason"], "tool_calls");
+    for (position, id, arguments) in [
+        (0, "call_1", "{\"path\":\"a\"}"),
+        (1, "call_2", "{\"path\":\"b\"}"),
+    ] {
+        let call = &choice["message"]["tool_calls"][position];
+        assert_eq!(call["id"], id);
+        assert_eq!(call["function"]["name"], "read");
+        assert_eq!(call["function"]["arguments"], arguments);
+    }
+}
+
+#[test]
+fn responses_arguments_from_done_events_are_sent_exactly_once() {
+    let full = "{\"q\":\"é\"}";
+    let cases = [
+        // Only `function_call_arguments.done`, then the item repeats it.
+        vec![
+            function_call_item(0, ADDED, ""),
+            arguments_event(0, "done", "arguments", full),
+            function_call_item(0, ITEM_DONE, full),
+        ],
+        // Only `output_item.done`.
+        vec![
+            function_call_item(0, ADDED, ""),
+            function_call_item(0, ITEM_DONE, full),
+        ],
+        // A partial delta, completed by the item.
+        vec![
+            function_call_item(0, ADDED, ""),
+            arguments_event(0, "delta", "delta", "{\"q\":"),
+            function_call_item(0, ITEM_DONE, full),
+        ],
+        // No `output_item.added` at all.
+        vec![
+            arguments_event(0, "delta", "delta", "{\"q\":"),
+            function_call_item(0, ITEM_DONE, full),
+        ],
+    ];
+    for events in cases {
+        let deltas = tool_deltas(&chat_chunks(FormatLabel::OpenAiResponses, &events));
+        assert_eq!(deltas[0]["id"], "call_0", "{events:?}");
+        assert_eq!(deltas[0]["function"]["name"], "read", "{events:?}");
+        let joined: String = deltas
+            .iter()
+            .filter_map(|d| d["function"]["arguments"].as_str())
+            .collect();
+        assert_eq!(joined, full, "{events:?}");
+    }
+}
+
+#[test]
+fn responses_finish_reason_follows_how_the_answer_ended() {
+    let text = json!({ "type": "response.output_text.delta", "output_index": 0, "delta": "Hi" });
+    let completed = json!({ "type": "response.completed", "response": {} });
+
+    let chunks = chat_chunks(
+        FormatLabel::OpenAiResponses,
+        &[text.clone(), completed.clone()],
+    );
+    assert_eq!(finish_reason(&chunks), "stop");
+
+    // Text before the call, and a call without arguments.
+    let chunks = chat_chunks(
+        FormatLabel::OpenAiResponses,
+        &[
+            text,
+            function_call_item(1, ADDED, ""),
+            function_call_item(1, ITEM_DONE, ""),
+            completed,
+        ],
+    );
+    assert_eq!(
+        tool_deltas(&chunks),
+        vec![opening_delta(0, "call_1", "read")]
+    );
+    assert_eq!(finish_reason(&chunks), "tool_calls");
+
+    for (reason, expected) in [
+        ("max_output_tokens", "length"),
+        ("content_filter", "content_filter"),
+    ] {
+        let chunks = chat_chunks(
+            FormatLabel::OpenAiResponses,
+            &[
+                function_call_item(0, ADDED, ""),
+                json!({ "type": "response.incomplete", "response": { "incomplete_details": { "reason": reason } } }),
+            ],
+        );
+        assert_eq!(finish_reason(&chunks), expected);
+    }
+}
+
+fn claude_tool_block(index: u64, id: &str, input: Value) -> Value {
+    json!({ "type": "content_block_start", "index": index, "content_block": { "type": "tool_use", "id": id, "name": "read", "input": input } })
+}
+
+fn claude_input_delta(index: u64, part: &str) -> Value {
+    json!({ "type": "content_block_delta", "index": index, "delta": { "type": "input_json_delta", "partial_json": part } })
+}
+
+fn claude_block_end(index: u64) -> Value {
+    json!({ "type": "content_block_stop", "index": index })
+}
+
+fn claude_stop(reason: &str) -> Value {
+    json!({ "type": "message_delta", "delta": { "stop_reason": reason } })
+}
+
+#[test]
+fn claude_tool_calls_get_contiguous_indexes_and_keep_start_input_once() {
+    let events = [
+        json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Reading" } }),
+        // Input only on the block start.
+        claude_tool_block(1, "toolu_a", json!({ "path": "a" })),
+        claude_input_delta(1, ""),
+        claude_block_end(1),
+        // Input on the block start and again as deltas.
+        claude_tool_block(2, "toolu_b", json!({ "path": "b" })),
+        claude_input_delta(2, "{\"path\":\"b\"}"),
+        claude_block_end(2),
+        // No arguments at all.
+        claude_tool_block(3, "toolu_c", json!({})),
+        claude_block_end(3),
+        claude_stop("tool_use"),
+    ];
+    let chunks = chat_chunks(FormatLabel::Claude, &events);
+    assert_eq!(
+        tool_deltas(&chunks),
+        vec![
+            opening_delta(0, "toolu_a", "read"),
+            arguments_delta(0, ""),
+            arguments_delta(0, "{\"path\":\"a\"}"),
+            opening_delta(1, "toolu_b", "read"),
+            arguments_delta(1, "{\"path\":\"b\"}"),
+            opening_delta(2, "toolu_c", "read"),
+        ]
+    );
+    assert_eq!(finish_reason(&chunks), "tool_calls");
+}
+
+#[test]
+fn claude_finish_reason_reports_tool_calls_only_for_a_normal_end() {
+    for (stop, expected) in [
+        ("end_turn", "tool_calls"),
+        ("stop_sequence", "tool_calls"),
+        ("max_tokens", "length"),
+        ("model_context_window_exceeded", "length"),
+        ("refusal", "content_filter"),
+        ("pause_turn", "stop"),
+    ] {
+        let chunks = chat_chunks(
+            FormatLabel::Claude,
+            &[
+                claude_tool_block(0, "toolu_a", json!({})),
+                claude_stop(stop),
+            ],
+        );
+        assert_eq!(finish_reason(&chunks), expected, "{stop}");
+    }
+    let chunks = chat_chunks(FormatLabel::Claude, &[claude_stop("end_turn")]);
+    assert_eq!(finish_reason(&chunks), "stop");
+}
+
+#[test]
+fn claude_start_input_survives_a_missing_block_stop() {
+    let chunks = chat_chunks(
+        FormatLabel::Claude,
+        &[
+            claude_tool_block(0, "toolu_1", json!({ "path": "a.ts" })),
+            claude_tool_block(1, "toolu_2", json!({ "path": "b.ts" })),
+            claude_stop("tool_use"),
+        ],
+    );
+    let arguments: Vec<Value> = tool_deltas(&chunks)
+        .into_iter()
+        .filter(|delta| delta.get("id").is_none())
+        .collect();
+    assert_eq!(
+        arguments,
+        [
+            arguments_delta(0, "{\"path\":\"a.ts\"}"),
+            arguments_delta(1, "{\"path\":\"b.ts\"}"),
+        ]
+    );
+    assert_eq!(finish_reason(&chunks), "tool_calls");
+}

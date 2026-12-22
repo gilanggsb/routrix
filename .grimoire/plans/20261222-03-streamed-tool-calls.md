@@ -33,7 +33,7 @@ Path relatif ke `apps/server/src/`. Folder `translate/` = `features/gateway/tran
 
 ## Tasks
 
-### [ ] T1. Tool call yang benar dari provider Claude dan Responses
+### [x] T1. Tool call yang benar dari provider Claude dan Responses
 
 - CODER: native
 - Waits on: none
