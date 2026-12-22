@@ -93,7 +93,7 @@
 
     {#each turns as turn, idx (idx)}
       <div class="reply-turn" class:user={turn.role === 'user'}>
-        <span class="turn-role">{turn.role}</span>
+        <span class="turn-role">{turn.role}{turn.stopped ? ' (stopped)' : ''}</span>
         {#if turn.reasoning}
           {@render reasoningPanel(idx, turn.reasoning)}
         {/if}

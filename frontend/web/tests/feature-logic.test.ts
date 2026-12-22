@@ -2029,6 +2029,34 @@ describe('playground stream outcomes', () => {
     assert.deepEqual(await send([delta({ content: 'Hel' })], abort), ok);
   });
 
+  it('stops a request before any answer, whether it streams or not', async () => {
+    for (const stream of [true, false]) {
+      const controller = new AbortController();
+      const outcome = await sendGatewayChatAction({ ...payload, stream }, undefined, {
+        signal: controller.signal,
+        mutate: async (_path, _method, _body, _headers, signal) => {
+          assert.equal(signal, controller.signal);
+          controller.abort();
+          return { kind: 'unavailable' };
+        }
+      });
+      assert.deepEqual(outcome, { kind: 'stopped' });
+    }
+
+    const controller = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        controller.signal.addEventListener('abort', () => stream.error(controller.signal.reason));
+      }
+    });
+    const pending = sendGatewayChatAction({ ...payload, stream: false }, undefined, {
+      signal: controller.signal,
+      mutate: async () => ({ kind: 'response', response: new Response(body) })
+    });
+    setTimeout(() => controller.abort(), 5);
+    assert.deepEqual(await pending, { kind: 'stopped' });
+  });
+
   it('separates reasoning from the answer and shows a refusal as the answer', async () => {
     assert.equal(extractSseDelta('{"choices":[{"delta":{"reasoning_content":"think"}}]}').reasoningDelta, 'think');
     assert.equal(extractSseDelta('{"choices":[{"delta":{"refusal":"No."}}]}').refusalDelta, 'No.');

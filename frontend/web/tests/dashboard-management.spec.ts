@@ -595,6 +595,8 @@ test('playground keeps partial text, toggles reasoning by keyboard, and reports 
   );
   await page.route('**/api/dashboard/chat/completions', (route) => {
     requests.push(route.request().postData() ?? '');
+    // The third request never gets an answer, so the test can stop it.
+    if (requests.length === 3) return;
     return route.fulfill({ contentType: 'text/event-stream', body: replies[requests.length - 1] });
   });
 
@@ -630,4 +632,12 @@ test('playground keeps partial text, toggles reasoning by keyboard, and reports 
   await expect(page.locator('.reply-body', { hasText: 'Cut off here' })).toBeVisible();
   // The failed turn is not part of the history of the next request.
   expect(JSON.parse(requests[1]).messages).toEqual([{ role: 'user', content: 'Second' }]);
+
+  await page.locator('#chat-prompt').fill('Third');
+  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await expect.poll(() => requests.length).toBe(3);
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await expect(page.getByRole('button', { name: 'Send Chat' })).toBeEnabled();
+  await expect(page.locator('#chat-prompt')).toHaveValue('Third');
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

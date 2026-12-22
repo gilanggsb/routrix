@@ -201,6 +201,8 @@
     bind:value={state.userPrompt}
     streamEnabled={state.streamEnabled}
     disabled={state.sending || sessionState === 'submitting'}
+    sending={state.sending}
     onsubmit={state.sendMessage}
+    onstop={state.stop}
   />
 </div>

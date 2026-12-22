@@ -17,8 +17,8 @@ export interface ChatCompletionMessage {
   content: string;
 }
 
-/** A turn shown in the playground; `reasoning` is display-only and never sent back. */
-export type ChatTurn = ChatCompletionMessage & { reasoning?: string };
+/** A turn shown in the playground; `reasoning` and `stopped` are display-only and never sent back. */
+export type ChatTurn = ChatCompletionMessage & { reasoning?: string; stopped?: boolean };
 
 export interface ChatCompletionRequest {
   model: string;

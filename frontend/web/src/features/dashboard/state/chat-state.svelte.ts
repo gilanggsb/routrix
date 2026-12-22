@@ -54,6 +54,7 @@ export class ChatState {
   streamEnabled = $state(true);
   sending = $state(false);
   pendingPrompt = $state('');
+  private abortController: AbortController | null = null;
 
   paneA = $state<ChatPaneState>(createPaneState());
   paneB = $state<ChatPaneState>(createPaneState());
@@ -99,8 +100,9 @@ export class ChatState {
   private async executePaneTurn(
     pane: ChatPaneState,
     targetModel: string,
-    promptText: string
-  ): Promise<'signed-out' | 'done'> {
+    promptText: string,
+    signal: AbortSignal
+  ): Promise<'signed-out' | 'stopped' | 'done'> {
     const request = buildChatCompletionRequest(
       targetModel,
       promptText,
@@ -119,7 +121,8 @@ export class ChatState {
         pane.streamingReasoning = delta.reasoning ?? '';
         if (delta.model) pane.replyModel = delta.model;
         if (delta.usage) pane.usage = delta.usage;
-      });
+      }, { signal });
+      if (outcome.kind === 'stopped') return 'stopped';
       if (outcome.kind === 'signed-out') return 'signed-out';
       if (outcome.kind === 'error') {
         pane.streamingDraft = '';
@@ -135,7 +138,8 @@ export class ChatState {
         {
           role: 'assistant',
           content: outcome.content,
-          ...(outcome.reasoning ? { reasoning: outcome.reasoning } : {})
+          ...(outcome.reasoning ? { reasoning: outcome.reasoning } : {}),
+          ...(signal.aborted ? { stopped: true } : {})
         }
       ];
       pane.streamingDraft = '';
@@ -158,6 +162,10 @@ export class ChatState {
     }
   }
 
+  stop = (): void => {
+    this.abortController?.abort();
+  };
+
   sendMessage = async (): Promise<void> => {
     this.paneA.errorMsg = '';
     this.paneA.failedPrompt = '';
@@ -176,6 +184,8 @@ export class ChatState {
       return;
     }
 
+    const controller = new AbortController();
+    this.abortController = controller;
     this.sending = true;
     this.pendingPrompt = promptText;
     this.userPrompt = '';
@@ -186,18 +196,22 @@ export class ChatState {
 
     try {
       const results = await Promise.all([
-        this.executePaneTurn(this.paneA, this.modelInput, promptText),
+        this.executePaneTurn(this.paneA, this.modelInput, promptText, controller.signal),
         this.compareMode
-          ? this.executePaneTurn(this.paneB, this.modelInputB, promptText)
-          : Promise.resolve('done')
+          ? this.executePaneTurn(this.paneB, this.modelInputB, promptText, controller.signal)
+          : Promise.resolve(null)
       ]);
       if (results.includes('signed-out')) {
         this.sessionOverride = 'signed-out';
         dashboardSession.markSignedOut();
+      } else if (results.every((result) => result === null || result === 'stopped')) {
+        // Nothing was answered, so give the prompt back for editing.
+        this.userPrompt = promptText;
       }
     } finally {
       this.pendingPrompt = '';
       this.sending = false;
+      this.abortController = null;
     }
   };
 }

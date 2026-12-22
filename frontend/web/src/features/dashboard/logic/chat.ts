@@ -41,6 +41,8 @@ export type GatewayChatOutcome =
       /** Text received before a stream failed. */
       partial?: { content: string; reasoning: string };
     }
+  /** The user stopped the request before any text arrived. */
+  | { kind: 'stopped' }
   | {
       kind: 'signed-out';
     };
@@ -106,6 +108,8 @@ export interface GatewayChatDeps {
   mutate?: typeof authenticatedMutation;
   checkSession?: typeof getSession;
   redirect?: (url: string) => void;
+  /** Aborts the request when the user stops it. */
+  signal?: AbortSignal;
 }
 
 const INTERRUPTED = 'The response stream was interrupted before it finished.';
@@ -134,7 +138,8 @@ function readWithin(
 async function readChatStream(
   body: ReadableStream<Uint8Array>,
   status: number,
-  onDelta?: (delta: ChatStreamDelta) => void
+  onDelta?: (delta: ChatStreamDelta) => void,
+  signal?: AbortSignal
 ): Promise<GatewayChatOutcome> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -168,6 +173,7 @@ async function readChatStream(
       chunk = await (sawDone ? readWithin(reader, AFTER_DONE_TIMEOUT_MS) : reader.read());
     } catch (error) {
       // A user stop is not a failure.
+      if (signal?.aborted && !content && !reasoning) return { kind: 'stopped' };
       if (finished || (error instanceof Error && error.name === 'AbortError')) return succeed();
       return fail(502, INTERRUPTED);
     }
@@ -210,7 +216,8 @@ export async function sendGatewayChatAction(
   deps: GatewayChatDeps = {}
 ): Promise<GatewayChatOutcome> {
   const mutate = deps.mutate ?? authenticatedMutation;
-  const result = await mutate(API_ROUTES.dashboardChatCompletions, 'POST', payload);
+  const result = await mutate(API_ROUTES.dashboardChatCompletions, 'POST', payload, undefined, deps.signal);
+  if (deps.signal?.aborted) return { kind: 'stopped' };
   if (result.kind === 'denied' || (result.kind === 'response' && result.response.status === 401)) {
     if (await confirmSessionDenied(deps.checkSession, deps.redirect)) {
       return { kind: 'signed-out' };
@@ -230,10 +237,11 @@ export async function sendGatewayChatAction(
 
   const contentType = result.response.headers.get('content-type')?.toLowerCase() ?? '';
   if (result.response.ok && payload.stream && contentType.includes('text/event-stream') && result.response.body) {
-    return readChatStream(result.response.body, result.response.status, onDelta);
+    return readChatStream(result.response.body, result.response.status, onDelta, deps.signal);
   }
 
   const rawText = await result.response.text().catch(() => '');
+  if (deps.signal?.aborted) return { kind: 'stopped' };
   if (!result.response.ok) {
     return parseNonStreamError(result.response.status, rawText);
   }
