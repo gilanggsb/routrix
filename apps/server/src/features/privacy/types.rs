@@ -99,7 +99,7 @@ impl fmt::Display for FieldPath {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub category: Category,
-    pub rule_id: &'static str,
+    pub rule_id: std::sync::Arc<str>,
     pub field: FieldPath,
     /// Byte range inside the scanned (decoded) string at `field`.
     pub range: Range<usize>,

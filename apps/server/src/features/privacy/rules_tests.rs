@@ -15,7 +15,7 @@ fn marker_detector(text: &str) -> Vec<TextHit> {
     text.match_indices(MARKER)
         .map(|(start, found)| TextHit {
             category: Category::Secret,
-            rule_id: "test-marker",
+            rule_id: "test-marker".into(),
             range: start..start + found.len(),
         })
         .collect()
@@ -39,10 +39,10 @@ fn request(content: &str) -> NormalizedChatRequest {
     }
 }
 
-fn finding(category: Category, rule_id: &'static str, range: std::ops::Range<usize>) -> Finding {
+fn finding(category: Category, rule_id: &str, range: std::ops::Range<usize>) -> Finding {
     Finding {
         category,
-        rule_id,
+        rule_id: rule_id.into(),
         field: FieldPath::new().key("messages").index(0).key("content"),
         range,
     }
@@ -52,17 +52,21 @@ fn redact_policy() -> PrivacyPolicy {
     PrivacyPolicy {
         mode: Mode::Redact,
         categories: std::collections::HashMap::new(),
+        custom_rules: Vec::new(),
     }
 }
 
 #[test]
 fn overlapping_findings_count_once_and_the_most_specific_wins() {
-    let merged = dedupe_findings(vec![
-        finding(Category::Email, "pii-email", 0..20),
-        finding(Category::Credential, "known-key", 5..15),
-        finding(Category::Secret, "heuristic-key-shape", 10..30),
-        finding(Category::Phone, "pii-phone", 40..50),
-    ]);
+    let merged = dedupe_findings(
+        vec![
+            finding(Category::Email, "pii-email", 0..20),
+            finding(Category::Credential, "known-key", 5..15),
+            finding(Category::Secret, "heuristic-key-shape", 10..30),
+            finding(Category::Phone, "pii-phone", 40..50),
+        ],
+        &PrivacyPolicy::default(),
+    );
     assert_eq!(merged.len(), 2);
     assert_eq!(merged[0].category, Category::Credential);
     assert_eq!(merged[0].range, 0..30);
@@ -72,27 +76,36 @@ fn overlapping_findings_count_once_and_the_most_specific_wins() {
 
 #[test]
 fn custom_beats_heuristic_and_pii_and_longest_breaks_a_tie() {
-    let merged = dedupe_findings(vec![
-        finding(Category::Secret, "heuristic-key-shape", 0..30),
-        finding(Category::Secret, "custom-a", 5..10),
-        finding(Category::Email, "pii-email", 0..8),
-    ]);
+    let merged = dedupe_findings(
+        vec![
+            finding(Category::Secret, "heuristic-key-shape", 0..30),
+            finding(Category::Secret, "custom-a", 5..10),
+            finding(Category::Email, "pii-email", 0..8),
+        ],
+        &PrivacyPolicy::default(),
+    );
     assert_eq!(merged.len(), 1);
-    assert_eq!(merged[0].rule_id, "custom-a");
-    let tie = dedupe_findings(vec![
-        finding(Category::Email, "pii-email", 0..10),
-        finding(Category::Ip, "pii-ip", 2..6),
-    ]);
+    assert_eq!(&*merged[0].rule_id, "custom-a");
+    let tie = dedupe_findings(
+        vec![
+            finding(Category::Email, "pii-email", 0..10),
+            finding(Category::Ip, "pii-ip", 2..6),
+        ],
+        &PrivacyPolicy::default(),
+    );
     assert_eq!(tie.len(), 1);
-    assert_eq!(tie[0].rule_id, "pii-email");
+    assert_eq!(&*tie[0].rule_id, "pii-email");
 }
 
 #[test]
 fn touching_and_separate_findings_stay_separate() {
-    let merged = dedupe_findings(vec![
-        finding(Category::Email, "pii-email", 0..5),
-        finding(Category::Phone, "pii-phone", 5..10),
-    ]);
+    let merged = dedupe_findings(
+        vec![
+            finding(Category::Email, "pii-email", 0..5),
+            finding(Category::Phone, "pii-phone", 5..10),
+        ],
+        &PrivacyPolicy::default(),
+    );
     assert_eq!(merged.len(), 2);
 }
 
@@ -104,7 +117,7 @@ fn scan_all_counts_an_overlap_between_rules_once() {
             .map(|start| {
                 vec![TextHit {
                     category: Category::Secret,
-                    rule_id: "test-wide",
+                    rule_id: "test-wide".into(),
                     range: start..start + "a@corp-test.id".len(),
                 }]
             })

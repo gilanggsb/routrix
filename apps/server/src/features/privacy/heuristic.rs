@@ -39,7 +39,7 @@ pub fn scan_text(text: &str) -> Vec<TextHit> {
         }
         hits.push(TextHit {
             category: Category::Secret,
-            rule_id: RULE_ID,
+            rule_id: RULE_ID.into(),
             range: whole.range(),
         });
     }

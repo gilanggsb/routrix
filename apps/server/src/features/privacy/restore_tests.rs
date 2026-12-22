@@ -28,7 +28,7 @@ fn map_with(value: &str) -> RedactionMap {
     };
     let findings = [Finding {
         category: Category::Email,
-        rule_id: "test",
+        rule_id: "test".into(),
         field: FieldPath::new().key("messages").index(0).key("content"),
         range: 0..value.len(),
     }];

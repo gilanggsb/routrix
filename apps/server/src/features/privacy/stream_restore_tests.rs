@@ -73,7 +73,7 @@ fn test_map() -> RedactionMap {
         .enumerate()
         .map(|(i, (category, value))| Finding {
             category: *category,
-            rule_id: "test",
+            rule_id: "test".into(),
             field: FieldPath::new().key("messages").index(i).key("content"),
             range: 0..value.len(),
         })

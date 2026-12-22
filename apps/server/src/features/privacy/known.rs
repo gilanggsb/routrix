@@ -172,7 +172,7 @@ impl KnownCredentials {
 fn hit(range: std::ops::Range<usize>) -> TextHit {
     TextHit {
         category: Category::Credential,
-        rule_id: RULE_ID,
+        rule_id: RULE_ID.into(),
         range,
     }
 }

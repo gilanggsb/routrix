@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use super::custom_rules::{self, CustomRuleSpec, RuleError};
 use super::types::Category;
 use crate::shared::db_core::DbError;
 
@@ -76,6 +77,7 @@ fn parse_category(text: &str) -> Option<Category> {
 pub struct PrivacyPolicy {
     pub mode: Mode,
     pub categories: HashMap<Category, Action>,
+    pub custom_rules: Vec<CustomRuleSpec>,
 }
 
 impl Default for PrivacyPolicy {
@@ -86,6 +88,7 @@ impl Default for PrivacyPolicy {
                 .into_iter()
                 .map(|c| (c, Action::LogOnly))
                 .collect(),
+            custom_rules: Vec::new(),
         }
     }
 }
@@ -131,7 +134,7 @@ impl PrivacyPolicy {
     /// guess is redacted, not rejected.
     pub fn action_for_finding(&self, finding: &super::types::Finding) -> Option<Action> {
         let action = self.action_for(finding.category)?;
-        if action == Action::Block && finding.rule_id == super::heuristic::RULE_ID {
+        if action == Action::Block && &*finding.rule_id == super::heuristic::RULE_ID {
             return Some(Action::Redact);
         }
         Some(action)
@@ -139,31 +142,70 @@ impl PrivacyPolicy {
 
     /// Strict parse of the `privacyFirewall` value. `Err` means the shape is invalid.
     pub fn from_value(value: &Value) -> Result<Self, ()> {
-        let object = value.as_object().ok_or(())?;
-        if object.keys().any(|k| k != "mode" && k != "categories") {
-            return Err(());
+        Self::parse(value, false)
+            .map(|(policy, _)| policy)
+            .map_err(|_| ())
+    }
+
+    /// Strict parse that says which custom rule is invalid. A shape error outside the
+    /// custom rules has no rule id.
+    pub fn from_value_checked(value: &Value) -> Result<Self, RuleError> {
+        Self::parse(value, false).map(|(policy, _)| policy)
+    }
+
+    /// Parse for stored settings: an invalid custom rule is skipped and returned in the
+    /// second part, and the rest of the policy is kept. Other shape errors are still `Err`.
+    pub fn from_value_lenient(value: &Value) -> Result<(Self, Vec<RuleError>), ()> {
+        Self::parse(value, true).map_err(|_| ())
+    }
+
+    fn parse(value: &Value, lenient: bool) -> Result<(Self, Vec<RuleError>), RuleError> {
+        let shape = |reason| RuleError {
+            rule_id: None,
+            reason,
+        };
+        let object = value
+            .as_object()
+            .ok_or_else(|| shape("privacyFirewall must be an object"))?;
+        if object
+            .keys()
+            .any(|k| k != "mode" && k != "categories" && k != "customRules")
+        {
+            return Err(shape("unknown privacyFirewall field"));
         }
         let mode = match object.get("mode") {
-            Some(Value::String(text)) => Mode::parse(text).ok_or(())?,
-            _ => return Err(()),
+            Some(Value::String(text)) => Mode::parse(text).ok_or_else(|| shape("unknown mode"))?,
+            _ => return Err(shape("mode is required")),
         };
         // Start empty: a category the stored value leaves out follows `mode`.
         let mut policy = Self {
             mode,
             categories: HashMap::new(),
+            custom_rules: Vec::new(),
         };
         match object.get("categories") {
             None | Some(Value::Null) => {}
             Some(Value::Object(map)) => {
                 for (key, action) in map {
-                    let category = parse_category(key).ok_or(())?;
-                    let action = action.as_str().and_then(Action::parse).ok_or(())?;
+                    let category = parse_category(key).ok_or_else(|| shape("unknown category"))?;
+                    let action = action
+                        .as_str()
+                        .and_then(Action::parse)
+                        .ok_or_else(|| shape("unknown action"))?;
                     policy.categories.insert(category, action);
                 }
             }
-            Some(_) => return Err(()),
+            Some(_) => return Err(shape("categories must be an object")),
         }
-        Ok(policy)
+        let mut skipped = Vec::new();
+        match object.get("customRules") {
+            None | Some(Value::Null) => {}
+            Some(rules) if lenient => {
+                (policy.custom_rules, skipped) = custom_rules::parse_rules_lenient(rules);
+            }
+            Some(rules) => policy.custom_rules = custom_rules::parse_rules(rules)?,
+        }
+        Ok((policy, skipped))
     }
 
     pub fn to_value(&self) -> Value {
@@ -180,7 +222,11 @@ impl PrivacyPolicy {
                 })
             })
             .collect();
-        serde_json::json!({"mode": self.mode.as_str(), "categories": categories})
+        serde_json::json!({
+            "mode": self.mode.as_str(),
+            "categories": categories,
+            "customRules": custom_rules::rules_to_value(&self.custom_rules),
+        })
     }
 
     /// Reads the policy from a settings object. A missing key gives the default.
@@ -191,14 +237,25 @@ impl PrivacyPolicy {
             Some(value) => Self::from_value(value),
         }
     }
+
+    /// Like `from_settings`, but an invalid custom rule is skipped and returned.
+    pub fn from_settings_lenient(settings: &Value) -> Result<(Self, Vec<RuleError>), ()> {
+        match settings.get(SETTINGS_KEY) {
+            None => Ok((Self::default(), Vec::new())),
+            Some(value) => Self::from_value_lenient(value),
+        }
+    }
 }
 
 /// Rejects a settings PATCH whose `privacyFirewall` has the wrong shape.
 pub fn validate_settings_patch(patch: &Map<String, Value>) -> Result<(), DbError> {
+    validate_settings_patch_detail(patch).map_err(|_| DbError::InvalidInput)
+}
+
+/// Same check, but the error says which custom rule is invalid (if one is).
+pub fn validate_settings_patch_detail(patch: &Map<String, Value>) -> Result<(), RuleError> {
     match patch.get(SETTINGS_KEY) {
         None => Ok(()),
-        Some(value) => PrivacyPolicy::from_value(value)
-            .map(|_| ())
-            .map_err(|_| DbError::InvalidInput),
+        Some(value) => PrivacyPolicy::from_value_checked(value).map(|_| ()),
     }
 }

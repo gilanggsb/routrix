@@ -1,3 +1,4 @@
+pub mod custom_rules;
 pub mod guard;
 pub mod heuristic;
 pub mod known;
@@ -11,6 +12,8 @@ pub mod stream_restore;
 pub mod types;
 pub mod walk;
 
+#[cfg(test)]
+mod custom_rules_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -269,6 +272,7 @@ fn run_pipeline(
         let shadow_policy = policy::PrivacyPolicy {
             mode: policy::Mode::Redact,
             categories: std::collections::HashMap::new(),
+            custom_rules: Vec::new(),
         };
         let mut copy = req.clone();
         let result = redact_and_check(&mut copy, &findings, &shadow_policy, rules, known);
@@ -367,7 +371,7 @@ fn scan_findings(
 ) -> Vec<Finding> {
     let mut findings = rules.scan_request(req);
     findings.extend(known.scan_request(req));
-    rules::dedupe_findings(findings)
+    rules.dedupe(findings)
 }
 
 /// Replaces every finding in `text` with `[REDACTED:<category>]`. Covers the personal-data

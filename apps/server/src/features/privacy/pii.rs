@@ -10,7 +10,7 @@ const REGEX_SIZE_LIMIT: usize = 1 << 20;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextHit {
     pub category: Category,
-    pub rule_id: &'static str,
+    pub rule_id: std::sync::Arc<str>,
     pub range: Range<usize>,
 }
 
@@ -79,7 +79,7 @@ impl Detectors {
             }
             hits.push(TextHit {
                 category: Category::Email,
-                rule_id: "pii-email",
+                rule_id: "pii-email".into(),
                 range: m.range(),
             });
         }
@@ -100,7 +100,7 @@ impl Detectors {
             }
             hits.push(TextHit {
                 category: Category::Phone,
-                rule_id: "pii-phone",
+                rule_id: "pii-phone".into(),
                 range: m.range(),
             });
         }
@@ -121,7 +121,7 @@ impl Detectors {
             nik_ranges.push(m.range());
             hits.push(TextHit {
                 category: Category::Nik,
-                rule_id: "pii-nik",
+                rule_id: "pii-nik".into(),
                 range: m.range(),
             });
         }
@@ -141,7 +141,7 @@ impl Detectors {
             }
             hits.push(TextHit {
                 category: Category::Card,
-                rule_id: "pii-card",
+                rule_id: "pii-card".into(),
                 range: m.range(),
             });
         }
@@ -185,7 +185,7 @@ impl Detectors {
             }
             hits.push(TextHit {
                 category: Category::Ip,
-                rule_id: "pii-ip",
+                rule_id: "pii-ip".into(),
                 range: m.range(),
             });
         }

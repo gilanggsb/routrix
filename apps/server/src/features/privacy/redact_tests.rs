@@ -51,7 +51,7 @@ fn finding(field: FieldPath, text: &str, needle: &str, category: Category) -> Fi
 fn finding_at(field: FieldPath, range: std::ops::Range<usize>, category: Category) -> Finding {
     Finding {
         category,
-        rule_id: "test",
+        rule_id: "test".into(),
         field,
         range,
     }

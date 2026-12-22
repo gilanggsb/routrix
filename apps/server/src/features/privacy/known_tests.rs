@@ -58,7 +58,7 @@ fn provider_key_in_tool_result_is_one_finding() {
     let findings = known.scan_request(&tool_result_request(PROVIDER_SECRET));
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].category, Category::Credential);
-    assert_eq!(findings[0].rule_id, RULE_ID);
+    assert_eq!(&*findings[0].rule_id, RULE_ID);
     assert_eq!(findings[0].range.len(), PROVIDER_SECRET.len());
 }
 

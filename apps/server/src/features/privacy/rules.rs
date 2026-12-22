@@ -8,9 +8,10 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use super::custom_rules::{CompiledRules, RULE_ID_PREFIX};
 use super::heuristic;
 use super::pii::{Detectors, TextHit};
-use super::policy::PrivacyPolicy;
+use super::policy::{Action, PrivacyPolicy};
 use super::types::{Category, FieldPath, Finding};
 use super::walk;
 use crate::translate::NormalizedChatRequest;
@@ -20,12 +21,15 @@ fn shared_pii() -> &'static Detectors {
     PII.get_or_init(Detectors::new)
 }
 
-/// Built-in personal-data detectors plus the slots for the rules added later.
+/// Built-in personal-data detectors, the key-shape heuristic, and the custom rules of the
+/// policy.
 pub struct RuleSet {
     pii: &'static Detectors,
+    custom: CompiledRules,
+    /// The policy the set was built from. It decides which action wins when findings overlap.
+    policy: PrivacyPolicy,
     #[cfg(test)]
     test_detectors: Vec<fn(&str) -> Vec<TextHit>>,
-    // Slot (T3): compiled custom rules from the policy, category chosen per rule.
 }
 
 impl Default for RuleSet {
@@ -39,6 +43,8 @@ impl RuleSet {
     pub fn built_in() -> Self {
         Self {
             pii: shared_pii(),
+            custom: CompiledRules::default(),
+            policy: PrivacyPolicy::default(),
             #[cfg(test)]
             test_detectors: Vec::new(),
         }
@@ -52,10 +58,18 @@ impl RuleSet {
         rules
     }
 
-    /// Builds the rule set for a policy. Rules that need compiling (custom rules) will be
-    /// read from the policy here.
-    pub fn from_policy(_policy: &PrivacyPolicy) -> Self {
-        Self::built_in()
+    /// Builds the rule set for a policy, compiling its enabled custom rules.
+    pub fn from_policy(policy: &PrivacyPolicy) -> Self {
+        Self {
+            custom: CompiledRules::build(&policy.custom_rules),
+            policy: policy.clone(),
+            ..Self::built_in()
+        }
+    }
+
+    /// Merges overlapping findings, using the policy this set was built from.
+    pub fn dedupe(&self, findings: Vec<Finding>) -> Vec<Finding> {
+        dedupe_findings(findings, &self.policy)
     }
 
     /// Hits in one string, sorted by start position. Not deduplicated against known
@@ -63,7 +77,7 @@ impl RuleSet {
     pub fn scan_text(&self, text: &str) -> Vec<TextHit> {
         let mut hits = self.pii.scan_text(text);
         hits.extend(heuristic::scan_text(text));
-        // Slot (T3): extend `hits` with custom rule hits here.
+        hits.extend(self.custom.scan_text(text));
         #[cfg(test)]
         for detector in &self.test_detectors {
             hits.extend(detector(text));
@@ -91,6 +105,9 @@ impl RuleSet {
 
 /// Higher wins when two findings overlap: credential > custom > heuristic > personal data.
 fn priority(category: Category, rule_id: &str) -> u8 {
+    if rule_id.starts_with(RULE_ID_PREFIX) {
+        return 2;
+    }
     match category {
         Category::Credential => 3,
         Category::Secret if rule_id.starts_with("heuristic-") => 1,
@@ -99,10 +116,20 @@ fn priority(category: Category, rule_id: &str) -> u8 {
     }
 }
 
+/// Block > redact > log only. Off (no action) ranks lowest.
+fn strictness(policy: &PrivacyPolicy, finding: &Finding) -> u8 {
+    match policy.action_for_finding(finding) {
+        Some(Action::Block) => 2,
+        Some(Action::Redact) => 1,
+        Some(Action::LogOnly) | None => 0,
+    }
+}
+
 /// Merges overlapping findings of the same field into one finding per merged span. The
-/// winner is the highest priority, then the longest. Its range grows to the whole span so no
+/// winner has the strictest action under `policy` (so a weak rule can never downgrade a
+/// block), then the highest priority, then the longest. Its range grows to the whole span so no
 /// fragment of a loser stays. Surviving findings keep their order.
-pub fn dedupe_findings(findings: Vec<Finding>) -> Vec<Finding> {
+pub fn dedupe_findings(findings: Vec<Finding>, policy: &PrivacyPolicy) -> Vec<Finding> {
     let mut by_field: HashMap<&FieldPath, Vec<usize>> = HashMap::new();
     for (index, finding) in findings.iter().enumerate() {
         by_field.entry(&finding.field).or_default().push(index);
@@ -125,7 +152,8 @@ pub fn dedupe_findings(findings: Vec<Finding>) -> Vec<Finding> {
                     .max_by_key(|&&i| {
                         let f = &findings[i];
                         (
-                            priority(f.category, f.rule_id),
+                            strictness(policy, f),
+                            priority(f.category, &f.rule_id),
                             f.range.end - f.range.start,
                             std::cmp::Reverse(i),
                         )

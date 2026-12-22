@@ -47,7 +47,7 @@ fn catches_vendor_key_shapes() {
         assert_eq!(hits(&text), vec![key.clone()], "shape {}", &key[..6]);
         let hit = &scan_text(&text)[0];
         assert_eq!(hit.category, Category::Secret);
-        assert_eq!(hit.rule_id, RULE_ID);
+        assert_eq!(&*hit.rule_id, RULE_ID);
     }
 }
 
@@ -108,6 +108,7 @@ fn secret_block_policy() -> PrivacyPolicy {
             (Category::Secret, Action::Block),
             (Category::Email, Action::Block),
         ]),
+        custom_rules: Vec::new(),
     }
 }
 
@@ -152,7 +153,7 @@ fn a_real_block_hit_still_blocks_next_to_a_heuristic_hit() {
 fn rule_set_scan_finds_the_heuristic_hit() {
     let key = format!("ghp_{}", fake(ALNUM, 36, 12));
     let found = RuleSet::built_in().scan_text(&format!("t {key}"));
-    assert!(found.iter().any(|h| h.rule_id == RULE_ID));
+    assert!(found.iter().any(|h| &*h.rule_id == RULE_ID));
 }
 
 #[test]

@@ -159,16 +159,31 @@ impl ProductionState {
             return PrivacyPolicy::default();
         };
         let loaded = match db.get_settings_projected().await {
-            Ok(settings) => PrivacyPolicy::from_settings(&settings).map_err(|()| "invalid"),
+            Ok(settings) => PrivacyPolicy::from_settings_lenient(&settings).map_err(|()| "invalid"),
             Err(_) => Err("unreadable"),
         };
-        loaded.unwrap_or_else(|reason| {
-            crate::shared::console_log::console_log().warn(
-                "privacy",
-                format!("privacy policy setting is {reason}; using default log_only policy"),
-            );
-            PrivacyPolicy::default()
-        })
+        match loaded {
+            Ok((policy, skipped)) => {
+                // The message names the rule and a fixed reason, never keyword or regex text.
+                for error in skipped {
+                    crate::shared::console_log::console_log().warn(
+                        "privacy",
+                        format!(
+                            "{}; rule skipped, the rest of the policy is enforced",
+                            error.message()
+                        ),
+                    );
+                }
+                policy
+            }
+            Err(reason) => {
+                crate::shared::console_log::console_log().warn(
+                    "privacy",
+                    format!("privacy policy setting is {reason}; using default log_only policy"),
+                );
+                PrivacyPolicy::default()
+            }
+        }
     }
 
     pub(crate) fn with_auth_config_path(mut self, path: PathBuf) -> Self {
