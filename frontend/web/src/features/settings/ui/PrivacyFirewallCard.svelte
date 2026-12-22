@@ -169,8 +169,7 @@
       <div
         class="rx-banner privacy-warning"
         class:error={initialValues.mode === 'block'}
-        role="status"
-        aria-live="polite"
+        role="note"
       >
         Prompts are scanned and findings are recorded without values. Each category follows its own action, in every mode except Off: Redact swaps values for placeholders and restores them in the response, Block rejects requests that contain sensitive data, and Log only leaves the request unchanged.
       </div>
