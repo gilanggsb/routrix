@@ -257,7 +257,7 @@ async fn run_candidate_loop(
             let window = ctx.db.model_context_window(&candidate.upstream_model).await;
             guard.context_window(&candidate.upstream_model, window.ok().flatten());
         }
-        match dispatch_candidate(
+        let (status, detail) = match dispatch_candidate(
             ctx,
             &candidate,
             request_body,
@@ -268,28 +268,30 @@ async fn run_candidate_loop(
         )
         .await
         {
-            AttemptControl::RetryNext(status, detail) => {
-                let has_next = index + 1 < total;
-                if has_next && let Some(guard) = monitoring.as_ref() {
-                    guard.fallback(status);
-                }
-                log_retry(ctx, &candidate, status, has_next, detail);
-                continue;
-            }
+            AttemptControl::RetryNext(status, detail) => (status, detail),
             AttemptControl::Respond(resp) => return resp,
             AttemptControl::Ready(byte_stream, guard) => {
-                return finish_successful_candidate(
+                match finish_successful_candidate(
                     ctx,
-                    candidate,
+                    &candidate,
                     byte_stream,
                     guard,
                     client_wants_stream,
-                    permit,
+                    permit.clone(),
                     monitoring,
                 )
-                .await;
+                .await
+                {
+                    Ok(response) => return response,
+                    Err(detail) => (Some(StatusCode::BAD_GATEWAY), Some(detail.to_owned())),
+                }
             }
+        };
+        let has_next = index + 1 < total;
+        if has_next && let Some(guard) = monitoring.as_ref() {
+            guard.fallback(status);
         }
+        log_retry(ctx, &candidate, status, has_next, detail);
     }
 
     let response = exhausted_candidates_response(saw_rate_limit, last_upstream_rejection);

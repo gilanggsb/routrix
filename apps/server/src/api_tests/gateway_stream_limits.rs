@@ -75,7 +75,7 @@ async fn relay_payload(
     (status, body.to_vec())
 }
 
-async fn gateway(
+pub(super) async fn gateway(
     port: u16,
     limits: StreamLimits,
 ) -> (Router, Arc<Database>, PathBuf, MonitoringTracker) {

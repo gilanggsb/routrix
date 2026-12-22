@@ -197,16 +197,18 @@ pub(super) fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// Answers the client from an upstream that returned a success status. `Err`
+/// says why its body is no answer; the client has received nothing by then.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn finish_successful_candidate(
     ctx: &ExecutionContext<'_>,
-    candidate: ExecutionCandidate,
+    candidate: &ExecutionCandidate,
     byte_stream: OutboundByteStream,
     guard: ActiveRequestGuard,
     client_wants_stream: bool,
     permit: Option<admission::Ownership>,
     monitoring: &mut Option<MonitoringGuard>,
-) -> Response {
+) -> Result<Response, &'static str> {
     let upstream_is_sse = byte_stream
         .headers
         .get(CONTENT_TYPE)
@@ -229,9 +231,9 @@ pub(super) async fn finish_successful_candidate(
                 client_format: ctx.client_format,
                 upstream_format: candidate.format,
                 provider_name: candidate.provider_display_name(),
-                provider: candidate.provider,
-                upstream_model: candidate.upstream_model,
-                connection_id: candidate.connection_id,
+                provider: candidate.provider.clone(),
+                upstream_model: candidate.upstream_model.clone(),
+                connection_id: candidate.connection_id.clone(),
                 requested_model: ctx.requested_model.clone(),
                 api_key_id: ctx.api_key_id.clone(),
                 api_key_name: ctx.api_key_name.clone(),
@@ -247,7 +249,7 @@ pub(super) async fn finish_successful_candidate(
                 started: ctx.started,
             },
         );
-        return response;
+        return Ok(response);
     }
 
     let (client_json, output_tokens) = match decode_non_streaming_response(
@@ -262,26 +264,11 @@ pub(super) async fn finish_successful_candidate(
         Ok(json) => json,
         Err(detail) => {
             guard.finish_error();
-            console_log().push(
-                LogEntry::error("gateway", "invalid upstream response")
-                    .detail(detail)
-                    .request_id(ctx.request_id.clone())
-                    .api_key_name_opt(ctx.api_key_name.as_deref())
-                    .provider(candidate.provider.clone())
-                    .provider_name(candidate.provider_display_name())
-                    .model(candidate.upstream_model.clone())
-                    .requested_model(ctx.requested_model.clone())
-                    .status(502)
-                    .duration_ms(elapsed_ms(ctx.started)),
-            );
-            return match permit {
-                Some(owner) => admission::attach(ApiError::BadGateway.into_response(), owner),
-                None => ApiError::BadGateway.into_response(),
-            };
+            return Err(detail);
         }
     };
 
-    if let Err(error) = record_success_usage(ctx, &candidate, &client_json, resp_headers_json).await
+    if let Err(error) = record_success_usage(ctx, candidate, &client_json, resp_headers_json).await
     {
         guard.finish_error();
         console_log().push_stderr(
@@ -306,10 +293,10 @@ pub(super) async fn finish_successful_candidate(
             })),
         )
             .into_response();
-        return match permit {
+        return Ok(match permit {
             Some(owner) => admission::attach(err_response, owner),
             None => err_response,
-        };
+        });
     }
     guard.finish_success();
     let duration_ms = elapsed_ms(ctx.started);
@@ -334,10 +321,10 @@ pub(super) async fn finish_successful_candidate(
             monitoring.stream_usage(tokens, None);
         }
     }
-    match permit {
+    Ok(match permit {
         Some(owner) => admission::attach(response, owner),
         None => response,
-    }
+    })
 }
 
 async fn record_success_usage(
