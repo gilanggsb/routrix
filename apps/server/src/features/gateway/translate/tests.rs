@@ -1499,3 +1499,54 @@ fn responses_stream_that_holds_too_much_is_marked_and_never_closed() {
     assert!(out.is_empty(), "{out:?}");
     assert!(state.missing_done_frame().is_none());
 }
+
+#[test]
+fn json_answers_cut_short_never_offer_a_complete_tool_call() {
+    let cut_off = json!({
+        "id": "up_1",
+        "model": "m",
+        "choices": [{ "index": 0, "finish_reason": "length", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_a", "type": "function", "function": { "name": "read", "arguments": "{\"path\":" } }
+        ] } }]
+    });
+    let render = |client: FormatLabel| {
+        let body = translate_response(FormatLabel::OpenAi, client, &cut_off).unwrap();
+        event_data(&render_json_as_sse_frames(client, &body))
+    };
+
+    let events = render(FormatLabel::OpenAiResponses);
+    assert_eq!(closing(&events)["type"], "response.incomplete");
+    assert_eq!(
+        closing(&events)["response"]["incomplete_details"]["reason"],
+        "max_output_tokens"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["type"] == "response.output_item.done")
+    );
+
+    let events = render(FormatLabel::Claude);
+    let end = events
+        .iter()
+        .find(|event| event["type"] == "message_delta")
+        .unwrap();
+    assert_eq!(end["delta"]["stop_reason"], "max_tokens");
+}
+
+#[test]
+fn incomplete_responses_json_is_not_reported_as_finished() {
+    for (reason, finish) in [
+        ("max_output_tokens", "length"),
+        ("content_filter", "content_filter"),
+    ] {
+        let body = json!({
+            "id": "up_1", "model": "m", "status": "incomplete",
+            "incomplete_details": { "reason": reason },
+            "output": [{ "type": "function_call", "call_id": "call_a", "name": "read", "arguments": "{" }]
+        });
+        let chat =
+            translate_response(FormatLabel::OpenAiResponses, FormatLabel::OpenAi, &body).unwrap();
+        assert_eq!(chat["choices"][0]["finish_reason"], finish);
+    }
+}

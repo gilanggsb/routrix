@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Tool call yang utuh saat streaming antarformat
@@ -63,7 +63,7 @@ Path relatif ke `apps/server/src/`. Folder `translate/` = `features/gateway/tran
 - Edge cases: sama dengan T2 untuk selang-seling, `name` telat, `index` tidak ada, dan usage telat; finish `length`: `response.incomplete` dengan `max_output_tokens`, dan item tool yang terpotong tidak dikirim sebagai `output_item.done`; provider berhenti tanpa `finish_reason`: tidak ada `response.completed`
 - Verify: `cargo test --workspace --offline --locked` -> lulus
 
-### [ ] T4. Body JSON, test ujung ke ujung, dan catatan
+### [x] T4. Body JSON, test ujung ke ujung, dan catatan
 
 - CODER: native
 - Waits on: T2, T3
@@ -72,6 +72,16 @@ Path relatif ke `apps/server/src/`. Folder `translate/` = `features/gateway/tran
 - Test: lewat router, untuk semua pasangan format yang berbeda, stream dan body JSON memberi client tool call dengan nama, ID, dan argumen yang sama; request berikutnya yang membawa hasil tool diterima dengan ID yang cocok
 - Edge cases: format sama: byte tidak berubah; token di Usage: sama seperti sebelumnya
 - Verify: `cargo fmt --all --check`, `cargo test --workspace --offline --locked`, dan yang sama dengan `--features server/e2e-fixture` -> lulus
+
+## Hasil
+
+- T1 (native, task-runner): 1 putaran perbaikan. Ditambah: argumen Claude tetap terkirim walau `content_block_stop` tidak ada.
+- T2 (native, task-runner): 1 putaran perbaikan. T3 (native, task-runner): 0 putaran.
+- T4 (native, langsung): merah 3 test, lalu hijau. Jalur non-stream ikut berubah: jawaban yang terpotong sekarang dilaporkan `length` / `incomplete`, bukan selesai.
+- Tool kedua dan seterusnya ke client Claude dikirim di akhir jawaban, supaya argumen yang datang selang-seling tidak tertukar.
+- Beda dari rencana: untuk body JSON, `response.completed` membawa body asli, jadi ID item di `output` bisa berbeda dari yang di-stream.
+- Akhir: default 373 lulus, `server/e2e-fixture` 374 lulus, `cargo fmt` bersih. Belum dicoba dengan Claude Code atau Codex asli.
+- Konflik dengan `feat/live-monitoring-dashboard`: `streaming.rs`, `sse_from_responses.rs`, `sse_to_client.rs`.
 
 ## Review focus
 
