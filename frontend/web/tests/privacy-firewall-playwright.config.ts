@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'privacy-firewall-ui.spec.ts',
+  testMatch: 'privacy-firewall-*-ui.spec.ts',
   workers: 1,
   retries: 0,
   reporter: 'line',
