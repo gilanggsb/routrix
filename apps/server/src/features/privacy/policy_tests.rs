@@ -107,3 +107,22 @@ fn invalid_shapes_are_rejected() {
         assert!(validate_settings_patch(patch.as_object().unwrap()).is_err());
     }
 }
+
+#[test]
+fn secret_category_parses_round_trips_and_is_in_the_preset() {
+    let policy =
+        PrivacyPolicy::from_value(&json!({"mode": "log_only", "categories": {"secret": "redact"}}))
+            .unwrap();
+    assert_eq!(policy.action_for(Category::Secret), Some(Action::Redact));
+    assert_eq!(policy.to_value()["categories"]["secret"], "redact");
+    assert_eq!(Category::Secret.as_str(), "secret");
+    assert_eq!(Category::Secret.placeholder_type(), "SECRET");
+    assert_eq!(
+        PrivacyPolicy::recommended().action_for(Category::Secret),
+        Some(Action::Redact)
+    );
+    assert_eq!(
+        PrivacyPolicy::default().action_for(Category::Secret),
+        Some(Action::LogOnly)
+    );
+}

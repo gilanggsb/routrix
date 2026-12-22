@@ -8,13 +8,14 @@ use crate::shared::db_core::DbError;
 /// Settings JSON key that holds the global policy.
 pub const SETTINGS_KEY: &str = "privacyFirewall";
 
-const ALL_CATEGORIES: [Category; 6] = [
+const ALL_CATEGORIES: [Category; 7] = [
     Category::Email,
     Category::Phone,
     Category::Nik,
     Category::Card,
     Category::Ip,
     Category::Credential,
+    Category::Secret,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +97,7 @@ impl PrivacyPolicy {
         policy
             .categories
             .insert(Category::Credential, Action::Block);
+        policy.categories.insert(Category::Secret, Action::Redact);
         for category in [
             Category::Nik,
             Category::Card,

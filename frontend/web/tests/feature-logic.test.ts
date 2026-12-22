@@ -1980,6 +1980,7 @@ describe('privacy firewall pure logic', () => {
     for (const cat of ['email', 'phone', 'nik', 'card'] as const) {
       assert.equal(fromLogOnly.categories[cat], 'redact');
     }
+    assert.equal(fromLogOnly.categories.secret, 'redact');
     assert.equal(fromLogOnly.categories.ip, 'log_only');
 
     const fromOff = recommendedPrivacyPreset('off');

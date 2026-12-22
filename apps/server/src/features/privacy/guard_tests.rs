@@ -5,7 +5,7 @@ use super::guard::{GuardReason, check};
 use super::known::KnownCredentials;
 use super::policy::{Mode, PrivacyPolicy};
 use super::redact::redact_request;
-use super::{Detectors, RedactionMap, scan_all};
+use super::{RedactionMap, RuleSet, scan_all};
 use crate::translate::{
     NormalizedChatRequest, NormalizedMessage, NormalizedTool, NormalizedToolCall,
 };
@@ -49,7 +49,7 @@ fn request(content: &str, arguments: Option<&str>) -> NormalizedChatRequest {
 /// Redacts a request the normal way and returns the pieces the guard needs.
 fn redacted(original: &NormalizedChatRequest) -> (NormalizedChatRequest, RedactionMap) {
     let known = KnownCredentials::default();
-    let findings = scan_all(original, &known);
+    let findings = scan_all(original, &RuleSet::built_in(), &known);
     let mut req = original.clone();
     let map = redact_request(&mut req, &findings, &redact_policy());
     (req, map)
@@ -65,7 +65,7 @@ fn run(
         redacted,
         map,
         &redact_policy(),
-        &Detectors::new(),
+        &RuleSet::built_in(),
         &KnownCredentials::default(),
     )
 }

@@ -9,6 +9,8 @@ pub enum Category {
     Card,
     Ip,
     Credential,
+    /// Secrets found by shape or by custom rules (not known to Routrix).
+    Secret,
 }
 
 impl Category {
@@ -20,6 +22,7 @@ impl Category {
             Self::Card => "card",
             Self::Ip => "ip",
             Self::Credential => "credential",
+            Self::Secret => "secret",
         }
     }
 
@@ -32,6 +35,7 @@ impl Category {
             Self::Card => "CARD",
             Self::Ip => "IP",
             Self::Credential => "SECRET",
+            Self::Secret => "SECRET",
         }
     }
 }

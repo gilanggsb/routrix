@@ -4,6 +4,7 @@ pub mod pii;
 pub mod policy;
 pub mod redact;
 pub mod restore;
+pub mod rules;
 mod stream_adapters;
 pub mod stream_restore;
 pub mod types;
@@ -20,6 +21,8 @@ mod redact_tests;
 #[cfg(test)]
 mod restore_tests;
 #[cfg(test)]
+mod rules_tests;
+#[cfg(test)]
 mod stream_restore_tests;
 #[cfg(test)]
 mod tests;
@@ -28,6 +31,7 @@ pub use guard::{GuardError, GuardReason};
 pub use pii::Detectors;
 pub use redact::RedactionMap;
 pub use restore::{RestoreStats, restore_client_json};
+pub use rules::RuleSet;
 pub use stream_restore::StreamRestorer;
 pub use types::{Category, FieldPath, Finding};
 
@@ -51,11 +55,6 @@ pub fn scan_request(req: &NormalizedChatRequest, detectors: &Detectors) -> Vec<F
 
 /// Bodies with more text than this are scanned on a blocking thread.
 const INLINE_SCAN_MAX_BYTES: usize = 256 * 1024;
-
-fn shared_detectors() -> &'static Detectors {
-    static DETECTORS: std::sync::OnceLock<Detectors> = std::sync::OnceLock::new();
-    DETECTORS.get_or_init(Detectors::new)
-}
 
 /// Result of the shadow check that runs in `log_only` mode: redaction, guards, and restore
 /// run on a copy while the original request is sent.
@@ -167,6 +166,7 @@ impl RedactionOutcome {
 ///   is `LogOnly`. It redacts every finding on a copy and never changes the request.
 pub async fn evaluate_request(
     policy: &policy::PrivacyPolicy,
+    rules: std::sync::Arc<RuleSet>,
     known: known::KnownCredentials,
     req: &mut NormalizedChatRequest,
 ) -> Option<RedactionOutcome> {
@@ -177,12 +177,12 @@ pub async fn evaluate_request(
     let mut text_bytes = 0usize;
     walk::walk_request(req, &mut |_, text| text_bytes += text.len());
     if text_bytes <= INLINE_SCAN_MAX_BYTES {
-        return Some(run_pipeline(policy, &known, req, started));
+        return Some(run_pipeline(policy, &rules, &known, req, started));
     }
     let mut owned = req.clone();
     let owned_policy = policy.clone();
     let joined = tokio::task::spawn_blocking(move || {
-        let outcome = run_pipeline(&owned_policy, &known, &mut owned, started);
+        let outcome = run_pipeline(&owned_policy, &rules, &known, &mut owned, started);
         (owned, outcome)
     })
     .await;
@@ -233,11 +233,12 @@ fn elapsed_ms(started: std::time::Instant) -> u64 {
 /// Scan, then block / redact / shadow-check. Never panics.
 fn run_pipeline(
     policy: &policy::PrivacyPolicy,
+    rules: &RuleSet,
     known: &known::KnownCredentials,
     req: &mut NormalizedChatRequest,
     started: std::time::Instant,
 ) -> RedactionOutcome {
-    let findings = match guarded("scan", || scan_all(req, known)) {
+    let findings = match guarded("scan", || scan_all(req, rules, known)) {
         Ok(findings) => findings,
         Err(error) => return failed_outcome(policy.mode, error, started),
     };
@@ -246,7 +247,7 @@ fn run_pipeline(
     if report.blocked {
         return RedactionOutcome { report, map };
     }
-    match redact_and_check(req, &findings, policy, known) {
+    match redact_and_check(req, &findings, policy, rules, known) {
         Ok(redacted_map) => {
             report.redacted = redacted_map.redacted_count();
             map = redacted_map;
@@ -267,7 +268,7 @@ fn run_pipeline(
             categories: std::collections::HashMap::new(),
         };
         let mut copy = req.clone();
-        let result = redact_and_check(&mut copy, &findings, &shadow_policy, known);
+        let result = redact_and_check(&mut copy, &findings, &shadow_policy, rules, known);
         report.shadow = Some(match result {
             Ok(_) => Shadow {
                 ok: true,
@@ -288,6 +289,7 @@ fn redact_and_check(
     req: &mut NormalizedChatRequest,
     findings: &[Finding],
     policy: &policy::PrivacyPolicy,
+    rules: &RuleSet,
     known: &known::KnownCredentials,
 ) -> Result<RedactionMap, GuardError> {
     let wanted = findings
@@ -302,7 +304,7 @@ fn redact_and_check(
         return Ok(map);
     }
     guarded("guard", || {
-        guard::check(&original, req, &map, policy, shared_detectors(), known)
+        guard::check(&original, req, &map, policy, rules, known)
     })??;
     Ok(map)
 }
@@ -337,7 +339,11 @@ fn build_report(
     }
 }
 
-fn scan_all(req: &NormalizedChatRequest, known: &known::KnownCredentials) -> Vec<Finding> {
+fn scan_all(
+    req: &NormalizedChatRequest,
+    rules: &RuleSet,
+    known: &known::KnownCredentials,
+) -> Vec<Finding> {
     #[cfg(test)]
     {
         let mut forced = false;
@@ -346,15 +352,25 @@ fn scan_all(req: &NormalizedChatRequest, known: &known::KnownCredentials) -> Vec
         });
         assert!(!forced, "forced privacy scan panic");
     }
-    let mut findings = scan_request(req, shared_detectors());
+    scan_findings(req, rules, known)
+}
+
+/// Rule set and known credentials together, overlapping hits merged. The guard rescan uses
+/// this too, so it sees the same findings the scan saw.
+fn scan_findings(
+    req: &NormalizedChatRequest,
+    rules: &RuleSet,
+    known: &known::KnownCredentials,
+) -> Vec<Finding> {
+    let mut findings = rules.scan_request(req);
     findings.extend(known.scan_request(req));
-    findings
+    rules::dedupe_findings(findings)
 }
 
 /// Replaces every finding in `text` with `[REDACTED:<category>]`. Covers the personal-data
 /// detectors and the credentials known to Routrix. Used on stored text, whatever the mode.
-pub fn mask_text(text: &str, known: &known::KnownCredentials) -> String {
-    let mut hits = shared_detectors().scan_text(text);
+pub fn mask_text(text: &str, rules: &RuleSet, known: &known::KnownCredentials) -> String {
+    let mut hits = rules.scan_text(text);
     hits.extend(known.scan_text(text));
     hits.sort_by_key(|hit| (hit.range.start, std::cmp::Reverse(hit.range.end)));
     let mut out = String::with_capacity(text.len());

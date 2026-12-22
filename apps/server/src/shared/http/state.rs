@@ -14,7 +14,7 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
-        privacy::policy::PrivacyPolicy,
+        privacy::{RuleSet, policy::PrivacyPolicy},
         usage::PricingSyncCoordinator,
     },
     shared::{
@@ -88,9 +88,16 @@ pub(crate) struct ProductionState {
     pub(crate) privacy_cache: Arc<PrivacyCache>,
 }
 
+/// The policy and the rule set built from it. They are cached and replaced together, so a
+/// scan and its guard rescan never use rules from a different policy.
+pub(crate) struct ActivePrivacy {
+    pub(crate) policy: Arc<PrivacyPolicy>,
+    pub(crate) rules: Arc<RuleSet>,
+}
+
 #[derive(Default)]
 pub(crate) struct PrivacyCache {
-    policy: RwLock<Option<Arc<PrivacyPolicy>>>,
+    active: RwLock<Option<Arc<ActivePrivacy>>>,
     generation: AtomicU64,
 }
 
@@ -112,26 +119,37 @@ pub fn resolve_auth_config_path(path: PathBuf) -> PathBuf {
 
 impl ProductionState {
     /// Global privacy policy, cached. A missing or corrupt setting gives the default.
+    #[cfg(test)]
     pub(crate) async fn privacy_policy(&self) -> Arc<PrivacyPolicy> {
+        self.privacy_active().await.policy.clone()
+    }
+
+    /// The cached policy with its rule set.
+    pub(crate) async fn privacy_active(&self) -> Arc<ActivePrivacy> {
         let cache = &self.privacy_cache;
-        if let Some(policy) = cache.policy.read().ok().and_then(|g| g.clone()) {
-            return policy;
+        if let Some(active) = cache.active.read().ok().and_then(|g| g.clone()) {
+            return active;
         }
         let generation = cache.generation.load(Ordering::SeqCst);
-        let policy = Arc::new(self.load_privacy_policy().await);
-        if let Ok(mut guard) = cache.policy.write()
+        let policy = self.load_privacy_policy().await;
+        let rules = Arc::new(RuleSet::from_policy(&policy));
+        let active = Arc::new(ActivePrivacy {
+            policy: Arc::new(policy),
+            rules,
+        });
+        if let Ok(mut guard) = cache.active.write()
             && cache.generation.load(Ordering::SeqCst) == generation
         {
-            *guard = Some(policy.clone());
+            *guard = Some(active.clone());
         }
-        policy
+        active
     }
 
     /// Drops the cached policy. Call after a settings patch or restore/import.
     pub(crate) fn invalidate_privacy_policy(&self) {
         let cache = &self.privacy_cache;
         cache.generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut guard) = cache.policy.write() {
+        if let Ok(mut guard) = cache.active.write() {
             *guard = None;
         }
     }

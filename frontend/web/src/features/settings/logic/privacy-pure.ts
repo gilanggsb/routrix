@@ -7,7 +7,8 @@ export const PRIVACY_CATEGORIES = [
   'nik',
   'card',
   'ip',
-  'credential'
+  'credential',
+  'secret'
 ] as const;
 
 export type PrivacyCategory = (typeof PRIVACY_CATEGORIES)[number];
@@ -30,7 +31,8 @@ export const PRIVACY_CATEGORY_META: readonly PrivacyCategoryMeta[] = [
   { id: 'nik', label: 'NIK', description: 'Indonesian national ID numbers' },
   { id: 'card', label: 'Card', description: 'Payment card numbers' },
   { id: 'ip', label: 'IP address', description: 'IPv4 and IPv6 addresses' },
-  { id: 'credential', label: 'Credential', description: 'Provider and Routrix API keys' }
+  { id: 'credential', label: 'Credential', description: 'Provider and Routrix API keys' },
+  { id: 'secret', label: 'Secret', description: 'Other keys and tokens found by shape or custom rules' }
 ];
 
 export interface ModeChangeDialogState {
@@ -96,13 +98,14 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
       nik: 'log_only',
       card: 'log_only',
       ip: 'log_only',
-      credential: 'log_only'
+      credential: 'log_only',
+      secret: 'log_only'
     }
   };
 }
 
 /**
- * Recommended preset: credential block; email, phone, NIK and card redact; IP log_only.
+ * Recommended preset: credential block; secret, email, phone, NIK and card redact; IP log_only.
  * Matches PrivacyPolicy::recommended() on the server.
  */
 export function recommendedPrivacyPreset(
@@ -116,12 +119,13 @@ export function recommendedPrivacyPreset(
       nik: 'redact',
       card: 'redact',
       ip: 'log_only',
-      credential: 'block'
+      credential: 'block',
+      secret: 'redact'
     }
   };
 }
 
-/** Return a shallow copy of categories containing all six keys. */
+/** Return a shallow copy of categories containing all seven keys. */
 export function clonePrivacyCategories(categories: PrivacyCategories): PrivacyCategories {
   return {
     email: categories.email,
@@ -129,7 +133,8 @@ export function clonePrivacyCategories(categories: PrivacyCategories): PrivacyCa
     nik: categories.nik,
     card: categories.card,
     ip: categories.ip,
-    credential: categories.credential
+    credential: categories.credential,
+    secret: categories.secret
   };
 }
 
@@ -160,7 +165,7 @@ export function extractPrivacyFirewallConfig(
   return { mode: obj.mode, categories };
 }
 
-/** Build the PATCH /api/settings payload, always including all six categories. */
+/** Build the PATCH /api/settings payload, always including all seven categories. */
 export function buildPrivacyFirewallPatch(
   config: PrivacyFirewallConfig
 ): { privacyFirewall: PrivacyFirewallConfig } {

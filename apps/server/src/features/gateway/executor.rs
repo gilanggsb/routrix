@@ -13,14 +13,14 @@ use crate::{
     db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
     features::keys::check_key_token_quota,
     features::privacy::{
-        self, PrivacyReport, RedactionMap, RedactionOutcome, known::KnownCredentials,
+        self, PrivacyReport, RedactionMap, RedactionOutcome, RuleSet, known::KnownCredentials,
     },
     keys::ExternalKeyProvider,
     outbound::{OutboundByteStream, OutboundError},
     shared::console_log::{LogEntry, LogLevel, console_log, format_duration_ms},
     shared::http::{
-        ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc, headers_to_json,
-        map_db_error, map_outbound_error, next_detail_id,
+        ActivePrivacy, ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc,
+        headers_to_json, map_db_error, map_outbound_error, next_detail_id,
     },
 };
 
@@ -53,6 +53,8 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) redaction_map: Arc<RedactionMap>,
     /// Credentials known to Routrix, used to mask stored provider error previews.
     pub(super) known: KnownCredentials,
+    /// The rule set of the policy that scanned this request, used to mask stored text.
+    pub(super) rules: Arc<RuleSet>,
 }
 
 impl ExecutionContext<'_> {
@@ -105,8 +107,9 @@ pub(crate) async fn execute_gateway_chat(
     }
 
     // The request is redacted in place here, before the upstream body is rendered from it.
+    let active = state.privacy_active().await;
     let (privacy, redaction_map) =
-        match scan_privacy(state, db, &mut normalized_request, &connections).await {
+        match scan_privacy(db, &active, &mut normalized_request, &connections).await {
             Ok(Some(RedactionOutcome { report, map })) => (Some(report), Arc::new(map)),
             Ok(None) => (None, Arc::default()),
             Err(response) => return response,
@@ -134,6 +137,7 @@ pub(crate) async fn execute_gateway_chat(
         privacy,
         redaction_map,
         known,
+        rules: active.rules.clone(),
     };
 
     if let Some(report) = ctx.privacy.as_ref() {
@@ -176,12 +180,12 @@ pub(crate) async fn execute_gateway_chat(
 /// Scans the request under the global policy and redacts it in place when the policy
 /// says so. `Ok(None)` means the firewall is off.
 async fn scan_privacy(
-    state: &ProductionState,
     db: &Arc<Database>,
+    active: &ActivePrivacy,
     normalized: &mut NormalizedChatRequest,
     connections: &[crate::features::models::candidate_repo::DecryptedConnection],
 ) -> Result<Option<RedactionOutcome>, Response> {
-    let policy = state.privacy_policy().await;
+    let policy = &active.policy;
     if policy.mode == privacy::policy::Mode::Off {
         return Ok(None);
     }
@@ -189,7 +193,7 @@ async fn scan_privacy(
     if let Err(error) = known.confirm_gateway_keys(db, normalized).await {
         return Err(map_db_error(error).into_response());
     }
-    Ok(privacy::evaluate_request(&policy, known, normalized).await)
+    Ok(privacy::evaluate_request(policy, active.rules.clone(), known, normalized).await)
 }
 
 /// One console line per request with findings. Category counts only, never values.

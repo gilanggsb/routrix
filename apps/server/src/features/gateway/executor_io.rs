@@ -21,7 +21,7 @@ use crate::{
 };
 
 use crate::features::privacy::{
-    PrivacyReport, RedactionMap, RestoreStats, known::KnownCredentials, mask_text,
+    PrivacyReport, RedactionMap, RestoreStats, RuleSet, known::KnownCredentials, mask_text,
     restore_client_json,
 };
 
@@ -235,8 +235,13 @@ pub(super) async fn record_client_error_detail(
 ) -> Option<String> {
     let status = byte_stream.status;
     let resp_headers_json = headers_to_json(&byte_stream.headers);
-    let body_preview =
-        collect_error_body_preview(byte_stream, MAX_ERROR_BODY_PREVIEW_BYTES, &ctx.known).await;
+    let body_preview = collect_error_body_preview(
+        byte_stream,
+        MAX_ERROR_BODY_PREVIEW_BYTES,
+        &ctx.rules,
+        &ctx.known,
+    )
+    .await;
     // Preview is already scrubbed by `collect_error_body_preview`.
     let body_text = body_preview.as_ref().map(|body| match body {
         Value::String(text) => text.clone(),
@@ -310,11 +315,15 @@ const PREVIEW_MASK_MARGIN_BYTES: usize = 8192;
 const PREVIEW_TAIL_GUARD_BYTES: usize = 512;
 
 /// Masks every string inside a parsed JSON value.
-fn mask_value_strings(value: &mut Value, known: &KnownCredentials) {
+fn mask_value_strings(value: &mut Value, rules: &RuleSet, known: &KnownCredentials) {
     match value {
-        Value::String(text) => *text = mask_text(text, known),
-        Value::Array(items) => items.iter_mut().for_each(|v| mask_value_strings(v, known)),
-        Value::Object(map) => map.values_mut().for_each(|v| mask_value_strings(v, known)),
+        Value::String(text) => *text = mask_text(text, rules, known),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|v| mask_value_strings(v, rules, known)),
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|v| mask_value_strings(v, rules, known)),
         _ => {}
     }
 }
@@ -349,6 +358,7 @@ fn whole_token_end(text: &str) -> usize {
 async fn collect_error_body_preview(
     mut stream: OutboundByteStream,
     max_bytes: usize,
+    rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Option<Value> {
     let read_limit = max_bytes + PREVIEW_MASK_MARGIN_BYTES;
@@ -386,10 +396,10 @@ async fn collect_error_body_preview(
     let too_long = read_cut || buf.len() > max_bytes;
     if !too_long && let Ok(mut parsed) = serde_json::from_str::<Value>(trimmed) {
         scrub_inline_secrets_in_value(&mut parsed);
-        mask_value_strings(&mut parsed, known);
+        mask_value_strings(&mut parsed, rules, known);
         return Some(parsed);
     }
-    let masked = mask_text(&scrub_inline_error_secrets(trimmed), known);
+    let masked = mask_text(&scrub_inline_error_secrets(trimmed), rules, known);
     if masked.len() <= max_bytes && !read_cut && !too_long {
         return Some(Value::String(masked));
     }

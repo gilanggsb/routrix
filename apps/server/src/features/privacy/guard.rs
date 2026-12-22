@@ -20,7 +20,7 @@ use super::policy::{Action, PrivacyPolicy};
 use super::redact::{RedactionMap, add_system_hint};
 use super::types::{Category, FieldPath, Segment};
 use super::walk::walk_request;
-use super::{Detectors, scan_request};
+use super::{RuleSet, scan_findings};
 use crate::features::gateway::translate::{FormatLabel, render_request};
 use crate::translate::NormalizedChatRequest;
 
@@ -158,14 +158,14 @@ pub fn check(
     redacted: &NormalizedChatRequest,
     map: &RedactionMap,
     policy: &PrivacyPolicy,
-    detectors: &Detectors,
+    rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<(), GuardError> {
     #[cfg(test)]
     forced_failure(redacted)?;
     check_render(redacted)?;
     check_tool_arguments(original, redacted)?;
-    check_rescan(redacted, policy, detectors, known)?;
+    check_rescan(redacted, policy, rules, known)?;
     check_roundtrip(original, redacted, map)
 }
 
@@ -230,11 +230,10 @@ fn check_tool_arguments(
 fn check_rescan(
     redacted: &NormalizedChatRequest,
     policy: &PrivacyPolicy,
-    detectors: &Detectors,
+    rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<(), GuardError> {
-    let mut findings = scan_request(redacted, detectors);
-    findings.extend(known.scan_request(redacted));
+    let findings = scan_findings(redacted, rules, known);
     match findings
         .iter()
         .find(|f| policy.action_for(f.category) == Some(Action::Redact))
