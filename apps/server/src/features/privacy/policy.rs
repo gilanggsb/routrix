@@ -127,6 +127,16 @@ impl PrivacyPolicy {
         }
     }
 
+    /// Action for one finding. Same as `action_for`, except heuristic hits never block: a
+    /// guess is redacted, not rejected.
+    pub fn action_for_finding(&self, finding: &super::types::Finding) -> Option<Action> {
+        let action = self.action_for(finding.category)?;
+        if action == Action::Block && finding.rule_id == super::heuristic::RULE_ID {
+            return Some(Action::Redact);
+        }
+        Some(action)
+    }
+
     /// Strict parse of the `privacyFirewall` value. `Err` means the shape is invalid.
     pub fn from_value(value: &Value) -> Result<Self, ()> {
         let object = value.as_object().ok_or(())?;

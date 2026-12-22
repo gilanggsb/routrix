@@ -236,7 +236,7 @@ fn check_rescan(
     let findings = scan_findings(redacted, rules, known);
     match findings
         .iter()
-        .find(|f| policy.action_for(f.category) == Some(Action::Redact))
+        .find(|f| policy.action_for_finding(f) == Some(Action::Redact))
     {
         Some(found) => Err(GuardError::new("guard", GuardReason::RescanFoundValue)
             .at(&found.field)

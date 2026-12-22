@@ -222,7 +222,7 @@ struct Span {
 fn spans_by_field(findings: &[Finding], policy: &PrivacyPolicy) -> HashMap<FieldPath, Vec<Span>> {
     let mut grouped: HashMap<FieldPath, Vec<(Range<usize>, Category)>> = HashMap::new();
     for finding in findings {
-        if policy.action_for(finding.category) == Some(Action::Redact) {
+        if policy.action_for_finding(finding) == Some(Action::Redact) {
             grouped
                 .entry(finding.field.clone())
                 .or_default()

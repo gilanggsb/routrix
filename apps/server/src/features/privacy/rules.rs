@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use super::heuristic;
 use super::pii::{Detectors, TextHit};
 use super::policy::PrivacyPolicy;
 use super::types::{Category, FieldPath, Finding};
@@ -24,7 +25,6 @@ pub struct RuleSet {
     pii: &'static Detectors,
     #[cfg(test)]
     test_detectors: Vec<fn(&str) -> Vec<TextHit>>,
-    // Slot (T2): key-shape heuristic detector, category `secret`, rule id `heuristic-key-shape`.
     // Slot (T3): compiled custom rules from the policy, category chosen per rule.
 }
 
@@ -62,7 +62,8 @@ impl RuleSet {
     /// credentials.
     pub fn scan_text(&self, text: &str) -> Vec<TextHit> {
         let mut hits = self.pii.scan_text(text);
-        // Slots: extend `hits` with heuristic and custom rule hits here.
+        hits.extend(heuristic::scan_text(text));
+        // Slot (T3): extend `hits` with custom rule hits here.
         #[cfg(test)]
         for detector in &self.test_detectors {
             hits.extend(detector(text));

@@ -1,4 +1,5 @@
 pub mod guard;
+pub mod heuristic;
 pub mod known;
 pub mod pii;
 pub mod policy;
@@ -12,6 +13,8 @@ pub mod walk;
 
 #[cfg(test)]
 mod guard_tests;
+#[cfg(test)]
+mod heuristic_tests;
 #[cfg(test)]
 mod known_tests;
 #[cfg(test)]
@@ -259,7 +262,7 @@ fn run_pipeline(
     }
     let has_log_only = findings
         .iter()
-        .any(|f| policy.action_for(f.category) == Some(policy::Action::LogOnly));
+        .any(|f| policy.action_for_finding(f) == Some(policy::Action::LogOnly));
     if report.redacted == 0 && has_log_only {
         // Every finding is redacted on the copy, whatever the category action: the
         // point is to find redaction bugs before an admin turns redaction on.
@@ -294,7 +297,7 @@ fn redact_and_check(
 ) -> Result<RedactionMap, GuardError> {
     let wanted = findings
         .iter()
-        .any(|f| policy.action_for(f.category) == Some(policy::Action::Redact));
+        .any(|f| policy.action_for_finding(f) == Some(policy::Action::Redact));
     if !wanted {
         return Ok(RedactionMap::default());
     }
@@ -320,7 +323,7 @@ fn build_report(
         let key = format!("{}:{}", finding.category.as_str(), finding.rule_id);
         *counts.entry(key).or_insert(0u32) += 1;
         // Only `Block` rejects.
-        if policy.action_for(finding.category) == Some(policy::Action::Block)
+        if policy.action_for_finding(finding) == Some(policy::Action::Block)
             && !blocked_types.contains(&finding.category.as_str())
         {
             blocked_types.push(finding.category.as_str());
