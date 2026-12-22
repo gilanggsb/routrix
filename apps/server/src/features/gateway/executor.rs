@@ -32,6 +32,7 @@ use super::{
         build_upstream_request, elapsed_ms, finish_successful_candidate, provider_endpoint_url,
         record_client_error_detail,
     },
+    stream_peek::{Replay, peek_stream},
     translate::{FormatLabel, translate_request},
 };
 
@@ -251,6 +252,7 @@ async fn run_candidate_loop(
 
     let total = candidates.len();
     for (index, candidate) in candidates.into_iter().enumerate() {
+        let has_next = index + 1 < total;
         if let Some(guard) = monitoring.as_ref() {
             guard.attempt(&candidate);
             // Monitoring only: a failed lookup must not fail the request.
@@ -270,24 +272,45 @@ async fn run_candidate_loop(
         {
             AttemptControl::RetryNext(status, detail) => (status, detail),
             AttemptControl::Respond(resp) => return resp,
-            AttemptControl::Ready(byte_stream, guard) => {
-                match finish_successful_candidate(
-                    ctx,
-                    &candidate,
-                    byte_stream,
-                    guard,
-                    client_wants_stream,
-                    permit.clone(),
-                    monitoring,
-                )
-                .await
-                {
+            AttemptControl::Ready(mut byte_stream, guard) => {
+                // Held back only while another candidate can still take over.
+                let peeked = if client_wants_stream && has_next {
+                    peek_stream(
+                        &mut byte_stream,
+                        candidate.format,
+                        ctx.client_format,
+                        ctx.state.stream_limits,
+                    )
+                    .await
+                } else {
+                    Ok(Replay::new())
+                };
+                let finished = match peeked {
+                    Ok(replay) => {
+                        finish_successful_candidate(
+                            ctx,
+                            &candidate,
+                            byte_stream,
+                            guard,
+                            client_wants_stream,
+                            permit.clone(),
+                            monitoring,
+                            replay,
+                        )
+                        .await
+                    }
+                    Err(detail) => {
+                        guard.finish_error();
+                        byte_stream.finish_cleanup().await;
+                        Err(detail)
+                    }
+                };
+                match finished {
                     Ok(response) => return response,
                     Err(detail) => (Some(StatusCode::BAD_GATEWAY), Some(detail.to_owned())),
                 }
             }
         };
-        let has_next = index + 1 < total;
         if has_next && let Some(guard) = monitoring.as_ref() {
             guard.fallback(status);
         }

@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Instant};
 use axum::{
     Json,
     body::HttpBody,
-    http::{StatusCode, header::CONTENT_TYPE},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ use super::{
     admission,
     executor::ExecutionContext,
     monitoring::{is_upstream_failure, output_tokens},
+    stream_peek::{Replay, is_event_stream},
     streaming::{StreamResponseContext, stream_gateway_response},
     translate::{
         FormatLabel, aggregate_sse_to_client_json, extract_usage_tokens_with_cached,
@@ -208,12 +209,9 @@ pub(super) async fn finish_successful_candidate(
     client_wants_stream: bool,
     permit: Option<admission::Ownership>,
     monitoring: &mut Option<MonitoringGuard>,
+    replay: Replay,
 ) -> Result<Response, &'static str> {
-    let upstream_is_sse = byte_stream
-        .headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+    let upstream_is_sse = is_event_stream(&byte_stream.headers);
     let resp_headers_json = headers_to_json(&byte_stream.headers);
 
     if client_wants_stream {
@@ -248,6 +246,7 @@ pub(super) async fn finish_successful_candidate(
                 request_id: ctx.request_id.clone(),
                 started: ctx.started,
             },
+            replay,
         );
         return Ok(response);
     }

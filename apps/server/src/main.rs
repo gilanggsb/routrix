@@ -531,6 +531,7 @@ fn resolve_stream_limits(env: impl Fn(&str) -> Option<OsString>) -> Result<Strea
             .map_or(defaults.idle_timeout, Duration::from_secs),
         max_event_bytes: bytes(STREAM_MAX_EVENT_BYTES_ENV)?.unwrap_or(defaults.max_event_bytes),
         max_total_bytes: bytes(STREAM_MAX_TOTAL_BYTES_ENV)?,
+        first_content_timeout: defaults.first_content_timeout,
     })
 }
 

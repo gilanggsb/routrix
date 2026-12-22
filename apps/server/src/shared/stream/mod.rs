@@ -23,6 +23,9 @@ pub struct StreamLimits {
     pub max_event_bytes: usize,
     /// Total size of a relayed stream; `None` is unlimited.
     pub max_total_bytes: Option<usize>,
+    /// Longest a stream is held back, waiting for its first content, while
+    /// another candidate remains.
+    pub first_content_timeout: Duration,
 }
 
 impl Default for StreamLimits {
@@ -32,6 +35,7 @@ impl Default for StreamLimits {
             idle_timeout: Duration::from_secs(120),
             max_event_bytes: DEFAULT_MAX_EVENT_BYTES,
             max_total_bytes: None,
+            first_content_timeout: Duration::from_secs(10),
         }
     }
 }

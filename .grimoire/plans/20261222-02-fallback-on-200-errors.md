@@ -30,7 +30,7 @@ Path relatif ke `apps/server/src/`.
 - Edge cases: tidak ada kandidat lagi: `502` seperti sekarang; semua gagal: satu log akhir; pencatatan usage gagal: tetap `503`, tidak dicoba ulang; percobaan gagal: tidak tercatat sebagai usage sukses
 - Verify: `cargo test --workspace --offline --locked` -> lulus
 
-### [ ] T2. Fallback untuk stream sebelum isi pertama
+### [x] T2. Fallback untuk stream sebelum isi pertama
 
 - CODER: native
 - Waits on: T1

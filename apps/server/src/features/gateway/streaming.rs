@@ -1,6 +1,6 @@
 //! SSE upstream-to-client streaming relay and asynchronous usage logging.
 
-use std::{sync::Arc, time::Instant};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 
 use axum::{
     body::Body,
@@ -33,6 +33,7 @@ use super::{
     admission::{self, Ownership},
     executor_io::{build_usage_meta, elapsed_ms},
     monitoring::{has_content, is_upstream_failure, output_tokens},
+    stream_peek::Replay,
     translate::{
         FormatLabel, SseToolArgsTraceAccumulator, StreamFailure, StreamTranslatorState, done_frame,
         error_frame, extract_sse_usage_tokens, extract_usage_tokens_with_cached,
@@ -83,6 +84,8 @@ struct StreamRelayState {
     upstream_finished: bool,
     failure: Option<StreamFailure>,
     raw_json_buf: Vec<u8>,
+    /// Upstream items already read while the stream was held back.
+    replay: VecDeque<Result<Bytes, OutboundError>>,
     tool_schema_trace: Option<SseToolArgsTraceAccumulator>,
 }
 
@@ -97,6 +100,7 @@ pub(super) fn stream_gateway_response(
     mut upstream_stream: OutboundByteStream,
     owner: Option<Ownership>,
     mut ctx: StreamResponseContext,
+    replay: Replay,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::convert::Infallible>>(32);
     let relay_owner = owner.clone();
@@ -113,6 +117,7 @@ pub(super) fn stream_gateway_response(
                     )
                 })
                 .flatten(),
+            replay,
             ..StreamRelayState::default()
         };
         let reached_eof = relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
@@ -236,12 +241,15 @@ async fn relay_upstream_chunks(
     relay: &mut StreamRelayState,
 ) -> bool {
     while relay.failure.is_none() || ctx.client_format == ctx.upstream_format {
-        let next = tokio::select! {
-            _ = tx.closed(), if !relay.done_forwarded => {
-                relay.disconnected = true;
-                break;
-            }
-            chunk = upstream_stream.rx.recv() => chunk,
+        let next = match relay.replay.pop_front() {
+            Some(item) => Some(item),
+            None => tokio::select! {
+                _ = tx.closed(), if !relay.done_forwarded => {
+                    relay.disconnected = true;
+                    break;
+                }
+                chunk = upstream_stream.rx.recv() => chunk,
+            },
         };
         let Some(item) = next else {
             return true;
@@ -356,42 +364,52 @@ async fn finalize_stream_tail(
         return;
     }
 
-    let up_json = serde_json::from_slice::<Value>(&relay.raw_json_buf).ok();
-    if is_upstream_failure(ctx.upstream_format, None, up_json.as_ref()) {
-        fail(tx, ctx, relay, StreamFailure::UpstreamError).await;
-        return;
-    }
-    if let Some(up_json) = up_json
-        && let Ok(client_json) =
-            translate_response(ctx.upstream_format, ctx.client_format, &up_json)
-    {
-        let (p, c, cached) = extract_usage_tokens_with_cached(ctx.client_format, &client_json);
-        let reported = output_tokens(ctx.upstream_format, &up_json);
-        relay.prompt_tokens = p;
-        relay.completion_tokens = c;
-        relay.cached_tokens = cached;
-        for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
-            let terminal = is_client_terminal(ctx.client_format, &frame);
-            let content = ctx.monitoring.is_some()
-                && serde_json::from_str::<Value>(&frame.data)
-                    .ok()
-                    .is_some_and(|value| {
-                        has_content(ctx.client_format, frame.event.as_deref(), &value)
-                    });
-            if !send_frame(tx, ctx, Bytes::from(frame.to_sse_bytes()), content).await {
-                relay.disconnected = true;
-                break;
+    match read_json_body(ctx.upstream_format, ctx.client_format, &relay.raw_json_buf) {
+        Ok((up_json, client_json)) => {
+            let (p, c, cached) = extract_usage_tokens_with_cached(ctx.client_format, &client_json);
+            let reported = output_tokens(ctx.upstream_format, &up_json);
+            relay.prompt_tokens = p;
+            relay.completion_tokens = c;
+            relay.cached_tokens = cached;
+            for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
+                let terminal = is_client_terminal(ctx.client_format, &frame);
+                let content = ctx.monitoring.is_some()
+                    && serde_json::from_str::<Value>(&frame.data)
+                        .ok()
+                        .is_some_and(|value| {
+                            has_content(ctx.client_format, frame.event.as_deref(), &value)
+                        });
+                if !send_frame(tx, ctx, Bytes::from(frame.to_sse_bytes()), content).await {
+                    relay.disconnected = true;
+                    break;
+                }
+                relay.done_forwarded |= terminal;
             }
-            relay.done_forwarded |= terminal;
+            // Relaying synthesized frames does not measure the upstream's generation time.
+            if let (Some(monitoring), Some(tokens)) = (&ctx.monitoring, reported) {
+                monitoring.stream_usage(tokens, None);
+            }
+            relay.upstream_finished = true;
         }
-        // Relaying synthesized frames does not measure the upstream's generation time.
-        if let (Some(monitoring), Some(tokens)) = (&ctx.monitoring, reported) {
-            monitoring.stream_usage(tokens, None);
-        }
-        relay.upstream_finished = true;
-    } else {
-        fail(tx, ctx, relay, StreamFailure::InvalidStream).await;
+        Err(failure) => fail(tx, ctx, relay, failure).await,
     }
+}
+
+/// Reads the whole JSON body an upstream sent for a stream request: its own
+/// JSON and the client's, or why it is no answer.
+pub(super) fn read_json_body(
+    upstream_format: FormatLabel,
+    client_format: FormatLabel,
+    body: &[u8],
+) -> Result<(Value, Value), StreamFailure> {
+    let up_json =
+        serde_json::from_slice::<Value>(body).map_err(|_| StreamFailure::InvalidStream)?;
+    if is_upstream_failure(upstream_format, None, Some(&up_json)) {
+        return Err(StreamFailure::UpstreamError);
+    }
+    let client_json = translate_response(upstream_format, client_format, &up_json)
+        .map_err(|_| StreamFailure::InvalidStream)?;
+    Ok((up_json, client_json))
 }
 
 async fn record_stream_usage(
@@ -569,7 +587,7 @@ fn is_client_terminal(format: FormatLabel, frame: &SseFrame) -> bool {
 
 /// Whether the upstream marked its answer as finished. OpenAI upstreams may
 /// send `finish_reason` without `[DONE]`.
-fn is_upstream_terminal(format: FormatLabel, frame: &SseFrame) -> bool {
+pub(super) fn is_upstream_terminal(format: FormatLabel, frame: &SseFrame) -> bool {
     if format != FormatLabel::OpenAi {
         return is_client_terminal(format, frame);
     }
@@ -707,6 +725,7 @@ mod tests {
                 request_id: h.request_id.clone(),
                 started: Instant::now(),
             },
+            Replay::new(),
         );
         (up_tx, resp.into_body().into_data_stream())
     }
