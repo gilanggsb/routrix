@@ -212,7 +212,7 @@ Alternatives considered: Kingfisher (MongoDB, Rust, Apache-2.0) imports the Bett
 
 ### Credentials known to Routrix
 
-Routrix stores the upstream keys of all providers and its own API keys. All those values go into a separate Aho-Corasick automaton and are matched exactly, whatever their format, including vendors that are not in the catalog. Category `secret`, rule id `routrix-known-credential`, default `block`, because there is no valid reason to send gateway credentials to a provider.
+Routrix stores the upstream keys of all providers and its own API keys. All those values go into a separate Aho-Corasick automaton and are matched exactly, whatever their format, including vendors that are not in the catalog. Category `credential`, rule id `routrix-known-credential`, default `block`, because there is no valid reason to send gateway credentials to a provider.
 
 - The automaton is rebuilt when a key is added, changed, or deleted. Values are held in a type that is zeroized on drop.
 - Values shorter than 12 characters are skipped so they do not match normal text.
@@ -220,29 +220,102 @@ Routrix stores the upstream keys of all providers and its own API keys. All thos
 
 ### Custom rules
 
-For internal formats or vendors that are not in the catalog yet, admins add their own rules on the Privacy page:
+Status: shipped in phase 3a. For internal formats or vendors that are not in the catalog, admins add their own rules in the Settings card (see Settings card below). Rules live in `privacyFirewall.customRules`:
 
 ```json
-{"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret"}
+{"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret", "enabled": true}
 ```
 
-- `keywords` is required and goes into the same Aho-Corasick prefilter, so custom rules do not slow down unrelated text.
-- The regex compiles with the same size limit as the catalog. Rules that fail to compile or are too large are rejected on save.
-- Custom rules skip the `tokenRatio` filter, because the admin already knows the format.
-- Each rule can be tested directly in the Test text tab before saving.
+Schema:
+
+- `id` is required: a slug of lowercase letters, digits, `-` or `_`, starting with a letter or digit, at most 40 bytes. It must be unique. Findings show it as `custom-<id>`.
+- `keywords` is required: 1 to 20 strings, each 3 to 100 characters after trim. They go into one Aho-Corasick automaton (ASCII case-insensitive). A rule's regex only runs on text that holds one of its keywords.
+- `regex` is required: 1 to 500 bytes. Empty matches are ignored.
+- `category` is required: one of `email`, `phone`, `nik`, `card`, `ip`, `credential`, `secret`. The action comes from the policy action of that category. A rule has no mode of its own.
+- `enabled` is optional and defaults to `true`.
+- Any other field is rejected.
+- At most 50 rules per policy.
+
+Regex compile: ASCII mode first (`unicode(false)`). If that fails (for example the pattern uses `.` or `\w` in a way that needs Unicode), it compiles again in Unicode mode. Both attempts use the same limits: compiled size 1 MiB and DFA size 4 MiB. A rule that fails both is invalid.
+
+Validation errors name the rule id and a fixed reason. They never include the keyword, regex, or text. Reasons are:
+
+- `id is required`, `id must be a slug of lowercase letters, digits, '-' or '_' (max 40)`, `duplicate id`
+- `unknown field`
+- `keywords must be a list`, `keywords must hold 1 to 20 entries`, `keywords must be strings`, `each keyword needs 3 to 100 characters`
+- `regex must be 1 to 500 characters`, `regex does not compile or is too large`
+- `category is required`, `unknown category`
+- `enabled must be true or false`
+- `at most 50 rules`, `customRules must be a list`, `rule must be an object`
+
+Save (settings PATCH) is strict: one invalid rule rejects the whole policy with 400. Loading a stored policy is lenient: an invalid or duplicate stored rule is skipped with a warning (rule id and reason only), and the rest of the policy, including every other rule and all category actions, stays enforced.
+
+Custom rules skip the `tokenRatio` filter, because the admin already knows the format.
 
 ### Key-shape heuristic
 
-Catches vendor keys that are not in the catalog and have no custom rule yet, based on the common shape “vendor prefix, environment marker, random value”:
+Status: shipped in phase 3a. It catches vendor keys that have no catalog rule and no custom rule, based on the shape “vendor prefix, up to two short segments, separator, long random value” (for example `sk-ont-...`, `wz-ut-...`, `xyz_live_...`). Code: `apps/server/src/features/privacy/heuristic.rs`.
+
+Regex (applied to every scanned string):
 
 ```
-\b[a-z]{2,6}[_-](live|test|prod|dev|ult|st|sk|pk|rk|key|tok)[_-][A-Za-z0-9]{8,}\b
+\b[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,10}){0,2}[-_]([A-Za-z0-9]{20,})\b
 ```
 
-- Rule id `heuristic-key-shape`, category `secret`, default `log_only` because it can catch function or variable names by mistake (for example `get_live_status_handler`).
-- Extra filters to cut false positives: the value part must mix letters and digits or pass `tokenRatio`, and candidates that are plain `snake_case` identifiers (all segments are English words) are dropped.
-- The prefilter uses environment-marker keywords (`_live_`, `-live-`, `_test_`, and so on), so the heuristic uses the same Aho-Corasick flow.
-- Heuristic findings show in the Findings tab with a **Make custom rule** button, which fills the custom rule form with the found prefix (for example `wz_live_`). After confirmation, the custom rule can be set to `redact` or `block`, while the heuristic stays at `log_only`.
+The shape alone matches many identifiers, so a hit must pass these filters:
+
+- The value (capture group 1) is at least 20 characters.
+- The value mixes letters and digits. Letters only (a long word) and digits only (a number) are dropped. The exception is an all-hex value of 24 or more characters.
+- The Shannon entropy of the value is at least 3.0 bits per character.
+- The match is not next to `/`, `+`, or `\` (paths, URL segments, base64 runs).
+
+Behavior:
+
+- Rule id `heuristic-key-shape`, category `secret`. There is no keyword prefilter: the regex runs on all text.
+- The action follows the `secret` category. A heuristic finding is never blocked: if the category action is `block`, the finding is redacted instead, because it is a guess. `log_only` and `redact` apply as set.
+- The Recommended preset sets `secret` to `redact`, so heuristic hits are replaced by `<RTX_SECRET_n>`.
+- The Make custom rule button and heuristic prefix table from the original design are not built yet.
+
+Known limit: the random part only allows letters and digits. A key that has `-` or `_` inside the random part can match only up to the first separator, so only a part of it is redacted. Add a custom rule for such a vendor.
+
+### Categories `credential` and `secret`
+
+Both categories use the placeholder `<RTX_SECRET_n>`, but they come from different sources:
+
+- `credential`: values Routrix knows exactly (provider keys and Routrix API keys, rule id `routrix-known-credential`). Recommended preset: `block`.
+- `secret`: keys and tokens found by shape (the heuristic) or by custom rules. Routrix does not know them. Recommended preset: `redact`.
+
+Default policy: every category `log_only`.
+
+### Overlapping findings
+
+Several detectors can match the same text. Findings that overlap in one field are merged into one finding per merged span (`dedupe_findings` in `rules.rs`):
+
+1. The winner has the strictest action under the policy (block, then redact, then log only), so a weak rule never downgrades a block.
+2. Tie: priority `credential` > custom rules and other `secret` rules > heuristic > personal data (PII).
+3. Tie: the longest match, then the earliest finding.
+
+The winner's range grows to cover the whole merged span, so no fragment of a loser stays in the text.
+
+### Test text endpoint
+
+`POST /api/privacy/scan` previews what the rules find in pasted text.
+
+- Needs a dashboard session and a CSRF token, like other mutating dashboard routes.
+- Body: `{"text": "...", "rules": [...]}`. `rules` is optional. If present, it replaces the saved custom rules for this scan only (unsaved edits), validated like a save. A bad rule returns 400 with `ruleId` and a fixed `reason`. Any other field in the body is rejected.
+- `text` is at most 64 KB (UTF-8 bytes), otherwise the request fails as too large. The whole body is limited to 256 KB.
+- Response: `findings` (each with `category`, `ruleId`, `start`, `end`, `action`), `counts` (`total`, `byCategory`), and `offsets: "utf16"`. Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
+- Findings are merged with the same dedupe as the gateway. `action` is the action under the active policy (`off`, `log_only`, `redact`, `block`).
+- Credentials known to Routrix are not part of the preview. The endpoint checks rules, not the secrets in the database.
+- The text is scanned in memory and dropped. It is never logged, traced, stored, or echoed back in an error. The response holds positions and rule ids only.
+
+### Settings card
+
+The Settings card (phase 1 and 2) now has:
+
+- A `secret` row in the category table, next to the other categories.
+- A custom rules editor: list of rules, and a form with id, keywords (one per line), regex, category, and enabled. The Recommended preset does not touch custom rules.
+- A Test text box: paste text, press scan, and see the findings with ranges, categories, rule ids, and actions. It sends the unsaved rules from the editor, so a rule can be tested before saving.
 
 ### Personal data: own patterns
 
@@ -269,10 +342,10 @@ Policy shape (JSON):
 ```json
 {
   "mode": "redact",
-  "categories": {"secret": "redact", "email": "redact", "phone": "redact", "nik": "redact", "card": "redact", "ip": "log_only"},
+  "categories": {"credential": "block", "secret": "redact", "email": "redact", "phone": "redact", "nik": "redact", "card": "redact", "ip": "log_only"},
   "disabledRules": ["generic-api-key"],
   "allowlist": {"literals": ["support@perusahaan.co.id"], "regex": ["^sk-test-"]},
-  "customRules": [{"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret", "mode": "redact", "enabled": true}],
+  "customRules": [{"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret", "enabled": true}],
   "systemHint": true,
   "onGuardFailure": "fail_closed"
 }
@@ -282,7 +355,7 @@ Policy shape (JSON):
 - Global settings are stored as JSON in the `settings` table under the `privacyFirewall` key, with no migration.
 - Per-key overrides are stored in a new `apiKeys.privacyPolicy` column through a migration (schema version bump). NULL means use global.
 - The dashboard Local Chat has no key and uses the global settings.
-- Default for existing and new installs: `log_only`, which records findings but does not change traffic. The Settings card warns while the mode is not `off`, and a confirmation dialog appears on every mode change. The dashboard offers a “Recommended” preset (phase 1: Routrix credentials block, the rest log\_only; from phase 2: all categories redact, IP log\_only).
+- Default for existing and new installs: `log_only`, which records findings but does not change traffic. The Settings card warns while the mode is not `off`, and a confirmation dialog appears on every mode change. The dashboard offers a “Recommended” preset (phase 1: Routrix credentials block, the rest log\_only; from phase 2: all categories redact, IP log\_only; from phase 3a: credential block, secret redact).
 
 ## Logs and dashboard
 
@@ -425,7 +498,8 @@ Detection ships first, so false-positive data comes from real traffic before any
 | --- | --- | --- |
 | 1. Detection | Parse-once refactor, `privacy` module, EMAIL, PHONE, NIK, CARD, IP patterns, credentials known to Routrix, global policy with `off`, `log_only`, `block`, request detail records, error-preview scrub, Settings card with warning and confirmation dialog, Usage badge, fix for `tool_calls` in the OpenAI Chat stream fallback. Plan: `.grimoire/plans/20261221-01-privacy-firewall-phase1.md` | No planted value in the DB or logs in any mode, `block` sends nothing upstream, existing gateway tests unchanged |
 | 2. Reversible redaction | Placeholders, `RedactionMap`, restorer for JSON and SSE in 3 client formats, runtime guards, `onGuardFailure`, shadow round-trip check in `log_only`, system hint | Round trip for 3 client formats times 3 provider formats, streams split at every byte position, `proptest` round trip |
-| 3. Secret catalog | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` and `failsTokenEfficiency`, `FilterExpr` inventory, key-shape heuristic, custom rules, per-message cache | 1,766-case suite in CI, 100 KB benchmark under 5 ms |
+| 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and Test text. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
+| 3b. Secret catalog | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken (`failsTokenEfficiency`), `FilterExpr` inventory and implementation, per-message cache | 1,766-case suite in CI, 100 KB benchmark under 5 ms |
 | 4. Per-key policy and Privacy page | Schema v8 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job | Migration and import tests, Findings tab reads only aggregate tables |
 | 5. Optional NER and tuning | `Detector` trait for external detectors (Presidio HTTP adapter or GLiNER through `gline-rs` behind a Cargo feature), looser placeholder matching, noisy-rule tuning | Indonesian names and addresses, RAM and latency measured, request detail data from real use |
 
@@ -471,7 +545,7 @@ Settled on Dec 21, 2026:
 Settled for phase 2 (Dec 21, 2026):
 
 - Placeholder format is `<RTX_<TYPE>_<n>>` (for example `<RTX_EMAIL_1>`). NIK and card numbers are redacted, and the placeholder keeps the last 4 digits (`<RTX_CARD_1_4321>`).
-- Mode is `off | log_only | redact | block`; each category is `log_only | redact | block`. The "Recommended" preset: credential `block`; email, phone, NIK, card `redact`; IP `log_only`. The default install stays `log_only`.
+- Mode is `off | log_only | redact | block`; each category is `log_only | redact | block`. The "Recommended" preset: credential `block`; secret (from phase 3a), email, phone, NIK, card `redact`; IP `log_only`. The default install stays `log_only`.
 - Streaming stays real time: a short tail is held back only while it can still become a placeholder.
 - A request-side guard failure rejects the request (`privacy_internal_error`); there is no `fail_open`. The admin sees it as a server warn log, `guardError` in the request detail, a red "privacy error" badge in Usage, and the request id in the client error.
 - In `log_only`, a shadow check runs redact and restore silently and records the result (`shadow`); the original is sent.

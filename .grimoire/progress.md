@@ -3,7 +3,21 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-Latest plan: .grimoire/plans/20261221-02-privacy-firewall-phase2.md (done)
+Latest plan: .grimoire/plans/20261222-02-privacy-firewall-phase3a.md (done)
+
+## Done: Privacy firewall phase 3a
+
+**Plan:** .grimoire/plans/20261222-02-privacy-firewall-phase3a.md
+**Branch:** feat/privacy-firewall-phase2
+**Next:** Phase 3b (Betterleaks catalog, tokenRatio/tiktoken, FilterExpr, 1,766-case suite, benchmark).
+
+### Log
+- 2026-12-22: T1 native, commit aa90b72: `secret` category and per-policy rule set.
+- 2026-12-22: T2 native, commit fb3ddff: key-shape heuristic detector (`heuristic-key-shape`, never blocks).
+- 2026-12-22: T3 native, commit 771a3a5: custom rules in the policy (strict save, lenient load).
+- 2026-12-22: T4 native, commit c8ff910: `POST /api/privacy/scan` for test text.
+- 2026-12-22: T5 native, commit 7ae2166: secret category, custom rules editor and Test text in the Settings card.
+- 2026-12-22: T6 native: docs/privacy-firewall.md matches shipped behavior (committed with this entry). Known limit: keys with `-` or `_` inside the random part may be redacted only partly.
 
 ## Done: Privacy firewall phase 2
 

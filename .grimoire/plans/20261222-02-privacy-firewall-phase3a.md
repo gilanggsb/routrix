@@ -1,6 +1,6 @@
 # Plan: Privacy firewall phase 3a — key-shape heuristic, custom rules, test text
 
-- Status: in progress
+- Status: done
 - Branch: feat/privacy-firewall-phase2 (user keeps one branch)
 - Size: Large (6 tasks). Phase 3b (Betterleaks catalog, tokenRatio/tiktoken, FilterExpr,
   1,766-case suite, 100 KB bench) is a separate plan after this one.
