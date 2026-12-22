@@ -10,8 +10,10 @@ mod sse_to_client;
 #[cfg(test)]
 mod tests;
 mod tool_schema_debug;
+mod usage;
 
 pub(super) use tool_schema_debug::SseToolArgsTraceAccumulator;
+pub use usage::{extract_sse_usage_tokens, extract_usage_tokens, extract_usage_tokens_with_cached};
 
 use serde_json::Value;
 
@@ -224,84 +226,4 @@ pub fn aggregate_sse_to_client_json(
     };
     translate_response(FormatLabel::OpenAi, client_fmt, &openai_json)
         .map_err(|_| StreamError::InvalidJson)
-}
-
-pub fn extract_sse_usage_tokens(format: FormatLabel, frame_json: &Value) -> (i64, i64, i64) {
-    let usage_holder = match format {
-        FormatLabel::Claude if frame_json.get("usage").is_none() => frame_json.get("message"),
-        FormatLabel::OpenAiResponses if frame_json.get("usage").is_none() => {
-            frame_json.get("response")
-        }
-        _ => Some(frame_json),
-    };
-    usage_holder.map_or((0, 0, 0), |v| extract_usage_tokens_with_cached(format, v))
-}
-
-pub fn extract_usage_tokens(format: FormatLabel, response_json: &Value) -> (i64, i64) {
-    let (prompt, completion, _) = extract_usage_tokens_with_cached(format, response_json);
-    (prompt, completion)
-}
-
-pub fn extract_usage_tokens_with_cached(
-    format: FormatLabel,
-    response_json: &Value,
-) -> (i64, i64, i64) {
-    let Some(usage) = response_json.get("usage").and_then(Value::as_object) else {
-        return (0, 0, 0);
-    };
-    match format {
-        FormatLabel::OpenAi => (
-            usage
-                .get("prompt_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("completion_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("prompt_tokens_details")
-                .and_then(|d| d.get("cached_tokens"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-        ),
-        FormatLabel::Claude => (
-            usage
-                .get("input_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("output_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("cache_read_input_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-        ),
-        FormatLabel::OpenAiResponses => (
-            usage
-                .get("input_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("output_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-            usage
-                .get("input_tokens_details")
-                .and_then(|d| d.get("cached_tokens"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0),
-        ),
-    }
 }
