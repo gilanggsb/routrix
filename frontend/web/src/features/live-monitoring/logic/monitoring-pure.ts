@@ -152,6 +152,24 @@ export function formatStageReason(value: StageEvent['warning']): string {
   return '';
 }
 
+const FAILURE_REASONS = new Map<string, string>([
+  ['idle_timeout', 'Upstream stopped sending data'],
+  ['upstream_disconnected', 'Upstream closed the stream early'],
+  ['response_too_large', 'Upstream response too large'],
+  ['upstream_error', 'Upstream reported an error'],
+  ['invalid_stream', 'Upstream sent an invalid response']
+]);
+
+/** Secondary line of a journey stage. */
+export function formatStageDetail(stage: StageEvent): string {
+  if (stage.stage === 'error' && (stage.status !== undefined || stage.reason !== undefined)) {
+    const reason = typeof stage.reason === 'string' ? (FAILURE_REASONS.get(stage.reason) ?? 'Request failed') : undefined;
+    return [stage.status, reason].filter((part) => part !== undefined).join(' · ');
+  }
+  const warning = formatStageReason(stage.warning ?? stage.reason);
+  return `${stage.provider ?? 'Gateway'}${warning ? ` · ${warning}` : ''}`;
+}
+
 export function windowBucketCount(windowMinutes: number): number {
   return Math.max(12, Math.round(windowMinutes * 12));
 }

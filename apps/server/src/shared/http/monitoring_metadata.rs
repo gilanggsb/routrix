@@ -229,6 +229,41 @@ pub(super) struct RequestTelemetry {
     pub(super) output_tokens: Option<u64>,
     #[serde(serialize_with = "serialize_rate")]
     pub(super) tokens_per_second: Option<(u64, std::time::Duration)>,
+    /// Reported on the terminal stage, and only when the request ends in an error.
+    #[serde(skip)]
+    pub(super) failure: FailureDetail,
+}
+
+/// Status and a fixed reason code. Never upstream text or URLs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub(super) struct FailureDetail {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reason: Option<&'static str>,
+}
+
+impl FailureDetail {
+    /// Drop whatever is not an HTTP status or a known reason code.
+    pub(super) fn new(status: Option<u16>, reason: Option<&str>) -> Self {
+        Self {
+            status: status.filter(|&code| StatusCode::from_u16(code).is_ok()),
+            reason: reason.and_then(known_failure_reason),
+        }
+    }
+}
+
+/// Mirrors the gateway's stream failure codes.
+fn known_failure_reason(reason: &str) -> Option<&'static str> {
+    [
+        "idle_timeout",
+        "upstream_disconnected",
+        "response_too_large",
+        "upstream_error",
+        "invalid_stream",
+    ]
+    .into_iter()
+    .find(|&known| known == reason)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -275,7 +310,7 @@ pub(super) enum StageEvent {
     FirstToken,
     Streaming,
     Completed,
-    Error,
+    Error(FailureDetail),
     Cancelled,
 }
 

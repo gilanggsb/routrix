@@ -267,7 +267,7 @@ impl MonitoringTracker {
         item.push_stage(
             match outcome {
                 RequestOutcome::Completed => StageEvent::Completed,
-                RequestOutcome::Error => StageEvent::Error,
+                RequestOutcome::Error => StageEvent::Error(item.telemetry.failure),
                 RequestOutcome::Cancelled => StageEvent::Cancelled,
             },
             elapsed_ms,

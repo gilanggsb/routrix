@@ -8,6 +8,7 @@ import {
   formatContextWindowMax,
   formatDuration,
   formatRate,
+  formatStageDetail,
   formatStageReason,
   formatThroughput,
   formatTokensCompact,
@@ -317,4 +318,24 @@ it('applies bucketGaps tail-aligned and builds separate area/spark segments acro
   assert.equal(smoothSegments.length, 2);
   assert.ok(smoothSegments[0].startsWith('M 0.0 10.0'));
   assert.equal(smoothSegments[1], 'M 30.0 8.0');
+});
+
+it('error stages show the status and a known reason, without echoing unknown codes', () => {
+  const detail = (extra: object) => formatStageDetail({ stage: 'error', ...extra });
+  assert.equal(detail({ status: 504, reason: 'idle_timeout' }), '504 · Upstream stopped sending data');
+  assert.equal(detail({ status: 502, reason: 'upstream_disconnected' }), '502 · Upstream closed the stream early');
+  assert.equal(detail({ status: 502, reason: 'response_too_large' }), '502 · Upstream response too large');
+  assert.equal(detail({ status: 502, reason: 'upstream_error' }), '502 · Upstream reported an error');
+  assert.equal(detail({ status: 502, reason: 'invalid_stream' }), '502 · Upstream sent an invalid response');
+  assert.equal(detail({ status: 400 }), '400');
+  assert.equal(detail({ status: 502, reason: 'brand_new_code' }), '502 · Request failed');
+  assert.equal(detail({ reason: 'toString' }), 'Request failed');
+  assert.equal(detail({}), 'Gateway');
+});
+
+it('non-error stages keep their provider and warning text', () => {
+  assert.equal(formatStageDetail({ stage: 'completed' }), 'Gateway');
+  assert.equal(formatStageDetail({ stage: 'cancelled' }), 'Gateway');
+  assert.equal(formatStageDetail({ stage: 'attempt', provider: 'openai', warning: { upstreamStatus: 429 } }), 'openai · HTTP 429');
+  assert.equal(formatStageDetail({ stage: 'fallback', reason: 'transport' }), 'Gateway · transport');
 });

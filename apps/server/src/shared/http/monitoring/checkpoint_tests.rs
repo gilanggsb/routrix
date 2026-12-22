@@ -353,3 +353,71 @@ fn checkpoint_other_peak_tracks_overlap_and_disjoint_streams() {
         .unwrap();
     assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[2, 1, 2]);
 }
+
+#[test]
+fn checkpoint_keeps_error_status_and_reason_across_restart() {
+    let tracker = MonitoringTracker::new();
+    let guard = tracker.begin(MonitoringRequest::default());
+    guard.failure(504, Some("idle_timeout"));
+    let id = tracker.lock_state().active[0].id;
+    tracker.finish_at(id, RequestOutcome::Error, 50, NOW);
+    let encoded = MonitoringCheckpointV1::capture(&tracker, &HealthProbe::default(), NOW, TTL)
+        .encode()
+        .unwrap();
+    let value: Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(value["recent"][0]["status"], 504);
+    assert_eq!(value["recent"][0]["reason"], "idle_timeout");
+    assert_eq!(value["recent"][0]["stages"][1]["event"], "error");
+
+    let row = restored_row(&encoded);
+    let terminal = &row["stages"][1];
+    assert_eq!(terminal["stage"], "error");
+    assert_eq!(terminal["status"], 504);
+    assert_eq!(terminal["reason"], "idle_timeout");
+}
+
+fn restored_row(encoded: &str) -> Value {
+    let fresh = MonitoringTracker::new();
+    MonitoringCheckpointV1::decode(encoded).unwrap().restore(
+        &fresh,
+        &HealthProbe::default(),
+        NOW,
+        TTL,
+    );
+    serde_json::to_value(&fresh.snapshot_at(NOW).recent_requests[0]).unwrap()
+}
+
+/// A version 1 checkpoint exactly as written before error details existed.
+const OLD_CHECKPOINT: &str = r#"{"version":1,"savedAtMs":1800000000000,"recent":[{"model":"gpt-4","completedAtMs":1800000000000,"outcome":"error","stages":[{"event":"received","elapsedMs":0,"deltaMs":0},{"event":"error","elapsedMs":50,"deltaMs":50}],"loopRepeats":null}],"buckets":BUCKETS,"health":[]}"#;
+
+fn old_checkpoint() -> String {
+    let empty = MonitoringCheckpointV1::capture(
+        &MonitoringTracker::new(),
+        &HealthProbe::default(),
+        NOW,
+        TTL,
+    );
+    OLD_CHECKPOINT.replace("BUCKETS", &json(&empty.buckets).unwrap())
+}
+
+#[test]
+fn checkpoint_loads_rows_saved_without_error_details() {
+    let row = restored_row(&old_checkpoint());
+    assert_eq!(row["status"], "error");
+    assert_eq!(
+        row["stages"][1],
+        json!({"stage":"error","elapsedMs":50,"deltaMs":50})
+    );
+}
+
+#[test]
+fn checkpoint_drops_invalid_error_details_but_keeps_the_row() {
+    let mut saved: Value = serde_json::from_str(&old_checkpoint()).unwrap();
+    saved["recent"][0]["status"] = json!(99);
+    saved["recent"][0]["reason"] = json!("fixture https://upstream.invalid");
+    let row = restored_row(&saved.to_string());
+    assert_eq!(
+        row["stages"][1],
+        json!({"stage":"error","elapsedMs":50,"deltaMs":50})
+    );
+}

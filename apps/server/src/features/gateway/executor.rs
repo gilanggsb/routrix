@@ -96,6 +96,7 @@ pub(crate) async fn execute_gateway_chat(
     .await;
     if let Some(guard) = monitoring {
         guard.response_size(response.body().size_hint().exact());
+        guard.failure(response.status().as_u16(), None);
         guard.complete(if response.status().is_success() {
             RequestOutcome::Completed
         } else {

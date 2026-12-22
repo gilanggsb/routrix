@@ -19,7 +19,7 @@ use crate::{
     keys::InMemoryKeyProvider,
     outbound::{OutboundClient, StaticDnsResolver},
     routes,
-    shared::http::{ManualClock, production_state_with_outbound},
+    shared::http::{ManualClock, MonitoringTracker, production_state_with_outbound},
     stream::StreamLimits,
 };
 
@@ -44,7 +44,7 @@ async fn relay(events: usize, stream: bool, limits: StreamLimits) -> (StatusCode
     )])
     .await;
 
-    let (router, db, root) = gateway(port, limits).await;
+    let (router, db, root, _) = gateway(port, limits).await;
     let raw = json!({
         "model": "openai/gpt-primary",
         "stream": stream,
@@ -65,7 +65,10 @@ async fn relay(events: usize, stream: bool, limits: StreamLimits) -> (StatusCode
     (status, body.to_vec())
 }
 
-async fn gateway(port: u16, limits: StreamLimits) -> (Router, Arc<Database>, PathBuf) {
+async fn gateway(
+    port: u16,
+    limits: StreamLimits,
+) -> (Router, Arc<Database>, PathBuf, MonitoringTracker) {
     let root = temp_test_dir("gateway-stream-limits");
     let db = Arc::new(Database::open(&root).await.unwrap());
     let keys = Arc::new(InMemoryKeyProvider::single(1, [104; 32]).unwrap());
@@ -90,12 +93,13 @@ async fn gateway(port: u16, limits: StreamLimits) -> (Router, Arc<Database>, Pat
         Arc::new(ManualClock::new(1_765_325_000)),
     )
     .with_stream_limits(limits);
+    let monitoring = (*state.monitoring).clone();
     let router = super::super::production_router_from_state(state).layer(
         axum::extract::connect_info::MockConnectInfo(
             "127.0.0.1:4315".parse::<std::net::SocketAddr>().unwrap(),
         ),
     );
-    (router, db, root)
+    (router, db, root, monitoring)
 }
 
 #[tokio::test]
@@ -191,7 +195,7 @@ async fn faulty_upstreams_end_with_one_error_in_every_protocol() {
         (Fault::HugeEvent, "response_too_large", 502),
     ] {
         let (port, upstream) = spawn_faulty_upstream(fault).await;
-        let (router, db, root) = gateway(port, limits).await;
+        let (router, db, root, monitoring) = gateway(port, limits).await;
         for (path, raw, marker) in protocols {
             let mut request: Request<Body> =
                 production_request(Method::POST, path, &raw.to_string());
@@ -222,6 +226,13 @@ async fn faulty_upstreams_end_with_one_error_in_every_protocol() {
         let details = db.list_request_details_sanitized(20).await.unwrap();
         assert_eq!(details.len(), 3);
         assert!(details.iter().all(|d| d.status == status), "{fault:?}");
+        let rows = serde_json::to_value(monitoring.snapshot().recent_requests).unwrap();
+        for row in rows.as_array().unwrap() {
+            let terminal = row["stages"].as_array().unwrap().last().unwrap();
+            assert_eq!(terminal["status"], status, "{fault:?}");
+            assert_eq!(terminal["reason"], code, "{fault:?}");
+        }
+        assert_eq!(rows.as_array().unwrap().len(), 3);
         upstream.abort();
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);

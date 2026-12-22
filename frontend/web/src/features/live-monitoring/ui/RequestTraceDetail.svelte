@@ -6,7 +6,7 @@
     formatContextWindowMax,
     formatDuration,
     formatRate,
-    formatStageReason,
+    formatStageDetail,
     formatTokensCompact
   } from '../logic/monitoring-pure.ts';
   import CardInfoButton from './CardInfoButton.svelte';
@@ -71,14 +71,11 @@
     {#if request.stages.length > 0}
       <ol class="journey">
         {#each request.stages as stage, idx}
-          {@const warnText = formatStageReason(stage.warning ?? stage.reason)}
           <li class={`journey-stage ${stageMarkerClass(stage.stage, Boolean(stage.warning))}`}>
             <span class="journey-marker" aria-hidden="true"></span>
             <div class="journey-copy">
               <strong>{stage.stage.replace('_', ' ')}</strong>
-              <span>
-                {stage.provider ?? 'Gateway'}{warnText ? ` · ${warnText}` : ''}
-              </span>
+              <span>{formatStageDetail(stage)}</span>
             </div>
             <div class="journey-time">
               <b>{stage.elapsedMs !== undefined ? formatDuration(stage.elapsedMs) : `#${idx + 1}`}</b>

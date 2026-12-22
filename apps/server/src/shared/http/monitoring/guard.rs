@@ -6,7 +6,9 @@ use serde_json::Value;
 use crate::db::ExecutionCandidate;
 
 use super::{
-    super::monitoring_metadata::{ActiveStage, RequestLifecycle, StageEntry, StageEvent},
+    super::monitoring_metadata::{
+        ActiveStage, FailureDetail, RequestLifecycle, StageEntry, StageEvent,
+    },
     ApiKeyLabel, MonitoringTracker, RequestOutcome, RequestSnapshot, bucket_at,
     estimate_context_breakdown, now_ms,
 };
@@ -124,6 +126,11 @@ impl MonitoringGuard {
             item.telemetry.tokens_per_second =
                 generating_for.filter(|d| !d.is_zero()).map(|d| (tokens, d));
         });
+    }
+
+    /// Details for an error outcome; ignored for any other outcome.
+    pub fn failure(&self, status: u16, reason: Option<&str>) {
+        self.update(|item| item.telemetry.failure = FailureDetail::new(Some(status), reason));
     }
 
     fn elapsed_ms(&self) -> u64 {

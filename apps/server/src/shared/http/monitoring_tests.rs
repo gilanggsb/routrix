@@ -166,3 +166,30 @@ fn recent_snapshot_serializes_only_fixed_terminal_stages() {
         ]
     );
 }
+
+#[test]
+fn only_error_rows_report_known_failure_details() {
+    let tracker = MonitoringTracker::new();
+    let detailed = tracker.begin(MonitoringRequest::default());
+    detailed.failure(502, Some("upstream_error"));
+    detailed.complete(RequestOutcome::Error);
+    let unknown = tracker.begin(MonitoringRequest::default());
+    unknown.failure(400, Some("fixture-upstream-text"));
+    unknown.complete(RequestOutcome::Error);
+    for outcome in [RequestOutcome::Completed, RequestOutcome::Cancelled] {
+        let guard = tracker.begin(MonitoringRequest::default());
+        guard.failure(502, Some("upstream_error"));
+        guard.complete(outcome);
+    }
+
+    let rows = serde_json::to_value(tracker.snapshot().recent_requests).unwrap();
+    let terminal = |row: usize| rows[row]["stages"].as_array().unwrap().last().unwrap();
+    assert_eq!(terminal(0)["status"], 502);
+    assert_eq!(terminal(0)["reason"], "upstream_error");
+    assert_eq!(terminal(1)["status"], 400);
+    assert!(terminal(1).get("reason").is_none());
+    for row in [2, 3] {
+        assert!(terminal(row).get("status").is_none());
+        assert!(terminal(row).get("reason").is_none());
+    }
+}

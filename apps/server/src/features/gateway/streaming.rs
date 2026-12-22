@@ -187,6 +187,11 @@ pub(super) fn stream_gateway_response(
                 .duration_ms(duration_ms),
         );
         if let Some(monitoring) = ctx.monitoring.take() {
+            if let Some(failure) = relay.failure
+                && let Ok(status) = u16::try_from(failure.status())
+            {
+                monitoring.failure(status, Some(failure.code()));
+            }
             monitoring.complete(if relay.failure.is_some() {
                 RequestOutcome::Error
             } else if relay.disconnected {

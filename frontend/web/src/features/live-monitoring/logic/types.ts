@@ -4,6 +4,8 @@ export type LoopLevel = 'normal' | 'warn' | 'danger';
 
 export interface StageEvent {
   stage: string;
+  /** Error stage only, with `reason` as a gateway failure code. */
+  status?: number;
   provider?: string;
   warning?: string | { upstreamStatus?: number; transport?: unknown };
   reason?: string | { upstreamStatus?: number; transport?: unknown };

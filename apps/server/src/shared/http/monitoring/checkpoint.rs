@@ -6,7 +6,10 @@ use crate::features::monitoring::{
 };
 
 use super::{
-    super::{monitoring_loop::LoopSignal, monitoring_metadata::FallbackReason},
+    super::{
+        monitoring_loop::LoopSignal,
+        monitoring_metadata::{FailureDetail, FallbackReason},
+    },
     MAX_LOOP_FINGERPRINTS, MAX_RECENT_REQUESTS, MonitoringRequest, MonitoringTracker,
     RequestLifecycle, RequestOutcome, RequestSnapshot, RequestTelemetry, StageEntry, StageEvent,
     bucket_at,
@@ -35,6 +38,11 @@ struct SavedRecent {
     outcome: RequestOutcome,
     stages: Vec<SavedStage>,
     loop_repeats: Option<u32>,
+    // Optional so that rows saved before these fields existed still load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -218,6 +226,10 @@ impl MonitoringCheckpointV1 {
 
 impl SavedRecent {
     fn project(row: &RequestSnapshot) -> Option<Self> {
+        let failure = match row.telemetry.stages.last().map(|stage| &stage.event) {
+            Some(&StageEvent::Error(failure)) => failure,
+            _ => FailureDetail::default(),
+        };
         Some(Self {
             model: known_model(row.metadata.model_bucket_key()).map(|(name, _)| name.to_owned()),
             completed_at_ms: row.completed_at_ms?,
@@ -234,6 +246,8 @@ impl SavedRecent {
                 .as_ref()
                 .map(|signal| signal.repeats)
                 .filter(|&repeats| valid_repeats(repeats)),
+            status: failure.status,
+            reason: failure.reason.map(str::to_owned),
         })
     }
 
@@ -261,6 +275,11 @@ impl SavedRecent {
     }
 
     fn restore(self) -> RequestSnapshot {
+        let failure = FailureDetail::new(self.status, self.reason.as_deref());
+        let mut stages: Vec<_> = self.stages.into_iter().map(SavedStage::restore).collect();
+        if let Some(StageEvent::Error(detail)) = stages.last_mut().map(|stage| &mut stage.event) {
+            *detail = failure;
+        }
         RequestSnapshot {
             id: 0,
             completed_at_ms: Some(self.completed_at_ms),
@@ -270,7 +289,7 @@ impl SavedRecent {
                 .with_model(self.model.as_deref().unwrap_or_default()),
             lifecycle: RequestLifecycle::finished(self.outcome),
             telemetry: RequestTelemetry {
-                stages: self.stages.into_iter().map(SavedStage::restore).collect(),
+                stages,
                 agent_loop: self.loop_repeats.map(summarize_loop),
                 ..Default::default()
             },
@@ -288,7 +307,7 @@ impl SavedStage {
             StageEvent::FirstToken => SavedEvent::FirstToken,
             StageEvent::Streaming => SavedEvent::Streaming,
             StageEvent::Completed => SavedEvent::Completed,
-            StageEvent::Error => SavedEvent::Error,
+            StageEvent::Error(_) => SavedEvent::Error,
             StageEvent::Cancelled => SavedEvent::Cancelled,
         };
         Self {
@@ -310,7 +329,7 @@ impl SavedStage {
             SavedEvent::FirstToken => StageEvent::FirstToken,
             SavedEvent::Streaming => StageEvent::Streaming,
             SavedEvent::Completed => StageEvent::Completed,
-            SavedEvent::Error => StageEvent::Error,
+            SavedEvent::Error => StageEvent::Error(FailureDetail::default()),
             SavedEvent::Cancelled => StageEvent::Cancelled,
         };
         StageEntry {

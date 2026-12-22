@@ -40,7 +40,7 @@ Path Rust relatif ke `apps/server/src/`, path frontend relatif ke `frontend/web/
 - Edge cases: EOF tanpa `[DONE]`, `finish_reason`, `message_stop`, `response.completed`, atau `response.incomplete`: `upstream_disconnected`; OpenAI upstream mengirim `finish_reason` tanpa `[DONE]`: sukses dan gateway menambahkan `[DONE]`; gagal setelah tanda selesai terkirim: tidak ada frame error; error upstream sudah diteruskan: tidak dobel; client disconnect: tetap `499`; JSON non-SSE di atas 2 MiB: `response_too_large`; usage parsial: tetap tercatat
 - Verify: `cargo test --workspace --features server/e2e-fixture --offline --locked` -> lulus
 
-### [ ] T3. Status dan alasan error di Live Monitoring
+### [x] T3. Status dan alasan error di Live Monitoring
 
 - CODER: native
 - Waits on: T2
