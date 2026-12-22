@@ -38,8 +38,18 @@ async fn relay(events: usize, stream: bool, limits: StreamLimits) -> (StatusCode
         "a".repeat(1024 * 1024)
     );
     let payload = format!("{}data: [DONE]\n\n", event.repeat(events));
+    relay_payload("text/event-stream", &payload, stream, limits).await
+}
+
+/// Sends one chat request to an upstream that answers 200 with `payload`.
+async fn relay_payload(
+    content_type: &str,
+    payload: &str,
+    stream: bool,
+    limits: StreamLimits,
+) -> (StatusCode, Vec<u8>) {
     let (port, _, upstream) = spawn_http_script_server(vec![format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         payload.len()
     )])
     .await;
@@ -138,6 +148,39 @@ async fn configured_total_limit_rejects_a_larger_relayed_stream() {
     };
     let (status, _) = relay(1, true, limits).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn upstream_error_inside_a_200_is_a_failure() {
+    let error = r#"{"error":{"message":"private-detail"}}"#;
+    let event = format!("data: {error}\n\ndata: [DONE]\n\n");
+    for (content_type, payload) in [
+        ("application/json", error),
+        ("text/event-stream", event.as_str()),
+    ] {
+        let (status, body) =
+            relay_payload(content_type, payload, false, StreamLimits::default()).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{content_type}: {body}");
+        assert!(!body.contains("private-detail"), "{body}");
+    }
+    let (_, body) = relay_payload("application/json", error, true, StreamLimits::default()).await;
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("\"code\":\"upstream_error\""), "{body}");
+    assert!(!body.contains("private-detail"), "{body}");
+}
+
+#[tokio::test]
+async fn null_error_field_in_a_200_is_still_a_success() {
+    let payload = r#"{"error":null,"choices":[{"index":0,"message":{"role":"assistant","content":"fine"},"finish_reason":"stop"}]}"#;
+    for stream in [false, true] {
+        let (status, body) =
+            relay_payload("application/json", payload, stream, StreamLimits::default()).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("fine"), "{body}");
+        assert!(!body.contains("upstream_error"), "{body}");
+    }
 }
 
 /// An upstream that sends one content event and then misbehaves.

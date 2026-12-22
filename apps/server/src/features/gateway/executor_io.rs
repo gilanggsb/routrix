@@ -27,7 +27,7 @@ use crate::{
 use super::{
     admission,
     executor::ExecutionContext,
-    monitoring::output_tokens,
+    monitoring::{is_upstream_failure, output_tokens},
     streaming::{StreamResponseContext, stream_gateway_response},
     translate::{
         FormatLabel, aggregate_sse_to_client_json, extract_usage_tokens_with_cached,
@@ -260,11 +260,11 @@ pub(super) async fn finish_successful_candidate(
     .await
     {
         Ok(json) => json,
-        Err(_) => {
+        Err(detail) => {
             guard.finish_error();
             console_log().push(
                 LogEntry::error("gateway", "invalid upstream response")
-                    .detail("upstream response body could not be decoded")
+                    .detail(detail)
                     .request_id(ctx.request_id.clone())
                     .api_key_name_opt(ctx.api_key_name.as_deref())
                     .provider(candidate.provider.clone())
@@ -397,11 +397,19 @@ async fn decode_non_streaming_response(
     client_format: FormatLabel,
     upstream_is_sse: bool,
     max_event_bytes: usize,
-) -> Result<(Value, Option<u64>), ()> {
+) -> Result<(Value, Option<u64>), &'static str> {
+    const UNDECODABLE: &str = "upstream response body could not be decoded";
+    const REPORTED_ERROR: &str = "upstream reported an error in a successful response";
     if upstream_is_sse {
         let frames = collect_sse_frames(byte_stream, max_event_bytes)
             .await
-            .map_err(|_| ())?;
+            .map_err(|_| UNDECODABLE)?;
+        if frames.iter().any(|frame| {
+            let value = serde_json::from_str::<Value>(&frame.data).ok();
+            is_upstream_failure(upstream_format, frame.event.as_deref(), value.as_ref())
+        }) {
+            return Err(REPORTED_ERROR);
+        }
         // Translated/aggregated usage can contain default zeros; use only upstream reports.
         let tokens = frames
             .iter()
@@ -409,16 +417,19 @@ async fn decode_non_streaming_response(
             .filter_map(|frame| serde_json::from_str::<Value>(&frame.data).ok())
             .find_map(|value| output_tokens(upstream_format, &value));
         let json = aggregate_sse_to_client_json(upstream_format, client_format, &frames)
-            .map_err(|_| ())?;
+            .map_err(|_| UNDECODABLE)?;
         Ok((json, tokens))
     } else {
         let raw_body = collect_stream_bytes(byte_stream, 4 * 1024 * 1024)
             .await
-            .map_err(|_| ())?;
-        let upstream_json = serde_json::from_slice::<Value>(&raw_body).map_err(|_| ())?;
+            .map_err(|_| UNDECODABLE)?;
+        let upstream_json = serde_json::from_slice::<Value>(&raw_body).map_err(|_| UNDECODABLE)?;
+        if is_upstream_failure(upstream_format, None, Some(&upstream_json)) {
+            return Err(REPORTED_ERROR);
+        }
         let tokens = output_tokens(upstream_format, &upstream_json);
-        let json =
-            translate_response(upstream_format, client_format, &upstream_json).map_err(|_| ())?;
+        let json = translate_response(upstream_format, client_format, &upstream_json)
+            .map_err(|_| UNDECODABLE)?;
         Ok((json, tokens))
     }
 }

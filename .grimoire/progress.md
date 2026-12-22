@@ -14,7 +14,7 @@ prune-to: summary
 - T4: reviewer approved, 0 fix rounds. `npm run check` 0 errors, `test:unit` 115 passed, build passed, `test:e2e:dashboard` 2/2.
 - Final: default workspace 441 passed, `server/e2e-fixture` 442 passed, `cargo fmt` clean, `npm run check` 0 errors, `test:unit` 115 passed, build passed. Error trace and Playground checked in a browser at 375px and 1440px.
 - Playwright default config: 26 passed, 1 failed. `live-monitoring.spec.ts` needs `ROUTRIX_TEST_CREDENTIAL_PATH`. With credentials its UI checks pass, but its last console check fails on four `401` responses that come from auth calls before login; it passes when those are excluded. The spec was not changed.
-- Known gap, not in plan: a 200 non-SSE `{"error":...}` body from an OpenAI upstream still counts as success.
+- Follow-up: a 200 body that holds an upstream error is now a failure (`upstream_error` frame for streaming clients, 502 for non-stream clients). Red first on two tests; default workspace 443 passed, `server/e2e-fixture` 444 passed.
 
 ### Decisions
 

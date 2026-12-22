@@ -364,7 +364,12 @@ async fn finalize_stream_tail(
         return;
     }
 
-    if let Ok(up_json) = serde_json::from_slice::<Value>(&relay.raw_json_buf)
+    let up_json = serde_json::from_slice::<Value>(&relay.raw_json_buf).ok();
+    if is_upstream_failure(ctx.upstream_format, None, up_json.as_ref()) {
+        fail(tx, ctx, relay, StreamFailure::UpstreamError).await;
+        return;
+    }
+    if let Some(up_json) = up_json
         && let Ok(client_json) =
             translate_response(ctx.upstream_format, ctx.client_format, &up_json)
     {
@@ -906,6 +911,10 @@ mod tests {
         let large = vec![b' '; 2 * 1024 * 1024 + 1];
         for (item, code) in [
             (ok("not json"), "invalid_stream"),
+            (
+                ok("{\"error\":{\"message\":\"private-detail\"}}"),
+                "upstream_error",
+            ),
             (Ok(large), "response_too_large"),
         ] {
             for client in ALL {
