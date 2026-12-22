@@ -13,6 +13,65 @@ fn context_math_and_unknown_model() {
 }
 
 #[test]
+fn context_splits_claude_tool_results_and_system() {
+    let body = json!({
+        "system": [{"text": "12345678"}],
+        "messages": [
+            {"role": "user", "content": "1234"},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "ignored-id", "name": "read", "input": {"path": "abcd"}}
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "ignored-id", "content": [
+                    {"type": "image", "source": {"type": "base64", "data": "x".repeat(4000)}},
+                    "1234567890123456"
+                ]},
+                "12345678"
+            ]}
+        ]
+    });
+    let value = estimate_context_breakdown(&body);
+    assert_eq!(
+        (value.system, value.history, value.results, value.input),
+        (2, 2, 4, 3)
+    );
+    assert_eq!(value.total, 11);
+}
+
+#[test]
+fn context_reads_responses_input_items() {
+    let body = json!({
+        "instructions": "12345678",
+        "input": [
+            {"role": "developer", "content": "1234"},
+            {"role": "user", "content": "12345678"},
+            {"type": "reasoning", "encrypted_content": "x".repeat(4000)},
+            {"type": "function_call", "call_id": "ignored-id", "name": "read", "arguments": "abcd"},
+            {"type": "function_call_output", "call_id": "ignored-id", "output": "123456789012"}
+        ]
+    });
+    let value = estimate_context_breakdown(&body);
+    assert_eq!(
+        (value.system, value.history, value.results, value.input),
+        (3, 2, 3, 2)
+    );
+    let text = estimate_context_breakdown(&json!({"input": "12345678"}));
+    assert_eq!((text.input, text.total), (2, 2));
+}
+
+#[test]
+fn context_counts_chat_tool_calls_as_history() {
+    let body = json!({"messages": [
+        {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "ignored-id", "type": "function", "function": {"name": "read", "arguments": "abcd"}}
+        ]},
+        {"role": "tool", "tool_call_id": "ignored-id", "content": "12345678"}
+    ]});
+    let value = estimate_context_breakdown(&body);
+    assert_eq!((value.history, value.results, value.total), (2, 2, 4));
+}
+
+#[test]
 fn malformed_body_is_zero() {
     assert_eq!(
         estimate_context_breakdown(&json!({})),

@@ -301,40 +301,101 @@ impl MonitoringTracker {
     }
 }
 
+/// Estimated tokens (four characters each) by role, for Chat Completions,
+/// Claude Messages and Responses request bodies.
 pub fn estimate_context_breakdown(body: &Value) -> ContextBreakdown {
+    let mut chars = ContextBreakdown::default();
+    for key in ["system", "instructions"] {
+        chars.system += body.get(key).map_or(0, value_chars);
+    }
+    match body.get("input") {
+        Some(Value::Array(items)) => items.iter().for_each(|item| add_item(&mut chars, item)),
+        Some(text) => chars.input += value_chars(text),
+        None => {}
+    }
     let messages = body.get("messages").and_then(Value::as_array);
+    for message in messages.into_iter().flatten() {
+        add_item(&mut chars, message);
+    }
+    chars.tools = body.get("tools").map_or(0, value_chars);
+
     let mut result = ContextBreakdown {
+        system: chars.system / 4,
+        history: chars.history / 4,
+        tools: chars.tools / 4,
+        results: chars.results / 4,
+        input: chars.input / 4,
+        total: 0,
         context_window_max: body
             .get("model")
             .and_then(Value::as_str)
             .and_then(known_model)
             .map(|(_, window)| window),
-        ..Default::default()
     };
-    for message in messages.into_iter().flatten() {
-        let chars = message.get("content").map(value_chars).unwrap_or(0);
-        match message
-            .get("role")
-            .and_then(Value::as_str)
-            .unwrap_or("user")
-        {
-            "system" => result.system += chars / 4,
-            "assistant" => result.history += chars / 4,
-            "tool" => result.results += chars / 4,
-            _ => result.input += chars / 4,
-        }
-    }
-    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
-        result.tools = tools.iter().map(value_chars).sum::<u64>() / 4;
-    }
     result.total = result.system + result.history + result.tools + result.results + result.input;
     result
 }
+
+/// Adds one message or Responses input item to the matching character count.
+fn add_item(chars: &mut ContextBreakdown, item: &Value) {
+    let field = |key: &str| item.get(key).map_or(0, value_chars);
+    match item.get("type").and_then(Value::as_str) {
+        Some("function_call_output" | "custom_tool_call_output") => {
+            chars.results += field("output");
+            return;
+        }
+        Some("function_call" | "custom_tool_call") => {
+            chars.history += field("name") + field("arguments") + field("input");
+            return;
+        }
+        Some("reasoning") => {
+            chars.history += field("summary") + field("content");
+            return;
+        }
+        _ => {}
+    }
+    match item.get("role").and_then(Value::as_str).unwrap_or("user") {
+        "system" | "developer" => chars.system += field("content"),
+        "tool" => chars.results += field("content"),
+        "assistant" => {
+            chars.history += field("content");
+            let calls = item.get("tool_calls").and_then(Value::as_array);
+            for call in calls.into_iter().flatten() {
+                chars.history += call.get("function").map_or(0, value_chars);
+            }
+        }
+        _ => match item.get("content") {
+            // Claude sends tool results inside a user message.
+            Some(Value::Array(blocks)) => {
+                for block in blocks {
+                    if block.get("type").and_then(Value::as_str) == Some("tool_result") {
+                        chars.results += value_chars(block);
+                    } else {
+                        chars.input += value_chars(block);
+                    }
+                }
+            }
+            content => chars.input += content.map_or(0, value_chars),
+        },
+    }
+}
+
 fn value_chars(value: &Value) -> u64 {
     match value {
         Value::String(s) => s.chars().count() as u64,
         Value::Array(a) => a.iter().map(value_chars).sum(),
-        Value::Object(o) => o.values().map(value_chars).sum(),
+        Value::Object(o) => {
+            let field = |key: &str| o.get(key).map_or(0, value_chars);
+            match o.get("type").and_then(Value::as_str) {
+                // Encoded media is not text, so its length says nothing about tokens.
+                Some("image" | "image_url" | "input_image" | "input_audio" | "base64") => 0,
+                Some("tool_result") => field("content"),
+                Some("tool_use") => field("name") + field("input"),
+                Some("thinking") => field("thinking"),
+                Some("redacted_thinking") => 0,
+                _ => o.values().map(value_chars).sum(),
+            }
+        }
         _ => 0,
     }
 }
