@@ -257,6 +257,7 @@ async fn run_candidate_loop(
             ctx,
             &candidate,
             request_body,
+            client_wants_stream,
             permit.clone(),
             &mut saw_rate_limit,
             &mut last_upstream_rejection,
@@ -310,6 +311,7 @@ async fn dispatch_candidate(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
     request_body: &Value,
+    client_wants_stream: bool,
     permit: Option<admission::Ownership>,
     saw_rate_limit: &mut bool,
     last_upstream_rejection: &mut Option<StatusCode>,
@@ -319,11 +321,19 @@ async fn dispatch_candidate(
         Ok(target) => target,
         Err(error) => return AttemptControl::Respond(map_outbound_error(error).into_response()),
     };
-    let upstream_req =
+    let mut upstream_req =
         match build_upstream_request(ctx, candidate, request_body, upstream_url).await {
             Ok(req) => req,
             Err(resp) => return AttemptControl::Respond(resp),
         };
+    let limits = ctx.state.stream_limits;
+    upstream_req = upstream_req.with_timeout(limits.handshake_timeout);
+    // A relayed stream is not held in memory. An aggregated response is, so it
+    // keeps the outbound default total limit.
+    if client_wants_stream {
+        upstream_req =
+            upstream_req.with_max_response_bytes(limits.max_total_bytes.unwrap_or(usize::MAX));
+    }
     let requested_alias =
         (ctx.requested_model != candidate.upstream_model).then(|| ctx.requested_model.clone());
     let mut routed = LogEntry::info(
@@ -356,7 +366,7 @@ async fn dispatch_candidate(
         .execute_pinned_stream(
             pinned,
             upstream_req,
-            None,
+            Some(limits.idle_timeout),
             permit.clone().map(|owner| owner as Arc<dyn Send + Sync>),
         )
         .await

@@ -61,10 +61,12 @@ pub(crate) struct StreamResponseContext {
     pub(crate) req_headers_json: Value,
     pub(crate) resp_headers_json: Value,
     pub(crate) upstream_is_sse: bool,
+    pub(crate) max_event_bytes: usize,
     pub(crate) request_id: String,
     pub(crate) started: Instant,
 }
 
+#[derive(Default)]
 struct StreamRelayState {
     parser: SseLineParser,
     translator_state: StreamTranslatorState,
@@ -83,26 +85,6 @@ struct StreamRelayState {
     tool_schema_trace: Option<SseToolArgsTraceAccumulator>,
 }
 
-impl Default for StreamRelayState {
-    fn default() -> Self {
-        Self {
-            parser: SseLineParser::new(),
-            translator_state: StreamTranslatorState::default(),
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            cached_tokens: 0,
-            first_content_at: None,
-            disconnected: false,
-            done_forwarded: false,
-            client_gone: false,
-            stream_error_status: None,
-            monitoring_application_failed: false,
-            raw_json_buf: Vec::new(),
-            tool_schema_trace: None,
-        }
-    }
-}
-
 pub(super) fn stream_gateway_response(
     mut upstream_stream: OutboundByteStream,
     owner: Option<Ownership>,
@@ -113,6 +95,7 @@ pub(super) fn stream_gateway_response(
     tokio::spawn(async move {
         let guard = ctx.active_guard.take();
         let mut relay = StreamRelayState {
+            parser: SseLineParser::with_max_event_bytes(ctx.max_event_bytes),
             tool_schema_trace: ctx
                 .upstream_is_sse
                 .then(|| {
@@ -572,6 +555,7 @@ mod tests {
                 req_headers_json: json!({}),
                 resp_headers_json: json!({}),
                 upstream_is_sse: true,
+                max_event_bytes: crate::stream::DEFAULT_MAX_EVENT_BYTES,
                 request_id: h.request_id.clone(),
                 started: Instant::now(),
             },

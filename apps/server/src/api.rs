@@ -71,6 +71,7 @@ use crate::{
         ProductionState, production_state_with_outbound, production_state_with_persistence,
         production_state_with_persistence_and_monitoring, with_http_observability,
     },
+    stream::StreamLimits,
 };
 
 #[cfg(feature = "e2e-fixture")]
@@ -316,6 +317,7 @@ pub fn production_router_with_client_ip_policy(
         trusted_proxies,
         None,
         None,
+        StreamLimits::default(),
     )
 }
 
@@ -334,6 +336,7 @@ pub fn production_router_with_client_ip_policy_and_connections(
         Arc<crate::features::monitoring::HealthProbe>,
         Arc<dyn crate::features::monitoring::persistence::PersistenceCoordinator>,
     )>,
+    stream_limits: StreamLimits,
 ) -> Router {
     let mut state = match monitoring {
         Some((tracker, health, coordinator)) => production_state_with_persistence_and_monitoring(
@@ -347,7 +350,8 @@ pub fn production_router_with_client_ip_policy_and_connections(
         None => production_state_with_persistence(config, db, keys, clock),
     }
     .with_trust_cf_connecting_ip(trust_cf_connecting_ip)
-    .with_trusted_proxies(trusted_proxies);
+    .with_trusted_proxies(trusted_proxies)
+    .with_stream_limits(stream_limits);
     if let Some(counter) = active_connections {
         state = state.with_active_connections(counter);
     }

@@ -19,6 +19,7 @@ use crate::{
         db_core::Database,
         keys::ExternalKeyProvider,
         outbound::{OutboundClient, SystemDnsResolver},
+        stream::StreamLimits,
     },
 };
 
@@ -69,6 +70,7 @@ pub(crate) struct ProductionState {
     pub(crate) db: Option<Arc<Database>>,
     pub(crate) keys: Option<Arc<dyn ExternalKeyProvider>>,
     pub(crate) outbound: Arc<OutboundClient>,
+    pub(crate) stream_limits: StreamLimits,
     pub(crate) aliases: AliasService,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) active: Arc<Mutex<HashMap<[u8; 16], u64>>>,
@@ -116,6 +118,11 @@ impl ProductionState {
     #[cfg(test)]
     pub(crate) fn with_pricing_catalog_url_for_test(mut self, url: String) -> Self {
         self.pricing_sync = Arc::new(PricingSyncCoordinator::new(url));
+        self
+    }
+
+    pub(crate) fn with_stream_limits(mut self, limits: StreamLimits) -> Self {
+        self.stream_limits = limits;
         self
     }
 
@@ -409,6 +416,7 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         db,
         keys,
         outbound,
+        stream_limits: StreamLimits::default(),
         aliases: AliasService::new(),
         clock,
         active: Arc::new(Mutex::new(HashMap::new())),

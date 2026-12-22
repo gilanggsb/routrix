@@ -20,6 +20,11 @@ services:
       # Proxies whose X-Forwarded-For names the client for login lockout.
       # The default is the Caddy service below; nothing else holds that address.
       ROUTRIX_TRUSTED_PROXY: ${ROUTRIX_TRUSTED_PROXY:-172.31.240.10}
+      # Limits for provider responses; empty uses the built-in default.
+      ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS: ${ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS:-}
+      ROUTRIX_STREAM_IDLE_TIMEOUT_SECS: ${ROUTRIX_STREAM_IDLE_TIMEOUT_SECS:-}
+      ROUTRIX_STREAM_MAX_EVENT_BYTES: ${ROUTRIX_STREAM_MAX_EVENT_BYTES:-}
+      ROUTRIX_STREAM_MAX_TOTAL_BYTES: ${ROUTRIX_STREAM_MAX_TOTAL_BYTES:-}
     ports:
       # Loopback by default: reach it through Caddy, another reverse proxy on
       # this host, or an SSH tunnel.

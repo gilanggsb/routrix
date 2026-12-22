@@ -4,14 +4,43 @@ mod aggregate;
 #[cfg(test)]
 mod tests;
 
+use std::time::Duration;
+
 use crate::shared::outbound::{OutboundByteStream, OutboundError};
 
 pub use aggregate::aggregate_openai_sse_to_json;
+
+pub const DEFAULT_MAX_EVENT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Limits for gateway calls to upstream providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamLimits {
+    /// Time to wait for the upstream response headers.
+    pub handshake_timeout: Duration,
+    /// Longest silence between two upstream chunks.
+    pub idle_timeout: Duration,
+    /// Largest single SSE event.
+    pub max_event_bytes: usize,
+    /// Total size of a relayed stream; `None` is unlimited.
+    pub max_total_bytes: Option<usize>,
+}
+
+impl Default for StreamLimits {
+    fn default() -> Self {
+        Self {
+            handshake_timeout: Duration::from_secs(60),
+            idle_timeout: Duration::from_secs(120),
+            max_event_bytes: DEFAULT_MAX_EVENT_BYTES,
+            max_total_bytes: None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamError {
     InvalidUtf8,
     InvalidJson,
+    EventTooLarge,
     Transport(OutboundError),
 }
 
@@ -53,20 +82,42 @@ impl SseFrame {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SseLineParser {
+    /// Cap on the bytes buffered for the event being parsed.
+    max_event_bytes: usize,
     pending_utf8: Vec<u8>,
     line_buf: String,
     pending_cr: bool,
     cur_event: Option<String>,
-    cur_data: Vec<String>,
+    /// `data` lines, each followed by `\n`.
+    cur_data: String,
     cur_id: Option<String>,
     cur_retry: Option<u64>,
 }
 
+impl Default for SseLineParser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SseLineParser {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_max_event_bytes(DEFAULT_MAX_EVENT_BYTES)
+    }
+
+    pub fn with_max_event_bytes(max_event_bytes: usize) -> Self {
+        Self {
+            max_event_bytes,
+            pending_utf8: Vec::new(),
+            line_buf: String::new(),
+            pending_cr: false,
+            cur_event: None,
+            cur_data: String::new(),
+            cur_id: None,
+            cur_retry: None,
+        }
     }
 
     pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<SseFrame>, StreamError> {
@@ -86,9 +137,24 @@ impl SseLineParser {
                 self.process_line(&line, &mut frames);
             } else {
                 self.line_buf.push(ch);
+                self.check_event_size()?;
             }
         }
+        // Only an incomplete UTF-8 sequence is left in `pending_utf8` here.
+        self.check_event_size()?;
         Ok(frames)
+    }
+
+    fn check_event_size(&self) -> Result<(), StreamError> {
+        let buffered = self.pending_utf8.len()
+            + self.line_buf.len()
+            + self.cur_data.len()
+            + self.cur_event.as_ref().map_or(0, String::len)
+            + self.cur_id.as_ref().map_or(0, String::len);
+        if buffered > self.max_event_bytes {
+            return Err(StreamError::EventTooLarge);
+        }
+        Ok(())
     }
 
     pub fn finish(&mut self) -> Result<Vec<SseFrame>, StreamError> {
@@ -139,7 +205,10 @@ impl SseLineParser {
         };
         match field {
             "event" => self.cur_event = Some(value.to_owned()),
-            "data" => self.cur_data.push(value.to_owned()),
+            "data" => {
+                self.cur_data.push_str(value);
+                self.cur_data.push('\n');
+            }
             "id" if !value.contains('\0') => self.cur_id = Some(value.to_owned()),
             "retry" => {
                 if let Ok(ms) = value.parse::<u64>() {
@@ -158,20 +227,22 @@ impl SseLineParser {
         {
             return;
         }
+        let mut data = std::mem::take(&mut self.cur_data);
+        data.pop();
         frames.push(SseFrame {
             event: self.cur_event.take(),
-            data: self.cur_data.join("\n"),
+            data,
             id: self.cur_id.take(),
             retry: self.cur_retry.take(),
         });
-        self.cur_data.clear();
     }
 }
 
 pub async fn collect_sse_frames(
     mut stream: OutboundByteStream,
+    max_event_bytes: usize,
 ) -> Result<Vec<SseFrame>, OutboundError> {
-    let mut parser = SseLineParser::new();
+    let mut parser = SseLineParser::with_max_event_bytes(max_event_bytes);
     let mut frames = Vec::new();
     while let Some(item) = stream.rx.recv().await {
         let chunk = match item {

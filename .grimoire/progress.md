@@ -3,6 +3,19 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Error streaming yang jelas dan batas response besar
+
+**Started:** 2026-12-22 10:30 +07:00 | **Branch:** `feat/live-monitoring-dashboard`
+**Plan:** .grimoire/plans/20261222-01-stream-error-transparency.md
+**Next:** T2
+**Evidence:**
+- T1: red-first 9 MiB relayed stream returned 502; green `cargo fmt --all --check`, `cargo test --workspace --offline --locked`, and the same with `server/e2e-fixture`. Reviewer approved, 0 fix rounds.
+
+### Decisions
+
+- 2026-12-22: User approved the plan and chose the current branch, no new branch.
+- Ruling: the 60s handshake and 120s idle limits also apply to non-stream gateway requests - they share one upstream call - cost if wrong: slower fallback for non-stream requests (2026-12-22)
+
 ## Done: Fix server self-exit after 4s shutdown timer bug
 
 **Completed:** 2026-12-21 15:23 +07:00 | **Branch:** `feat/live-monitoring-dashboard` | **Case:** `.grimoire/debug/2026-12-21-server-exits-after-4s-timeout.md`

@@ -17,6 +17,7 @@ mod gateway_fallback_checks;
 mod gateway_fallback_tests;
 mod gateway_monitoring_hooks;
 mod gateway_quota_tests;
+mod gateway_stream_limits;
 mod gateway_streaming_tests;
 mod import_9router_e2e_tests;
 mod monitoring_settings_tests;

@@ -23,6 +23,7 @@ use server::{
         console_log::{LogEntry, console_log},
         http::{TrustedProxies, resolve_auth_config_path, with_http_observability},
     },
+    stream::StreamLimits,
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -35,6 +36,14 @@ pub const STATIC_DIR_ENV: &str = "ROUTRIX_STATIC_DIR";
 pub const TRUST_CF_IP_ENV: &str = "ROUTRIX_TRUST_CF_CONNECTING_IP";
 /// Environment fallback for `--trusted-proxy`.
 pub const TRUSTED_PROXY_ENV: &str = "ROUTRIX_TRUSTED_PROXY";
+/// Seconds to wait for upstream response headers.
+pub const STREAM_HANDSHAKE_TIMEOUT_ENV: &str = "ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS";
+/// Longest upstream silence, in seconds.
+pub const STREAM_IDLE_TIMEOUT_ENV: &str = "ROUTRIX_STREAM_IDLE_TIMEOUT_SECS";
+/// Largest single upstream SSE event, in bytes.
+pub const STREAM_MAX_EVENT_BYTES_ENV: &str = "ROUTRIX_STREAM_MAX_EVENT_BYTES";
+/// Total size of a relayed stream, in bytes; unset or empty is unlimited.
+pub const STREAM_MAX_TOTAL_BYTES_ENV: &str = "ROUTRIX_STREAM_MAX_TOTAL_BYTES";
 /// Timeout for `--health-check`.
 const HEALTH_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -292,6 +301,7 @@ pub fn app_with_persistence_and_path(
         &ClientIpPolicy::default(),
         None,
         None,
+        StreamLimits::default(),
     )
 }
 
@@ -308,6 +318,7 @@ fn production_app(
         Arc<HealthProbe>,
         Arc<dyn server::features::monitoring::persistence::PersistenceCoordinator>,
     )>,
+    stream_limits: StreamLimits,
 ) -> Router {
     let readiness = Readiness {
         configured: config.is_some(),
@@ -324,6 +335,7 @@ fn production_app(
             client_ip.trusted_proxies.clone(),
             active_connections,
             monitoring,
+            stream_limits,
         ),
         frontend,
         Some(readiness),
@@ -490,6 +502,38 @@ fn resolve_trusted_proxies(
     TrustedProxies::parse(&raw)
 }
 
+/// A positive whole number from the variable `name`; `None` when unset or empty.
+fn positive_number(name: &str, value: Option<OsString>) -> Result<Option<u64>, String> {
+    let Some(value) = non_empty(value) else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|number| *number > 0)
+        .map(Some)
+        .ok_or_else(|| format!("invalid {name}: expected a whole number above zero"))
+}
+
+/// Gateway limits from the `ROUTRIX_STREAM_*` variables.
+fn resolve_stream_limits(env: impl Fn(&str) -> Option<OsString>) -> Result<StreamLimits, String> {
+    let number = |name: &str| positive_number(name, env(name));
+    let bytes = |name: &str| {
+        number(name)?
+            .map(|value| usize::try_from(value).map_err(|_| format!("invalid {name}: too large")))
+            .transpose()
+    };
+    let defaults = StreamLimits::default();
+    Ok(StreamLimits {
+        handshake_timeout: number(STREAM_HANDSHAKE_TIMEOUT_ENV)?
+            .map_or(defaults.handshake_timeout, Duration::from_secs),
+        idle_timeout: number(STREAM_IDLE_TIMEOUT_ENV)?
+            .map_or(defaults.idle_timeout, Duration::from_secs),
+        max_event_bytes: bytes(STREAM_MAX_EVENT_BYTES_ENV)?.unwrap_or(defaults.max_event_bytes),
+        max_total_bytes: bytes(STREAM_MAX_TOTAL_BYTES_ENV)?,
+    })
+}
+
 /// First-run settings from `ROUTRIX_ORIGIN` and `ROUTRIX_INITIAL_PASSWORD_FILE`.
 fn first_run_settings(
     origin: Option<OsString>,
@@ -633,6 +677,7 @@ fn loaded_app(
         Arc<HealthProbe>,
         Arc<dyn server::features::monitoring::persistence::PersistenceCoordinator>,
     )>,
+    stream_limits: StreamLimits,
 ) -> Router {
     let (db, keys) = match loaded.persistence {
         Some((db, keys)) => (Some(db), Some(keys)),
@@ -647,6 +692,7 @@ fn loaded_app(
         client_ip,
         active_connections,
         monitoring,
+        stream_limits,
     )
 }
 
@@ -678,6 +724,7 @@ async fn app_from_args(args: &[String]) -> Router {
             },
             None,
             None,
+            StreamLimits::default(),
         ),
         Err(_) => app_with_config(None),
     }
@@ -729,6 +776,7 @@ async fn run(args: &[String]) -> Result<(), String> {
             std::env::var_os(TRUSTED_PROXY_ENV),
         )?,
     };
+    let stream_limits = resolve_stream_limits(|name| std::env::var_os(name))?;
     let first_run = first_run_settings(
         std::env::var_os(bootstrap::ORIGIN_ENV),
         std::env::var_os(bootstrap::INITIAL_PASSWORD_FILE_ENV),
@@ -804,6 +852,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                     &client_ip,
                     Some(Arc::clone(&active_connections)),
                     monitoring,
+                    stream_limits,
                 ),
                 warnings,
             )

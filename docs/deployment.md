@@ -109,9 +109,16 @@ Started with none of them, it runs but warns that login and every API route answ
 | `--trusted-proxy LIST` | `ROUTRIX_TRUSTED_PROXY` | none | Addresses or CIDR ranges of reverse proxies, separated by commas or spaces, whose `X-Forwarded-For` header names the client for login lockout. See [Login lockout behind a proxy](#login-lockout-behind-a-proxy). |
 | | `ROUTRIX_ORIGIN` | none | Dashboard origin. Used for [first-run setup](#first-run-setup) and applied to `auth.json` on every start; it always wins over the stored origin. |
 | | `ROUTRIX_INITIAL_PASSWORD_FILE` | none | File with the first dashboard password for [first-run setup](#first-run-setup). Without it a random password is printed. |
+| | `ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS` | `60` | Seconds to wait for a provider's response headers before the next candidate is tried. |
+| | `ROUTRIX_STREAM_IDLE_TIMEOUT_SECS` | `120` | Longest silence from a provider during a response. |
+| | `ROUTRIX_STREAM_MAX_EVENT_BYTES` | `16777216` (16 MiB) | Largest single server-sent event from a provider. |
+| | `ROUTRIX_STREAM_MAX_TOTAL_BYTES` | unlimited | Total size of a response streamed to the client. Non-streaming requests keep their built-in limits. |
+
+The four `ROUTRIX_STREAM_*` values are whole numbers above zero; an empty value means
+the default.
 
 Flags win over environment variables. If the auth config, key file, database,
-migration, static directory or listen address is unusable, the server prints
+migration, static directory, listen address or a `ROUTRIX_STREAM_*` value is unusable, the server prints
 `routrix: startup failed: …` on stderr and exits with status 1. It prints a warning,
 and keeps running, when the dashboard assets are missing or when it listens on a
 non-loopback address with a loopback-only origin.

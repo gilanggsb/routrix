@@ -242,6 +242,7 @@ pub(super) async fn finish_successful_candidate(
                 req_headers_json: ctx.req_headers_json.clone(),
                 resp_headers_json,
                 upstream_is_sse,
+                max_event_bytes: ctx.state.stream_limits.max_event_bytes,
                 request_id: ctx.request_id.clone(),
                 started: ctx.started,
             },
@@ -254,6 +255,7 @@ pub(super) async fn finish_successful_candidate(
         candidate.format,
         ctx.client_format,
         upstream_is_sse,
+        ctx.state.stream_limits.max_event_bytes,
     )
     .await
     {
@@ -394,9 +396,12 @@ async fn decode_non_streaming_response(
     upstream_format: FormatLabel,
     client_format: FormatLabel,
     upstream_is_sse: bool,
+    max_event_bytes: usize,
 ) -> Result<(Value, Option<u64>), ()> {
     if upstream_is_sse {
-        let frames = collect_sse_frames(byte_stream).await.map_err(|_| ())?;
+        let frames = collect_sse_frames(byte_stream, max_event_bytes)
+            .await
+            .map_err(|_| ())?;
         // Translated/aggregated usage can contain default zeros; use only upstream reports.
         let tokens = frames
             .iter()

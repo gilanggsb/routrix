@@ -14,6 +14,7 @@ mod fixture_precedence_tests;
 mod persistence_tests;
 mod security_headers_tests;
 mod startup_tests;
+mod stream_limit_tests;
 
 pub(super) fn temp_root(name: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
