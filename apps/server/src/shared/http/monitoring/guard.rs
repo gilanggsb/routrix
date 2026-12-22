@@ -130,6 +130,26 @@ impl MonitoringGuard {
         });
     }
 
+    /// Time since the current upstream attempt began. Measuring from the first
+    /// content instead would inflate the token rate when the upstream reasons
+    /// silently or buffers its answer and sends it in one burst.
+    pub fn since_attempt(&self) -> Duration {
+        let mut attempted_ms = 0;
+        if let Some((tracker, id)) = &self.tracked {
+            let state = tracker.lock_state();
+            let item = state.active.iter().find(|item| item.id == *id);
+            attempted_ms = item
+                .and_then(|item| {
+                    let mut stages = item.telemetry.stages.iter().rev();
+                    stages.find(|entry| matches!(entry.event, StageEvent::Attempt { .. }))
+                })
+                .map_or(0, |entry| entry.elapsed_ms);
+        }
+        self.received_at
+            .elapsed()
+            .saturating_sub(Duration::from_millis(attempted_ms))
+    }
+
     pub fn stream_usage(&self, tokens: u64, generating_for: Option<Duration>) {
         self.update(|item| {
             item.telemetry.output_tokens = Some(tokens);

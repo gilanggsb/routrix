@@ -50,7 +50,7 @@
     <span class="trace-meta-item"><span>Key</span><strong class="mono">{request.apiKeyLabel}</strong></span>
     <span class="trace-meta-item"><span>Client</span><strong class="mono">{request.clientHint ?? 'Unknown'}</strong></span>
     <span class="trace-meta-item"><span>TTFT</span><strong>{formatDuration(request.ttftMs)}</strong></span>
-    <span class="trace-meta-item"><span>Output</span><strong>{formatRate(request.tokensPerSecond)}</strong></span>
+    <span class="trace-meta-item"><span>Avg output</span><strong>{formatRate(request.tokensPerSecond)}</strong></span>
   </div>
 </div>
 

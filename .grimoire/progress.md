@@ -18,6 +18,7 @@ prune-to: summary
 - Follow-up: the monitoring checkpoint now keeps model and provider names, TTFT and output tokens, so restored rows no longer show Unknown for them. Red first on two tests; default workspace 445 passed, `server/e2e-fixture` 446 passed.
 - Follow-up: the context window max now comes from the synced models.dev catalog for the resolved model (`pricing_catalog` / `context_windows`), with the built-in list as fallback. The checkpoint also keeps context size, request and response sizes, chunks and token rate. Red first on three tests; default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 115 and build passed. Not checked in a browser or against the live catalog.
 - Follow-up: the checkpoint also keeps API key labels, recognized client names and the provider of each attempt stage. The live catalog sync was confirmed in the dev database (`deepseek-v4.1-flash` = 1,048,576). Tests were updated with the change, without a red run; default workspace 447 passed, `server/e2e-fixture` 448 passed.
+- Follow-up: the token rate now runs from the start of the current upstream attempt, not from the first content, so silent reasoning and buffered answers no longer show thousands of tok/s. Red first (25,559 tok/s in the fixture); default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 115 and build passed.
 
 ### Decisions
 

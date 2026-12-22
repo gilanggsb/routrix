@@ -65,7 +65,8 @@ async fn gateway_monitoring_hooks_stream_progress_and_disconnect() {
     assert!(active[0]["ttftMs"].is_null());
     assert!(active[0]["outputTokens"].is_null());
     assert!(!stages(&active[0]).contains(&"first_token"));
-    sleep(Duration::from_millis(10)).await;
+    // The upstream stays silent, as while reasoning, then sends everything at once.
+    sleep(Duration::from_millis(200)).await;
     content_tx.send(()).unwrap();
     bytes += next_frame_len(&mut body).await;
     usage_tx.send(()).unwrap();
@@ -80,7 +81,9 @@ async fn gateway_monitoring_hooks_stream_progress_and_disconnect() {
     assert_eq!(entry["responseBytes"], bytes);
     assert_eq!(entry["responseChunks"], 3);
     assert_eq!(entry["outputTokens"], 7);
-    assert!(entry["tokensPerSecond"].as_f64().unwrap() > 0.0);
+    // 7 tokens over at least 200 ms, silent time included.
+    let rate = entry["tokensPerSecond"].as_f64().unwrap();
+    assert!(rate > 0.0 && rate <= 35.0, "unexpected rate {rate}");
     drop(body);
     timeout(Duration::from_secs(5), upstream)
         .await

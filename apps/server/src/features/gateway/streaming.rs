@@ -73,7 +73,6 @@ struct StreamRelayState {
     prompt_tokens: i64,
     completion_tokens: i64,
     cached_tokens: i64,
-    first_content_at: Option<Instant>,
     disconnected: bool,
     /// The terminal marker (`[DONE]`, `message_stop`, `response.completed`) was
     /// forwarded to the client. A later client close is not an error.
@@ -143,7 +142,7 @@ pub(super) fn stream_gateway_response(
                 .duration_ms(elapsed_ms(ctx.started)),
             );
             if !relay.disconnected && relay.failure.is_none() {
-                let _ = send_frame(&tx, &ctx, &mut relay, Bytes::from_static(
+                let _ = send_frame(&tx, &ctx, Bytes::from_static(
                     b"event: error\ndata: {\"error\":\"usage accounting persistence failed\",\"code\":\"usage_persistence_failed\"}\n\n",
                 ), false).await;
             }
@@ -302,7 +301,7 @@ async fn fail(
     }
     relay.failure = Some(failure);
     let frame = error_frame(ctx.client_format, failure, &relay.translator_state);
-    if !send_frame(tx, ctx, relay, Bytes::from(frame.to_sse_bytes()), false).await {
+    if !send_frame(tx, ctx, Bytes::from(frame.to_sse_bytes()), false).await {
         relay.disconnected = true;
     }
 }
@@ -324,14 +323,7 @@ async fn close_client_stream(
     let delivered = if relay.failure.is_some() {
         // Claude and Responses clients end with the error frame itself.
         ctx.client_format != FormatLabel::OpenAi
-            || send_frame(
-                tx,
-                ctx,
-                relay,
-                Bytes::from(done_frame().to_sse_bytes()),
-                false,
-            )
-            .await
+            || send_frame(tx, ctx, Bytes::from(done_frame().to_sse_bytes()), false).await
     } else if ctx.upstream_is_sse
         && (ctx.client_format == FormatLabel::OpenAi || ctx.upstream_format == FormatLabel::OpenAi)
     {
@@ -386,7 +378,7 @@ async fn finalize_stream_tail(
                     .is_some_and(|value| {
                         has_content(ctx.client_format, frame.event.as_deref(), &value)
                     });
-            if !send_frame(tx, ctx, relay, Bytes::from(frame.to_sse_bytes()), content).await {
+            if !send_frame(tx, ctx, Bytes::from(frame.to_sse_bytes()), content).await {
                 relay.disconnected = true;
                 break;
             }
@@ -462,7 +454,7 @@ async fn emit_translated_sse_frames(
             .then(|| serde_json::from_str::<Value>(&frame.data).ok())
             .flatten();
         if let Some(up_val) = upstream_json.as_ref() {
-            observe_usage(ctx, relay, output_tokens(ctx.upstream_format, up_val));
+            observe_usage(ctx, output_tokens(ctx.upstream_format, up_val));
             let (p, c, cached) = extract_sse_usage_tokens(ctx.upstream_format, up_val);
             if p > 0 {
                 relay.prompt_tokens = p;
@@ -534,15 +526,7 @@ async fn emit_translated_sse_frames(
             if relay.client_gone || (out_frame.is_done() && relay.done_forwarded) {
                 continue;
             }
-            if !send_frame(
-                tx,
-                ctx,
-                relay,
-                Bytes::from(out_frame.to_sse_bytes()),
-                content,
-            )
-            .await
-            {
+            if !send_frame(tx, ctx, Bytes::from(out_frame.to_sse_bytes()), content).await {
                 if !relay.done_forwarded {
                     return false;
                 }
@@ -601,16 +585,15 @@ fn is_upstream_terminal(format: FormatLabel, frame: &SseFrame) -> bool {
             })
 }
 
-fn observe_usage(ctx: &StreamResponseContext, relay: &StreamRelayState, reported: Option<u64>) {
+fn observe_usage(ctx: &StreamResponseContext, reported: Option<u64>) {
     if let (Some(monitoring), Some(tokens)) = (&ctx.monitoring, reported) {
-        monitoring.stream_usage(tokens, relay.first_content_at.map(|first| first.elapsed()));
+        monitoring.stream_usage(tokens, Some(monitoring.since_attempt()));
     }
 }
 
 async fn send_frame(
     tx: &Sender<Result<Bytes, std::convert::Infallible>>,
     ctx: &StreamResponseContext,
-    relay: &mut StreamRelayState,
     bytes: Bytes,
     content: bool,
 ) -> bool {
@@ -618,9 +601,6 @@ async fn send_frame(
         return false;
     };
     if let Some(monitoring) = &ctx.monitoring {
-        if content {
-            relay.first_content_at.get_or_insert_with(Instant::now);
-        }
         monitoring.stream_progress(bytes.len(), content);
     }
     permit.send(Ok(bytes));
