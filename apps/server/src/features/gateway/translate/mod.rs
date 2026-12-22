@@ -1,3 +1,4 @@
+mod error_frames;
 mod request_parse;
 mod request_parse_helpers;
 mod request_render;
@@ -11,6 +12,8 @@ mod sse_to_client;
 mod tests;
 mod tool_schema_debug;
 
+pub(super) use error_frames::{StreamFailure, error_frame};
+pub(super) use sse_from_upstream::done_frame;
 pub(super) use tool_schema_debug::SseToolArgsTraceAccumulator;
 
 use serde_json::Value;

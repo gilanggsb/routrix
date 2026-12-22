@@ -44,7 +44,7 @@ pub(super) fn openai_chunk_frame(
     }
 }
 
-pub(super) fn done_frame() -> SseFrame {
+pub(in super::super) fn done_frame() -> SseFrame {
     SseFrame {
         event: None,
         data: "[DONE]".to_owned(),

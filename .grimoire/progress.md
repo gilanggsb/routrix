@@ -7,9 +7,11 @@ prune-to: summary
 
 **Started:** 2026-12-22 10:30 +07:00 | **Branch:** `feat/live-monitoring-dashboard`
 **Plan:** .grimoire/plans/20261222-01-stream-error-transparency.md
-**Next:** T2
+**Next:** T3
 **Evidence:**
 - T1: red-first 9 MiB relayed stream returned 502; green `cargo fmt --all --check`, `cargo test --workspace --offline --locked`, and the same with `server/e2e-fixture`. Reviewer approved, 0 fix rounds.
+- T2: red run had 13 failures; reviewer approved, 0 fix rounds. Main then fixed usage on a translated error frame (red `(502, 0)`, green `(502, 7)`). Default workspace 437 passed, `server/e2e-fixture` 438 passed, `cargo fmt --all --check` passed.
+- Known gap, not in plan: a 200 non-SSE `{"error":...}` body from an OpenAI upstream still counts as success.
 
 ### Decisions
 

@@ -98,12 +98,18 @@ pub(super) fn openai_sse_to_responses(
     let mut out = Vec::new();
     if !state.started {
         state.started = true;
+        let id = val
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("resp_stream");
+        // A later failure frame must name the same response.
+        state.response_id = Some(id.to_owned());
         out.push(sse_event(
             "response.created",
             json!({
                 "type": "response.created",
                 "response": {
-                    "id": val.get("id").and_then(Value::as_str).unwrap_or("resp_stream"),
+                    "id": id,
                     "model": val.get("model").and_then(Value::as_str).unwrap_or(""),
                 }
             }),

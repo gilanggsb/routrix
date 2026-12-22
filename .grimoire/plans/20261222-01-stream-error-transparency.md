@@ -30,7 +30,7 @@ Path Rust relatif ke `apps/server/src/`, path frontend relatif ke `frontend/web/
 - Edge cases: satu baris tanpa newline: ditolak; banyak baris `data:` dalam satu event: dihitung bersama; satu chunk besar berisi banyak event kecil: lolos; env nol atau bukan angka: startup gagal dengan nama variabelnya; pemakai outbound lain: tetap 15s / 30s / 8 MiB
 - Verify: `cargo test --workspace --offline --locked` -> lulus
 
-### [ ] T2. Frame error dan deteksi stream terputus
+### [x] T2. Frame error dan deteksi stream terputus
 
 - CODER: native
 - Waits on: T1

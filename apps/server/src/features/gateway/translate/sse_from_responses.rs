@@ -60,7 +60,18 @@ pub(super) fn responses_sse_to_openai(
         "response.function_call_arguments.delta" => {
             responses_tool_arguments_delta(&val, &id, &model)
         }
-        "response.completed" => responses_completed(&val, &id, &model, state),
+        "response.completed" => responses_completed(&val, &id, &model, "stop", state),
+        // A token or content limit, not an error.
+        "response.incomplete" => {
+            let finish = match val
+                .pointer("/response/incomplete_details/reason")
+                .and_then(Value::as_str)
+            {
+                Some("content_filter") => "content_filter",
+                _ => "length",
+            };
+            responses_completed(&val, &id, &model, finish, state)
+        }
         _ => Vec::new(),
     }
 }
@@ -135,6 +146,7 @@ fn responses_completed(
     val: &Value,
     id: &str,
     model: &str,
+    finish: &str,
     state: &mut StreamTranslatorState,
 ) -> Vec<SseFrame> {
     let usage = val
@@ -174,7 +186,7 @@ fn responses_completed(
         id,
         model,
         json!({}),
-        Some("stop"),
+        Some(finish),
         usage,
     )];
     if !state.sent_done {

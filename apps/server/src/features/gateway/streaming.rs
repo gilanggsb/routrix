@@ -26,7 +26,7 @@ use crate::{
             next_detail_id,
         },
     },
-    stream::{SseFrame, SseLineParser},
+    stream::{SseFrame, SseLineParser, StreamError},
 };
 
 use super::{
@@ -34,9 +34,9 @@ use super::{
     executor_io::{build_usage_meta, elapsed_ms},
     monitoring::{has_content, is_upstream_failure, output_tokens},
     translate::{
-        FormatLabel, SseToolArgsTraceAccumulator, StreamTranslatorState, extract_sse_usage_tokens,
-        extract_usage_tokens_with_cached, render_json_as_sse_frames, translate_response,
-        translate_sse_event,
+        FormatLabel, SseToolArgsTraceAccumulator, StreamFailure, StreamTranslatorState, done_frame,
+        error_frame, extract_sse_usage_tokens, extract_usage_tokens_with_cached,
+        render_json_as_sse_frames, translate_response, translate_sse_event,
     },
 };
 
@@ -75,14 +75,23 @@ struct StreamRelayState {
     cached_tokens: i64,
     first_content_at: Option<Instant>,
     disconnected: bool,
-    /// The `[DONE]` frame was forwarded to the client. A later client close is not an error.
+    /// The terminal marker (`[DONE]`, `message_stop`, `response.completed`) was
+    /// forwarded to the client. A later client close is not an error.
     done_forwarded: bool,
-    /// Client closed after `[DONE]`; keep draining upstream (usage) without sending.
+    /// Client closed after the terminal marker; keep draining upstream (usage) without sending.
     client_gone: bool,
-    stream_error_status: Option<i64>,
-    monitoring_application_failed: bool,
+    /// The upstream marked its answer as finished.
+    upstream_finished: bool,
+    failure: Option<StreamFailure>,
     raw_json_buf: Vec<u8>,
     tool_schema_trace: Option<SseToolArgsTraceAccumulator>,
+}
+
+impl StreamRelayState {
+    /// The response is complete; whatever goes wrong afterwards does not fail it.
+    fn answered(&self) -> bool {
+        self.upstream_finished || self.done_forwarded
+    }
 }
 
 pub(super) fn stream_gateway_response(
@@ -107,10 +116,12 @@ pub(super) fn stream_gateway_response(
                 .flatten(),
             ..StreamRelayState::default()
         };
-        relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
-        if !relay.disconnected && relay.stream_error_status.is_none() {
+        let reached_eof = relay_upstream_chunks(&mut upstream_stream, &tx, &ctx, &mut relay).await;
+        // After a broken read, the parser holds a partial event that must not be forwarded.
+        if reached_eof && !relay.disconnected && relay.failure.is_none() {
             finalize_stream_tail(&tx, &ctx, &mut relay).await;
         }
+        close_client_stream(&tx, &ctx, &mut relay).await;
         if let Some(acc) = relay.tool_schema_trace.take() {
             acc.finish_and_emit();
         }
@@ -131,14 +142,13 @@ pub(super) fn stream_gateway_response(
                 .requested_model(ctx.requested_model.clone())
                 .duration_ms(elapsed_ms(ctx.started)),
             );
-            if !relay.disconnected {
+            if !relay.disconnected && relay.failure.is_none() {
                 let _ = send_frame(&tx, &ctx, &mut relay, Bytes::from_static(
                     b"event: error\ndata: {\"error\":\"usage accounting persistence failed\",\"code\":\"usage_persistence_failed\"}\n\n",
                 ), false).await;
             }
         }
-        let stream_ok =
-            usage_result.is_ok() && !relay.disconnected && relay.stream_error_status.is_none();
+        let stream_ok = usage_result.is_ok() && !relay.disconnected && relay.failure.is_none();
         let duration_ms = elapsed_ms(ctx.started);
         let entry = if stream_ok {
             LogEntry::info(
@@ -146,8 +156,7 @@ pub(super) fn stream_gateway_response(
                 format!("200 · {}", format_duration_ms(duration_ms)),
             )
             .status(200)
-        } else if relay.disconnected && relay.stream_error_status.is_none() && usage_result.is_ok()
-        {
+        } else if relay.disconnected && relay.failure.is_none() && usage_result.is_ok() {
             LogEntry::warn("gateway", "client disconnected before completion").status(499)
         } else {
             let reason = if relay.disconnected {
@@ -156,13 +165,14 @@ pub(super) fn stream_gateway_response(
                 "stream failed"
             };
             let entry = LogEntry::error("gateway", reason);
-            match relay
-                .stream_error_status
-                .and_then(|s| u16::try_from(s).ok())
-            {
-                Some(status) => entry
+            match relay.failure.and_then(|failure| {
+                u16::try_from(failure.status())
+                    .ok()
+                    .map(|status| (status, failure.code()))
+            }) {
+                Some((status, code)) => entry
                     .status(status)
-                    .detail(format!("upstream stream error with HTTP {status}")),
+                    .detail(format!("upstream stream error with HTTP {status} ({code})")),
                 None => entry,
             }
         };
@@ -177,7 +187,7 @@ pub(super) fn stream_gateway_response(
                 .duration_ms(duration_ms),
         );
         if let Some(monitoring) = ctx.monitoring.take() {
-            monitoring.complete(if relay.monitoring_application_failed {
+            monitoring.complete(if relay.failure.is_some() {
                 RequestOutcome::Error
             } else if relay.disconnected {
                 RequestOutcome::Cancelled
@@ -220,8 +230,8 @@ async fn relay_upstream_chunks(
     tx: &Sender<Result<Bytes, std::convert::Infallible>>,
     ctx: &StreamResponseContext,
     relay: &mut StreamRelayState,
-) {
-    loop {
+) -> bool {
+    while relay.failure.is_none() || ctx.client_format == ctx.upstream_format {
         let next = tokio::select! {
             _ = tx.closed(), if !relay.done_forwarded => {
                 relay.disconnected = true;
@@ -230,35 +240,103 @@ async fn relay_upstream_chunks(
             chunk = upstream_stream.rx.recv() => chunk,
         };
         let Some(item) = next else {
-            break;
+            return true;
         };
         let chunk = match item {
             Ok(c) => c,
-            Err(OutboundError::Timeout) => {
-                relay.stream_error_status = Some(504);
-                break;
-            }
-            Err(_) => {
-                relay.stream_error_status = Some(502);
+            Err(error) => {
+                let failure = match error {
+                    OutboundError::Timeout => StreamFailure::IdleTimeout,
+                    OutboundError::ResponseTooLarge => StreamFailure::ResponseTooLarge,
+                    _ => StreamFailure::UpstreamDisconnected,
+                };
+                fail(tx, ctx, relay, failure).await;
                 break;
             }
         };
         if !ctx.upstream_is_sse {
             relay.raw_json_buf.extend_from_slice(&chunk);
             if relay.raw_json_buf.len() > 2 * 1024 * 1024 {
-                relay.stream_error_status = Some(502);
+                fail(tx, ctx, relay, StreamFailure::ResponseTooLarge).await;
                 break;
             }
             continue;
         }
-        let Ok(frames) = relay.parser.feed(&chunk) else {
-            relay.stream_error_status = Some(502);
-            break;
+        let frames = match relay.parser.feed(&chunk) {
+            Ok(frames) => frames,
+            Err(error) => {
+                fail(tx, ctx, relay, parser_failure(&error)).await;
+                break;
+            }
         };
         if !emit_translated_sse_frames(tx, frames, ctx, relay).await {
             relay.disconnected = true;
             break;
         }
+    }
+    false
+}
+
+fn parser_failure(error: &StreamError) -> StreamFailure {
+    match error {
+        StreamError::EventTooLarge => StreamFailure::ResponseTooLarge,
+        _ => StreamFailure::InvalidStream,
+    }
+}
+
+/// Records why the stream failed and tells the client once. A response that is
+/// already complete, or already failed, is left alone.
+async fn fail(
+    tx: &Sender<Result<Bytes, std::convert::Infallible>>,
+    ctx: &StreamResponseContext,
+    relay: &mut StreamRelayState,
+    failure: StreamFailure,
+) {
+    if relay.answered() || relay.failure.is_some() {
+        return;
+    }
+    relay.failure = Some(failure);
+    let frame = error_frame(ctx.client_format, failure, &relay.translator_state);
+    if !send_frame(tx, ctx, relay, Bytes::from(frame.to_sse_bytes()), false).await {
+        relay.disconnected = true;
+    }
+}
+
+/// Fails a stream that ended unfinished, then adds the terminal marker the
+/// client still needs.
+async fn close_client_stream(
+    tx: &Sender<Result<Bytes, std::convert::Infallible>>,
+    ctx: &StreamResponseContext,
+    relay: &mut StreamRelayState,
+) {
+    if relay.disconnected {
+        return;
+    }
+    fail(tx, ctx, relay, StreamFailure::UpstreamDisconnected).await;
+    if relay.disconnected || relay.done_forwarded || relay.client_gone {
+        return;
+    }
+    let delivered = if relay.failure.is_some() {
+        // Claude and Responses clients end with the error frame itself.
+        ctx.client_format != FormatLabel::OpenAi
+            || send_frame(
+                tx,
+                ctx,
+                relay,
+                Bytes::from(done_frame().to_sse_bytes()),
+                false,
+            )
+            .await
+    } else if ctx.upstream_is_sse
+        && (ctx.client_format == FormatLabel::OpenAi || ctx.upstream_format == FormatLabel::OpenAi)
+    {
+        // An OpenAI upstream may finish with only `finish_reason`.
+        emit_translated_sse_frames(tx, vec![done_frame()], ctx, relay).await
+    } else {
+        true
+    };
+    if !delivered {
+        relay.disconnected = true;
     }
 }
 
@@ -276,7 +354,7 @@ async fn finalize_stream_tail(
                     relay.disconnected = true;
                 }
             }
-            Err(_) => relay.stream_error_status = Some(502),
+            Err(error) => fail(tx, ctx, relay, parser_failure(&error)).await,
         }
         return;
     }
@@ -291,6 +369,7 @@ async fn finalize_stream_tail(
         relay.completion_tokens = c;
         relay.cached_tokens = cached;
         for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
+            let terminal = is_client_terminal(ctx.client_format, &frame);
             let content = ctx.monitoring.is_some()
                 && serde_json::from_str::<Value>(&frame.data)
                     .ok()
@@ -301,13 +380,15 @@ async fn finalize_stream_tail(
                 relay.disconnected = true;
                 break;
             }
+            relay.done_forwarded |= terminal;
         }
         // Relaying synthesized frames does not measure the upstream's generation time.
         if let (Some(monitoring), Some(tokens)) = (&ctx.monitoring, reported) {
             monitoring.stream_usage(tokens, None);
         }
+        relay.upstream_finished = true;
     } else {
-        relay.stream_error_status = Some(502);
+        fail(tx, ctx, relay, StreamFailure::InvalidStream).await;
     }
 }
 
@@ -315,10 +396,10 @@ async fn record_stream_usage(
     ctx: &StreamResponseContext,
     relay: &StreamRelayState,
 ) -> Result<(), DbError> {
-    let final_status = if relay.disconnected {
-        499
-    } else {
-        relay.stream_error_status.unwrap_or(200)
+    let final_status = match relay.failure {
+        Some(failure) => failure.status(),
+        None if relay.disconnected => 499,
+        None => 200,
     };
     let cost = ctx
         .db
@@ -367,18 +448,9 @@ async fn emit_translated_sse_frames(
     relay: &mut StreamRelayState,
 ) -> bool {
     for frame in frames {
-        let upstream_done = frame.is_done();
-        let upstream_json = (!upstream_done)
+        let upstream_json = (!frame.is_done())
             .then(|| serde_json::from_str::<Value>(&frame.data).ok())
             .flatten();
-        if ctx.monitoring.is_some() {
-            // Keep application failures separate from transport and usage status.
-            relay.monitoring_application_failed |= is_upstream_failure(
-                ctx.upstream_format,
-                frame.event.as_deref(),
-                upstream_json.as_ref(),
-            );
-        }
         if let Some(up_val) = upstream_json.as_ref() {
             observe_usage(ctx, relay, output_tokens(ctx.upstream_format, up_val));
             let (p, c, cached) = extract_sse_usage_tokens(ctx.upstream_format, up_val);
@@ -392,6 +464,32 @@ async fn emit_translated_sse_frames(
                 relay.cached_tokens = cached;
             }
         }
+        if !relay.answered()
+            && relay.failure.is_none()
+            && is_upstream_failure(
+                ctx.upstream_format,
+                frame.event.as_deref(),
+                upstream_json.as_ref(),
+            )
+        {
+            // Translation would drop the error, so replace it. Same-format
+            // clients get the upstream frame unchanged below.
+            if ctx.client_format != ctx.upstream_format {
+                fail(tx, ctx, relay, StreamFailure::UpstreamError).await;
+                return !relay.disconnected;
+            }
+            relay.failure = Some(StreamFailure::UpstreamError);
+        }
+        // Kept for a failure frame on a same-format Responses stream.
+        if ctx.upstream_format == FormatLabel::OpenAiResponses
+            && let Some(id) = upstream_json
+                .as_ref()
+                .and_then(|value| value.pointer("/response/id"))
+                .and_then(Value::as_str)
+        {
+            relay.translator_state.response_id = Some(id.to_owned());
+        }
+        let finished = relay.failure.is_none() && is_upstream_terminal(ctx.upstream_format, &frame);
         if let Some(acc) = relay.tool_schema_trace.as_mut() {
             acc.observe_before(&frame);
         }
@@ -421,7 +519,9 @@ async fn emit_translated_sse_frames(
                     relay.cached_tokens = cached;
                 }
             }
-            if relay.client_gone {
+            let terminal = is_client_terminal(ctx.client_format, &out_frame);
+            // OpenAI clients get exactly one `[DONE]`.
+            if relay.client_gone || (out_frame.is_done() && relay.done_forwarded) {
                 continue;
             }
             if !send_frame(
@@ -437,13 +537,58 @@ async fn emit_translated_sse_frames(
                     return false;
                 }
                 relay.client_gone = true;
+            } else {
+                relay.done_forwarded |= terminal;
             }
         }
-        if upstream_done && !relay.client_gone {
-            relay.done_forwarded = true;
-        }
+        relay.upstream_finished |= finished;
     }
     true
+}
+
+fn event_kind<'a>(frame: &'a SseFrame, value: &'a Value) -> Option<&'a str> {
+    frame
+        .event
+        .as_deref()
+        .or_else(|| value.get("type").and_then(Value::as_str))
+}
+
+/// Whether `frame` ends a stream for a client of `format`.
+fn is_client_terminal(format: FormatLabel, frame: &SseFrame) -> bool {
+    if frame.is_done() {
+        return true;
+    }
+    if format == FormatLabel::OpenAi {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&frame.data) else {
+        return false;
+    };
+    match format {
+        FormatLabel::Claude => event_kind(frame, &value) == Some("message_stop"),
+        _ => matches!(
+            event_kind(frame, &value),
+            Some("response.completed" | "response.incomplete")
+        ),
+    }
+}
+
+/// Whether the upstream marked its answer as finished. OpenAI upstreams may
+/// send `finish_reason` without `[DONE]`.
+fn is_upstream_terminal(format: FormatLabel, frame: &SseFrame) -> bool {
+    if format != FormatLabel::OpenAi {
+        return is_client_terminal(format, frame);
+    }
+    frame.is_done()
+        || serde_json::from_str::<Value>(&frame.data)
+            .ok()
+            .as_ref()
+            .and_then(|value| value.get("choices")?.as_array())
+            .is_some_and(|choices| {
+                choices
+                    .iter()
+                    .any(|choice| choice.get("finish_reason").is_some_and(Value::is_string))
+            })
 }
 
 fn observe_usage(ctx: &StreamResponseContext, relay: &StreamRelayState, reported: Option<u64>) {
@@ -520,6 +665,19 @@ mod tests {
         mpsc::Sender<Result<Bytes, OutboundError>>,
         impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
     ) {
+        start_stream_with(h, format, format, true, monitoring)
+    }
+
+    fn start_stream_with(
+        h: &Harness,
+        upstream_format: FormatLabel,
+        client_format: FormatLabel,
+        upstream_is_sse: bool,
+        monitoring: Option<MonitoringGuard>,
+    ) -> (
+        mpsc::Sender<Result<Bytes, OutboundError>>,
+        impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+    ) {
         let (up_tx, up_rx) = mpsc::channel(8);
         let upstream = OutboundByteStream {
             status: StatusCode::OK,
@@ -539,8 +697,8 @@ mod tests {
                 live_usage,
                 active_guard: Some(guard),
                 monitoring,
-                client_format: format,
-                upstream_format: format,
+                client_format,
+                upstream_format,
                 provider: "prov-1".to_owned(),
                 provider_name: "Prov".to_owned(),
                 upstream_model: "m".to_owned(),
@@ -554,8 +712,8 @@ mod tests {
                 date_key: "2026-12-10".to_owned(),
                 req_headers_json: json!({}),
                 resp_headers_json: json!({}),
-                upstream_is_sse: true,
-                max_event_bytes: crate::stream::DEFAULT_MAX_EVENT_BYTES,
+                upstream_is_sse,
+                max_event_bytes: TEST_MAX_EVENT_BYTES,
                 request_id: h.request_id.clone(),
                 started: Instant::now(),
             },
@@ -639,6 +797,322 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h.root);
     }
 
+    const TEST_MAX_EVENT_BYTES: usize = 4096;
+    const ALL: [FormatLabel; 3] = [
+        FormatLabel::OpenAi,
+        FormatLabel::Claude,
+        FormatLabel::OpenAiResponses,
+    ];
+    const FINISH: &str = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+
+    type Item = Result<Vec<u8>, OutboundError>;
+
+    fn ok(text: &str) -> Item {
+        Ok(text.as_bytes().to_vec())
+    }
+
+    /// Relays `items` to the end and returns the client body and the recorded status.
+    async fn relay(
+        upstream: FormatLabel,
+        client: FormatLabel,
+        upstream_is_sse: bool,
+        items: Vec<Item>,
+    ) -> (String, i64) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let h = harness(&format!("relay-{}", NEXT.fetch_add(1, Ordering::Relaxed))).await;
+        let (up_tx, mut body) = start_stream_with(&h, upstream, client, upstream_is_sse, None);
+        for item in items {
+            // The relay stops reading after a failure.
+            let _ = up_tx.send(item.map(Bytes::from)).await;
+        }
+        drop(up_tx);
+        let mut seen = Vec::new();
+        while let Some(chunk) = body.next().await {
+            seen.extend_from_slice(&chunk.unwrap());
+        }
+        let status = usage_status(&h).await.0;
+        h.db.close().await;
+        let _ = std::fs::remove_dir_all(&h.root);
+        (String::from_utf8(seen).unwrap(), status)
+    }
+
+    fn count(body: &str, needle: &str) -> usize {
+        body.matches(needle).count()
+    }
+
+    /// Exactly one error frame in the client protocol, followed by one `[DONE]`
+    /// for OpenAI clients.
+    fn assert_one_error(client: FormatLabel, body: &str, code: &str) {
+        assert_eq!(count(body, &format!("\"code\":\"{code}\"")), 1, "{body}");
+        match client {
+            FormatLabel::OpenAi => {
+                assert_eq!(count(body, "\"error\":{"), 1, "{body}");
+                assert_eq!(count(body, "data: [DONE]"), 1, "{body}");
+                assert!(body.ends_with("data: [DONE]\n\n"), "{body}");
+            }
+            FormatLabel::Claude => {
+                assert_eq!(count(body, "event: error\n"), 1, "{body}");
+                assert_eq!(count(body, "[DONE]"), 0, "{body}");
+                assert_eq!(count(body, "message_stop"), 0, "{body}");
+            }
+            FormatLabel::OpenAiResponses => {
+                assert_eq!(count(body, "event: response.failed\n"), 1, "{body}");
+                assert_eq!(count(body, "\"status\":\"failed\""), 1, "{body}");
+                assert_eq!(count(body, "[DONE]"), 0, "{body}");
+                assert_eq!(count(body, "response.completed"), 0, "{body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn broken_upstreams_send_one_error_in_every_protocol() {
+        let huge = format!("data: {}", "a".repeat(TEST_MAX_EVENT_BYTES + 1));
+        let cases: [(Option<Item>, &str, i64); 6] = [
+            (Some(Err(OutboundError::Timeout)), "idle_timeout", 504),
+            (
+                Some(Err(OutboundError::HttpFailed)),
+                "upstream_disconnected",
+                502,
+            ),
+            (
+                Some(Err(OutboundError::ResponseTooLarge)),
+                "response_too_large",
+                502,
+            ),
+            (Some(ok(&huge)), "response_too_large", 502),
+            (Some(Ok(vec![0xff, b'\n'])), "invalid_stream", 502),
+            (None, "upstream_disconnected", 502),
+        ];
+        for (failure, code, status) in cases {
+            for client in ALL {
+                for upstream in [FormatLabel::OpenAi, client] {
+                    let mut items = vec![ok(CHUNK)];
+                    items.extend(failure.clone());
+                    let (body, recorded) = relay(upstream, client, true, items).await;
+                    assert_one_error(client, &body, code);
+                    assert_eq!(recorded, status, "{code}: {body}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn broken_json_upstreams_send_one_error() {
+        let large = vec![b' '; 2 * 1024 * 1024 + 1];
+        for (item, code) in [
+            (ok("not json"), "invalid_stream"),
+            (Ok(large), "response_too_large"),
+        ] {
+            for client in ALL {
+                let (body, status) =
+                    relay(FormatLabel::OpenAi, client, false, vec![item.clone()]).await;
+                assert_one_error(client, &body, code);
+                assert_eq!(status, 502);
+            }
+        }
+    }
+
+    fn error_frame_of(format: FormatLabel) -> &'static str {
+        match format {
+            FormatLabel::OpenAi => "data: {\"error\":{\"message\":\"private-detail\"}}\n\n",
+            FormatLabel::Claude => {
+                "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"private-detail\"}}\n\n"
+            }
+            FormatLabel::OpenAiResponses => {
+                "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"private-detail\"}}}\n\n"
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn upstream_error_frames_are_translated_without_upstream_text() {
+        for upstream in ALL {
+            for client in ALL.into_iter().filter(|client| *client != upstream) {
+                let items = vec![
+                    ok(error_frame_of(upstream)),
+                    ok(CHUNK),
+                    Err(OutboundError::HttpFailed),
+                ];
+                let (body, status) = relay(upstream, client, true, items).await;
+                assert_one_error(client, &body, "upstream_error");
+                assert!(!body.contains("private-detail"), "{body}");
+                assert_eq!(status, 502);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn usage_on_a_translated_error_frame_is_recorded() {
+        let h = harness("error-usage").await;
+        let (up_tx, mut body) = start_stream_with(
+            &h,
+            FormatLabel::OpenAiResponses,
+            FormatLabel::OpenAi,
+            true,
+            None,
+        );
+        up_tx
+            .send(Ok(Bytes::from(
+                "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"x\"},\"usage\":{\"input_tokens\":3,\"output_tokens\":7}}}\n\n",
+            )))
+            .await
+            .unwrap();
+        drop(up_tx);
+        while body.next().await.is_some() {}
+        assert_eq!(usage_status(&h).await, (502, 7));
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn forwarded_upstream_error_is_not_doubled() {
+        for format in ALL {
+            let frame = error_frame_of(format);
+            let items = vec![ok(frame), Err(OutboundError::HttpFailed)];
+            let (body, status) = relay(format, format, true, items).await;
+            let done = if format == FormatLabel::OpenAi {
+                "data: [DONE]\n\n"
+            } else {
+                ""
+            };
+            assert_eq!(body, format!("{frame}{done}"));
+            assert_eq!(status, 502);
+        }
+    }
+
+    #[tokio::test]
+    async fn responses_failure_reuses_the_response_id() {
+        let created = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_up\"}}\n\n";
+        for (upstream, first) in [
+            (FormatLabel::OpenAiResponses, created),
+            (
+                FormatLabel::OpenAi,
+                "data: {\"id\":\"resp_up\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+            ),
+        ] {
+            let (body, _) = relay(
+                upstream,
+                FormatLabel::OpenAiResponses,
+                true,
+                vec![ok(first)],
+            )
+            .await;
+            let failed = body
+                .split("event: response.failed\ndata: ")
+                .nth(1)
+                .unwrap_or_else(|| panic!("no failure: {body}"));
+            let failed: Value = serde_json::from_str(failed.trim()).unwrap();
+            assert_eq!(failed["type"], "response.failed");
+            assert_eq!(failed["response"]["id"], "resp_up");
+            assert_eq!(failed["response"]["status"], "failed");
+            assert_eq!(failed["response"]["error"]["code"], "upstream_disconnected");
+            assert!(failed["response"]["error"]["message"].is_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn finish_reason_without_done_is_success() {
+        for client in ALL {
+            for end in [None, Some(Err(OutboundError::Timeout))] {
+                let mut items = vec![ok(CHUNK), ok(FINISH), ok(USAGE)];
+                items.extend(end);
+                let (body, status) = relay(FormatLabel::OpenAi, client, true, items).await;
+                assert_eq!(status, 200, "{body}");
+                assert!(!body.contains("\"error\""), "{body}");
+                let marker = match client {
+                    FormatLabel::OpenAi => "data: [DONE]\n\n",
+                    FormatLabel::Claude => "event: message_stop\n",
+                    FormatLabel::OpenAiResponses => "event: response.completed\n",
+                };
+                assert_eq!(count(&body, marker), 1, "{body}");
+                if client == FormatLabel::OpenAi {
+                    // The late usage chunk is forwarded before the added `[DONE]`.
+                    assert!(body.ends_with(&format!("{USAGE}{marker}")), "{body}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn response_incomplete_is_a_normal_finish() {
+        let incomplete = "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n";
+        for (client, expected) in [
+            (FormatLabel::OpenAi, "\"finish_reason\":\"length\""),
+            (FormatLabel::Claude, "\"stop_reason\":\"max_tokens\""),
+            (FormatLabel::OpenAiResponses, incomplete),
+        ] {
+            let (body, status) = relay(
+                FormatLabel::OpenAiResponses,
+                client,
+                true,
+                vec![ok(incomplete)],
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            assert!(body.contains(expected), "{body}");
+            assert!(!body.contains("\"error\""), "{body}");
+            if client == FormatLabel::OpenAi {
+                assert_eq!(count(&body, "data: [DONE]"), 1, "{body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failure_after_the_terminal_marker_is_silent() {
+        for (format, terminal) in [
+            (FormatLabel::OpenAi, "data: [DONE]\n\n"),
+            (
+                FormatLabel::Claude,
+                "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            ),
+            (
+                FormatLabel::OpenAiResponses,
+                "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n",
+            ),
+        ] {
+            let items = vec![ok(terminal), Err(OutboundError::HttpFailed)];
+            let (body, status) = relay(format, format, true, items).await;
+            assert_eq!(body, terminal);
+            assert_eq!(status, 200);
+        }
+    }
+
+    #[tokio::test]
+    async fn client_close_after_translated_done_is_success() {
+        let h = harness("translated-done").await;
+        let (up_tx, mut body) =
+            start_stream_with(&h, FormatLabel::Claude, FormatLabel::OpenAi, true, None);
+        up_tx
+            .send(Ok(Bytes::from(
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+            )))
+            .await
+            .unwrap();
+        let mut seen = String::new();
+        while !seen.contains("[DONE]") {
+            let chunk = body.next().await.unwrap().unwrap();
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        drop(body);
+        drop(up_tx);
+        assert_eq!(final_log(&h).await.status, Some(200));
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
+    #[tokio::test]
+    async fn usage_persistence_frame_is_not_sent_after_an_error_frame() {
+        let h = harness("persist-after-error").await;
+        let (up_tx, mut body) = start_stream(&h, FormatLabel::OpenAi, None);
+        h.db.close().await;
+        up_tx.send(Err(OutboundError::HttpFailed)).await.unwrap();
+        let mut seen = String::new();
+        while let Some(chunk) = body.next().await {
+            seen.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+        }
+        assert_one_error(FormatLabel::OpenAi, &seen, "upstream_disconnected");
+        assert!(!seen.contains("usage_persistence_failed"), "{seen}");
+        let _ = std::fs::remove_dir_all(&h.root);
+    }
+
     #[tokio::test]
     async fn gateway_monitoring_hooks_sse_application_failure_at_clean_eof() {
         use crate::shared::http::monitoring::{MonitoringRequest, MonitoringTracker};
@@ -653,7 +1127,7 @@ mod tests {
             (
                 "data-only-null-error",
                 FormatLabel::OpenAi,
-                "data: {\"error\":null}",
+                "data: {\"error\":null}\n\ndata: [DONE]",
                 "completed",
             ),
             (
@@ -694,8 +1168,14 @@ mod tests {
             while let Some(frame) = body.next().await {
                 returned.extend_from_slice(&frame.unwrap());
             }
-            assert_eq!(returned, format!("{payload}\n\n").into_bytes());
-            assert_eq!(usage_status(&h).await, (200, 0));
+            // A failed OpenAI stream still ends with the `[DONE]` the upstream omitted.
+            let (done, status) = match expected_status {
+                "error" if format == FormatLabel::OpenAi => ("data: [DONE]\n\n", 502),
+                "error" => ("", 502),
+                _ => ("", 200),
+            };
+            assert_eq!(returned, format!("{payload}\n\n{done}").into_bytes());
+            assert_eq!(usage_status(&h).await, (status, 0));
             let snapshot = serde_json::to_value(monitoring.snapshot()).unwrap();
             assert_eq!(snapshot["activeRequests"], json!([]));
             assert!(!snapshot.to_string().contains("private application failure"));
