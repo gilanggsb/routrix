@@ -1934,6 +1934,7 @@ import {
   getModeChangeCopy,
   isPrivacyAction,
   isPrivacyMode,
+  pickPrivacyChip,
   privacyModeLabel,
   PRIVACY_CATEGORIES,
   recommendedPrivacyPreset,
@@ -2142,5 +2143,52 @@ describe('privacy firewall pure logic', () => {
     assert.equal(badge.restore, null);
     assert.equal(badge.shadow, null);
     assert.equal(formatGuardErrorTitle(badge.guardError!), 'Stage: s · Reason: r');
+  });
+});
+
+describe('pickPrivacyChip', () => {
+  const base = { mode: 'redact', findings: { 'email:regex': 2 }, blocked: false, scanMs: 1 };
+  const pick = (privacy: Record<string, unknown>) =>
+    pickPrivacyChip(extractPrivacyBadgeInfo({ privacy: { ...base, ...privacy } }));
+
+  it('returns null for missing privacy or 0 findings', () => {
+    assert.equal(pickPrivacyChip(null), null);
+    assert.equal(pick({ findings: {}, shadow: { ok: true } }), null);
+  });
+
+  it('prefers guard error over everything', () => {
+    const chip = pick({
+      blocked: true,
+      redacted: 2,
+      shadow: { ok: false, stage: 's', reason: 'r' },
+      guardError: { stage: 'request', reason: 'rescan_found_value', field: 'f', category: null }
+    });
+    assert.equal(chip?.tone, 'danger');
+    assert.equal(chip?.label, 'privacy error · request/rescan_found_value');
+    assert.equal(chip?.isError, true);
+    assert.ok(chip?.title.includes('Stage: request'));
+  });
+
+  it('prefers blocked over redacted and shadow', () => {
+    const chip = pick({ blocked: true, redacted: 2, shadow: { ok: false, stage: 's', reason: 'r' } });
+    assert.deepEqual([chip?.label, chip?.tone], ['Blocked · 2', 'danger']);
+  });
+
+  it('shows redacted count only, with restore detail in the title', () => {
+    const chip = pick({ redacted: 2, restore: { restored: 2, unresolved: 0 }, shadow: { ok: false, stage: 's', reason: 'r' } });
+    assert.deepEqual([chip?.label, chip?.tone], ['2 redacted', 'info']);
+    assert.ok(chip?.title.includes('Restored: 2'));
+  });
+
+  it('shows shadow failed before plain findings, and hides shadow ok', () => {
+    const failed = pick({ shadow: { ok: false, stage: 'redact', reason: 'mismatch' } });
+    assert.deepEqual([failed?.label, failed?.tone], ['shadow failed · redact/mismatch', 'danger']);
+    const ok = pick({ shadow: { ok: true } });
+    assert.equal(ok?.label, '2 findings');
+    assert.ok(ok?.title.includes('Shadow check: ok'));
+  });
+
+  it('uses singular finding', () => {
+    assert.equal(pick({ findings: { a: 1 } })?.label, '1 finding');
   });
 });

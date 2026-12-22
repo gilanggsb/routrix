@@ -270,9 +270,8 @@ test('request details privacy badges match DESIGN.md tones and fit 390 px and 14
   expect(await readBadgeColors(loggedBadge)).toEqual(BADGE_COLORS.info);
 
   const cleanRow = page.locator('tbody tr', { hasText: 'det-clean' });
-  const cleanBadge = cleanRow.locator('.privacy-badge');
-  await expect(cleanBadge).toHaveText('0 findings');
-  expect(await readBadgeColors(cleanBadge)).toEqual(BADGE_COLORS.ok);
+  await expect(cleanRow).toBeVisible();
+  await expect(cleanRow.locator('.privacy-badge')).toHaveCount(0);
 
   for (const width of [390, 1440]) {
     await assertNoHorizontalOverflow(page, width);
@@ -391,13 +390,14 @@ test('request details show redact counts, shadow result, and a danger privacy er
   expect(await readBadgeColors(errorBadge)).toEqual(BADGE_COLORS.danger);
 
   const redactedRow = page.locator('tbody tr', { hasText: 'det-redacted' });
-  const redactedBadge = redactedRow.getByText('2 redacted · 2 restored');
+  const redactedBadge = redactedRow.getByText('2 redacted');
   await expect(redactedBadge).toBeVisible();
   expect(await readBadgeColors(redactedBadge)).toEqual(BADGE_COLORS.info);
 
-  const shadowBadge = page.locator('tbody tr', { hasText: 'det-shadow' }).getByText('shadow ok');
-  await expect(shadowBadge).toBeVisible();
-  expect(await readBadgeColors(shadowBadge)).toEqual(BADGE_COLORS.ok);
+  const shadowRow = page.locator('tbody tr', { hasText: 'det-shadow' });
+  await expect(shadowRow.locator('.privacy-badge')).toHaveCount(1);
+  await expect(shadowRow.locator('.privacy-badge')).toHaveText('1 finding');
+  await expect(shadowRow.locator('.privacy-badge')).toHaveAttribute('title', /Shadow check: ok/);
 
   for (const width of [390, 1440]) {
     await assertNoHorizontalOverflow(page, width);

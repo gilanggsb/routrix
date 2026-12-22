@@ -5,8 +5,7 @@
   import { toggleSelectedDetail } from '../logic/usage-pure';
   import {
     extractPrivacyBadgeInfo,
-    formatGuardErrorTitle,
-    formatPrivacyBadgeTitle
+    pickPrivacyChip
   } from '../../settings/logic/privacy-pure';
   import type { UsageDetailsFilters, UsageHistoryPagination } from '../services/usage-api';
   import RequestDetailModal from './RequestDetailModal.svelte';
@@ -238,7 +237,7 @@
           {#each details as det}
             {@const reqMeta = det.data && typeof det.data === 'object' ? (det.data as Record<string, unknown>).request : null}
             {@const requestedModel = reqMeta && typeof reqMeta === 'object' && typeof (reqMeta as Record<string, unknown>).requestedModel === 'string' ? ((reqMeta as Record<string, unknown>).requestedModel as string) : null}
-            {@const privacy = extractPrivacyBadgeInfo(det.data)}
+            {@const privacyChip = pickPrivacyChip(extractPrivacyBadgeInfo(det.data))}
             <tr>
               <td class="rx-mono detail-id-cell" title={det.id}>{det.id}</td>
               <td class="rx-mono usage-time-cell" title={det.timestamp}>
@@ -258,44 +257,16 @@
               <td class="center">
                 <div class="detail-status-badges">
                   <span class="rx-badge">{det.status}</span>
-                  {#if privacy}
+                  {#if privacyChip}
                     <span
                       class="rx-badge privacy-badge"
-                      class:privacy-badge-danger={privacy.blocked}
-                      class:privacy-badge-info={!privacy.blocked && privacy.count > 0}
-                      class:ok={!privacy.blocked && privacy.count === 0 && privacy.mode !== 'off'}
-                      title={formatPrivacyBadgeTitle(privacy)}
+                      class:privacy-badge-danger={privacyChip.tone === 'danger'}
+                      class:privacy-badge-info={privacyChip.tone === 'info'}
+                      role={privacyChip.isError ? 'status' : undefined}
+                      title={privacyChip.title}
                     >
-                      {privacy.blocked
-                        ? `Blocked · ${privacy.count}`
-                        : `${privacy.count} ${privacy.count === 1 ? 'finding' : 'findings'}`}
+                      {privacyChip.label}
                     </span>
-                    {#if privacy.redacted > 0}
-                      <span class="rx-badge privacy-badge privacy-badge-info" title={formatPrivacyBadgeTitle(privacy)}>
-                        {privacy.redacted} redacted{privacy.restore ? ` · ${privacy.restore.restored} restored` : ''}
-                      </span>
-                    {/if}
-                    {#if privacy.shadow}
-                      <span
-                        class="rx-badge privacy-badge"
-                        class:privacy-badge-danger={!privacy.shadow.ok}
-                        class:ok={privacy.shadow.ok}
-                        title={formatPrivacyBadgeTitle(privacy)}
-                      >
-                        {privacy.shadow.ok
-                          ? 'shadow ok'
-                          : `shadow failed · ${privacy.shadow.stage}/${privacy.shadow.reason}`}
-                      </span>
-                    {/if}
-                    {#if privacy.guardError}
-                      <span
-                        class="rx-badge privacy-badge privacy-badge-danger"
-                        role="status"
-                        title={formatGuardErrorTitle(privacy.guardError)}
-                      >
-                        privacy error · {privacy.guardError.stage}/{privacy.guardError.reason}
-                      </span>
-                    {/if}
                   {/if}
                 </div>
               </td>
@@ -343,15 +314,16 @@
 <style>
   .detail-status-badges {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: center;
     gap: 0.35rem;
+    max-width: 100%;
   }
 
   .privacy-badge {
     white-space: nowrap;
-    max-width: 100%;
+    max-width: 14rem;
     overflow: hidden;
     text-overflow: ellipsis;
   }

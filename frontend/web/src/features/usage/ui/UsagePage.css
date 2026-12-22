@@ -1445,8 +1445,6 @@
   margin: 0;
 }
 
-.usage-details-table th,
-.usage-details-table td,
 .usage-history-table th,
 .usage-history-table td {
   vertical-align: middle;
@@ -1508,6 +1506,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;
+}
+
+.usage-details-table .usage-model-inline {
+  flex-wrap: nowrap;
+}
+
+.usage-details-table .usage-model-inline .via-badge {
+  flex-shrink: 0;
+}
+
+.usage-details-table .usage-model-text {
+  max-width: 12rem;
+  min-width: 0;
 }
 
 .usage-model-text {

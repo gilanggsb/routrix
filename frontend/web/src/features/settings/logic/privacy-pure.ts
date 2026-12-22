@@ -349,3 +349,52 @@ export function formatPrivacyBadgeTitle(info: PrivacyBadgeInfo): string {
   if (info.scanMs !== null) parts.push(`Scan: ${info.scanMs} ms`);
   return parts.join(' · ');
 }
+
+export interface PrivacyChip {
+  label: string;
+  tone: 'danger' | 'info';
+  title: string;
+  /** Set only for the guard error chip, which is announced as a status. */
+  isError: boolean;
+}
+
+/**
+ * Pick the single most important privacy chip for a Usage row.
+ * Priority: privacy error > blocked > redacted > shadow failed > findings > none.
+ * The title holds the full detail so nothing is lost.
+ */
+export function pickPrivacyChip(info: PrivacyBadgeInfo | null): PrivacyChip | null {
+  if (!info) return null;
+  const title = formatPrivacyBadgeTitle(info);
+  if (info.guardError) {
+    return {
+      label: `privacy error · ${info.guardError.stage}/${info.guardError.reason}`,
+      tone: 'danger',
+      title: `${formatGuardErrorTitle(info.guardError)} · ${title}`,
+      isError: true
+    };
+  }
+  if (info.blocked) {
+    return { label: `Blocked · ${info.count}`, tone: 'danger', title, isError: false };
+  }
+  if (info.redacted > 0) {
+    return { label: `${info.redacted} redacted`, tone: 'info', title, isError: false };
+  }
+  if (info.shadow && !info.shadow.ok) {
+    return {
+      label: `shadow failed · ${info.shadow.stage}/${info.shadow.reason}`,
+      tone: 'danger',
+      title,
+      isError: false
+    };
+  }
+  if (info.count > 0) {
+    return {
+      label: `${info.count} ${info.count === 1 ? 'finding' : 'findings'}`,
+      tone: 'info',
+      title,
+      isError: false
+    };
+  }
+  return null;
+}
