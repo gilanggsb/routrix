@@ -101,6 +101,20 @@ pub fn scan_preview(
     })
 }
 
+/// 400 for unsaved rules that fail validation. It names the rule id and a fixed reason,
+/// never keyword, regex or text.
+fn invalid_rules_response(error: custom_rules::RuleError) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({
+            "error": "invalid privacy policy",
+            "ruleId": error.rule_id,
+            "reason": error.reason,
+        })),
+    )
+        .into_response()
+}
+
 pub(crate) async fn privacy_scan_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
@@ -127,21 +141,10 @@ pub(crate) async fn privacy_scan_route(
         let body = match object.get("rules") {
             None | Some(Value::Null) => scan_preview(text, &active.policy, &active.rules, &known),
             Some(raw) => {
-                // Unsaved rules, validated like a settings PATCH. The error names the rule
-                // id and a fixed reason, never keyword, regex or text.
+                // Unsaved rules, validated like a settings PATCH.
                 let specs = match custom_rules::parse_rules(raw) {
                     Ok(specs) => specs,
-                    Err(error) => {
-                        return Ok((
-                            StatusCode::BAD_REQUEST,
-                            Json(json!({
-                                "error": "invalid privacy policy",
-                                "ruleId": error.rule_id,
-                                "reason": error.reason,
-                            })),
-                        )
-                            .into_response());
-                    }
+                    Err(error) => return Ok(invalid_rules_response(error)),
                 };
                 let mut policy = (*active.policy).clone();
                 policy.custom_rules = specs;

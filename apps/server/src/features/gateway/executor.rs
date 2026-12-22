@@ -15,7 +15,7 @@ use axum::{
 use serde_json::Value;
 
 use crate::{
-    db::{ApiKeyAccessRecord, Database},
+    db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
     features::privacy::{PrivacyReport, RedactionMap, RuleSet, known::KnownCredentials},
     keys::ExternalKeyProvider,
     outbound::OutboundByteStream,
@@ -108,6 +108,24 @@ enum AttemptControl {
     Ready(OutboundByteStream, ActiveRequestGuard),
 }
 
+/// Parses and validates the client body into the model, stream flag and normalized request.
+fn parse_and_validate(
+    api_key: Option<&ApiKeyAccessRecord>,
+    client_format: FormatLabel,
+    request_body: &Value,
+) -> Result<(String, bool, NormalizedChatRequest), Response> {
+    let parsed = parse_request(client_format, request_body).ok();
+    let Some((requested_model, client_wants_stream)) =
+        validate_chat_request(api_key, request_body, parsed.as_ref())
+    else {
+        return Err(validate_chat_error(api_key, request_body));
+    };
+    let Some(normalized_request) = parsed else {
+        return Err(ApiError::InvalidInput.into_response());
+    };
+    Ok((requested_model, client_wants_stream, normalized_request))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_gateway_chat(
     state: &ProductionState,
@@ -119,15 +137,11 @@ pub(crate) async fn execute_gateway_chat(
     request_body: Value,
     endpoint: &'static str,
 ) -> Response {
-    let parsed = parse_request(client_format, &request_body).ok();
-    let Some((requested_model, client_wants_stream)) =
-        validate_chat_request(api_key, &request_body, parsed.as_ref())
-    else {
-        return validate_chat_error(api_key, &request_body);
-    };
-    let Some(mut normalized_request) = parsed else {
-        return ApiError::InvalidInput.into_response();
-    };
+    let (requested_model, client_wants_stream, mut normalized_request) =
+        match parse_and_validate(api_key, client_format, &request_body) {
+            Ok(parts) => parts,
+            Err(response) => return response,
+        };
 
     let candidates = match resolve_candidates(db, keys, &requested_model).await {
         Ok(candidates) => candidates,
@@ -151,15 +165,33 @@ pub(crate) async fn execute_gateway_chat(
     if let Some(response) = reject_on_privacy(&ctx).await {
         return response;
     }
-    let permit = match admit_request(&ctx, api_key).await {
+    admit_and_run(
+        &ctx,
+        api_key,
+        candidates,
+        &request_body,
+        client_wants_stream,
+    )
+    .await
+}
+
+/// Admits the request, runs the candidate loop and ties the permit to the response.
+async fn admit_and_run(
+    ctx: &ExecutionContext<'_>,
+    api_key: Option<&ApiKeyAccessRecord>,
+    candidates: Vec<ExecutionCandidate>,
+    request_body: &Value,
+    client_wants_stream: bool,
+) -> Response {
+    let permit = match admit_request(ctx, api_key).await {
         Ok(permit) => permit,
         Err(response) => return response,
     };
 
     let response = run_candidate_loop(
-        &ctx,
+        ctx,
         candidates,
-        &request_body,
+        request_body,
         client_wants_stream,
         permit.clone(),
     )
