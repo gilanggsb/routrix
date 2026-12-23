@@ -3,6 +3,7 @@
   import { scanPrivacyText } from '../services/settings-api';
   import {
     buildHighlightSegments,
+    ruleSourceLabel,
     type PrivacyCustomRule,
     type PrivacyScanFinding
   } from '../logic/privacy-pure';
@@ -78,7 +79,7 @@
               class="hit"
               data-category={segment.finding.category}
               data-action={segment.finding.action}
-              title={`${segment.finding.category} · ${segment.finding.ruleId} · ${segment.finding.action}`}
+              title={`${segment.finding.category} · ${ruleSourceLabel(segment.finding.ruleId)} · ${segment.finding.action}`}
               >{segment.text}</mark
             >{:else}{segment.text}{/if}{/each}</pre>
       {#if findings.length > 0}
@@ -86,7 +87,7 @@
           {#each findings as finding}
             <li>
               <span class="rx-badge">{finding.category}</span>
-              <code>{finding.ruleId}</code>
+              <code data-testid="privacy-finding-source">{ruleSourceLabel(finding.ruleId)}</code>
               <span class="rx-field-hint">{finding.action}</span>
             </li>
           {/each}

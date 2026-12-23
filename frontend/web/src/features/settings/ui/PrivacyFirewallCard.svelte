@@ -3,6 +3,7 @@
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
   import PrivacyFirewallHeader from './PrivacyFirewallHeader.svelte';
+  import PrivacyRuleControls from './PrivacyRuleControls.svelte';
   import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
@@ -19,8 +20,8 @@
   let { initialValues, loading, busy, errorMsg, onsave }: Props = $props();
 
   // Draft state and actions live in the state module. Wiring points for new work:
-  // rule controls and per-field regex errors extend the state; a "Make custom rule"
-  // callback goes from PrivacyTestText to CustomRulesEditor via card.handleRulesChange.
+  // per-field regex errors extend the state; a "Make custom rule" callback goes
+  // from PrivacyTestText to CustomRulesEditor via card.handleRulesChange.
   const card = createPrivacyCardState({
     initialValues: () => initialValues,
     busy: () => busy,
@@ -78,6 +79,13 @@
         errorRuleId={card.shownRuleId}
         errorText={card.shownRuleError}
         onchange={card.handleRulesChange}
+      />
+
+      <PrivacyRuleControls
+        controls={card.draftControls}
+        {busy}
+        serverError={card.controlError}
+        onchange={card.handleControlsChange}
       />
 
       {#if card.rulesError && card.rulesErrorId === null}

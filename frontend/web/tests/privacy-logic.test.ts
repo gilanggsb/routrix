@@ -77,7 +77,10 @@ describe('privacy firewall config logic', () => {
     const partialLike = {
       mode: 'block' as const,
       categories: { email: 'log_only' } as unknown as ReturnType<typeof defaultPrivacyFirewall>['categories'],
-      customRules: []
+      customRules: [],
+      disabledRules: [],
+      allowlist: { literals: [], regex: [] },
+      ruleActions: {}
     };
     const patch = buildPrivacyFirewallPatch(partialLike);
     assert.equal(patch.privacyFirewall.mode, 'block');

@@ -4,3 +4,4 @@ export * from './privacy-rules.ts';
 export * from './privacy-scan.ts';
 export * from './privacy-mode.ts';
 export * from './privacy-badge.ts';
+export * from './privacy-controls.ts';

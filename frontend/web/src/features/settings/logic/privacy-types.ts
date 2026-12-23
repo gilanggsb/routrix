@@ -23,10 +23,21 @@ export interface PrivacyCustomRule {
   enabled: boolean;
 }
 
+/** Values the firewall must not report: exact literals and regexes (searched, not anchored). */
+export interface PrivacyAllowlist {
+  literals: string[];
+  regex: string[];
+}
+
 export interface PrivacyFirewallConfig {
   mode: PrivacyMode;
   categories: PrivacyCategories;
   customRules: PrivacyCustomRule[];
+  /** Catalog rule ids that are switched off. Credential rules cannot be disabled. */
+  disabledRules: string[];
+  allowlist: PrivacyAllowlist;
+  /** Per-rule action overrides. No UI edits them yet; they are kept as stored. */
+  ruleActions: Record<string, PrivacyAction>;
 }
 
 /** Limits mirror apps/server/src/features/privacy/custom_rules.rs. */

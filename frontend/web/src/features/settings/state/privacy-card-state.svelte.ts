@@ -1,6 +1,8 @@
 import {
   buildPrivacyFirewallPatch,
   cancelModeChange,
+  cloneControls,
+  controlErrorFromServer,
   cloneCustomRules,
   clonePrivacyCategories,
   defaultPrivacyFirewall,
@@ -13,6 +15,7 @@ import {
   shouldShowPrivacyWarning,
   validateCustomRuleList,
   type ModeChangeDialogState,
+  type PrivacyControls,
   type PrivacyCategories,
   type PrivacyCategory,
   type PrivacyCustomRule,
@@ -43,11 +46,16 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   let draftRules = $state<PrivacyCustomRule[]>([]);
   let rulesError = $state('');
   let rulesErrorId = $state<string | null>(null);
+  let draftControls = $state<PrivacyControls>({
+    disabledRules: [],
+    allowlist: { literals: [], regex: [] }
+  });
 
   $effect(() => {
     const initialValues = deps.initialValues();
     draftCategories = clonePrivacyCategories(initialValues.categories);
     draftRules = cloneCustomRules(initialValues.customRules);
+    draftControls = cloneControls(initialValues);
     rulesError = '';
     rulesErrorId = null;
     modeDialog = {
@@ -65,6 +73,24 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   let serverRuleId = $derived(ruleIdFromServerError(deps.errorMsg()));
   let shownRuleId = $derived(rulesErrorId ?? serverRuleId);
   let shownRuleError = $derived(rulesError || (serverRuleId ? deps.errorMsg() : ''));
+
+  let controlError = $derived(controlErrorFromServer(deps.errorMsg()));
+
+  /** Payload for a save: the drafts, plus the stored rule actions that no UI edits yet. */
+  function buildPayload(mode: PrivacyFirewallConfig['mode'], categories: PrivacyCategories) {
+    return buildPrivacyFirewallPatch({
+      mode,
+      categories,
+      customRules: draftRules,
+      ...cloneControls(draftControls),
+      ruleActions: deps.initialValues().ruleActions
+    }).privacyFirewall;
+  }
+
+  function handleControlsChange(next: PrivacyControls) {
+    presetNotice = '';
+    draftControls = next;
+  }
 
   function checkRules(): boolean {
     const problem = validateCustomRuleList(draftRules);
@@ -106,11 +132,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
       return;
     }
     const categories = clonePrivacyCategories(pendingCategories ?? draftCategories);
-    const payload = buildPrivacyFirewallPatch({
-      mode: nextMode,
-      categories,
-      customRules: draftRules
-    }).privacyFirewall;
+    const payload = buildPayload(nextMode, categories);
     const ok = await deps.onsave(payload);
     if (!ok) {
       // Restore the old saved values so the error message pairs with the active state.
@@ -147,11 +169,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     presetNotice = '';
     if (!checkRules()) return;
     const initialValues = deps.initialValues();
-    const payload = buildPrivacyFirewallPatch({
-      mode: initialValues.mode,
-      categories: draftCategories,
-      customRules: draftRules
-    }).privacyFirewall;
+    const payload = buildPayload(initialValues.mode, draftCategories);
     const ok = await deps.onsave(payload);
     if (!ok) {
       draftCategories = clonePrivacyCategories(initialValues.categories);
@@ -161,6 +179,12 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   return {
     get draftCategories() {
       return draftCategories;
+    },
+    get draftControls() {
+      return draftControls;
+    },
+    get controlError() {
+      return controlError;
     },
     get draftRules() {
       return draftRules;
@@ -190,6 +214,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
       return shownRuleError;
     },
     handleRulesChange,
+    handleControlsChange,
     handleModeSelectChange,
     closeModeDialog,
     confirmModeChange,
