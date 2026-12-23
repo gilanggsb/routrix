@@ -1,8 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
-  import PrivacyFindingsPlaceholder from '../../privacy/ui/PrivacyFindingsPlaceholder.svelte';
+  import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
+  import type { FindingsDays } from '../../privacy/logic/findings';
+  import type { PrivacyFindings } from '../services/privacy-findings-api';
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
   import PrivacyFirewallHeader from './PrivacyFirewallHeader.svelte';
@@ -24,10 +26,11 @@
     tab: PrivacyTabId;
     ruleCounts?: Record<string, number> | null;
     ontabchange: (id: PrivacyTabId) => void;
+    onfindings?: (days: FindingsDays, data: PrivacyFindings | null) => void;
     onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
   }
 
-  let { initialValues, loading, busy, errorMsg, tab, ruleCounts = null, ontabchange, onsave }: Props = $props();
+  let { initialValues, loading, busy, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
 
   // Draft state and actions live in the state module. "Make custom rule" in the Test text
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
@@ -144,7 +147,11 @@
       aria-labelledby="privacy-tab-findings"
       hidden={tab !== 'findings'}
     >
-      <PrivacyFindingsPlaceholder />
+      <PrivacyFindingsTab
+        onloaded={onfindings}
+        ongotopolicy={() => ontabchange('policy')}
+        onmakerule={(draft) => void makeRule(draft)}
+      />
     </div>
   {/if}
 </section>

@@ -158,7 +158,7 @@ export function canDraftFromFinding(finding: { ruleId: string }): boolean {
 const MAX_PREFIX_CHARS = 24;
 const FALLBACK_PREFIX_CHARS = 4;
 
-function escapeRegex(text: string): string {
+export function escapeRegex(text: string): string {
   return text.replace(/[\\^$.|?*+()[\]{}]/g, '\\$&');
 }
 
@@ -189,7 +189,7 @@ function restShape(rest: string): string {
   return `${cls}{${min},${max}}`;
 }
 
-function idFromPrefix(prefix: string): string {
+export function idFromPrefix(prefix: string): string {
   const slug = prefix
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
