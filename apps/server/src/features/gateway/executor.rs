@@ -9,6 +9,7 @@ mod privacy_gate;
 use std::{sync::Arc, time::Instant};
 
 use axum::{
+    body::HttpBody,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -21,6 +22,9 @@ use crate::{
     outbound::OutboundByteStream,
     shared::http::{
         ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc, headers_to_json,
+        monitoring::{
+            ApiKeyLabel, IngressMetadata, MonitoringGuard, MonitoringRequest, RequestOutcome,
+        },
         next_detail_id,
     },
 };
@@ -104,6 +108,8 @@ impl<'a> ExecutionContext<'a> {
 
 enum AttemptControl {
     RetryNext(Option<StatusCode>, Option<String>),
+    /// The upstream did not answer in time. Moves on like `RetryNext`.
+    TimedOut,
     Respond(Response),
     Ready(OutboundByteStream, ActiveRequestGuard),
 }
@@ -134,8 +140,58 @@ pub(crate) async fn execute_gateway_chat(
     api_key: Option<&ApiKeyAccessRecord>,
     client_format: FormatLabel,
     client_headers: &HeaderMap,
+    ingress: IngressMetadata,
     request_body: Value,
     endpoint: &'static str,
+) -> Response {
+    let label = ApiKeyLabel::from_authenticated_key(api_key);
+    let model = request_body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let guard = state.monitoring.begin(
+        MonitoringRequest::new(label.clone())
+            .with_model(model)
+            .with_ingress(ingress),
+    );
+    guard.describe_request(&label, &request_body);
+    let mut monitoring = Some(guard);
+    let response = execute_monitored_chat(
+        state,
+        db,
+        keys,
+        api_key,
+        client_format,
+        client_headers,
+        request_body,
+        endpoint,
+        &mut monitoring,
+    )
+    .await;
+    if let Some(guard) = monitoring {
+        guard.response_size(response.body().size_hint().exact());
+        guard.failure(response.status().as_u16(), None);
+        guard.complete(if response.status().is_success() {
+            RequestOutcome::Completed
+        } else {
+            RequestOutcome::Error
+        });
+    }
+    response
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_monitored_chat(
+    state: &ProductionState,
+    db: &Arc<Database>,
+    keys: &dyn ExternalKeyProvider,
+    api_key: Option<&ApiKeyAccessRecord>,
+    client_format: FormatLabel,
+    client_headers: &HeaderMap,
+    request_body: Value,
+    endpoint: &'static str,
+    monitoring: &mut Option<MonitoringGuard>,
 ) -> Response {
     let (requested_model, client_wants_stream, mut normalized_request) =
         match parse_and_validate(api_key, client_format, &request_body) {
@@ -143,6 +199,9 @@ pub(crate) async fn execute_gateway_chat(
             Err(response) => return response,
         };
 
+    if let Some(guard) = monitoring.as_ref() {
+        guard.routing();
+    }
     let candidates = match resolve_candidates(db, keys, &requested_model).await {
         Ok(candidates) => candidates,
         Err(response) => return response,
@@ -171,6 +230,7 @@ pub(crate) async fn execute_gateway_chat(
         candidates,
         &request_body,
         client_wants_stream,
+        monitoring,
     )
     .await
 }
@@ -182,6 +242,7 @@ async fn admit_and_run(
     candidates: Vec<ExecutionCandidate>,
     request_body: &Value,
     client_wants_stream: bool,
+    monitoring: &mut Option<MonitoringGuard>,
 ) -> Response {
     let permit = match admit_request(ctx, api_key).await {
         Ok(permit) => permit,
@@ -194,6 +255,7 @@ async fn admit_and_run(
         request_body,
         client_wants_stream,
         permit.clone(),
+        monitoring,
     )
     .await;
     match permit {

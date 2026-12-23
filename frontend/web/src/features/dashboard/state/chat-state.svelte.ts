@@ -7,16 +7,19 @@ import {
   loadChatModels,
   selectableModelCategory,
   sendGatewayChatAction,
-  type ChatCompletionMessage,
+  type ChatTurn,
   type ChatUsageSummary,
   type SelectableModelOption
 } from '../logic/chat';
 import { dashboardSession } from './dashboard-session.svelte';
 
 export interface ChatPaneState {
-  turns: ChatCompletionMessage[];
+  turns: ChatTurn[];
   streamingDraft: string;
+  streamingReasoning: string;
   failedPrompt: string;
+  /** Partial reply of a failed turn. Shown only, never part of the history. */
+  failedReply: { content: string; reasoning: string } | null;
   errorMsg: string;
   replyModel: string | null;
   usage: ChatUsageSummary | null;
@@ -26,7 +29,9 @@ export function createPaneState(): ChatPaneState {
   return {
     turns: [],
     streamingDraft: '',
+    streamingReasoning: '',
     failedPrompt: '',
+    failedReply: null,
     errorMsg: '',
     replyModel: null,
     usage: null
@@ -49,6 +54,7 @@ export class ChatState {
   streamEnabled = $state(true);
   sending = $state(false);
   pendingPrompt = $state('');
+  private abortController: AbortController | null = null;
 
   paneA = $state<ChatPaneState>(createPaneState());
   paneB = $state<ChatPaneState>(createPaneState());
@@ -94,8 +100,9 @@ export class ChatState {
   private async executePaneTurn(
     pane: ChatPaneState,
     targetModel: string,
-    promptText: string
-  ): Promise<'signed-out' | 'done'> {
+    promptText: string,
+    signal: AbortSignal
+  ): Promise<'signed-out' | 'stopped' | 'done'> {
     const request = buildChatCompletionRequest(
       targetModel,
       promptText,
@@ -111,27 +118,41 @@ export class ChatState {
     try {
       const outcome = await sendGatewayChatAction(request, (delta) => {
         pane.streamingDraft = delta.content;
+        pane.streamingReasoning = delta.reasoning ?? '';
         if (delta.model) pane.replyModel = delta.model;
         if (delta.usage) pane.usage = delta.usage;
-      });
+      }, { signal });
+      if (outcome.kind === 'stopped') return 'stopped';
       if (outcome.kind === 'signed-out') return 'signed-out';
       if (outcome.kind === 'error') {
         pane.streamingDraft = '';
+        pane.streamingReasoning = '';
         pane.failedPrompt = promptText;
+        pane.failedReply = outcome.partial ?? null;
         pane.errorMsg = `Gateway error (${outcome.status}): ${outcome.error}`;
         return 'done';
       }
       pane.turns = [
         ...pane.turns,
         { role: 'user', content: promptText },
-        { role: 'assistant', content: outcome.content }
+        {
+          role: 'assistant',
+          content: outcome.content,
+          ...(outcome.reasoning ? { reasoning: outcome.reasoning } : {}),
+          ...(signal.aborted ? { stopped: true } : {})
+        }
       ];
       pane.streamingDraft = '';
+      pane.streamingReasoning = '';
       pane.replyModel = outcome.model ?? request.model;
       pane.usage = outcome.usage;
       return 'done';
     } catch (error) {
+      if (pane.streamingDraft || pane.streamingReasoning) {
+        pane.failedReply = { content: pane.streamingDraft, reasoning: pane.streamingReasoning };
+      }
       pane.streamingDraft = '';
+      pane.streamingReasoning = '';
       pane.failedPrompt = promptText;
       pane.errorMsg =
         error instanceof Error && error.message
@@ -141,11 +162,17 @@ export class ChatState {
     }
   }
 
+  stop = (): void => {
+    this.abortController?.abort();
+  };
+
   sendMessage = async (): Promise<void> => {
     this.paneA.errorMsg = '';
     this.paneA.failedPrompt = '';
+    this.paneA.failedReply = null;
     this.paneB.errorMsg = '';
     this.paneB.failedPrompt = '';
+    this.paneB.failedReply = null;
 
     const promptText = this.userPrompt.trim();
     if (!this.modelInput.trim() || !promptText) {
@@ -157,26 +184,34 @@ export class ChatState {
       return;
     }
 
+    const controller = new AbortController();
+    this.abortController = controller;
     this.sending = true;
     this.pendingPrompt = promptText;
     this.userPrompt = '';
     this.paneA.streamingDraft = '';
     this.paneB.streamingDraft = '';
+    this.paneA.streamingReasoning = '';
+    this.paneB.streamingReasoning = '';
 
     try {
       const results = await Promise.all([
-        this.executePaneTurn(this.paneA, this.modelInput, promptText),
+        this.executePaneTurn(this.paneA, this.modelInput, promptText, controller.signal),
         this.compareMode
-          ? this.executePaneTurn(this.paneB, this.modelInputB, promptText)
-          : Promise.resolve('done')
+          ? this.executePaneTurn(this.paneB, this.modelInputB, promptText, controller.signal)
+          : Promise.resolve(null)
       ]);
       if (results.includes('signed-out')) {
         this.sessionOverride = 'signed-out';
         dashboardSession.markSignedOut();
+      } else if (results.every((result) => result === null || result === 'stopped')) {
+        // Nothing was answered, so give the prompt back for editing.
+        this.userPrompt = promptText;
       }
     } finally {
       this.pendingPrompt = '';
       this.sending = false;
+      this.abortController = null;
     }
   };
 }

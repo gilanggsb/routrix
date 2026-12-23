@@ -15,7 +15,7 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
-use super::super::translate::FormatLabel;
+use super::super::{stream_peek::Replay, translate::FormatLabel};
 use super::{StreamResponseContext, stream_gateway_response};
 use crate::{
     db::Database,
@@ -121,6 +121,18 @@ pub(super) fn start_stream_in_format(
     mpsc::Sender<Result<Bytes, OutboundError>>,
     impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
 ) {
+    start_stream_from(StreamResponseContext {
+        redaction_map,
+        ..context(h, format, format)
+    })
+}
+
+pub(super) fn start_stream_from(
+    ctx: StreamResponseContext,
+) -> (
+    mpsc::Sender<Result<Bytes, OutboundError>>,
+    impl tokio_stream::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+) {
     let (up_tx, up_rx) = mpsc::channel(8);
     let upstream = OutboundByteStream {
         status: StatusCode::OK,
@@ -130,39 +142,46 @@ pub(super) fn start_stream_in_format(
         cleanup: None,
         cleanup_owner: None,
     };
+    let resp = stream_gateway_response(upstream, None, ctx, Replay::default());
+    (up_tx, resp.into_body().into_data_stream())
+}
+
+/// An SSE upstream with nothing redacted and no monitoring.
+pub(super) fn context(
+    h: &Harness,
+    upstream_format: FormatLabel,
+    client_format: FormatLabel,
+) -> StreamResponseContext {
     let live_usage = Arc::new(UsageLiveTracker::new());
     let guard = live_usage.begin("prov-1".to_owned(), "m".to_owned(), None, 0);
-    let resp = stream_gateway_response(
-        upstream,
-        None,
-        StreamResponseContext {
-            db: Arc::clone(&h.db),
-            live_usage,
-            active_guard: Some(guard),
-            client_format: format,
-            upstream_format: format,
-            provider: "prov-1".to_owned(),
-            provider_name: "Prov".to_owned(),
-            upstream_model: "m".to_owned(),
-            connection_id: "conn-1".to_owned(),
-            requested_model: "m".to_owned(),
-            api_key_id: None,
-            api_key_name: None,
-            endpoint: "/v1/chat/completions",
-            now_secs: 1,
-            timestamp: "2026-12-10T01:00:00Z".to_owned(),
-            date_key: "2026-12-10".to_owned(),
-            req_headers_json: json!({}),
-            privacy_detail: None,
-            privacy_header: None,
-            redaction_map,
-            resp_headers_json: json!({}),
-            upstream_is_sse: true,
-            request_id: h.request_id.clone(),
-            started: Instant::now(),
-        },
-    );
-    (up_tx, resp.into_body().into_data_stream())
+    StreamResponseContext {
+        db: Arc::clone(&h.db),
+        live_usage,
+        active_guard: Some(guard),
+        monitoring: None,
+        client_format,
+        upstream_format,
+        provider: "prov-1".to_owned(),
+        provider_name: "Prov".to_owned(),
+        upstream_model: "m".to_owned(),
+        connection_id: "conn-1".to_owned(),
+        requested_model: "m".to_owned(),
+        api_key_id: None,
+        api_key_name: None,
+        endpoint: "/v1/chat/completions",
+        now_secs: 1,
+        timestamp: "2026-12-10T01:00:00Z".to_owned(),
+        date_key: "2026-12-10".to_owned(),
+        req_headers_json: json!({}),
+        privacy_detail: None,
+        privacy_header: None,
+        redaction_map: Arc::default(),
+        resp_headers_json: json!({}),
+        upstream_is_sse: true,
+        max_event_bytes: TEST_MAX_EVENT_BYTES,
+        request_id: h.request_id.clone(),
+        started: Instant::now(),
+    }
 }
 
 pub(super) async fn final_log(h: &Harness) -> LogEntry {
@@ -211,4 +230,77 @@ pub(super) async fn read_until(
         seen.push_str(&String::from_utf8_lossy(&chunk));
     }
     seen
+}
+
+pub(super) const TEST_MAX_EVENT_BYTES: usize = 4096;
+
+pub(super) const ALL: [FormatLabel; 3] = [
+    FormatLabel::OpenAi,
+    FormatLabel::Claude,
+    FormatLabel::OpenAiResponses,
+];
+
+pub(super) const FINISH: &str =
+    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+
+pub(super) type Item = Result<Vec<u8>, OutboundError>;
+
+pub(super) fn ok(text: &str) -> Item {
+    Ok(text.as_bytes().to_vec())
+}
+
+/// Relays `items` to the end and returns the client body and the recorded status.
+pub(super) async fn relay(
+    upstream: FormatLabel,
+    client: FormatLabel,
+    upstream_is_sse: bool,
+    items: Vec<Item>,
+) -> (String, i64) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let h = harness(&format!("relay-{}", NEXT.fetch_add(1, Ordering::Relaxed))).await;
+    let (up_tx, mut body) = start_stream_from(StreamResponseContext {
+        upstream_is_sse,
+        ..context(&h, upstream, client)
+    });
+    for item in items {
+        // The relay stops reading after a failure.
+        let _ = up_tx.send(item.map(Bytes::from)).await;
+    }
+    drop(up_tx);
+    let mut seen = Vec::new();
+    while let Some(chunk) = body.next().await {
+        seen.extend_from_slice(&chunk.unwrap());
+    }
+    let status = usage_status(&h).await.0;
+    h.db.close().await;
+    let _ = std::fs::remove_dir_all(&h.root);
+    (String::from_utf8(seen).unwrap(), status)
+}
+
+pub(super) fn count(body: &str, needle: &str) -> usize {
+    body.matches(needle).count()
+}
+
+/// Exactly one error frame in the client protocol, followed by one `[DONE]`
+/// for OpenAI clients.
+pub(super) fn assert_one_error(client: FormatLabel, body: &str, code: &str) {
+    assert_eq!(count(body, &format!("\"code\":\"{code}\"")), 1, "{body}");
+    match client {
+        FormatLabel::OpenAi => {
+            assert_eq!(count(body, "\"error\":{"), 1, "{body}");
+            assert_eq!(count(body, "data: [DONE]"), 1, "{body}");
+            assert!(body.ends_with("data: [DONE]\n\n"), "{body}");
+        }
+        FormatLabel::Claude => {
+            assert_eq!(count(body, "event: error\n"), 1, "{body}");
+            assert_eq!(count(body, "[DONE]"), 0, "{body}");
+            assert_eq!(count(body, "message_stop"), 0, "{body}");
+        }
+        FormatLabel::OpenAiResponses => {
+            assert_eq!(count(body, "event: response.failed\n"), 1, "{body}");
+            assert_eq!(count(body, "\"status\":\"failed\""), 1, "{body}");
+            assert_eq!(count(body, "[DONE]"), 0, "{body}");
+            assert_eq!(count(body, "response.completed"), 0, "{body}");
+        }
+    }
 }

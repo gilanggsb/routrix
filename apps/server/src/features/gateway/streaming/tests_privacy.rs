@@ -107,7 +107,7 @@ async fn no_comment_when_nothing_redacted() {
 }
 
 #[tokio::test]
-async fn no_comment_when_the_stream_stops_without_a_final_frame() {
+async fn a_cut_stream_sends_the_restored_text_then_the_error_then_the_comment() {
     let h = harness("comment-cut").await;
     let (up_tx, mut body) = start_stream_with_map(&h, email_map());
     up_tx
@@ -119,8 +119,10 @@ async fn no_comment_when_the_stream_stops_without_a_final_frame() {
     while let Some(chunk) = body.next().await {
         seen.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
     }
-    assert!(seen.contains("ann@corp.co.id"));
-    assert!(!seen.contains("x-routrix-privacy"));
+    let text = seen.find("ann@corp.co.id").expect("restored text");
+    let error = seen.find("upstream_disconnected").expect("error frame");
+    assert!(text < error);
+    assert!(seen.ends_with(&format!("{PRIVACY_COMMENT}data: [DONE]\n\n")));
     final_log(&h).await;
     let _ = std::fs::remove_dir_all(&h.root);
 }

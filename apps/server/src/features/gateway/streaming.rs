@@ -1,16 +1,28 @@
 //! SSE upstream-to-client streaming relay and asynchronous usage logging.
 
 mod emit;
+mod fail;
+mod json_body;
 mod relay;
 mod run;
 mod send;
+mod terminal;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
+mod tests_errors;
+#[cfg(test)]
+mod tests_finish;
+#[cfg(test)]
 mod tests_lifecycle;
+#[cfg(test)]
+mod tests_monitoring;
 #[cfg(test)]
 mod tests_privacy;
 mod usage;
+
+pub(super) use json_body::read_json_body;
+pub(super) use terminal::is_upstream_terminal;
 
 use std::{convert::Infallible, sync::Arc, time::Instant};
 
@@ -31,12 +43,13 @@ use crate::{
     db::Database,
     features::privacy::RedactionMap,
     outbound::OutboundByteStream,
-    shared::http::{ActiveRequestGuard, UsageLiveTracker},
+    shared::http::{ActiveRequestGuard, UsageLiveTracker, monitoring::MonitoringGuard},
 };
 
 use super::{
     admission::{self, Ownership},
     executor_io::PRIVACY_HEADER,
+    stream_peek::Replay,
     translate::FormatLabel,
 };
 
@@ -44,6 +57,7 @@ pub(crate) struct StreamResponseContext {
     pub(crate) db: Arc<Database>,
     pub(crate) live_usage: Arc<UsageLiveTracker>,
     pub(crate) active_guard: Option<ActiveRequestGuard>,
+    pub(super) monitoring: Option<MonitoringGuard>,
     pub(crate) client_format: FormatLabel,
     pub(crate) upstream_format: FormatLabel,
     pub(crate) provider: String,
@@ -65,6 +79,7 @@ pub(crate) struct StreamResponseContext {
     pub(crate) redaction_map: Arc<RedactionMap>,
     pub(crate) resp_headers_json: Value,
     pub(crate) upstream_is_sse: bool,
+    pub(crate) max_event_bytes: usize,
     pub(crate) request_id: String,
     pub(crate) started: Instant,
 }
@@ -73,11 +88,18 @@ pub(super) fn stream_gateway_response(
     upstream_stream: OutboundByteStream,
     owner: Option<Ownership>,
     mut ctx: StreamResponseContext,
+    replay: Replay,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(32);
     let relay_owner = owner.clone();
     let privacy_header = ctx.privacy_header.take();
-    tokio::spawn(run::run_stream_relay(upstream_stream, relay_owner, ctx, tx));
+    tokio::spawn(run::run_stream_relay(
+        upstream_stream,
+        relay_owner,
+        ctx,
+        replay,
+        tx,
+    ));
     build_stream_response(rx, privacy_header, owner)
 }
 

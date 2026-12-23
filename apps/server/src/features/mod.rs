@@ -3,6 +3,7 @@ pub mod console_log;
 pub mod gateway;
 pub mod keys;
 pub mod models;
+pub mod monitoring;
 pub mod privacy;
 pub mod providers;
 pub mod proxy_pools;

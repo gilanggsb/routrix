@@ -14,15 +14,21 @@ use crate::{
     },
     shared::{
         db_core::{
-            DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
-            helpers::{bool_int, gateway_key_hash, opt_str, req_str, require_array},
+            CHECKPOINT_SCOPE, DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1,
+            SCHEMA_VERSION,
+            helpers::{
+                bool_int, gateway_key_hash, is_monitoring_kv_row, opt_str, req_str, require_array,
+            },
         },
         keys::{ExternalKeyProvider, KeyMaterial, open_string},
         storage::{open_sensitive_json_fields, seal_sensitive_json_fields},
     },
 };
 
-use super::legacy_9router::{is_legacy_9router_payload, normalize_9router_import_payload};
+use super::{
+    legacy_9router::{is_legacy_9router_payload, normalize_9router_import_payload},
+    repo::validate_monitoring_settings_patch,
+};
 
 struct ValidatedImport<'a> {
     settings: &'a Map<String, Value>,
@@ -63,25 +69,49 @@ impl Database {
         payload: &Value,
         trusted_plaintext: bool,
     ) -> Result<(), DbError> {
-        let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
-        let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
-        let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
-        let object = normalized_payload
-            .as_object()
-            .ok_or(DbError::InvalidInput)?;
-        let validated = validate_import_bundle(object, key_provider, allow_legacy_plaintext)?;
-
         let mut tx = self.pool.begin().await?;
-        let existing_mitm = load_existing_mitm_sudo(&mut tx).await?;
-        for &statement in DELETE_ALL_TABLES {
-            sqlx::query(statement).execute(&mut *tx).await?;
-        }
-        insert_settings_preserving_mitm(&mut tx, validated.settings, existing_mitm).await?;
-        insert_validated_entities(&mut tx, &validated).await?;
+        import_payload_in(
+            &mut tx,
+            key_provider,
+            payload,
+            trusted_plaintext,
+            |_| Ok(()),
+        )
+        .await?;
         tx.commit().await?;
         self.enforce_sidecar_modes()?;
         Ok(())
     }
+}
+
+pub(crate) async fn import_payload_in<T>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+    payload: &Value,
+    trusted_plaintext: bool,
+    policy: impl FnOnce(&Map<String, Value>) -> Result<T, DbError> + Send,
+) -> Result<T, DbError> {
+    let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
+    let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
+    let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
+    let object = normalized_payload
+        .as_object()
+        .ok_or(DbError::InvalidInput)?;
+    let validated = validate_import_bundle(object, key_provider, allow_legacy_plaintext)?;
+    validate_monitoring_settings_patch(validated.settings)?;
+
+    let policy = policy(validated.settings)?;
+    let existing_mitm = load_existing_mitm_sudo(tx).await?;
+    for &statement in DELETE_ALL_TABLES {
+        sqlx::query(statement).execute(&mut **tx).await?;
+    }
+    sqlx::query("DELETE FROM kv WHERE scope != ?")
+        .bind(CHECKPOINT_SCOPE)
+        .execute(&mut **tx)
+        .await?;
+    insert_settings_preserving_mitm(tx, validated.settings, existing_mitm).await?;
+    insert_validated_entities(tx, &validated).await?;
+    Ok(policy)
 }
 
 fn resolve_import_payload<'a>(
@@ -111,6 +141,10 @@ fn validate_import_bundle<'a>(
     key_provider: &dyn ExternalKeyProvider,
     allow_legacy_plaintext: bool,
 ) -> Result<ValidatedImport<'a>, DbError> {
+    let kv = require_array(object, "kv")?;
+    if kv.iter().any(is_monitoring_kv_row) {
+        return Err(DbError::InvalidInput);
+    }
     let settings = object
         .get("settings")
         .and_then(Value::as_object)
@@ -151,7 +185,7 @@ fn validate_import_bundle<'a>(
         proxy_pools,
         api_keys,
         combos: require_array(object, "combos")?,
-        kv: require_array(object, "kv")?,
+        kv,
         usage_history: require_array(object, "usageHistory")?,
         usage_daily: require_array(object, "usageDaily")?,
         request_details: require_array(object, "requestDetails")?,

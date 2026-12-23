@@ -147,7 +147,24 @@ pub(crate) async fn settings_patch_route(
             )
                 .into_response());
         }
-        let projected = db.patch_settings(object).await.map_err(map_db_error)?;
+        crate::features::settings::repo::validate_monitoring_settings_patch(object)
+            .map_err(map_db_error)?;
+        let projected = if let Some(coordinator) = state.monitoring_persistence.as_ref()
+            && (object.contains_key("monitoringFlushIntervalMinutes")
+                || object.contains_key("monitoringRecentRetentionHours"))
+        {
+            coordinator
+                .reconfigure(object.clone())
+                .await
+                .map_err(|error| match error {
+                    crate::features::monitoring::persistence::PersistenceError::Database(error) => {
+                        map_db_error(error)
+                    }
+                    _ => ApiError::Unavailable,
+                })?
+        } else {
+            db.patch_settings(object).await.map_err(map_db_error)?
+        };
         state.invalidate_privacy_policy();
         Ok::<Response, ApiError>((StatusCode::OK, Json(projected)).into_response())
     }
@@ -250,9 +267,35 @@ pub(crate) async fn database_import_route(
             })?;
             let inner: Value =
                 serde_json::from_slice(&plaintext).map_err(|_| ApiError::PassphraseInvalid)?;
-            db.import_database_portable(keys.as_ref(), &inner)
+            if let Some(coordinator) = state.monitoring_persistence.as_ref() {
+                coordinator
+                    .import(keys.clone(), inner, true)
+                    .await
+                    .map_err(|error| match error {
+                        crate::features::monitoring::persistence::PersistenceError::Database(
+                            error,
+                        ) => map_db_error(error),
+                        _ => ApiError::Unavailable,
+                    })?;
+            } else {
+                db.import_database_portable(keys.as_ref(), &inner)
+                    .await
+                    .map_err(map_db_error)?;
+            }
+        } else if let Some(coordinator) = state.monitoring_persistence.as_ref() {
+            if let Some(settings) = payload.get("settings").and_then(Value::as_object) {
+                crate::features::settings::repo::validate_monitoring_settings_patch(settings)
+                    .map_err(map_db_error)?;
+            }
+            coordinator
+                .import(keys.clone(), payload, false)
                 .await
-                .map_err(map_db_error)?;
+                .map_err(|error| match error {
+                    crate::features::monitoring::persistence::PersistenceError::Database(error) => {
+                        map_db_error(error)
+                    }
+                    _ => ApiError::Unavailable,
+                })?;
         } else {
             db.import_database(keys.as_ref(), &payload)
                 .await

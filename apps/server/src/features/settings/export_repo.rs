@@ -3,8 +3,8 @@ use sqlx::Row;
 
 use crate::shared::{
     db_core::{
-        Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION, helpers::fetch_json_rows,
-        sanitize_request_details_json,
+        CHECKPOINT_SCOPE, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
+        helpers::fetch_json_rows, sanitize_request_details_json,
     },
     keys::{ExternalKeyProvider, KeyMaterial},
     storage::{open_sensitive_json_fields, project_settings_json, seal_sensitive_json_fields},
@@ -223,18 +223,22 @@ async fn export_combos(
 }
 
 async fn export_kv(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<Vec<Value>, DbError> {
-    fetch_json_rows(
-        tx,
-        "SELECT scope, key, value FROM kv WHERE scope != 'pricing_catalog' ORDER BY scope, key",
-        |row| {
-            Ok(json!({
+    let rows = sqlx::query(
+        "SELECT scope, key, value FROM kv WHERE scope NOT IN ('pricing_catalog', ?) ORDER BY scope, key",
+    )
+    .bind(CHECKPOINT_SCOPE)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            json!({
                 "scope": row.get::<String, _>("scope"),
                 "key": row.get::<String, _>("key"),
                 "value": row.get::<String, _>("value"),
-            }))
-        },
-    )
-    .await
+            })
+        })
+        .collect())
 }
 
 async fn export_usage_history(

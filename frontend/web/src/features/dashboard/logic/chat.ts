@@ -29,6 +29,7 @@ export type GatewayChatOutcome =
       kind: 'ok';
       status: number;
       content: string;
+      reasoning?: string;
       model: string | null;
       usage: ChatUsageSummary | null;
     }
@@ -36,7 +37,12 @@ export type GatewayChatOutcome =
       kind: 'error';
       status: number;
       error: string;
+      code?: string;
+      /** Text received before a stream failed. */
+      partial?: { content: string; reasoning: string };
     }
+  /** The user stopped the request before any text arrived. */
+  | { kind: 'stopped' }
   | {
       kind: 'signed-out';
     };
@@ -102,16 +108,116 @@ export interface GatewayChatDeps {
   mutate?: typeof authenticatedMutation;
   checkSession?: typeof getSession;
   redirect?: (url: string) => void;
+  /** Aborts the request when the user stops it. */
+  signal?: AbortSignal;
+}
+
+const INTERRUPTED = 'The response stream was interrupted before it finished.';
+/** The gateway can report an accounting failure after `[DONE]`; wait this long for it. */
+const AFTER_DONE_TIMEOUT_MS = 2000;
+
+export interface ChatStreamDelta {
+  content: string;
+  reasoning?: string;
+  model: string | null;
+  usage: ChatUsageSummary | null;
+}
+
+function readWithin(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) => {
+    timer = setTimeout(() => resolve({ done: true, value: undefined }), timeoutMs);
+  });
+  return Promise.race([reader.read(), timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Consume an OpenAI SSE body. A failed stream keeps the text received so far. */
+async function readChatStream(
+  body: ReadableStream<Uint8Array>,
+  status: number,
+  onDelta?: (delta: ChatStreamDelta) => void,
+  signal?: AbortSignal
+): Promise<GatewayChatOutcome> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let reasoning = '';
+  let model: string | null = null;
+  let usage: ChatUsageSummary | null = null;
+  let finished = false;
+  let sawDone = false;
+
+  const succeed = (): GatewayChatOutcome => ({
+    kind: 'ok',
+    status,
+    content,
+    ...(reasoning ? { reasoning } : {}),
+    model,
+    usage
+  });
+  const fail = (errorStatus: number, error: string, code?: string): GatewayChatOutcome => ({
+    kind: 'error',
+    status: errorStatus,
+    error,
+    ...(code ? { code } : {}),
+    ...(content || reasoning ? { partial: { content, reasoning } } : {})
+  });
+
+  while (true) {
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await (sawDone ? readWithin(reader, AFTER_DONE_TIMEOUT_MS) : reader.read());
+    } catch (error) {
+      // A user stop is not a failure.
+      if (signal?.aborted && !content && !reasoning) return { kind: 'stopped' };
+      if (finished || (error instanceof Error && error.name === 'AbortError')) return succeed();
+      return fail(502, INTERRUPTED);
+    }
+
+    buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+    // At EOF, close the last event so it is parsed too.
+    const { events, remainder } = parseSseEvents(chunk.done ? `${buffer}\n\n` : buffer);
+    buffer = remainder;
+
+    for (const event of events) {
+      const parsed = extractSseDelta(event);
+      if (parsed.model) model = parsed.model;
+      if (parsed.usage) usage = parsed.usage;
+      if (parsed.error) {
+        await reader.cancel().catch(() => {});
+        return fail(parsed.errorCode === 'idle_timeout' ? 504 : 502, parsed.error, parsed.errorCode);
+      }
+      if (parsed.done) sawDone = finished = true;
+      if (sawDone) continue;
+      if (parsed.finished) finished = true;
+      const answer = parsed.contentDelta + (parsed.refusalDelta ?? '');
+      if (answer || parsed.reasoningDelta) {
+        content += answer;
+        reasoning += parsed.reasoningDelta ?? '';
+        onDelta?.({ content, ...(reasoning ? { reasoning } : {}), model, usage });
+      }
+    }
+
+    if (chunk.done) break;
+  }
+
+  await reader.cancel().catch(() => {});
+  return finished ? succeed() : fail(502, INTERRUPTED);
 }
 
 /** Send an OpenAI-compatible chat completion request (non-streaming or SSE streaming). */
 export async function sendGatewayChatAction(
   payload: ChatCompletionRequest,
-  onDelta?: (delta: { content: string; model: string | null; usage: ChatUsageSummary | null }) => void,
+  onDelta?: (delta: ChatStreamDelta) => void,
   deps: GatewayChatDeps = {}
 ): Promise<GatewayChatOutcome> {
   const mutate = deps.mutate ?? authenticatedMutation;
-  const result = await mutate(API_ROUTES.dashboardChatCompletions, 'POST', payload);
+  const result = await mutate(API_ROUTES.dashboardChatCompletions, 'POST', payload, undefined, deps.signal);
+  if (deps.signal?.aborted) return { kind: 'stopped' };
   if (result.kind === 'denied' || (result.kind === 'response' && result.response.status === 401)) {
     if (await confirmSessionDenied(deps.checkSession, deps.redirect)) {
       return { kind: 'signed-out' };
@@ -131,59 +237,11 @@ export async function sendGatewayChatAction(
 
   const contentType = result.response.headers.get('content-type')?.toLowerCase() ?? '';
   if (result.response.ok && payload.stream && contentType.includes('text/event-stream') && result.response.body) {
-    const reader = result.response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let content = '';
-    let model: string | null = null;
-    let usage: ChatUsageSummary | null = null;
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (value) {
-        buffer += decoder.decode(value, { stream: !done });
-        const { events, remainder } = parseSseEvents(buffer);
-        buffer = remainder;
-        for (const ev of events) {
-          const parsed = extractSseDelta(ev);
-          if (parsed.model) model = parsed.model;
-          if (parsed.usage) usage = parsed.usage;
-          if (parsed.error) {
-            await reader.cancel().catch(() => {});
-            return { kind: 'error', status: 502, error: parsed.error };
-          }
-          if (parsed.contentDelta) {
-            content += parsed.contentDelta;
-            onDelta?.({ content, model, usage });
-          }
-          if (parsed.done) {
-            await reader.cancel().catch(() => {});
-            return { kind: 'ok', status: result.response.status, content, model, usage };
-          }
-        }
-      }
-      if (done) {
-        if (buffer.trim()) {
-          const { events } = parseSseEvents(`${buffer}\n\n`);
-          for (const ev of events) {
-            const parsed = extractSseDelta(ev);
-            if (parsed.model) model = parsed.model;
-            if (parsed.usage) usage = parsed.usage;
-            if (parsed.error) return { kind: 'error', status: 502, error: parsed.error };
-            if (parsed.contentDelta) {
-              content += parsed.contentDelta;
-              onDelta?.({ content, model, usage });
-            }
-          }
-        }
-        break;
-      }
-    }
-
-    return { kind: 'ok', status: result.response.status, content, model, usage };
+    return readChatStream(result.response.body, result.response.status, onDelta, deps.signal);
   }
 
   const rawText = await result.response.text().catch(() => '');
+  if (deps.signal?.aborted) return { kind: 'stopped' };
   if (!result.response.ok) {
     return parseNonStreamError(result.response.status, rawText);
   }
@@ -209,6 +267,7 @@ export async function sendGatewayChatAction(
     kind: 'ok',
     status: result.response.status,
     content: extracted.content,
+    ...(extracted.reasoning ? { reasoning: extracted.reasoning } : {}),
     model: extracted.model,
     usage: extracted.usage
   };

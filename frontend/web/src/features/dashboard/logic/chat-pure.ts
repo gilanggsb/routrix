@@ -17,6 +17,9 @@ export interface ChatCompletionMessage {
   content: string;
 }
 
+/** A turn shown in the playground; `reasoning` and `stopped` are display-only and never sent back. */
+export type ChatTurn = ChatCompletionMessage & { reasoning?: string; stopped?: boolean };
+
 export interface ChatCompletionRequest {
   model: string;
   messages: ChatCompletionMessage[];
@@ -34,6 +37,7 @@ export type ExtractedChatResponse =
   | {
       ok: true;
       content: string;
+      reasoning?: string;
       model: string | null;
       usage: ChatUsageSummary | null;
       error: '';
@@ -52,6 +56,10 @@ export interface SseDeltaResult {
   usage: ChatUsageSummary | null;
   done: boolean;
   error: string | null;
+  errorCode?: string;
+  reasoningDelta?: string;
+  refusalDelta?: string;
+  finished?: true;
 }
 
 /** Build deduplicated selectable model/alias/combo options for the chat playground. */
@@ -303,6 +311,29 @@ function extractMessageContent(choice: Record<string, unknown>): string | null {
   return null;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Reasoning and refusal text of a message or delta; absent fields become ''. */
+function extractReasoningAndRefusal(source: unknown): { reasoning: string; refusal: string } {
+  const obj = asRecord(source);
+  const reasoning = [obj?.reasoning_content, obj?.reasoning].find(
+    (value): value is string => typeof value === 'string' && value !== ''
+  );
+  return {
+    reasoning: reasoning ?? '',
+    refusal: typeof obj?.refusal === 'string' ? obj.refusal : ''
+  };
+}
+
+function extractErrorCode(obj: Record<string, unknown>): string | null {
+  const code = asRecord(obj.error)?.code ?? obj.code;
+  return typeof code === 'string' && code ? code : null;
+}
+
 function extractErrorMessage(obj: Record<string, unknown>): string | null {
   const err = obj.error;
   if (typeof err === 'string' && err.trim()) return err.trim();
@@ -371,7 +402,9 @@ export function extractChatResponse(body: unknown): ExtractedChatResponse {
     };
   }
 
-  const content = extractMessageContent(first as Record<string, unknown>);
+  const { reasoning, refusal } = extractReasoningAndRefusal((first as Record<string, unknown>).message);
+  const text = extractMessageContent(first as Record<string, unknown>);
+  const content = text || refusal || (text ?? (reasoning ? '' : null));
   if (content === null) {
     return {
       ok: false,
@@ -385,6 +418,7 @@ export function extractChatResponse(body: unknown): ExtractedChatResponse {
   return {
     ok: true,
     content,
+    ...(reasoning ? { reasoning } : {}),
     model,
     usage: extractUsageSummary(obj),
     error: ''
@@ -437,16 +471,24 @@ export function extractSseDelta(rawData: string): SseDeltaResult {
   const usage = extractUsageSummary(obj);
   const error = extractErrorMessage(obj);
   if (error) {
-    return { contentDelta: '', model, usage, done: true, error };
+    const errorCode = extractErrorCode(obj);
+    return { contentDelta: '', model, usage, done: true, error, ...(errorCode ? { errorCode } : {}) };
   }
 
   let contentDelta = '';
+  let reasoningDelta = '';
+  let refusalDelta = '';
+  let finished = false;
   const choices = obj.choices;
   if (Array.isArray(choices) && choices.length > 0) {
     const first = choices[0];
     if (typeof first === 'object' && first !== null && !Array.isArray(first)) {
       const choiceObj = first as Record<string, unknown>;
       const delta = choiceObj.delta;
+      finished = typeof choiceObj.finish_reason === 'string';
+      ({ reasoning: reasoningDelta, refusal: refusalDelta } = extractReasoningAndRefusal(
+        delta ?? choiceObj.message
+      ));
       if (typeof delta === 'object' && delta !== null && !Array.isArray(delta)) {
         const deltaText = extractTextFromContent((delta as { content?: unknown }).content);
         if (deltaText !== null) contentDelta = deltaText;
@@ -457,5 +499,14 @@ export function extractSseDelta(rawData: string): SseDeltaResult {
     }
   }
 
-  return { contentDelta, model, usage, done: false, error: null };
+  return {
+    contentDelta,
+    model,
+    usage,
+    done: false,
+    error: null,
+    ...(reasoningDelta ? { reasoningDelta } : {}),
+    ...(refusalDelta ? { refusalDelta } : {}),
+    ...(finished ? { finished: true as const } : {})
+  };
 }

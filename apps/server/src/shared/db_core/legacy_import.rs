@@ -24,7 +24,7 @@ use crate::{
 
 use super::{
     Database, DbError, MAX_LEGACY_JSON_BYTES,
-    helpers::{read_bounded_private_source, table_row_count},
+    helpers::{is_monitoring_kv_row, read_bounded_private_source, table_row_count},
     legacy_backup::{insert_legacy_api_key, insert_legacy_connection, sanitize_legacy_db_backup},
     migrations::MigrationFailpoint,
 };
@@ -133,6 +133,13 @@ fn load_legacy_docs(
         let bytes = read_bounded_private_source(&path, MAX_LEGACY_JSON_BYTES)?;
         let doc: Value = serde_json::from_slice(&bytes).map_err(|_| DbError::InvalidInput)?;
         if name == "db.json" {
+            if doc
+                .get("kv")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(is_monitoring_kv_row))
+            {
+                return Err(DbError::InvalidInput);
+            }
             let sanitized = sanitize_legacy_db_backup(&doc, key_provider, active_key)?;
             let encoded = serde_json::to_vec(&sanitized).map_err(|_| DbError::InvalidInput)?;
             raw_backups.push((name, encoded));

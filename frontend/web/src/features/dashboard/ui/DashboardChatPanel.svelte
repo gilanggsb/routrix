@@ -174,6 +174,8 @@
       turns={state.paneA.turns}
       pendingPrompt={state.pendingPrompt}
       streamingDraft={state.paneA.streamingDraft}
+      streamingReasoning={state.paneA.streamingReasoning}
+      failedReply={state.paneA.failedReply}
       failedPrompt={state.paneA.failedPrompt}
       errorMsg={state.paneA.errorMsg}
       usage={state.paneA.usage}
@@ -186,6 +188,8 @@
         turns={state.paneB.turns}
         pendingPrompt={state.pendingPrompt}
         streamingDraft={state.paneB.streamingDraft}
+        streamingReasoning={state.paneB.streamingReasoning}
+        failedReply={state.paneB.failedReply}
         failedPrompt={state.paneB.failedPrompt}
         errorMsg={state.paneB.errorMsg}
         usage={state.paneB.usage}
@@ -197,6 +201,8 @@
     bind:value={state.userPrompt}
     streamEnabled={state.streamEnabled}
     disabled={state.sending || sessionState === 'submitting'}
+    sending={state.sending}
     onsubmit={state.sendMessage}
+    onstop={state.stop}
   />
 </div>

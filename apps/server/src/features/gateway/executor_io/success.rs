@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use axum::{
     Json,
-    http::{StatusCode, header::CONTENT_TYPE},
+    body::HttpBody,
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -15,7 +16,7 @@ use crate::{
     outbound::OutboundByteStream,
     shared::{
         console_log::{LogEntry, console_log, format_duration_ms},
-        http::{ActiveRequestGuard, ApiError, headers_to_json, next_detail_id},
+        http::{ActiveRequestGuard, headers_to_json, monitoring::MonitoringGuard, next_detail_id},
     },
 };
 
@@ -24,6 +25,7 @@ use super::{
         admission,
         executor::ExecutionContext,
         response_meta::{finish_reason, response_detail},
+        stream_peek::{Replay, is_event_stream},
         streaming::{StreamResponseContext, stream_gateway_response},
         translate::extract_usage_tokens_with_cached,
     },
@@ -33,54 +35,76 @@ use super::{
     with_privacy,
 };
 
+/// Answers the client from an upstream that returned a success status. `Err`
+/// says why its body is no answer; the client has received nothing by then.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn finish_successful_candidate(
     ctx: &ExecutionContext<'_>,
-    candidate: ExecutionCandidate,
+    candidate: &ExecutionCandidate,
     byte_stream: OutboundByteStream,
     guard: ActiveRequestGuard,
     client_wants_stream: bool,
     permit: Option<admission::Ownership>,
-) -> Response {
-    let upstream_is_sse = byte_stream
-        .headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+    monitoring: &mut Option<MonitoringGuard>,
+    replay: Replay,
+) -> Result<Response, &'static str> {
+    let upstream_is_sse = is_event_stream(&byte_stream.headers);
     let resp_headers_json = headers_to_json(&byte_stream.headers);
 
     if client_wants_stream {
-        let stream_ctx = stream_context(ctx, candidate, guard, resp_headers_json, upstream_is_sse);
-        return stream_gateway_response(byte_stream, permit, stream_ctx);
+        if let Some(guard) = monitoring.as_ref() {
+            guard.start_stream();
+        }
+        let stream_ctx = StreamResponseContext {
+            monitoring: monitoring.take(),
+            ..stream_context(ctx, candidate, guard, resp_headers_json, upstream_is_sse)
+        };
+        return Ok(stream_gateway_response(
+            byte_stream,
+            permit,
+            stream_ctx,
+            replay,
+        ));
     }
 
-    let mut client_json = match decode_non_streaming_response(
+    let (mut client_json, output_tokens) = match decode_non_streaming_response(
         byte_stream,
         candidate.format,
         ctx.client_format,
         upstream_is_sse,
+        ctx.state.stream_limits.max_event_bytes,
     )
     .await
     {
-        Ok(json) => json,
-        Err(_) => return reject_undecodable(ctx, &candidate, guard, permit),
+        Ok(decoded) => decoded,
+        Err(detail) => {
+            guard.finish_error();
+            return Err(detail);
+        }
     };
 
     // Usage counts are numbers, so restoring text first does not change them. The stats go
     // to the request detail and the response header.
     let restore = restore_client_json(&mut client_json, &ctx.redaction_map);
     if let Err(error) =
-        record_success_usage(ctx, &candidate, &client_json, resp_headers_json, restore).await
+        record_success_usage(ctx, candidate, &client_json, resp_headers_json, restore).await
     {
-        return reject_usage_failure(ctx, &candidate, guard, permit, &error);
+        return Ok(reject_usage_failure(ctx, candidate, guard, permit, &error));
     }
     guard.finish_success();
-    log_success(ctx, &candidate);
+    log_success(ctx, candidate);
     let response = with_privacy_header(
         (StatusCode::OK, Json(client_json)).into_response(),
         ctx.privacy.as_ref(),
         restore,
     );
-    attach_permit(response, permit)
+    if let Some(monitoring) = monitoring.as_ref() {
+        monitoring.response_size(response.body().size_hint().exact());
+        if let Some(tokens) = output_tokens {
+            monitoring.stream_usage(tokens, None);
+        }
+    }
+    Ok(attach_permit(response, permit))
 }
 
 fn attach_permit(response: Response, permit: Option<admission::Ownership>) -> Response {
@@ -92,7 +116,7 @@ fn attach_permit(response: Response, permit: Option<admission::Ownership>) -> Re
 
 fn stream_context(
     ctx: &ExecutionContext<'_>,
-    candidate: ExecutionCandidate,
+    candidate: &ExecutionCandidate,
     guard: ActiveRequestGuard,
     resp_headers_json: Value,
     upstream_is_sse: bool,
@@ -101,12 +125,13 @@ fn stream_context(
         db: Arc::clone(ctx.db),
         live_usage: Arc::clone(&ctx.state.live_usage),
         active_guard: Some(guard),
+        monitoring: None,
         client_format: ctx.client_format,
         upstream_format: candidate.format,
         provider_name: candidate.provider_display_name(),
-        provider: candidate.provider,
-        upstream_model: candidate.upstream_model,
-        connection_id: candidate.connection_id,
+        provider: candidate.provider.clone(),
+        upstream_model: candidate.upstream_model.clone(),
+        connection_id: candidate.connection_id.clone(),
         requested_model: ctx.requested_model.clone(),
         api_key_id: ctx.api_key_id.clone(),
         api_key_name: ctx.api_key_name.clone(),
@@ -120,32 +145,10 @@ fn stream_context(
         redaction_map: Arc::clone(&ctx.redaction_map),
         resp_headers_json,
         upstream_is_sse,
+        max_event_bytes: ctx.state.stream_limits.max_event_bytes,
         request_id: ctx.request_id.clone(),
         started: ctx.started,
     }
-}
-
-/// The 2xx body could not be decoded: end the guard, log it, and answer 502.
-fn reject_undecodable(
-    ctx: &ExecutionContext<'_>,
-    candidate: &ExecutionCandidate,
-    guard: ActiveRequestGuard,
-    permit: Option<admission::Ownership>,
-) -> Response {
-    guard.finish_error();
-    console_log().push(
-        LogEntry::error("gateway", "invalid upstream response")
-            .detail("upstream response body could not be decoded")
-            .request_id(ctx.request_id.clone())
-            .api_key_name_opt(ctx.api_key_name.as_deref())
-            .provider(candidate.provider.clone())
-            .provider_name(candidate.provider_display_name())
-            .model(candidate.upstream_model.clone())
-            .requested_model(ctx.requested_model.clone())
-            .status(502)
-            .duration_ms(elapsed_ms(ctx.started)),
-    );
-    attach_permit(ApiError::BadGateway.into_response(), permit)
 }
 
 /// The usage record could not be stored: end the guard, log it, and answer 503.

@@ -1,18 +1,22 @@
 <script lang="ts">
-  import { Send } from '@lucide/svelte';
+  import { Send, Square } from '@lucide/svelte';
 
   interface Props {
     value: string;
     streamEnabled: boolean;
     disabled?: boolean;
+    sending?: boolean;
     onsubmit: () => void | Promise<void>;
+    onstop: () => void;
   }
 
   let {
     value = $bindable(''),
     streamEnabled,
     disabled = false,
-    onsubmit
+    sending = false,
+    onsubmit,
+    onstop
   }: Props = $props();
 
   function handleSubmit(event: SubmitEvent) {
@@ -41,10 +45,17 @@
         {disabled}
       ></textarea>
     </div>
-    <button class="rx-btn composer-send-btn" type="submit" {disabled}>
-      <Send size={15} />
-      <span>Send Chat</span>
-    </button>
+    {#if sending}
+      <button class="rx-btn secondary composer-send-btn" type="button" onclick={onstop}>
+        <Square size={15} />
+        <span>Stop</span>
+      </button>
+    {:else}
+      <button class="rx-btn composer-send-btn" type="submit" {disabled}>
+        <Send size={15} />
+        <span>Send Chat</span>
+      </button>
+    {/if}
   </div>
 </form>
 

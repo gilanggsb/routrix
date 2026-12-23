@@ -261,6 +261,46 @@ async fn unsupported_future_schema_fails_closed() {
 }
 
 #[tokio::test]
+async fn checkpoint_backup_legacy_file_import_rejects_scope_before_mutation() {
+    let root = unique_dir("legacy-checkpoint-import");
+    let db = Database::open(&root).await.unwrap();
+    let provider = InMemoryKeyProvider::single(1, [5; 32]).unwrap();
+    db.migrate(&provider).await.unwrap();
+    let before = db.export_database(&provider).await.unwrap();
+    let source = json!({
+        "settings": {"theme": "dark"},
+        "kv": [{"scope": "monitoring", "key": "checkpoint.v2", "value": "fixture"}]
+    });
+    create_new_private_file(&root.join("db.json"), &serde_json::to_vec(&source).unwrap()).unwrap();
+
+    let result = db.import_legacy_json_if_needed(&provider).await;
+    let after = db.export_database(&provider).await.unwrap();
+    let observed = (
+        matches!(result, Err(DbError::InvalidInput)),
+        before == after,
+        fs::read_dir(db.backups_dir()).unwrap().count(),
+        root.join("db/.migrated-from-json").exists(),
+    );
+    assert_eq!(
+        observed,
+        (true, true, 0, false),
+        "invalid input, unchanged DB, no backups, no marker"
+    );
+
+    // If settings insertion is reached, this raises a SQL error, not InvalidInput.
+    sqlx::query("CREATE TRIGGER forbid_legacy_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'unexpected mutation'); END")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        db.import_legacy_json_if_needed(&provider).await,
+        Err(DbError::InvalidInput)
+    ));
+    db.close().await;
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn legacy_json_import_is_atomic_encrypted_and_idempotent() {
     let root = unique_dir("legacy-import");
     create_private_dir(&root).unwrap();

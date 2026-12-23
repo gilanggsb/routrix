@@ -1,5 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  buildMonitoringRetentionPatch,
+  extractMonitoringRetentionValues,
+  formatMonitoringBytes,
+  formatMonitoringStorageStatus,
+  needsOffConfirmation,
+  type MonitoringRetentionValues
+} from '../src/features/settings/logic/monitoring-retention-pure.ts';
 import { clientBaseUrl, configurationChecklist, copyApiPath, overviewCost, topModels } from '../src/features/dashboard/logic/overview-pure.ts';
 
 it('keeps ambiguous pricing unknown and ranks truncated models by requests', () => {
@@ -212,6 +220,47 @@ import { requireSession, submitChat } from '../src/features/auth/logic/session.t
 import { submitPasswordChange, validatePasswordChange } from '../src/features/auth/logic/password.ts';
 import { sendGatewayChatAction } from '../src/features/dashboard/logic/chat.ts';
 
+describe('monitoring retention helpers', () => {
+  it('uses safe defaults and builds the non-secret patch', () => {
+    assert.deepEqual(extractMonitoringRetentionValues({}), { flushMinutes: 5, retentionHours: 24 });
+    const values: MonitoringRetentionValues = { flushMinutes: 0, retentionHours: 168 };
+    assert.deepEqual(buildMonitoringRetentionPatch(values), {
+      monitoringFlushIntervalMinutes: 0,
+      monitoringRecentRetentionHours: 168
+    });
+  });
+
+  it('formats all storage states including errors without hiding zero values', () => {
+    assert.equal(formatMonitoringStorageStatus('off'), 'Off');
+    assert.equal(formatMonitoringStorageStatus('empty'), 'Empty');
+    assert.equal(formatMonitoringStorageStatus('saved'), 'Saved');
+    assert.equal(formatMonitoringStorageStatus('error'), 'Error');
+    assert.equal(formatMonitoringStorageStatus('unavailable'), 'Unavailable');
+    assert.equal(formatMonitoringStorageStatus('unexpected'), 'Unknown');
+    assert.equal(formatMonitoringBytes(0), '0 B');
+    assert.equal(formatMonitoringBytes(1536), '1.5 KB');
+    assert.equal(formatMonitoringBytes(1_048_576), '1.00 MB');
+    assert.equal(formatMonitoringBytes(null), 'Unavailable');
+    assert.equal(needsOffConfirmation(5, 0), true);
+    assert.equal(needsOffConfirmation(0, 0), false);
+    assert.equal(needsOffConfirmation(5, 15), false);
+  });
+});
+
+describe('settings advanced JSON precedence', () => {
+  it('keeps structured card values authoritative over Advanced JSON duplicates', () => {
+    const patch = buildSettingsPatch(
+      { fallbackStrategy: 'round-robin' },
+      JSON.stringify({ fallbackStrategy: 'fallback', monitoringFlushIntervalMinutes: 1 })
+    );
+    assert.equal(patch.ok, true);
+    if (patch.ok) {
+      assert.equal(patch.value.fallbackStrategy, 'round-robin');
+      assert.equal(patch.value.monitoringFlushIntervalMinutes, 1);
+    }
+  });
+});
+
 describe('dashboard action runner and shell logic', () => {
   it('formats 400 errors with prefix and keeps other status errors as-is', () => {
     assert.equal(formatActionError({ status: 400, error: 'Bad URL' }), 'Request rejected (400): Bad URL');
@@ -260,8 +309,8 @@ describe('dashboard action runner and shell logic', () => {
   });
 
   it('exposes all dashboard nav items and maps health status copy & 204 probe', async () => {
-    assert.equal(DASHBOARD_NAV_ITEMS.length, 9);
-    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 9);
+    assert.equal(DASHBOARD_NAV_ITEMS.length, 10);
+    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 10);
     assert.equal(healthStatusText(null), 'Checking…');
     assert.equal(healthStatusText(true), 'API Healthy (204)');
     assert.equal(healthStatusText(false), 'Health Unreachable');
@@ -1903,5 +1952,139 @@ describe('pricing catalog sync settings helpers', () => {
       pricingSyncEnabled: true,
       pricingSyncIntervalHours: 24
     });
+  });
+});
+
+describe('playground stream outcomes', () => {
+  const payload = { model: 'fast', messages: [{ role: 'user' as const, content: 'hi' }], stream: true };
+  const sse = (data: unknown) => `data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
+  const delta = (value: Record<string, unknown>, finish: string | null = null) =>
+    sse({ choices: [{ delta: value, finish_reason: finish }] });
+
+  function send(chunks: string[], failure?: Error, onDelta?: Parameters<typeof sendGatewayChatAction>[1]) {
+    const queue = [...chunks];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = queue.shift();
+        if (next !== undefined) controller.enqueue(new TextEncoder().encode(next));
+        else if (failure) controller.error(failure);
+        else controller.close();
+      }
+    });
+    return sendGatewayChatAction(payload, onDelta, {
+      mutate: async () => ({
+        kind: 'response',
+        response: new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+      })
+    });
+  }
+
+  const ok = { kind: 'ok', status: 200, content: 'Hel', model: null, usage: null };
+
+  it('keeps partial text and the reason when the gateway reports an error mid-stream', async () => {
+    const outcome = await send([
+      delta({ content: 'Hel' }),
+      sse({ error: { message: 'Upstream stalled.', type: 'api_error', code: 'idle_timeout' } }),
+      sse('[DONE]')
+    ]);
+    assert.deepEqual(outcome, {
+      kind: 'error',
+      status: 504,
+      error: 'Upstream stalled.',
+      code: 'idle_timeout',
+      partial: { content: 'Hel', reasoning: '' }
+    });
+  });
+
+  it('catches an accounting error that follows [DONE]', async () => {
+    const outcome = await send([
+      delta({ content: 'Hel' }, 'stop'),
+      sse('[DONE]'),
+      `event: error\n${sse({ error: 'usage accounting persistence failed', code: 'usage_persistence_failed' })}`
+    ]);
+    assert.equal(outcome.kind, 'error');
+    assert.equal(outcome.kind === 'error' && outcome.code, 'usage_persistence_failed');
+    assert.equal(outcome.kind === 'error' && outcome.partial?.content, 'Hel');
+  });
+
+  it('treats EOF without [DONE] or finish_reason as an interrupted stream', async () => {
+    for (const chunks of [[delta({ content: 'Hel' })], [delta({ content: 'Hel' }), 'data: {"cho']]) {
+      assert.deepEqual(await send(chunks), {
+        kind: 'error',
+        status: 502,
+        error: 'The response stream was interrupted before it finished.',
+        partial: { content: 'Hel', reasoning: '' }
+      });
+    }
+    assert.deepEqual(await send([delta({ content: 'Hel' }, 'stop')]), ok);
+    assert.deepEqual(await send([delta({ content: 'Hel' }), sse('[DONE]')]), ok);
+  });
+
+  it('keeps partial text when the network read throws, and treats a user abort as success', async () => {
+    const broken = await send([delta({ content: 'Hel' })], new TypeError('network error'));
+    assert.equal(broken.kind, 'error');
+    assert.equal(broken.kind === 'error' && broken.partial?.content, 'Hel');
+
+    const abort = new DOMException('stopped', 'AbortError');
+    assert.deepEqual(await send([delta({ content: 'Hel' })], abort), ok);
+  });
+
+  it('stops a request before any answer, whether it streams or not', async () => {
+    for (const stream of [true, false]) {
+      const controller = new AbortController();
+      const outcome = await sendGatewayChatAction({ ...payload, stream }, undefined, {
+        signal: controller.signal,
+        mutate: async (_path, _method, _body, _headers, signal) => {
+          assert.equal(signal, controller.signal);
+          controller.abort();
+          return { kind: 'unavailable' };
+        }
+      });
+      assert.deepEqual(outcome, { kind: 'stopped' });
+    }
+
+    const controller = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        controller.signal.addEventListener('abort', () => stream.error(controller.signal.reason));
+      }
+    });
+    const pending = sendGatewayChatAction({ ...payload, stream: false }, undefined, {
+      signal: controller.signal,
+      mutate: async () => ({ kind: 'response', response: new Response(body) })
+    });
+    setTimeout(() => controller.abort(), 5);
+    assert.deepEqual(await pending, { kind: 'stopped' });
+  });
+
+  it('separates reasoning from the answer and shows a refusal as the answer', async () => {
+    assert.equal(extractSseDelta('{"choices":[{"delta":{"reasoning_content":"think"}}]}').reasoningDelta, 'think');
+    assert.equal(extractSseDelta('{"choices":[{"delta":{"refusal":"No."}}]}').refusalDelta, 'No.');
+
+    const seen: (string | undefined)[] = [];
+    const outcome = await send(
+      [delta({ reasoning_content: 'a' }), delta({ reasoning: 'b' }), delta({ refusal: 'No.' }, 'stop'), sse('[DONE]')],
+      undefined,
+      (value) => seen.push(value.reasoning)
+    );
+    assert.deepEqual(outcome, { ...ok, content: 'No.', reasoning: 'ab' });
+    assert.deepEqual(seen, ['a', 'ab', 'ab']);
+  });
+
+  it('reads reasoning and refusal from non-stream responses', () => {
+    const reasoned = extractChatResponse({
+      choices: [{ message: { content: null, reasoning_content: 'think' } }]
+    });
+    assert.equal(reasoned.ok && reasoned.reasoning, 'think');
+    assert.equal(reasoned.content, '');
+    assert.equal(extractChatResponse({ choices: [{ message: { content: null, refusal: 'No.' } }] }).content, 'No.');
+  });
+
+  it('never sends reasoning back in the next request', () => {
+    const history = [{ role: 'assistant' as const, content: 'Answer', reasoning: 'secret' }];
+    assert.deepEqual(buildChatCompletionRequest('fast', 'next', '', history)?.messages, [
+      { role: 'assistant', content: 'Answer' },
+      { role: 'user', content: 'next' }
+    ]);
   });
 });

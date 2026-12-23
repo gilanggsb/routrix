@@ -65,6 +65,17 @@ const PRICING_SYNC = {
   running: false
 };
 
+const MONITORING_HISTORY = {
+  storedRequests: 0,
+  capacity: 100,
+  checkpointBytes: 0,
+  maxBytes: 1048576,
+  lastSavedAtMs: null,
+  lastCleanupAtMs: null,
+  status: 'empty',
+  error: null
+};
+
 export async function stubEventSource(page: Page) {
   await page.addInitScript(() => {
     class ControlledSource {
@@ -103,6 +114,7 @@ export async function mockApi(
           categories: DEFAULT_CATEGORIES
         }
       },
+      '/api/monitoring/history': MONITORING_HISTORY,
       '/api/pricing/sync': PRICING_SYNC,
       '/api/pricing': { rates: {}, overrides: {} },
       '/api/providers': { connections: [] },

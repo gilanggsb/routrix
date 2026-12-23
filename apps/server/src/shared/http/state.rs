@@ -3,6 +3,7 @@ use std::{
     net::IpAddr,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, Weak},
+    time::Instant,
 };
 
 use tokio::sync::Semaphore;
@@ -11,12 +12,14 @@ use crate::{
     features::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
+        monitoring::{HealthProbe, persistence::PersistenceCoordinator},
         usage::PricingSyncCoordinator,
     },
     shared::{
         db_core::Database,
         keys::ExternalKeyProvider,
         outbound::{OutboundClient, SystemDnsResolver},
+        stream::StreamLimits,
     },
 };
 
@@ -26,7 +29,8 @@ pub(crate) use privacy::{ActivePrivacy, PrivacyCache};
 
 use super::{
     AliasService, ApiError, Clock, LOGIN_FAILURE_THRESHOLD, LOGIN_FAILURE_WINDOW_SECS,
-    LOGIN_LOCKOUT_SECS, PBKDF2_MAX_CONCURRENCY, TrustedProxies, UsageLiveTracker,
+    LOGIN_LOCKOUT_SECS, MonitoringTracker, PBKDF2_MAX_CONCURRENCY, TrustedProxies,
+    UsageLiveTracker,
 };
 
 #[derive(Clone, Copy)]
@@ -70,6 +74,7 @@ pub(crate) struct ProductionState {
     pub(crate) db: Option<Arc<Database>>,
     pub(crate) keys: Option<Arc<dyn ExternalKeyProvider>>,
     pub(crate) outbound: Arc<OutboundClient>,
+    pub(crate) stream_limits: StreamLimits,
     pub(crate) aliases: AliasService,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) active: Arc<Mutex<HashMap<[u8; 16], u64>>>,
@@ -79,6 +84,12 @@ pub(crate) struct ProductionState {
     pub(crate) peer_login_locks: Arc<Mutex<HashMap<IpAddr, Weak<tokio::sync::Mutex<()>>>>>,
     pub(crate) blocking: Arc<Semaphore>,
     pub(crate) live_usage: Arc<UsageLiveTracker>,
+    pub(crate) monitoring_started: Instant,
+    pub(crate) monitoring: Arc<MonitoringTracker>,
+    pub(crate) monitoring_sse_clients: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) monitoring_active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    pub(crate) monitoring_health_probe: Arc<HealthProbe>,
+    pub(crate) monitoring_persistence: Option<Arc<dyn PersistenceCoordinator>>,
     pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
     pub(crate) trust_cf_connecting_ip: bool,
@@ -116,6 +127,11 @@ impl ProductionState {
         self
     }
 
+    pub(crate) fn with_stream_limits(mut self, limits: StreamLimits) -> Self {
+        self.stream_limits = limits;
+        self
+    }
+
     pub(crate) fn with_trust_cf_connecting_ip(mut self, trust: bool) -> Self {
         self.trust_cf_connecting_ip = trust;
         self
@@ -123,6 +139,22 @@ impl ProductionState {
 
     pub(crate) fn with_trusted_proxies(mut self, proxies: TrustedProxies) -> Self {
         self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
+    pub(crate) fn with_monitoring_persistence(
+        mut self,
+        coordinator: Arc<dyn PersistenceCoordinator>,
+    ) -> Self {
+        self.monitoring_persistence = Some(coordinator);
+        self
+    }
+
+    pub(crate) fn with_active_connections(
+        mut self,
+        counter: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Self {
+        self.monitoring_active_connections = Some(counter);
         self
     }
 
@@ -289,10 +321,20 @@ pub(crate) fn production_state_with_persistence(
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     clock: Arc<dyn Clock>,
 ) -> ProductionState {
+    production_state_with_persistence_and_monitoring(config, db, keys, clock, None)
+}
+
+pub(crate) fn production_state_with_persistence_and_monitoring(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    monitoring: Option<(Arc<MonitoringTracker>, Arc<HealthProbe>)>,
+) -> ProductionState {
     let outbound = Arc::new(
         OutboundClient::new(Arc::new(SystemDnsResolver)).expect("valid TLS client configuration"),
     );
-    production_state_with_outbound(config, db, keys, outbound, clock)
+    production_state_with_outbound_and_monitoring(config, db, keys, outbound, clock, monitoring)
 }
 
 pub(crate) fn production_state_with_outbound(
@@ -312,6 +354,25 @@ pub(crate) fn production_state_with_outbound(
     )
 }
 
+pub(crate) fn production_state_with_outbound_and_monitoring(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+    monitoring: Option<(Arc<MonitoringTracker>, Arc<HealthProbe>)>,
+) -> ProductionState {
+    production_state_with_outbound_and_limiter_and_monitoring(
+        config,
+        db,
+        keys,
+        outbound,
+        clock,
+        Arc::new(MemoryLimiter::default()),
+        monitoring,
+    )
+}
+
 pub(crate) fn production_state_with_outbound_and_limiter(
     config: Option<AuthConfig>,
     db: Option<Arc<Database>>,
@@ -320,6 +381,32 @@ pub(crate) fn production_state_with_outbound_and_limiter(
     clock: Arc<dyn Clock>,
     key_limiter: Arc<dyn Limiter>,
 ) -> ProductionState {
+    production_state_with_outbound_and_limiter_and_monitoring(
+        config,
+        db,
+        keys,
+        outbound,
+        clock,
+        key_limiter,
+        None,
+    )
+}
+
+fn production_state_with_outbound_and_limiter_and_monitoring(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    outbound: Arc<OutboundClient>,
+    clock: Arc<dyn Clock>,
+    key_limiter: Arc<dyn Limiter>,
+    monitoring: Option<(Arc<MonitoringTracker>, Arc<HealthProbe>)>,
+) -> ProductionState {
+    let monitoring_started = Instant::now();
+    let (monitoring, monitoring_health_probe) = monitoring.unwrap_or_else(|| {
+        let probe = Arc::new(HealthProbe::default());
+        probe.prime_baseline();
+        (Arc::new(MonitoringTracker::new()), probe)
+    });
     // The change-password gate: a flagged config (generated first-run password)
     // or one that still uses the public default password.
     let default_password = config.as_ref().is_some_and(|cfg| {
@@ -335,6 +422,7 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         db,
         keys,
         outbound,
+        stream_limits: StreamLimits::default(),
         aliases: AliasService::new(),
         clock,
         active: Arc::new(Mutex::new(HashMap::new())),
@@ -344,6 +432,12 @@ pub(crate) fn production_state_with_outbound_and_limiter(
         peer_login_locks: Arc::new(Mutex::new(HashMap::new())),
         blocking: Arc::new(Semaphore::new(PBKDF2_MAX_CONCURRENCY)),
         live_usage: Arc::new(UsageLiveTracker::new()),
+        monitoring_started,
+        monitoring,
+        monitoring_sse_clients: Arc::default(),
+        monitoring_active_connections: None,
+        monitoring_health_probe,
+        monitoring_persistence: None,
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),

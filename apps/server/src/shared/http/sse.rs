@@ -117,6 +117,73 @@ where
         }
     });
 
+    sse_response(stream_rx)
+}
+
+/// Broadcasts fresh snapshots rather than replaying individual notifications. A
+/// pending notification survives the cooldown; lag is also a notification.
+pub(crate) fn sse_coalesced_response<T, F>(
+    mut rx: broadcast::Receiver<T>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+    initial: SseEvent,
+    min_interval: Duration,
+    refresh_interval: Duration,
+    mut snapshot: F,
+) -> Response
+where
+    T: Clone + Send + 'static,
+    F: FnMut() -> Option<SseEvent> + Send + 'static,
+{
+    use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until};
+
+    // A slow reader has room for just one pending frame; don't enqueue stale snapshots.
+    let (tx, stream_rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        if *shutdown.borrow() || tx.send(Ok(initial.into_bytes())).await.is_err() {
+            return;
+        }
+        let now = Instant::now();
+        let mut next_update = now + min_interval;
+        let mut dirty = false;
+        let mut refresh = interval_at(now + refresh_interval, refresh_interval);
+        let mut keepalive = interval_at(now + KEEPALIVE_INTERVAL, KEEPALIVE_INTERVAL);
+        refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        keepalive.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                _ = tx.closed() => break,
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+                _ = keepalive.tick() => {
+                    if tx.send(Ok(Bytes::from_static(b": ping\n\n"))).await.is_err() {
+                        break;
+                    }
+                }
+                _ = refresh.tick() => dirty = true,
+                _ = sleep_until(next_update), if dirty => {
+                    let Ok(slot) = tx.reserve().await else { break };
+                    // Skip obsolete signals, but subscribe again *before* reading state.
+                    rx = rx.resubscribe();
+                    let Some(event) = snapshot() else { break };
+                    slot.send(Ok(event.into_bytes()));
+                    next_update = Instant::now() + min_interval;
+                    dirty = false;
+                }
+                event = rx.recv(), if !dirty => match event {
+                    Ok(_) | Err(RecvError::Lagged(_)) => dirty = true,
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        }
+    });
+    sse_response(stream_rx)
+}
+
+fn sse_response(stream_rx: mpsc::Receiver<Result<Bytes, Infallible>>) -> Response {
     let mut resp = Response::new(Body::from_stream(ReceiverStream::new(stream_rx)));
     *resp.status_mut() = StatusCode::OK;
     resp.headers_mut().insert(

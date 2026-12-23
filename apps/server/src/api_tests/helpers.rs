@@ -28,14 +28,16 @@ use tower::ServiceExt;
 use crate::{
     api::{
         DASHBOARD_AUTH_HEADER, DashboardAuthVerifier, ManualClock, ProductionState,
-        production_router_with_mock_peer, production_router_with_outbound,
-        production_router_with_outbound_and_limiter_for_test,
+        production_router_from_state, production_router_with_mock_peer,
+        production_router_with_outbound, production_router_with_outbound_and_limiter_for_test,
     },
     auth::{AuthConfig, CookieTransport, MIN_PBKDF2_ITERATIONS, MIN_SESSION_LIFETIME_SECS},
     db::Database,
     keys::{ExternalKeyProvider, InMemoryKeyProvider},
     outbound::{OutboundClient, OutboundClientConfig, StaticDnsResolver},
+    shared::http::production_state_with_outbound,
     shared::http::{ApiState, CSRF_HEADER, MAX_BODY_BYTES, SEC_FETCH_SITE, router_with_state},
+    stream::StreamLimits,
 };
 
 pub(super) const TOKEN: &str = "dashboard-synthetic-token";
@@ -253,21 +255,27 @@ pub(super) async fn setup_outbound_db_router_with_config(
             .map(|(h, ip)| (h.to_owned(), vec![ip]))
             .collect(),
     ));
+    let handshake_timeout = config.request_timeout;
     let mut outbound = OutboundClient::for_test_loopback_ports(resolver, config, ports);
     if let Some(barrier) = barrier {
         outbound = outbound.with_test_barrier(barrier);
     }
     let outbound = Arc::new(outbound);
-    let router = production_router_with_outbound(
+    let state = production_state_with_outbound(
         Some(auth_config(CookieTransport::LoopbackHttp)),
         Some(db.clone()),
         Some(keys.clone()),
         outbound,
         Arc::new(ManualClock::new(clock_secs)),
     )
-    .layer(axum::extract::connect_info::MockConnectInfo(
-        peer.parse::<SocketAddr>().unwrap(),
-    ));
+    // The gateway sets its own handshake limit; take it from the test config.
+    .with_stream_limits(StreamLimits {
+        handshake_timeout,
+        ..StreamLimits::default()
+    });
+    let router = production_router_from_state(state).layer(
+        axum::extract::connect_info::MockConnectInfo(peer.parse::<SocketAddr>().unwrap()),
+    );
     (root, db, keys, router)
 }
 

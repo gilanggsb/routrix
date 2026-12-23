@@ -316,7 +316,14 @@ async fn health_checks_the_database() {
     .await
     .unwrap();
     let db = loaded.persistence.as_ref().unwrap().0.clone();
-    let router = loaded_app(&root, loaded, &ClientIpPolicy::default());
+    let router = loaded_app(
+        &root,
+        loaded,
+        &ClientIpPolicy::default(),
+        None,
+        None,
+        Default::default(),
+    );
 
     assert_eq!(health_status(router.clone()).await, StatusCode::OK);
     db.close().await;
@@ -353,7 +360,15 @@ async fn https_origin_config_loads_for_a_public_bind() {
         .all(|warning| !warning.contains("--origin")),
     );
     assert_eq!(
-        health_status(loaded_app(&root, loaded, &ClientIpPolicy::default())).await,
+        health_status(loaded_app(
+            &root,
+            loaded,
+            &ClientIpPolicy::default(),
+            None,
+            None,
+            Default::default(),
+        ))
+        .await,
         StatusCode::OK
     );
     let _ = fs::remove_dir_all(&root);

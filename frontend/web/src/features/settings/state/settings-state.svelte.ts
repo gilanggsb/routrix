@@ -21,8 +21,12 @@ import {
 import {
   fetchPricingSyncStatus,
   fetchProjectedSettings,
+  fetchMonitoringHistoryStatus,
+  clearMonitoringHistory,
   patchPrivacyFirewall,
-  type PricingSyncStatus
+  patchSettings,
+  type PricingSyncStatus,
+  type MonitoringHistoryStatus
 } from '../services/settings-api';
 
 /** Reactive state and actions for gateway settings, pricing sync, and database export/import. */
@@ -30,10 +34,13 @@ export class SettingsState {
   requireLogin = $state(true);
   mitmSudoConfigured = $state(false);
   settingsForm = $state<SettingsFormValues>({ fallbackStrategy: 'fallback' });
+  monitoringSettings = $state<Record<string, unknown>>({});
   privacyFirewall = $state<PrivacyFirewallConfig>(defaultPrivacyFirewall());
   privacyError = $state('');
   pricingSyncForm = $state<PricingSyncFormValues>({ ...DEFAULT_PRICING_SYNC_VALUES });
   pricingSyncStatus = $state<PricingSyncStatus | null>(null);
+  monitoringStatus = $state<MonitoringHistoryStatus | null>(null);
+  monitoringError = $state('');
   syncingPricing = $state(false);
   settingsJsonText = $state('{}');
   exportedJsonText = $state('');
@@ -45,16 +52,22 @@ export class SettingsState {
   loadSettings = async (): Promise<void> => {
     this.loading = true;
     this.ui.errorMsg = '';
-    const [res, syncRes] = await Promise.all([fetchProjectedSettings(), fetchPricingSyncStatus()]);
+    const [res, syncRes, monitoringRes] = await Promise.all([fetchProjectedSettings(), fetchPricingSyncStatus(), fetchMonitoringHistoryStatus()]);
     this.loading = false;
     this.requireLogin = res.requireLogin;
     this.mitmSudoConfigured = res.mitmSudoConfigured;
     this.settingsForm = extractSettingsFormValues(res.settingsBody);
+    this.monitoringSettings = res.settingsBody;
     this.privacyFirewall = extractPrivacyFirewallConfig(res.settingsBody);
     this.pricingSyncForm = extractPricingSyncValues(res.settingsBody);
     this.settingsJsonText = JSON.stringify(res.settingsBody, null, 2);
-    if (syncRes.ok) {
-      this.pricingSyncStatus = syncRes.data;
+    if (syncRes.ok) this.pricingSyncStatus = syncRes.data;
+    if (monitoringRes.ok) {
+      this.monitoringStatus = monitoringRes.data;
+      this.monitoringError = '';
+    } else {
+      this.monitoringStatus = null;
+      this.monitoringError = monitoringRes.error || 'Monitoring storage status is unavailable.';
     }
     if (res.error) this.ui.errorMsg = res.error;
   };
@@ -84,6 +97,43 @@ export class SettingsState {
 
   savePricingSync = async (values: PricingSyncFormValues): Promise<boolean> => {
     return savePricingSyncAction(this.ui, values, this.loadSettings);
+  };
+
+  saveMonitoringRetention = async (patch: Record<string, number>): Promise<boolean> => {
+    const result = await runApiAction(this.ui, () => patchSettings(patch), {
+      successNotice: 'Saved monitoring retention settings.',
+      onSuccess: this.loadSettings
+    });
+    return result.ok;
+  };
+
+  refreshMonitoring = async (): Promise<void> => {
+    const result = await fetchMonitoringHistoryStatus();
+    if (result.ok) {
+      this.monitoringStatus = result.data;
+      this.monitoringError = '';
+    } else {
+      this.monitoringStatus = null;
+      this.monitoringError = result.error || 'Monitoring storage status is unavailable.';
+    }
+  };
+
+  clearMonitoring = async (): Promise<boolean> => {
+    this.ui.busy = true;
+    this.ui.errorMsg = '';
+    this.ui.notice = '';
+    try {
+      const result = await clearMonitoringHistory();
+      if (!result.ok) {
+        this.ui.errorMsg = result.error;
+        return false;
+      }
+      await this.refreshMonitoring();
+      this.ui.notice = 'Monitoring history cleared.';
+      return true;
+    } finally {
+      this.ui.busy = false;
+    }
   };
 
   resetPricingSyncDefaults = async (): Promise<boolean> => {

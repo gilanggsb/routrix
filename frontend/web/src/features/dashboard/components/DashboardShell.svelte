@@ -17,6 +17,7 @@
     LayoutDashboard,
     LogOut,
     Menu,
+    Radar,
     MessageSquare,
     Network,
     Settings,
@@ -39,6 +40,7 @@
     'proxy-pools': Network,
     usage: Activity,
     'console-log': SquareTerminal,
+    'live-monitoring': Radar,
     settings: Settings,
     chat: MessageSquare
   };

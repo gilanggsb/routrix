@@ -107,6 +107,8 @@ If every candidate failed:
   `Retry-After: 60`,
 - otherwise, if the last rejection was `401` or `403`: `502 upstream provider rejected
   credentials`, if it was `402`: `502 upstream provider returned quota/payment error`,
+- otherwise, if every candidate timed out before it sent a status: `504 upstream request
+  timed out`,
 - otherwise `502 upstream request failed`.
 
 ## 7. Response and usage

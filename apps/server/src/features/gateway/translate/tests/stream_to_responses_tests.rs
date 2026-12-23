@@ -19,14 +19,14 @@ fn openai_stream_to_responses_keeps_tool_calls() {
             "response.content_part.added",
             "response.output_text.delta",
             "response.output_text.delta",
+            "response.output_text.done", // text closes before the tool opens
+            "response.content_part.done",
+            "response.output_item.done",
             "response.output_item.added", // call_a, output_index 1
             "response.function_call_arguments.delta",
             "response.function_call_arguments.delta",
             "response.output_item.added", // call_1, output_index 2
             "response.function_call_arguments.delta",
-            "response.output_text.done",
-            "response.content_part.done",
-            "response.output_item.done",
             "response.function_call_arguments.done",
             "response.output_item.done",
             "response.function_call_arguments.done",
@@ -46,16 +46,16 @@ fn openai_stream_to_responses_keeps_tool_calls() {
         assert_eq!(delta["output_index"], 0);
         assert_eq!(delta["content_index"], 0);
     }
-    assert_eq!(data[5]["output_index"], 1);
-    assert_eq!(data[5]["item"]["type"], "function_call");
-    assert_eq!(data[5]["item"]["call_id"], "call_a");
-    assert_eq!(data[5]["item"]["name"], "get_weather");
-    assert_eq!(data[8]["output_index"], 2);
+    assert_eq!(data[8]["output_index"], 1);
+    assert_eq!(data[8]["item"]["type"], "function_call");
+    assert_eq!(data[8]["item"]["call_id"], "call_a");
+    assert_eq!(data[8]["item"]["name"], "get_weather");
+    assert_eq!(data[11]["output_index"], 2);
     // The message is finished with its full text in every done event.
-    assert_eq!(data[10]["text"], "hello");
-    assert_eq!(data[11]["part"]["text"], "hello");
-    assert_eq!(data[12]["item"]["content"][0]["text"], "hello");
-    assert_eq!(data[12]["item"]["id"], "msg_0");
+    assert_eq!(data[5]["text"], "hello");
+    assert_eq!(data[6]["part"]["text"], "hello");
+    assert_eq!(data[7]["item"]["content"][0]["text"], "hello");
+    assert_eq!(data[7]["item"]["id"], "msg_0");
     assert_eq!(data[13]["arguments"], "{\"city\":\"Jakarta\"}");
     assert_eq!(data[14]["item"]["arguments"], "{\"city\":\"Jakarta\"}");
     let output = data[17]["response"]["output"].as_array().unwrap();

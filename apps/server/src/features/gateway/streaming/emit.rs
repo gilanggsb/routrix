@@ -10,12 +10,15 @@ use crate::stream::SseFrame;
 
 use super::{
     super::{
+        monitoring::{is_upstream_failure, output_tokens},
         response_meta::finish_reason,
-        translate::{extract_sse_usage_tokens, translate_sse_event},
+        translate::{FormatLabel, StreamFailure, extract_sse_usage_tokens, translate_sse_event},
     },
     StreamResponseContext,
+    fail::fail,
     relay::StreamRelayState,
     send::send_restored,
+    terminal::is_upstream_terminal,
 };
 
 /// Keeps the last non-zero token counts of a frame.
@@ -34,18 +37,22 @@ fn apply_usage(relay: &mut StreamRelayState, (p, c, cached): (i64, i64, i64)) {
 fn observe_upstream_frame(
     ctx: &StreamResponseContext,
     relay: &mut StreamRelayState,
-    frame: &SseFrame,
+    value: Option<&Value>,
 ) {
-    if !frame.is_done()
-        && let Ok(up_val) = serde_json::from_str::<Value>(&frame.data)
+    let Some(value) = value else {
+        return;
+    };
+    if let (Some(monitoring), Some(tokens)) =
+        (&ctx.monitoring, output_tokens(ctx.upstream_format, value))
     {
-        apply_usage(
-            relay,
-            extract_sse_usage_tokens(ctx.upstream_format, &up_val),
-        );
+        monitoring.stream_usage(tokens, Some(monitoring.since_attempt()));
     }
-    if let Some(acc) = relay.tool_schema_trace.as_mut() {
-        acc.observe_before(frame);
+    apply_usage(relay, extract_sse_usage_tokens(ctx.upstream_format, value));
+    // Kept for a failure frame on a same-format Responses stream.
+    if ctx.upstream_format == FormatLabel::OpenAiResponses
+        && let Some(id) = value.pointer("/response/id").and_then(Value::as_str)
+    {
+        relay.translator_state.response_id = Some(id.to_owned());
     }
 }
 
@@ -74,8 +81,26 @@ pub(super) async fn emit_translated_sse_frames(
     relay: &mut StreamRelayState,
 ) -> bool {
     for frame in frames {
-        let upstream_done = frame.is_done();
-        observe_upstream_frame(ctx, relay, &frame);
+        let value = (!frame.is_done())
+            .then(|| serde_json::from_str::<Value>(&frame.data).ok())
+            .flatten();
+        observe_upstream_frame(ctx, relay, value.as_ref());
+        if !relay.answered()
+            && relay.failure.is_none()
+            && is_upstream_failure(ctx.upstream_format, frame.event.as_deref(), value.as_ref())
+        {
+            // Translation would drop the error, so replace it. Same-format
+            // clients get the upstream frame unchanged below.
+            if ctx.client_format != ctx.upstream_format {
+                fail(tx, ctx, relay, StreamFailure::UpstreamError).await;
+                return !relay.disconnected;
+            }
+            relay.failure = Some(StreamFailure::UpstreamError);
+        }
+        let finished = relay.failure.is_none() && is_upstream_terminal(ctx.upstream_format, &frame);
+        if let Some(acc) = relay.tool_schema_trace.as_mut() {
+            acc.observe_before(&frame);
+        }
         for out_frame in translate_sse_event(
             ctx.upstream_format,
             ctx.client_format,
@@ -83,13 +108,15 @@ pub(super) async fn emit_translated_sse_frames(
             &mut relay.translator_state,
         ) {
             observe_client_frame(ctx, relay, &out_frame);
-            if !send_restored(tx, relay, out_frame).await {
+            if !send_restored(tx, ctx, relay, out_frame).await {
                 return false;
             }
         }
-        if upstream_done && !relay.client_gone {
-            relay.done_forwarded = true;
+        if relay.translator_state.exceeded() {
+            fail(tx, ctx, relay, StreamFailure::ResponseTooLarge).await;
+            return !relay.disconnected;
         }
+        relay.upstream_finished |= finished;
     }
     true
 }

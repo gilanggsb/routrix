@@ -13,7 +13,7 @@ use crate::{
     db::ExecutionCandidate,
     outbound::{OutboundByteStream, OutboundError, OutboundRequest, PinnedTarget},
     shared::console_log::{LogEntry, console_log, format_duration_ms},
-    shared::http::{ActiveRequestGuard, ApiError, map_outbound_error},
+    shared::http::{ActiveRequestGuard, ApiError, map_outbound_error, monitoring::MonitoringGuard},
 };
 
 use super::{
@@ -22,6 +22,7 @@ use super::{
         executor_io::{
             build_upstream_request, elapsed_ms, finish_successful_candidate, provider_endpoint_url,
         },
+        stream_peek::{Replay, peek_stream},
     },
     AttemptControl, ExecutionContext,
     attempt_log::log_retry,
@@ -34,43 +35,88 @@ pub(super) async fn run_candidate_loop(
     request_body: &Value,
     client_wants_stream: bool,
     permit: Option<admission::Ownership>,
+    monitoring: &mut Option<MonitoringGuard>,
 ) -> Response {
     let mut saw_rate_limit = false;
     let mut last_upstream_rejection: Option<StatusCode> = None;
+    let mut timeouts = 0;
 
     let total = candidates.len();
     for (index, candidate) in candidates.into_iter().enumerate() {
-        match dispatch_candidate(
+        let has_next = index + 1 < total;
+        if let Some(guard) = monitoring.as_ref() {
+            guard.attempt(&candidate);
+            // Monitoring only: a failed lookup must not fail the request.
+            let window = ctx.db.model_context_window(&candidate.upstream_model).await;
+            guard.context_window(&candidate.upstream_model, window.ok().flatten());
+        }
+        let (status, detail) = match dispatch_candidate(
             ctx,
             &candidate,
             request_body,
+            client_wants_stream,
             permit.clone(),
             &mut saw_rate_limit,
             &mut last_upstream_rejection,
         )
         .await
         {
-            AttemptControl::RetryNext(status, detail) => {
-                let has_next = index + 1 < total;
-                log_retry(ctx, &candidate, status, has_next, detail);
-                continue;
+            AttemptControl::RetryNext(status, detail) => (status, detail),
+            AttemptControl::TimedOut => {
+                timeouts += 1;
+                (None, Some(OutboundError::Timeout.to_string()))
             }
             AttemptControl::Respond(resp) => return resp,
-            AttemptControl::Ready(byte_stream, guard) => {
-                return finish_successful_candidate(
-                    ctx,
-                    candidate,
-                    byte_stream,
-                    guard,
-                    client_wants_stream,
-                    permit,
-                )
-                .await;
+            AttemptControl::Ready(mut byte_stream, guard) => {
+                // Held back only while another candidate can still take over.
+                let peeked = if client_wants_stream && has_next {
+                    peek_stream(
+                        &mut byte_stream,
+                        candidate.format,
+                        ctx.client_format,
+                        ctx.state.stream_limits,
+                    )
+                    .await
+                } else {
+                    Ok(Replay::default())
+                };
+                let finished = match peeked {
+                    Ok(replay) => {
+                        finish_successful_candidate(
+                            ctx,
+                            &candidate,
+                            byte_stream,
+                            guard,
+                            client_wants_stream,
+                            permit.clone(),
+                            monitoring,
+                            replay,
+                        )
+                        .await
+                    }
+                    Err(detail) => {
+                        guard.finish_error();
+                        byte_stream.finish_cleanup().await;
+                        Err(detail)
+                    }
+                };
+                match finished {
+                    Ok(response) => return response,
+                    Err(detail) => (Some(StatusCode::BAD_GATEWAY), Some(detail.to_owned())),
+                }
             }
+        };
+        if has_next && let Some(guard) = monitoring.as_ref() {
+            guard.fallback(status);
         }
+        log_retry(ctx, &candidate, status, has_next, detail);
     }
 
-    let response = exhausted_candidates_response(saw_rate_limit, last_upstream_rejection);
+    let response = if total > 0 && timeouts == total {
+        ApiError::GatewayTimeout.into_response()
+    } else {
+        exhausted_candidates_response(saw_rate_limit, last_upstream_rejection)
+    };
     log_exhausted(ctx, &response);
     response
 }
@@ -97,6 +143,7 @@ async fn dispatch_candidate(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
     request_body: &Value,
+    client_wants_stream: bool,
     permit: Option<admission::Ownership>,
     saw_rate_limit: &mut bool,
     last_upstream_rejection: &mut Option<StatusCode>,
@@ -106,7 +153,7 @@ async fn dispatch_candidate(
         Ok(target) => target,
         Err(error) => return AttemptControl::Respond(map_outbound_error(error).into_response()),
     };
-    let upstream_req = match build_upstream_request(
+    let mut upstream_req = match build_upstream_request(
         ctx,
         candidate,
         &ctx.normalized_request,
@@ -118,6 +165,14 @@ async fn dispatch_candidate(
         Ok(req) => req,
         Err(resp) => return AttemptControl::Respond(resp),
     };
+    let limits = ctx.state.stream_limits;
+    upstream_req = upstream_req.with_timeout(limits.handshake_timeout);
+    // A relayed stream is not held in memory. An aggregated response is, so it
+    // keeps the outbound default total limit.
+    if client_wants_stream {
+        upstream_req =
+            upstream_req.with_max_response_bytes(limits.max_total_bytes.unwrap_or(usize::MAX));
+    }
     let guard = begin_attempt(ctx, candidate);
     let (mut byte_stream, guard) =
         match open_upstream(ctx, pinned, upstream_req, permit.clone(), guard).await {
@@ -182,7 +237,7 @@ async fn open_upstream(
         .execute_pinned_stream(
             pinned,
             upstream_req,
-            None,
+            Some(ctx.state.stream_limits.idle_timeout),
             permit.map(|owner| owner as Arc<dyn Send + Sync>),
         )
         .await
@@ -193,6 +248,10 @@ async fn open_upstream(
             Err(AttemptControl::Respond(
                 ApiError::InvalidInput.into_response(),
             ))
+        }
+        Err(OutboundError::Timeout) => {
+            guard.finish_error();
+            Err(AttemptControl::TimedOut)
         }
         Err(error) => {
             guard.finish_error();

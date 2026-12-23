@@ -40,6 +40,7 @@ pub const DEFAULT_KEY_CONCURRENT_LIMIT: i64 = 10;
 pub const EXPORT_FORMAT_V1: &str = "routrix-encrypted-export-v1";
 pub(crate) const MAX_LEGACY_JSON_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_IMPORT_ROWS: usize = 50_000;
+pub(crate) const CHECKPOINT_SCOPE: &str = "monitoring";
 pub(crate) static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(1);
 
 #[allow(unused_imports)]

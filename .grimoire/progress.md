@@ -3,6 +3,96 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Pindah provider saat error datang di dalam `200`
+
+**Completed:** 2026-12-22 | **Branch:** `feat/live-monitoring-dashboard`
+**Plan:** .grimoire/plans/20261222-02-fallback-on-200-errors.md
+**Evidence:**
+- T1 (native, direct): red first on two tests; a non-stream `200` that holds an error or cannot be read moves to the next candidate.
+- T2 (native, task-runner): reviewer approved, 0 fix rounds; red run had 5 failures, one of them a wrong assert. A stream is held until its first content, at most 10 seconds or `max_event_bytes`, and only while another candidate remains.
+- T3 (native, direct): tests only, no production change was needed, so no red run. The trace, console log, all-failed and cancelled cases are covered.
+- Final: default workspace 464 passed, `server/e2e-fixture` 465 passed, `cargo fmt` clean. Not tried against a real provider.
+
+**Open:** streamed tool calls from an OpenAI-format upstream are dropped for Claude and Responses clients (`translate/sse_to_client.rs`). This is older than this plan and was not changed.
+
+## Done: Error streaming yang jelas dan batas response besar
+
+**Completed:** 2026-12-22 11:49 +07:00 | **Started:** 2026-12-22 10:30 +07:00 | **Branch:** `feat/live-monitoring-dashboard`
+**Plan:** .grimoire/plans/20261222-01-stream-error-transparency.md
+**Evidence:**
+- T1: red-first 9 MiB relayed stream returned 502; green `cargo fmt --all --check`, `cargo test --workspace --offline --locked`, and the same with `server/e2e-fixture`. Reviewer approved, 0 fix rounds.
+- T2: red run had 13 failures; reviewer approved, 0 fix rounds. Main then fixed usage on a translated error frame (red `(502, 0)`, green `(502, 7)`). Default workspace 437 passed, `server/e2e-fixture` 438 passed, `cargo fmt --all --check` passed.
+- T3: reviewer approved, 0 fix rounds. Default workspace 441 passed, `cargo fmt --all --check` passed, `npm run check` 0 errors, `test:unit` 108 passed. Browser check is left for the final run.
+- T4: reviewer approved, 0 fix rounds. `npm run check` 0 errors, `test:unit` 115 passed, build passed, `test:e2e:dashboard` 2/2.
+- Final: default workspace 441 passed, `server/e2e-fixture` 442 passed, `cargo fmt` clean, `npm run check` 0 errors, `test:unit` 115 passed, build passed. Error trace and Playground checked in a browser at 375px and 1440px.
+- Playwright default config: 26 passed, 1 failed. `live-monitoring.spec.ts` needs `ROUTRIX_TEST_CREDENTIAL_PATH`. With credentials its UI checks pass, but its last console check fails on four `401` responses that come from auth calls before login; it passes when those are excluded. The spec was not changed.
+- Follow-up: a 200 body that holds an upstream error is now a failure (`upstream_error` frame for streaming clients, 502 for non-stream clients). Red first on two tests; default workspace 443 passed, `server/e2e-fixture` 444 passed.
+- Follow-up: the monitoring checkpoint now keeps model and provider names, TTFT and output tokens, so restored rows no longer show Unknown for them. Red first on two tests; default workspace 445 passed, `server/e2e-fixture` 446 passed.
+- Follow-up: the context window max now comes from the synced models.dev catalog for the resolved model (`pricing_catalog` / `context_windows`), with the built-in list as fallback. The checkpoint also keeps context size, request and response sizes, chunks and token rate. Red first on three tests; default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 115 and build passed. Not checked in a browser or against the live catalog.
+- Follow-up: the checkpoint also keeps API key labels, recognized client names and the provider of each attempt stage. The live catalog sync was confirmed in the dev database (`deepseek-v4.1-flash` = 1,048,576). Tests were updated with the change, without a red run; default workspace 447 passed, `server/e2e-fixture` 448 passed.
+- Follow-up: the token rate now runs from the start of the current upstream attempt, not from the first content, so silent reasoning and buffered answers no longer show thousands of tok/s. Red first (25,559 tok/s in the fixture); default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 115 and build passed.
+- Follow-up: request lists show active requests first, then the newest, and each row and the detail show the local start time (`startedAtMs`). Red first on three tests; default workspace 447 passed, `server/e2e-fixture` 448 passed, `npm run check`, `test:unit` 116 and build passed. Checked in a browser with mock data at 375px and 1440px.
+- Follow-up: the context breakdown now reads Claude `system` and `tool_result` blocks, Responses `instructions` and `input` items, and Chat `tool_calls`; encoded media is not counted. Red first on three tests.
+- Follow-up: the Playground has a Stop button. Text received so far stays in the thread as `(stopped)`; a stop before any text gives the prompt back. The Queue depth and Rate limit cards are gone because the server never measures them, and "Active requests" is now "Requests". Red first on one unit test; checked in a browser with mock data at 375px and 1440px.
+- Follow-up: `live-monitoring.spec.ts` moved from the default Playwright config to the dashboard suite, which owns a credential, and it now accepts only `401` resource messages before sign-in. This replaces the "1 failed" line above.
+- Checks for the three items: default workspace 450 passed, `server/e2e-fixture` 451 passed, `npm run check`, `test:unit` 117 and build passed; `test:e2e:dashboard` 3/3 and default Playwright 26/26, both run in a scratch copy on another port because the dev server held 20127.
+
+### Decisions
+
+- 2026-12-22: User approved the plan and chose the current branch, no new branch.
+- 2026-12-22: User approved saving user-written model and provider names in the checkpoint. This replaces the privacy rule of plan 20261220-02 for those two names only; API key labels and client names stay off disk.
+- 2026-12-22: User then approved saving API key labels and recognized client names too. Raw keys, headers and prompts stay off disk.
+- Ruling: the 60s handshake and 120s idle limits also apply to non-stream gateway requests - they share one upstream call - cost if wrong: slower fallback for non-stream requests (2026-12-22)
+- Ruling: a failed Playground turn keeps its partial text on screen until the next send and never enters the history - matches the existing failed prompt behaviour - cost if wrong: a small state change (2026-12-22)
+
+## Done: Fix server self-exit after 4s shutdown timer bug
+
+**Completed:** 2026-12-21 15:23 +07:00 | **Branch:** `feat/live-monitoring-dashboard` | **Case:** `.grimoire/debug/2026-12-21-server-exits-after-4s-timeout.md`
+**Summary:** Fixed regression from `1da5a66` where `tokio::time::timeout(4s, &mut server)` wrapped the entire server lifetime, `shutdown_deadline` started at boot, and monitoring SSE streams were not cancelled on shutdown. Now `main.rs` starts the 5s drain timeout and 6s persistence-shutdown deadline only after `shutdown_signal()` fires, and signals `MonitoringTracker::signal_shutdown()` (`watch::Receiver<bool>`) to close `sse_coalesced_response` immediately. Rebuilt `target/debug/server` for `make dev`.
+**Evidence:** Red-first `production_launcher_stays_alive_past_drain_timeout_and_accepts_login` failed with `Connection refused` after 5.2s; intermediate run exposed `sigint`/`sigterm` >5s without SSE cancel; final `cargo fmt --check`, `cargo build -p server`, `monitoring_restart` (11/11), default workspace (406/406), and `e2e-fixture` workspace (407/407) all passed.
+
+Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md (done)
+
+## Done: Live Monitoring Dashboard — Persistence & Cleanup (Phase 1)
+
+**Completed:** 2026-12-21 14:40 +07:00 | **Started:** 2026-12-20 18:27 +07:00 | **Branch:** `feat/live-monitoring-dashboard`
+**Goal:** Restore bounded recent dashboard history after restart; the previous dashboard entry below is historical context for the same work.
+**Plan:** .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md
+**Summary:** Completed T1–T7: bounded metadata-only checkpoint contract & expiry (T1), isolated SQLite storage + export/import protection (T2), single serialized persistence worker (T3), authenticated settings/history API & validation (T4), boot restore & bounded graceful shutdown (T5), Settings retention UI with Off/Clear confirmations, logical byte formatting, stale-overwrite fixes, and downtime gap rendering across chart/sparklines (T6), plus isolated 3-phase restart E2E (`monitoring-persistence.spec.ts` + `run-monitoring-persistence-e2e.mjs`), 375px/1440px screenshot inspection, DB/WAL measurements, and `README.md` documentation (T7).
+**Evidence:**
+- T6 red-first unit run failed on missing `formatMonitoringBytes` and `applyBucketGaps`; green `npm --prefix frontend/web run test:unit` (97/97), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run build` (13 prerendered routes, `13 script and 1 style attribute hash(es) to build/csp-hashes.json`). Zero inline `<style>`/`style=` in touched Svelte files.
+- Full Rust suite (`BypassSandbox: true` for loopback wire tests): `cargo fmt --check`, default workspace (`354` lib + `5` + `5` + `24` main + `2` compatibility_corpus + `10` monitoring_restart + `2` persistence_permissions + `1` provider_execution + `2` ssrf_transport = `405` passed, `0` failed), `e2e-fixture` workspace (`354` lib + `5` + `5` + `25` main + `2` + `10` + `2` + `1` + `2` = `406` passed, `0` failed). Pre-existing warning: `apps/server/src/bootstrap_tests.rs:2:30` unused import `Write as _`.
+- Checkpoint measurements: `overwrites=1000 rows=1 logical before=1569 after=1569; DB/WAL before=[4096, 206032] after=[135168, 4120032] cleared=[135168, 4120032]` (`checkpoint_missed_ticks_and_interval_write_count` passed).
+- T7 E2E (`BypassSandbox: true`): `node frontend/web/scripts/run-monitoring-persistence-e2e.mjs` passed all 3 phases across real server restarts (defaults, Off cancel, save `1m`/`72h`, General Settings doesn't overwrite, restore `1 / 100`, Clear cancel & confirm, stays `0 / 100` across restart, Off deletes checkpoint row while SSE stays active, zero console/CSP/page errors, zero horizontal overflow at `375px` & `1440px`). Visually inspected all 6 screenshots (`settings-retention`, `live-monitoring-overview`, `live-monitoring-off` at `375px` & `1440px`).
+- `git diff --check` passed. `mockup/` preserved untracked.
+- Not run: `npm --prefix frontend/web run test:e2e`, `test:e2e:production-auth`, and `test:e2e:dashboard` stopped at port `20127` preflight because port `20127` is occupied by an external process (left untouched).
+
+### Decisions
+
+- 2026-12-20: User-approved T4 seam ruling recorded: T4 owns route/policy tests through an injected private `PersistenceCoordinator` trait; T5 owns production startup/shutdown. Cost is confined to private state injection, test router construction, and focused API tests; no launcher or public API expansion.
+- 2026-12-20: T4 scoped recovery added the three missing explicit API regressions: TTL decrease dispatch, clear preservation of active/billing state, and import policy validation before fake-coordinator dispatch. All focused monitoring settings tests passed 8/8; no launcher work, public API expansion, staging, or commit.
+- 2026-12-20: T3 owns the reversible private coordinator with injected DB, tracker, health and time; T4 adapts authenticated endpoints and T5 wires the launcher. Narrow transaction helpers keep settings/import and checkpoint at one commit point. If the interface changes, only T3 tests and the private T4/T5 adapters need rework.
+- 2026-12-21: Ruling: Kept `playwright.production.config.ts` untouched for `production-auth.spec.ts` and added `playwright.monitoring-persistence.config.ts` + `scripts/run-monitoring-persistence-e2e.mjs` (ephemeral free port) - avoids breaking existing production-auth E2E and lets real server restarts run cleanly even when port `20127` is externally occupied - cost if wrong is one extra config/runner file inside `frontend/web/`.
+- 2026-12-21: Ruling: In T7 phase 2/3, asserted `recent.length === 0` (and `Recent requests: 0 / 100` after restart) rather than `checkpoint row === null` right after visiting `/dashboard/live-monitoring`, because visiting the page legitimately records one health sample flushed on graceful shutdown while `Off` deletes the row completely - matches the existing backend coordinator contract without modifying working Rust code.
+
+### Log
+
+- 2026-12-20 20:22: T3 revised ruling recorded: private coordinator owns injected DB/tracker/health/clock, bounded serialized command queue, and T4/T5 adapters remain downstream. Test-first compile-red was private-symbol scaffolding only; meaningful assertion-red then failed `checkpoint_missed_ticks_and_interval_write_count` (0 bytes after elapsed interval), followed by green focused persistence tests (6/6) and checkpoint suite (22/22). Final `cargo fmt --check` and `git diff --check` passed. No commit/staging; T3 remains unchecked. Caveat: production launcher and authenticated endpoint wiring are intentionally not implemented in T3.
+
+- 2026-12-20 18:27: Parent recorded explicit user approval for Phase 1 T1–T7 on `feat/live-monitoring-dashboard` at `d0e57de3f0dec7ba22616f741f5014e9169b4292`. Tracked baseline clean; pre-existing untracked plan and five mockup files (preserve mockups). This execution covers T1 only; no staging or commit.
+- 2026-12-20 18:27: Confirmed `DESIGN.md`, `frontend/web/src/app.css` and `SettingsPage.svelte` card and feedback patterns as T6 basis; no UI changes in T1.
+- 2026-12-20 18:46: User explicitly approved revised T1 recovery from the partial tree at the same HEAD with an empty index. T1 only in this execution; no staging or commit.
+- 2026-12-20 18:52: Checkpoint recovery: prior stub red 0 passed/3 failed; distinct compile-red had 12 errors (missing helpers/imports and timestamp conversions). After repair, first run 4 passed/1 failed because the new fixture expected 32 stages instead of the existing 31-stage limit. Final checkpoint 5/5; monitoring 34/34; workspace lib 329/329. Full serialized fixture 165,372 bytes at production cap and 4,272 bytes at a forced 4,284-byte cap.
+- 2026-12-20 18:59: T1 independent review fix round 1: stale cutoffs no longer purge newer live rows; rollback still rejects future restored history. Count `other` at stream start/finish. Red 5 passed/2 failed; green checkpoint 7/7, monitoring 36/36. Full fixture 165,372 bytes; reduced cap 4,272 bytes at 4,284. T1 remains unchecked pending review.
+- 2026-12-20 19:51: T2 revised recovery: diagnosed foreign revision deletion (decode-before-revision and oversized-row-as-missing paths), then added SQL-bounded CASE load, fixed-reason warnings, v1-only invalid/expiry deletion, unknown/oversized revision preservation, transaction-scoped read/revalidate/upsert, isolated export/import filters, and tests. Historical red runs preserved: 7 pass/6 fail, then 12 pass/1 fail before the last unstaged edit. Red current: `checkpoint_invalid_oversized_unknown_is_preserved` failed with row bytes 0 vs 1,048,599; green current checkpoint 15/15 and import 21/21. Measurement: logical before/after 1,569/1,569 bytes; physical DB before/after 4,096/135,168 and WAL 206,032/4,120,032; cleared physical DB/WAL 135,168/4,120,032. No physical shrink claimed. T2 remains unchecked; no T3/T4 wiring.
+
+## In Progress: Live Monitoring Dashboard
+
+**Started:** 2026-12-20 | **Branch:** `feat/live-monitoring-dashboard` | **Plan:** `.grimoire/plans/20261220-01-live-monitoring-dashboard.md`
+**Baseline:** `4ce54d8` (working tree was clean before coordinator bookkeeping; user-approved untracked plan and `mockup/` are preserved untouched, and this progress entry is the intentional coordinator edit).
+**Decisions:** User approved T1–T6, including expanded T2/T3 scope, null/Unavailable metrics without real sources, consistent anonymous labels, `ProductionState` started `Instant`, split modules, nav test updates, and production E2E config if feasible. Commits are allowed one per completed task; no push/merge.
+**Progress:** Revised T1 was independently approved after red-first regressions and green validation (16 focused tests). Committed as `390b477` (`T1: add bounded monitoring collector and health probes`). T2 independently approved after two fix rounds and a 357-test workspace run; committed as `21641e7` (`T2: instrument gateway request lifecycle`). T3 independently approved and committed as `774b85c` (`T3: expose authenticated monitoring event stream`); 361 workspace tests passed. T4 review ruling: null byte/duration helpers return `Unknown`; `Unavailable` remains reserved for unsupported host/system metrics, while `contextWindowMax` null remains `Unknown`. Fix round 1 evidence: from `frontend/web`, red-first command `node --experimental-strip-types --test tests/live-monitoring.test.ts` against the original helpers produced `10 passed, 2 failed`; `formatBytes(null)` was actual `Unavailable`, expected `Unknown`, and `formatDuration(null)` was actual `Unavailable`, expected `Unknown`. After the approved helper/test update, the same command produced `12 passed, 0 failed`. Check command `npm --prefix frontend/web run check` produced `svelte-check found 0 errors and 0 warnings`. Preservation evidence: `git diff --cached --quiet` confirmed no staged changes; `git diff --check` passed; `mockup/` files were unchanged and not touched. The fix-round scoped edits were limited to `frontend/web/src/features/live-monitoring/logic/monitoring-pure.ts`, `frontend/web/tests/live-monitoring.test.ts`, and this progress record; the existing T4 plan documentation was preserved. Plan and mockup remain untracked; mockup unchanged.
+
 Latest plan: .grimoire/plans/20261222-03-privacy-firewall-size-refactor.md (done)
 
 ## Done: Privacy firewall size refactor
@@ -586,7 +676,31 @@ Latest plan: .grimoire/plans/20261211-01-9router-db-import-and-prefix-routing.md
 
 - 2026-12-07 (WIB): Lima dokumen keputusan P1 selesai; review independen sebelumnya **BLOCKED** dan tidak diklaim lulus; plan status draft -> in-progress; task T0.1/T0.2/T0.3/T0.9/T0.10 ditandai selesai; T0.11 dan P2/P3 belum dieksekusi sehingga MVP-0 belum selesai.
 
+## T6: Live monitoring interaction and E2E scope expanded
+
+**Status:** In progress (2026-12-20)
+
+Implemented the approved T6 interaction behaviors on top of T5: chart hover/focus tooltip and pin controls, Inspect/Clear/Escape handling, context breakdown bars, Option A rail search/filter layout, CardInfoButton keyboard behavior, pause/resume, System Health, and responsive overflow coverage in the draft Playwright test. README now names `/dashboard/live-monitoring` literally. `mockup/` remains untouched. Expanded ruling: live SSE snapshots must replace data without moving focus or clearing the active filter; pinned state is explicitly user-cleared or escaped. Inspect now explicitly selects the request represented by the pinned snapshot when jumping to Live Inspector; aggregate chart points retain a copied tooltip value/coordinates and a deterministic request association across SSE replacement.
+
 ## Done: Catat scope MVP yang disetujui
 
 **Completed:** 2026-12-06 | **Started:** 2026-12-06
 **Summary:** Mencatat keputusan scope MVP, estimasi provisional, batas bukti dan otorisasi, serta menambahkan tautan minimal dari README audit; dokumentasi saja tanpa eksekusi.
+
+## T5 recovery: launcher shutdown coordination and private interface warnings
+
+**Updated:** 2026-12-20
+
+- Recovered T5 baseline from the existing T4 wiring: production startup now creates one monitoring tracker/health probe/coordinator after migration and legacy import, before listener bind; DB-less fixtures remain without a persistence worker.
+- Shutdown now preserves Tokio SIGINT/Ctrl-C/SIGTERM behavior, awaits the bounded coordinator shutdown command, then awaits worker completion with a bounded timeout and safe warning output.
+- Resolved the `Summary`/coordinator private-interface compile warning by making the injected coordinator seam and returned types visible across the library/binary boundary. Updated startup test call sites for the existing monitoring argument.
+- Focused `cargo test --workspace --offline --locked monitoring_restart` passed (no matching tests existed; compile and all filtered targets completed). Remaining T5 acceptance matrix coverage is still unimplemented in this checkout and should be added before T5 closure.
+
+## T5 recovery round 1: production launcher restart matrix
+
+**Updated:** 2026-12-21
+
+- Added the real isolated-DB child-process integration suite in `apps/server/tests/monitoring_restart.rs`; it launches only owned production children and covers restore/active exclusion, Off deletion, expired and corrupt checkpoint discard, crash-before-flush retention, DB-lock shutdown, SIGTERM/SIGINT with an open authenticated monitoring SSE, cancellation, and bounded drain assertions.
+- Fixed Off boot behavior so enabled persistence is never started for an Off policy and any durable monitoring checkpoint is deleted during bootstrap.
+- Applied one shared six-second shutdown budget after the five-second Axum drain bound; coordinator shutdown and worker join consume the remaining budget.
+- Evidence: focused restart filter runs 8 nonzero tests; full offline locked workspace passes. One earlier assertion-red run caught SSE frame buffering and was corrected before green.

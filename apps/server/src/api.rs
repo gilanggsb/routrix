@@ -38,6 +38,10 @@ use crate::{
             production_alias_delete_route, production_alias_get_route, production_alias_put_route,
             v1_models_info_route, v1_models_route, v1beta_models_route,
         },
+        monitoring::{
+            history::{monitoring_history_delete_route, monitoring_history_get_route},
+            monitoring_stream_route,
+        },
         privacy::handlers::privacy_scan_route,
         providers::{
             provider_nodes_delete_id_route, provider_nodes_get_route, provider_nodes_post_route,
@@ -66,8 +70,9 @@ use crate::{
     routes,
     shared::http::{
         ProductionState, production_state_with_outbound, production_state_with_persistence,
-        with_http_observability,
+        production_state_with_persistence_and_monitoring, with_http_observability,
     },
+    stream::StreamLimits,
 };
 
 #[cfg(feature = "e2e-fixture")]
@@ -86,6 +91,11 @@ fn production_router_from_state(state: ProductionState) -> Router {
             .merge(provider_and_pool_routes())
             .merge(gateway_v1_routes())
             .merge(usage_combo_key_routes())
+            .route(routes::MONITORING_STREAM, get(monitoring_stream_route))
+            .route(
+                routes::MONITORING_HISTORY,
+                get(monitoring_history_get_route).delete(monitoring_history_delete_route),
+            )
             .with_state(state),
     )
 }
@@ -311,13 +321,75 @@ pub fn production_router_with_client_ip_policy(
     trust_cf_connecting_ip: bool,
     trusted_proxies: crate::shared::http::TrustedProxies,
 ) -> Router {
-    let mut state = production_state_with_persistence(config, db, keys, clock)
-        .with_trust_cf_connecting_ip(trust_cf_connecting_ip)
-        .with_trusted_proxies(trusted_proxies);
+    production_router_with_client_ip_policy_and_connections(
+        config,
+        auth_config_path,
+        db,
+        keys,
+        clock,
+        trust_cf_connecting_ip,
+        trusted_proxies,
+        None,
+        None,
+        StreamLimits::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn production_router_with_client_ip_policy_and_connections(
+    config: Option<AuthConfig>,
+    auth_config_path: Option<PathBuf>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    trust_cf_connecting_ip: bool,
+    trusted_proxies: crate::shared::http::TrustedProxies,
+    active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    monitoring: Option<(
+        Arc<crate::shared::http::MonitoringTracker>,
+        Arc<crate::features::monitoring::HealthProbe>,
+        Arc<dyn crate::features::monitoring::persistence::PersistenceCoordinator>,
+    )>,
+    stream_limits: StreamLimits,
+) -> Router {
+    let mut state = match monitoring {
+        Some((tracker, health, coordinator)) => production_state_with_persistence_and_monitoring(
+            config,
+            db,
+            keys,
+            clock,
+            Some((tracker, health)),
+        )
+        .with_monitoring_persistence(coordinator),
+        None => production_state_with_persistence(config, db, keys, clock),
+    }
+    .with_trust_cf_connecting_ip(trust_cf_connecting_ip)
+    .with_trusted_proxies(trusted_proxies)
+    .with_stream_limits(stream_limits);
+    if let Some(counter) = active_connections {
+        state = state.with_active_connections(counter);
+    }
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);
     }
     production_router_from_state(state)
+}
+
+#[cfg(test)]
+pub(crate) fn production_router_with_persistence_coordinator_for_test(
+    config: Option<AuthConfig>,
+    db: Option<Arc<Database>>,
+    keys: Option<Arc<dyn ExternalKeyProvider>>,
+    clock: Arc<dyn Clock>,
+    coordinator: Arc<dyn crate::features::monitoring::persistence::PersistenceCoordinator>,
+) -> Router {
+    production_router_from_state(
+        production_state_with_persistence(config, db, keys, clock)
+            .with_monitoring_persistence(coordinator),
+    )
+    .layer(axum::extract::connect_info::MockConnectInfo(
+        "127.0.0.1:3010".parse::<std::net::SocketAddr>().unwrap(),
+    ))
 }
 
 pub fn production_router_with_outbound(

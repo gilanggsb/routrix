@@ -1,9 +1,12 @@
+mod counting_listener;
+
 use std::{
     ffi::OsString,
     net::SocketAddr,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicUsize},
+    time::Duration,
 };
 
 use axum::{Router, http::StatusCode, routing::get};
@@ -12,12 +15,15 @@ use server::{
     auth::{AuthConfig, CookieTransport},
     bootstrap::{self, FirstRun, FirstRunSettings},
     db::Database,
+    features::monitoring::{HealthProbe, persistence::Coordinator},
     keys::{ExternalKeyProvider, FileExternalKeyProvider},
     routes,
+    shared::http::MonitoringTracker,
     shared::{
         console_log::{LogEntry, console_log},
         http::{TrustedProxies, resolve_auth_config_path, with_http_observability},
     },
+    stream::StreamLimits,
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -30,6 +36,14 @@ pub const STATIC_DIR_ENV: &str = "ROUTRIX_STATIC_DIR";
 pub const TRUST_CF_IP_ENV: &str = "ROUTRIX_TRUST_CF_CONNECTING_IP";
 /// Environment fallback for `--trusted-proxy`.
 pub const TRUSTED_PROXY_ENV: &str = "ROUTRIX_TRUSTED_PROXY";
+/// Seconds to wait for upstream response headers.
+pub const STREAM_HANDSHAKE_TIMEOUT_ENV: &str = "ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS";
+/// Longest upstream silence, in seconds.
+pub const STREAM_IDLE_TIMEOUT_ENV: &str = "ROUTRIX_STREAM_IDLE_TIMEOUT_SECS";
+/// Largest single upstream SSE event, in bytes.
+pub const STREAM_MAX_EVENT_BYTES_ENV: &str = "ROUTRIX_STREAM_MAX_EVENT_BYTES";
+/// Total size of a relayed stream, in bytes; unset or empty is unlimited.
+pub const STREAM_MAX_TOTAL_BYTES_ENV: &str = "ROUTRIX_STREAM_MAX_TOTAL_BYTES";
 /// Timeout for `--health-check`.
 const HEALTH_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -285,6 +299,9 @@ pub fn app_with_persistence_and_path(
         db,
         keys,
         &ClientIpPolicy::default(),
+        None,
+        None,
+        StreamLimits::default(),
     )
 }
 
@@ -295,13 +312,20 @@ fn production_app(
     db: Option<Arc<Database>>,
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     client_ip: &ClientIpPolicy,
+    active_connections: Option<Arc<AtomicUsize>>,
+    monitoring: Option<(
+        Arc<MonitoringTracker>,
+        Arc<HealthProbe>,
+        Arc<dyn server::features::monitoring::persistence::PersistenceCoordinator>,
+    )>,
+    stream_limits: StreamLimits,
 ) -> Router {
     let readiness = Readiness {
         configured: config.is_some(),
         db: db.clone(),
     };
     with_static(
-        api::production_router_with_client_ip_policy(
+        api::production_router_with_client_ip_policy_and_connections(
             config,
             auth_config_path,
             db,
@@ -309,6 +333,9 @@ fn production_app(
             Arc::new(SystemClock),
             client_ip.trust_cf_connecting_ip,
             client_ip.trusted_proxies.clone(),
+            active_connections,
+            monitoring,
+            stream_limits,
         ),
         frontend,
         Some(readiness),
@@ -475,6 +502,39 @@ fn resolve_trusted_proxies(
     TrustedProxies::parse(&raw)
 }
 
+/// A positive whole number from the variable `name`; `None` when unset or empty.
+fn positive_number(name: &str, value: Option<OsString>) -> Result<Option<u64>, String> {
+    let Some(value) = non_empty(value) else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|number| *number > 0)
+        .map(Some)
+        .ok_or_else(|| format!("invalid {name}: expected a whole number above zero"))
+}
+
+/// Gateway limits from the `ROUTRIX_STREAM_*` variables.
+fn resolve_stream_limits(env: impl Fn(&str) -> Option<OsString>) -> Result<StreamLimits, String> {
+    let number = |name: &str| positive_number(name, env(name));
+    let bytes = |name: &str| {
+        number(name)?
+            .map(|value| usize::try_from(value).map_err(|_| format!("invalid {name}: too large")))
+            .transpose()
+    };
+    let defaults = StreamLimits::default();
+    Ok(StreamLimits {
+        handshake_timeout: number(STREAM_HANDSHAKE_TIMEOUT_ENV)?
+            .map_or(defaults.handshake_timeout, Duration::from_secs),
+        idle_timeout: number(STREAM_IDLE_TIMEOUT_ENV)?
+            .map_or(defaults.idle_timeout, Duration::from_secs),
+        max_event_bytes: bytes(STREAM_MAX_EVENT_BYTES_ENV)?.unwrap_or(defaults.max_event_bytes),
+        max_total_bytes: bytes(STREAM_MAX_TOTAL_BYTES_ENV)?,
+        first_content_timeout: defaults.first_content_timeout,
+    })
+}
+
 /// First-run settings from `ROUTRIX_ORIGIN` and `ROUTRIX_INITIAL_PASSWORD_FILE`.
 fn first_run_settings(
     origin: Option<OsString>,
@@ -608,7 +668,18 @@ async fn load_production(args: &ProductionArgs) -> Result<LoadedProduction, Stri
     })
 }
 
-fn loaded_app(frontend: &Path, loaded: LoadedProduction, client_ip: &ClientIpPolicy) -> Router {
+fn loaded_app(
+    frontend: &Path,
+    loaded: LoadedProduction,
+    client_ip: &ClientIpPolicy,
+    active_connections: Option<Arc<AtomicUsize>>,
+    monitoring: Option<(
+        Arc<MonitoringTracker>,
+        Arc<HealthProbe>,
+        Arc<dyn server::features::monitoring::persistence::PersistenceCoordinator>,
+    )>,
+    stream_limits: StreamLimits,
+) -> Router {
     let (db, keys) = match loaded.persistence {
         Some((db, keys)) => (Some(db), Some(keys)),
         None => (None, None),
@@ -620,6 +691,9 @@ fn loaded_app(frontend: &Path, loaded: LoadedProduction, client_ip: &ClientIpPol
         db,
         keys,
         client_ip,
+        active_connections,
+        monitoring,
+        stream_limits,
     )
 }
 
@@ -649,6 +723,9 @@ async fn app_from_args(args: &[String]) -> Router {
                     .flatten()
                     .unwrap_or_default(),
             },
+            None,
+            None,
+            StreamLimits::default(),
         ),
         Err(_) => app_with_config(None),
     }
@@ -700,11 +777,16 @@ async fn run(args: &[String]) -> Result<(), String> {
             std::env::var_os(TRUSTED_PROXY_ENV),
         )?,
     };
+    let stream_limits = resolve_stream_limits(|name| std::env::var_os(name))?;
     let first_run = first_run_settings(
         std::env::var_os(bootstrap::ORIGIN_ENV),
         std::env::var_os(bootstrap::INITIAL_PASSWORD_FILE_ENV),
     )?;
 
+    let active_connections = Arc::new(AtomicUsize::new(0));
+    let mut shutdown_coordinator: Option<Coordinator> = None;
+    let mut shutdown_tracker: Option<Arc<MonitoringTracker>> = None;
+    let mut persistence_worker = None;
     let (app, warnings) = match &parsed.production {
         None => (
             app_in(&frontend),
@@ -728,6 +810,31 @@ async fn run(args: &[String]) -> Result<(), String> {
                     console_log().push(LogEntry::info("startup", message));
                 }
             }
+            let monitoring = if let Some((db, _)) = &loaded.persistence {
+                let tracker = Arc::new(MonitoringTracker::new());
+                let health = Arc::new(HealthProbe::default());
+                health.prime_baseline();
+                let (coordinator, worker) = Coordinator::start_from_settings(
+                    Arc::clone(db),
+                    Arc::clone(&tracker),
+                    Arc::clone(&health),
+                )
+                .await
+                .map_err(|error| format!("cannot start monitoring persistence: {error:?}"))?;
+                shutdown_coordinator = Some(coordinator.clone());
+                shutdown_tracker = Some(Arc::clone(&tracker));
+                persistence_worker = Some(worker);
+                Some((
+                    tracker,
+                    health,
+                    Arc::new(coordinator)
+                        as Arc<
+                            dyn server::features::monitoring::persistence::PersistenceCoordinator,
+                        >,
+                ))
+            } else {
+                None
+            };
             let warnings = startup_warnings(
                 address,
                 &frontend,
@@ -739,7 +846,17 @@ async fn run(args: &[String]) -> Result<(), String> {
             if let Some((db, _)) = &loaded.persistence {
                 api::spawn_pricing_sync_scheduler(db.clone(), Arc::new(SystemClock));
             }
-            (loaded_app(&frontend, loaded, &client_ip), warnings)
+            (
+                loaded_app(
+                    &frontend,
+                    loaded,
+                    &client_ip,
+                    Some(Arc::clone(&active_connections)),
+                    monitoring,
+                    stream_limits,
+                ),
+                warnings,
+            )
         }
     };
     for warning in warnings {
@@ -752,17 +869,80 @@ async fn run(args: &[String]) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .map_err(|error| format!("cannot listen on {address}: {error}"))?;
+    let listener = counting_listener::CountingListener::new(listener, active_connections);
     console_log().push(LogEntry::info(
         "startup",
         format!("Routrix listening on http://{address}"),
     ));
     println!("Routrix listening on http://{address}");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
-    .map_err(|error| format!("server stopped: {error}"))
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut server = tokio::spawn(async move {
+        axum::serve(listener, counting_listener::CountingMakeService::new(app))
+            .with_graceful_shutdown(async move {
+                shutdown_signal().await;
+                if let Some(tracker) = shutdown_tracker {
+                    tracker.signal_shutdown();
+                }
+                let _ = shutdown_tx.send(());
+            })
+            .await
+    });
+    // Drain and final-flush deadlines start only after a shutdown signal arrives.
+    let served = tokio::select! {
+        joined = &mut server => match joined {
+            Ok(result) => result.map_err(|error| format!("server stopped: {error}")),
+            Err(error) => Err(format!("server task stopped: {error}")),
+        },
+        _ = &mut shutdown_rx => {
+            match tokio::time::timeout(Duration::from_secs(5), &mut server).await {
+                Ok(Ok(result)) => result.map_err(|error| format!("server stopped: {error}")),
+                Ok(Err(error)) => Err(format!("server task stopped: {error}")),
+                Err(_) => {
+                    server.abort();
+                    let _ = server.await;
+                    Err("server drain timed out after 5 seconds".to_owned())
+                }
+            }
+        }
+    };
+    let shutdown_deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    if let Some(coordinator) = shutdown_coordinator {
+        let remaining = shutdown_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if let Err(error) = tokio::time::timeout(remaining, coordinator.shutdown()).await {
+            console_log().push_stderr(LogEntry::warn(
+                "shutdown",
+                format!("routrix: monitoring persistence shutdown timed out: {error}"),
+            ));
+        }
+    }
+    if let Some(worker) = persistence_worker {
+        let remaining = shutdown_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if tokio::time::timeout(remaining, worker).await.is_err() {
+            console_log().push_stderr(LogEntry::warn(
+                "shutdown",
+                "routrix: monitoring persistence worker did not stop before exit".to_owned(),
+            ));
+        }
+    }
+    served
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut interrupt = signal(SignalKind::interrupt()).expect("install SIGINT handler");
+        let mut terminate = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 async fn not_found() -> (StatusCode, &'static str) {

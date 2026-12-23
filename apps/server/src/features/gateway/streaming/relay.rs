@@ -3,7 +3,6 @@
 use std::{convert::Infallible, sync::Arc};
 
 use bytes::Bytes;
-use serde_json::Value;
 use tokio::sync::mpsc::Sender;
 
 use crate::{
@@ -15,15 +14,14 @@ use crate::{
 use super::{
     super::{
         executor_io::elapsed_ms,
-        response_meta::finish_reason,
-        translate::{
-            SseToolArgsTraceAccumulator, StreamTranslatorState, extract_usage_tokens_with_cached,
-            render_json_as_sse_frames, translate_response,
-        },
+        stream_peek::Replay,
+        translate::{SseToolArgsTraceAccumulator, StreamFailure, StreamTranslatorState},
     },
     StreamResponseContext,
     emit::emit_translated_sse_frames,
-    send::{flush_restorer, send_restored},
+    fail::{fail, parser_failure},
+    json_body::relay_json_body,
+    send::flush_restorer,
 };
 
 pub(super) struct StreamRelayState {
@@ -37,12 +35,17 @@ pub(super) struct StreamRelayState {
     /// Milliseconds from admission to the first upstream chunk.
     pub(super) first_byte_ms: Option<u64>,
     pub(super) disconnected: bool,
-    /// The `[DONE]` frame was forwarded to the client. A later client close is not an error.
+    /// The terminal marker (`[DONE]`, `message_stop`, `response.completed`) was
+    /// forwarded to the client. A later client close is not an error.
     pub(super) done_forwarded: bool,
-    /// Client closed after `[DONE]`; keep draining upstream (usage) without sending.
+    /// Client closed after the terminal marker; keep draining upstream (usage) without sending.
     pub(super) client_gone: bool,
-    pub(super) stream_error_status: Option<i64>,
+    /// The upstream marked its answer as finished.
+    pub(super) upstream_finished: bool,
+    pub(super) failure: Option<StreamFailure>,
     pub(super) raw_json_buf: Vec<u8>,
+    /// Upstream items already read while the stream was held back.
+    replay: Replay,
     pub(super) tool_schema_trace: Option<SseToolArgsTraceAccumulator>,
     /// Puts the original values back into the frames the client receives. It lives and dies
     /// with the stream, so the map is dropped when the relay ends or the client leaves.
@@ -50,27 +53,27 @@ pub(super) struct StreamRelayState {
 }
 
 impl StreamRelayState {
-    fn new(restorer: StreamRestorer, request_id: &str) -> Self {
+    /// The response is complete; whatever goes wrong afterwards does not fail it.
+    pub(super) fn answered(&self) -> bool {
+        self.upstream_finished || self.done_forwarded
+    }
+
+    pub(super) fn for_context(ctx: &StreamResponseContext, replay: Replay) -> Self {
         Self {
-            parser: SseLineParser::new(),
-            translator_state: StreamTranslatorState::for_request(request_id),
+            parser: SseLineParser::with_max_event_bytes(ctx.max_event_bytes),
+            translator_state: StreamTranslatorState::for_request(&ctx.request_id),
             prompt_tokens: 0,
             completion_tokens: 0,
             cached_tokens: 0,
             finish_reason: None,
-            first_byte_ms: None,
+            first_byte_ms: replay.first_byte_ms(ctx.started),
             disconnected: false,
             done_forwarded: false,
             client_gone: false,
-            stream_error_status: None,
+            upstream_finished: false,
+            failure: None,
             raw_json_buf: Vec::new(),
-            tool_schema_trace: None,
-            restorer,
-        }
-    }
-
-    pub(super) fn for_context(ctx: &StreamResponseContext) -> Self {
-        Self {
+            replay,
             tool_schema_trace: ctx
                 .upstream_is_sse
                 .then(|| {
@@ -80,39 +83,41 @@ impl StreamRelayState {
                     )
                 })
                 .flatten(),
-            ..Self::new(
-                StreamRestorer::new(Arc::clone(&ctx.redaction_map), ctx.client_format),
-                &ctx.request_id,
-            )
+            restorer: StreamRestorer::new(Arc::clone(&ctx.redaction_map), ctx.client_format),
         }
     }
 }
 
+/// Returns true when the upstream stream ended by itself.
 pub(super) async fn relay_upstream_chunks(
     upstream_stream: &mut OutboundByteStream,
     tx: &Sender<Result<Bytes, Infallible>>,
     ctx: &StreamResponseContext,
     relay: &mut StreamRelayState,
-) {
-    loop {
-        let next = tokio::select! {
-            _ = tx.closed(), if !relay.done_forwarded => {
-                relay.disconnected = true;
-                break;
-            }
-            chunk = upstream_stream.rx.recv() => chunk,
+) -> bool {
+    while relay.failure.is_none() || ctx.client_format == ctx.upstream_format {
+        let next = match relay.replay.pop_front() {
+            Some(item) => Some(item),
+            None => tokio::select! {
+                _ = tx.closed(), if !relay.done_forwarded => {
+                    relay.disconnected = true;
+                    break;
+                }
+                chunk = upstream_stream.rx.recv() => chunk,
+            },
         };
         let Some(item) = next else {
-            break;
+            return true;
         };
         let chunk = match item {
             Ok(c) => c,
-            Err(OutboundError::Timeout) => {
-                relay.stream_error_status = Some(504);
-                break;
-            }
-            Err(_) => {
-                relay.stream_error_status = Some(502);
+            Err(error) => {
+                let failure = match error {
+                    OutboundError::Timeout => StreamFailure::IdleTimeout,
+                    OutboundError::ResponseTooLarge => StreamFailure::ResponseTooLarge,
+                    _ => StreamFailure::UpstreamDisconnected,
+                };
+                fail(tx, ctx, relay, failure).await;
                 break;
             }
         };
@@ -122,20 +127,24 @@ pub(super) async fn relay_upstream_chunks(
         if !ctx.upstream_is_sse {
             relay.raw_json_buf.extend_from_slice(&chunk);
             if relay.raw_json_buf.len() > 2 * 1024 * 1024 {
-                relay.stream_error_status = Some(502);
+                fail(tx, ctx, relay, StreamFailure::ResponseTooLarge).await;
                 break;
             }
             continue;
         }
-        let Ok(frames) = relay.parser.feed(&chunk) else {
-            relay.stream_error_status = Some(502);
-            break;
+        let frames = match relay.parser.feed(&chunk) {
+            Ok(frames) => frames,
+            Err(error) => {
+                fail(tx, ctx, relay, parser_failure(&error)).await;
+                break;
+            }
         };
         if !emit_translated_sse_frames(tx, frames, ctx, relay).await {
             relay.disconnected = true;
             break;
         }
     }
+    false
 }
 
 pub(super) async fn finalize_stream_tail(
@@ -143,40 +152,21 @@ pub(super) async fn finalize_stream_tail(
     ctx: &StreamResponseContext,
     relay: &mut StreamRelayState,
 ) {
-    if ctx.upstream_is_sse {
-        match relay.parser.finish() {
-            Ok(tail_frames) => {
-                if !tail_frames.is_empty()
-                    && !emit_translated_sse_frames(tx, tail_frames, ctx, relay).await
-                {
-                    relay.disconnected = true;
-                    return;
-                }
-            }
-            Err(_) => relay.stream_error_status = Some(502),
-        }
-        // The upstream ended, with or without `[DONE]`: release any held tail.
-        flush_restorer(tx, relay).await;
-        return;
+    if !ctx.upstream_is_sse {
+        return relay_json_body(tx, ctx, relay).await;
     }
-
-    if let Ok(up_json) = serde_json::from_slice::<Value>(&relay.raw_json_buf)
-        && let Ok(client_json) =
-            translate_response(ctx.upstream_format, ctx.client_format, &up_json)
-    {
-        let (p, c, cached) = extract_usage_tokens_with_cached(ctx.client_format, &client_json);
-        relay.prompt_tokens = p;
-        relay.completion_tokens = c;
-        relay.cached_tokens = cached;
-        relay.finish_reason = finish_reason(&client_json);
-        for frame in render_json_as_sse_frames(ctx.client_format, &client_json) {
-            if !send_restored(tx, relay, frame).await {
+    match relay.parser.finish() {
+        Ok(mut tail_frames) => {
+            tail_frames.extend(relay.translator_state.missing_done_frame());
+            if !tail_frames.is_empty()
+                && !emit_translated_sse_frames(tx, tail_frames, ctx, relay).await
+            {
                 relay.disconnected = true;
                 return;
             }
         }
-        flush_restorer(tx, relay).await;
-    } else {
-        relay.stream_error_status = Some(502);
+        Err(error) => fail(tx, ctx, relay, parser_failure(&error)).await,
     }
+    // The upstream ended, with or without `[DONE]`: release any held tail.
+    flush_restorer(tx, ctx, relay).await;
 }

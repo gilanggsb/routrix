@@ -32,7 +32,7 @@ pub(crate) async fn production_chat_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    let mut value = match gateway_request_json(request).await {
+    let (mut value, ingress) = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -68,6 +68,7 @@ pub(crate) async fn production_chat_route(
         api_key_record.as_ref(),
         FormatLabel::OpenAi,
         &headers,
+        ingress,
         value,
         routes::DASHBOARD_CHAT_COMPLETIONS,
     )
@@ -130,7 +131,7 @@ async fn v1_dispatch_route(
         Ok(tuple) => tuple,
         Err(error) => return error.into_response(),
     };
-    let body = match gateway_request_json(request).await {
+    let (body, ingress) = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -141,6 +142,7 @@ async fn v1_dispatch_route(
         Some(&key_record),
         client_format,
         &headers,
+        ingress,
         body,
         endpoint,
     )
@@ -206,7 +208,7 @@ pub(crate) async fn v1_responses_compact_route(
         Ok(tuple) => tuple,
         Err(error) => return error.into_response(),
     };
-    let mut body = match gateway_request_json(request).await {
+    let (mut body, ingress) = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -221,6 +223,7 @@ pub(crate) async fn v1_responses_compact_route(
         Some(&key_record),
         FormatLabel::OpenAiResponses,
         &headers,
+        ingress,
         body,
         routes::V1_RESPONSES_COMPACT,
     )

@@ -6,11 +6,13 @@ export default defineConfig({
     'production-auth.spec.ts',
     'failure-safety.spec.ts',
     'dashboard-management.spec.ts',
+    'live-monitoring.spec.ts',
     'feature-logic.test.ts',
     'privacy-logic.test.ts',
     'usage-detail-logic.test.ts',
     'usage-ui.spec.ts',
-    'live-usage-smoke.spec.ts'
+    'live-usage-smoke.spec.ts',
+    'monitoring-persistence.spec.ts'
   ],
   fullyParallel: false,
   workers: 1,

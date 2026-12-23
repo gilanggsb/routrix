@@ -39,10 +39,10 @@ pub(super) async fn record_stream_usage(
     ctx: &StreamResponseContext,
     relay: &StreamRelayState,
 ) -> Result<(), DbError> {
-    let final_status = if relay.disconnected {
-        499
-    } else {
-        relay.stream_error_status.unwrap_or(200)
+    let final_status = match relay.failure {
+        Some(failure) => failure.status(),
+        None if relay.disconnected => 499,
+        None => 200,
     };
     let cost = ctx
         .db

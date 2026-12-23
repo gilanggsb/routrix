@@ -8,6 +8,7 @@
   import PrivacyFirewallCard from './PrivacyFirewallCard.svelte';
   import PricingSyncCard from './PricingSyncCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
+  import MonitoringRetentionCard from './MonitoringRetentionCard.svelte';
   import './SettingsPage.css';
 
   const state = new SettingsState();
@@ -27,6 +28,16 @@
     loading={state.loading}
     busy={state.ui.busy}
     onsave={state.saveSettings}
+  />
+  <MonitoringRetentionCard
+    initialSettings={state.monitoringSettings}
+    status={state.monitoringStatus}
+    statusError={state.monitoringError}
+    loading={state.loading}
+    busy={state.ui.busy}
+    onrefresh={state.refreshMonitoring}
+    onsave={state.saveMonitoringRetention}
+    onclear={state.clearMonitoring}
   />
   <PrivacyFirewallCard
     initialValues={state.privacyFirewall}
