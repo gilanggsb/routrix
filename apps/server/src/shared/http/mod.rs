@@ -107,6 +107,7 @@ pub enum ApiError {
     Denied,
     Forbidden,
     PasswordChangeRequired,
+    ReauthRequired,
     InvalidInput,
     PassphraseRequired,
     PassphraseInvalid,
@@ -124,7 +125,9 @@ impl ApiError {
         match self {
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Denied => StatusCode::UNAUTHORIZED,
-            Self::Forbidden | Self::PasswordChangeRequired => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::PasswordChangeRequired | Self::ReauthRequired => {
+                StatusCode::FORBIDDEN
+            }
             Self::InvalidInput | Self::PassphraseRequired | Self::PassphraseInvalid => {
                 StatusCode::BAD_REQUEST
             }
@@ -145,6 +148,7 @@ impl IntoResponse for ApiError {
             Self::Denied => "dashboard auth denied",
             Self::Forbidden => "model access denied",
             Self::PasswordChangeRequired => "password_change_required",
+            Self::ReauthRequired => "reauth_required",
             Self::InvalidInput => "invalid request",
             Self::PassphraseRequired => "backup passphrase of at least 12 characters is required",
             Self::PassphraseInvalid => "backup passphrase is wrong or the backup is damaged",

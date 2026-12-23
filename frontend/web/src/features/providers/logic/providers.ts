@@ -1,5 +1,5 @@
-import type { ProviderConnection } from '../../../lib/api-client';
-import { formatActionError, runApiAction, runBatchMutation, type ActionState } from '../../dashboard/logic/action-runner';
+import type { ApiCallResult, ProviderConnection } from '../../../lib/api-client';
+import { formatActionError, runApiAction, runBatchMutation, type ActionState } from '../../dashboard/logic/action-runner.ts';
 import {
   deleteProviderConnection,
   deleteProviderModel,
@@ -15,7 +15,7 @@ import {
   validateProviderNode,
   type ProviderConnectionPayload,
   type ProviderNodePayload
-} from '../services/providers-api';
+} from '../services/providers-api.ts';
 import {
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
@@ -27,9 +27,9 @@ import {
   parseFetchedModelIds,
   type ConnectionDraft,
   type ProviderModelRow
-} from './providers-pure';
+} from './providers-pure.ts';
 
-export * from './providers-pure';
+export * from './providers-pure.ts';
 
 /** Validate an outbound provider URL via SSRF protection endpoint. */
 export function validateTargetAction(ui: ActionState, rawUrl: string) {
@@ -38,10 +38,13 @@ export function validateTargetAction(ui: ActionState, rawUrl: string) {
   });
 }
 
+/** Probe response; `fallback` is set when the bare base URL failed and `/models` was probed. */
+type ProbeResult = { valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null };
+
 /** Run a probe action and treat `valid === false` as an error rather than success. */
 async function runProbeAction(
   ui: ActionState,
-  probeFn: () => Promise<{ ok: true; status: number; data: { valid: boolean; status: number } } | { ok: false; status: number; error: string }>,
+  probeFn: () => Promise<{ ok: true; status: number; data: ProbeResult } | { ok: false; status: number; error: string }>,
   label: string
 ) {
   ui.busy = true;
@@ -53,10 +56,14 @@ async function runProbeAction(
       ui.errorMsg = formatActionError(res);
       return res;
     }
+    const via =
+      res.data.fallback === 'models'
+        ? ` via /models fallback (base URL returned HTTP ${res.data.baseStatus})`
+        : '';
     if (res.data.valid) {
-      ui.notice = `${label} verified (HTTP ${res.data.status}).`;
+      ui.notice = `${label} verified${via} (HTTP ${res.data.status}).`;
     } else {
-      ui.errorMsg = `${label} check failed (HTTP ${res.data.status}).`;
+      ui.errorMsg = `${label} check failed${via} (HTTP ${res.data.status}).`;
     }
     return res;
   } finally {
@@ -95,14 +102,61 @@ export function testNodeAction(ui: ActionState, nodeId: string, nodeName?: strin
   return runProbeAction(ui, () => validateProviderNode(nodeId), `Node "${label}"`);
 }
 
+/** The dashboard password step of a write. `error` is empty until a retry fails. */
+export interface ReauthStep {
+  reason: string;
+  error: string;
+}
+
+const SAVE_REAUTH_REASON =
+  'This change sends a saved API key to a new address. Confirm your dashboard password.';
+const DELETE_REAUTH_REASON =
+  'Deleting this node sends a saved API key to a new address. Confirm your dashboard password.';
+
+/**
+ * Run a write that the server may gate with the dashboard password. Returns the password step
+ * to show, or null when none is needed. Errors of the step stay out of the page banner.
+ */
+async function runReauthAction<T>(
+  ui: ActionState,
+  reauthPassword: string,
+  reason: string,
+  run: () => Promise<ApiCallResult<T>>,
+  options: Parameters<typeof runApiAction<T>>[2]
+): Promise<ReauthStep | null> {
+  let step = null as ReauthStep | null;
+  await runApiAction(ui, run, {
+    ...options,
+    formatError: (result) => {
+      if (result.status === 403 && result.error === 'reauth_required') {
+        step = { reason, error: '' };
+      } else if (reauthPassword) {
+        step = {
+          reason,
+          error:
+            result.status === 401
+              ? 'The password was not accepted. Nothing was changed.'
+              : formatActionError(result)
+        };
+      } else {
+        return formatActionError(result);
+      }
+      return '';
+    }
+  });
+  return step;
+}
+
 /** Save a new or edited provider connection and refresh state on success. */
 export function saveConnectionAction(
   ui: ActionState,
   editingId: string | null,
   payload: ProviderConnectionPayload,
-  onSuccess: () => Promise<void>
+  onSuccess: () => Promise<void>,
+  reauthPassword = ''
 ) {
-  return runApiAction(ui, () => saveProviderConnection(editingId, payload), {
+  const run = () => saveProviderConnection(editingId, payload, reauthPassword);
+  return runReauthAction(ui, reauthPassword, SAVE_REAUTH_REASON, run, {
     successNotice: (data) => {
       const label = formatProviderEntityName(data.connection.id, data.connection.name);
       return editingId
@@ -226,9 +280,11 @@ export function saveNodeAction(
   ui: ActionState,
   editingId: string | null,
   payload: ProviderNodePayload,
-  onSuccess: () => Promise<void>
+  onSuccess: () => Promise<void>,
+  reauthPassword = ''
 ) {
-  return runApiAction(ui, () => saveProviderNode(editingId, payload), {
+  const run = () => saveProviderNode(editingId, payload, reauthPassword);
+  return runReauthAction(ui, reauthPassword, SAVE_REAUTH_REASON, run, {
     successNotice: (data) => {
       const label = formatProviderEntityName(data.node.id, data.node.name);
       return editingId
@@ -244,10 +300,12 @@ export function deleteNodeAction(
   ui: ActionState,
   id: string,
   onSuccess: () => Promise<void>,
-  nodeName?: string
+  nodeName?: string,
+  reauthPassword = ''
 ) {
   const label = formatProviderEntityName(id, nodeName);
-  return runApiAction(ui, () => deleteProviderNode(id), {
+  const run = () => deleteProviderNode(id, reauthPassword);
+  return runReauthAction(ui, reauthPassword, DELETE_REAUTH_REASON, run, {
     successNotice: `Deleted provider node "${label}".`,
     onSuccess
   });

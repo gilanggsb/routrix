@@ -35,7 +35,10 @@ pub(super) async fn scan_request_privacy(
     db: &Arc<Database>,
     normalized_request: &mut NormalizedChatRequest,
 ) -> Result<PrivacyScan, Response> {
-    let active = state.privacy_active().await;
+    let active = match state.privacy_active().await {
+        Ok(active) => active,
+        Err(error) => return Err(map_db_error(error).into_response()),
+    };
     // Provider secrets of every active connection, not only the candidates of this model.
     let known = match state.known_credentials().await {
         Ok(known) => known,

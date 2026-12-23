@@ -137,7 +137,7 @@ pub(crate) async fn privacy_scan_route(
         if text.len() > MAX_SCAN_TEXT_BYTES {
             return Err(ApiError::TooLarge);
         }
-        let active = state.privacy_active().await;
+        let active = state.privacy_active().await.map_err(map_db_error)?;
         let known = state.known_credentials().await.map_err(map_db_error)?;
         let body = match object.get("rules") {
             None | Some(Value::Null) => scan_preview(text, &active.policy, &active.rules, &known),

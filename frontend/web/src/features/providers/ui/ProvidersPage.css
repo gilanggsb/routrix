@@ -14,6 +14,12 @@
   min-width: 0;
 }
 
+.providers-page .reauth-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 /* Header & section layout */
 .providers-page .card-header-bar {
   display: flex;

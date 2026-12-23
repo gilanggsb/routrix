@@ -11,6 +11,7 @@
   import ProviderDetailView from './ProviderDetailView.svelte';
   import ProviderNodeForm from './ProviderNodeForm.svelte';
   import ProvidersCatalogView from './ProvidersCatalogView.svelte';
+  import ReauthPasswordField from './ReauthPasswordField.svelte';
   import './ProvidersPage.css';
 
   const providersState = new ProvidersState();
@@ -60,6 +61,21 @@
   onMount(() => {
     void providersState.loadAll();
   });
+
+  // Cleared on submit and cancel.
+  let deletePassword = $state('');
+
+  function cancelNodeDelete() {
+    deletePassword = '';
+    providersState.cancelNodeDelete();
+  }
+
+  async function submitNodeDelete(event: SubmitEvent) {
+    event.preventDefault();
+    const password = deletePassword;
+    deletePassword = '';
+    await providersState.confirmNodeDelete(password);
+  }
 
   function openProvider(id: string) {
     void goto(`${APP_ROUTES.providers}?provider=${encodeURIComponent(id)}`);
@@ -169,5 +185,39 @@
       onsubmitNode={providersState.saveNode}
       oncancel={providersState.closeNodeModal}
     />
+  </ModalDialog>
+
+  <ModalDialog
+    open={providersState.nodeDelete !== null}
+    title="Delete Provider Node"
+    onclose={cancelNodeDelete}
+  >
+    {#if providersState.nodeDelete}
+      <form class="rx-form-grid" onsubmit={submitNodeDelete}>
+        <div class="span-all">
+          <ReauthPasswordField
+            bind:value={deletePassword}
+            reason={providersState.nodeDelete.step.reason}
+            error={providersState.nodeDelete.step.error}
+            disabled={providersState.ui.busy}
+          />
+        </div>
+        <div class="rx-actions rx-modal-actions span-all">
+          <div class="rx-modal-actions-right">
+            <button
+              class="rx-btn secondary"
+              type="button"
+              disabled={providersState.ui.busy}
+              onclick={cancelNodeDelete}
+            >
+              Cancel
+            </button>
+            <button class="rx-btn danger" type="submit" disabled={providersState.ui.busy}>
+              Delete Node
+            </button>
+          </div>
+        </div>
+      </form>
+    {/if}
   </ModalDialog>
 </div>

@@ -181,6 +181,40 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(updatedConnRow.getByRole('button', { name: 'Test' })).toBeVisible();
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
+  // Moving the stored key to a new origin needs the dashboard password: wrong one first, then correct.
+  const movedBaseUrl = 'https://93.184.216.35/v1';
+  const dialog = page.getByRole('dialog');
+  const reauthField = dialog.getByLabel('Dashboard Password');
+  await updatedConnRow.getByRole('button', { name: 'Edit' }).click();
+  await page.locator('#conn-base-url').fill(movedBaseUrl);
+  await expect(reauthField).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await expect(reauthField).toBeFocused();
+  await expect(reauthField).toHaveAttribute('autocomplete', 'current-password');
+  await expect(reauthField).toHaveAccessibleDescription(/saved API key to a new address/);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const reauthBox = await reauthField.boundingBox();
+  expect(reauthBox).toBeTruthy();
+  expect(reauthBox!.x).toBeGreaterThanOrEqual(0);
+  expect(reauthBox!.x + reauthBox!.width).toBeLessThanOrEqual(375);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await reauthField.fill('wrong-password');
+  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('password was not accepted');
+  await expect(page.locator('#conn-base-url')).toHaveValue(movedBaseUrl);
+  await expect(reauthField).toHaveValue('');
+  await expect(reauthField).toBeFocused();
+  await reauthField.fill(password);
+  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await updatedConnRow.getByRole('button', { name: 'Edit' }).click();
+  await expect(page.locator('#conn-base-url')).toHaveValue(movedBaseUrl);
+  await expect(reauthField).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
   // Available Models card: manual Add + Delete model under provider prefix and Import button availability.
   await expect(page.getByRole('button', { name: 'Import from /models' })).toBeEnabled();
   await page.locator('#provider-model-input').fill('gpt-4o-mini');
@@ -205,6 +239,25 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Test Node' })).toBeVisible();
   await expect(page.getByText('prefix: uinode')).toBeVisible();
+
+  // Node delete uses the same password step. The server answers are mocked, so the node stays.
+  await page.route('**/api/provider-nodes/*', async (route) => {
+    const sent = route.request().headers()['x-routrix-reauth-password'];
+    await route.fulfill(
+      sent === undefined
+        ? { status: 403, json: { error: 'reauth_required' } }
+        : { status: 401, json: { error: 'unauthorized' } }
+    );
+  });
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(reauthField).toBeFocused();
+  await reauthField.fill('wrong-password');
+  await dialog.getByRole('button', { name: 'Delete Node' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('password was not accepted');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('prefix: uinode')).toBeVisible();
+  await page.unroute('**/api/provider-nodes/*');
 
   // API Keys: endpoint card, generated key modal (shown once), restrict access picker modal, toggle, and delete.
   await page.goto('/dashboard/keys');

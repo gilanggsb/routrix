@@ -248,18 +248,20 @@ async fn secret_of_a_non_candidate_connection_is_blocked_then_forgotten_on_deact
         "provider": "anthropic", "authType": "apikey", "name": "Other", "isActive": false,
         "data": {}
     });
-    let response = f
-        .router
-        .clone()
-        .oneshot(authed_request(
-            Method::PUT,
-            "/api/providers/conn-other",
-            &cookie,
-            &csrf,
-            &put.to_string(),
-        ))
-        .await
-        .unwrap();
+    let put_body = put.to_string();
+    let mut request = authed_request(
+        Method::PUT,
+        "/api/providers/conn-other",
+        &cookie,
+        &csrf,
+        &put_body,
+    );
+    // Dropping baseUrl moves the kept key to the provider default.
+    request.headers_mut().insert(
+        crate::shared::http::REAUTH_PASSWORD_HEADER,
+        PASSWORD.parse().unwrap(),
+    );
+    let response = f.router.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
     let _ = send_other_secret(&f).await;

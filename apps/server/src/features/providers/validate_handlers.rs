@@ -6,6 +6,7 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::features::models::candidate_repo::resolve_connection_base_url;
 use crate::shared::{
     db_core::Database,
     http::{
@@ -58,9 +59,13 @@ async fn validate_outbound_endpoint_route(
             )
             .await
             .map_err(map_outbound_error)?;
-        if response.status == StatusCode::NOT_FOUND
+        let mut fallback_base_status = None;
+        // Many OpenAI-compatible bases answer 403/405/3xx on the bare URL
+        // (e.g. nginx forbids `/v1/`), so any non-success falls back to `/models`.
+        if !response.status.is_success()
             && let Some(models_url) = models_fallback_url(&target_url)
         {
+            fallback_base_status = Some(response.status.as_u16());
             let models_target = state
                 .outbound
                 .validate_target(&models_url)
@@ -81,6 +86,8 @@ async fn validate_outbound_endpoint_route(
                 Json(json!({
                     "valid": response.status.is_success(),
                     "status": response.status.as_u16(),
+                    "fallback": fallback_base_status.map(|_| "models"),
+                    "baseStatus": fallback_base_status,
                 })),
             )
                 .into_response(),
@@ -177,10 +184,9 @@ async fn resolve_connection_validation_url(
     if let Some(api_key) = opt_json_non_empty_str(conn_obj, "apiKey")? {
         request_headers.push(("Authorization".to_owned(), format!("Bearer {api_key}")));
     }
-    Ok(opt_json_non_empty_str(conn_obj, "baseUrl")?
-        .or(opt_json_non_empty_str(conn_obj, "url")?)
-        .ok_or(ApiError::InvalidInput)?
-        .to_owned())
+    let nodes = db.list_provider_nodes().await.map_err(map_db_error)?;
+    resolve_connection_base_url(&conn.provider, Some(conn_obj), &nodes)
+        .ok_or(ApiError::InvalidInput)
 }
 
 fn models_fallback_url(target_url: &str) -> Option<String> {
