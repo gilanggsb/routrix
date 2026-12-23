@@ -142,6 +142,7 @@ pub(crate) async fn settings_patch_route(
                 Json(serde_json::json!({
                     "error": "invalid privacy policy",
                     "ruleId": error.rule_id,
+                    "field": error.field,
                     "reason": error.reason,
                 })),
             )

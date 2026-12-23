@@ -1,3 +1,5 @@
+mod cache;
+pub(crate) mod catalog;
 pub mod custom_rules;
 pub mod guard;
 pub(crate) mod handlers;
@@ -9,6 +11,7 @@ pub mod policy;
 pub mod redact;
 mod report;
 pub mod restore;
+pub mod rule_controls;
 pub mod rules;
 mod scan;
 mod stream_adapters;
@@ -16,6 +19,10 @@ pub mod stream_restore;
 pub mod types;
 pub mod walk;
 
+#[cfg(test)]
+mod bench_tests;
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod custom_rules_tests;
 #[cfg(test)]
@@ -30,6 +37,8 @@ mod policy_tests;
 mod redact_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+mod rule_controls_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]

@@ -160,10 +160,14 @@ export type ApiCallResult<T> =
 /** Add the fixed `reason` (and rule id) of a privacy policy 400 to its error text. */
 function withPolicyDetail(error: string, body: unknown): string {
   if (typeof body !== 'object' || body === null) return error;
-  const { reason, ruleId } = body as { reason?: unknown; ruleId?: unknown };
+  const { reason, ruleId, field } = body as { reason?: unknown; ruleId?: unknown; field?: unknown };
   if (typeof reason !== 'string' || reason === '') return error;
-  return typeof ruleId === 'string' && ruleId !== ''
-    ? `${error}: custom rule '${ruleId}': ${reason}`
+  if (typeof ruleId === 'string' && ruleId !== '') {
+    return `${error}: custom rule '${ruleId}': ${reason}`;
+  }
+  // A rule-control field (allowlist, disabledRules, ...) is named so the UI can show it under that input.
+  return typeof field === 'string' && field !== ''
+    ? `${error}: field '${field}': ${reason}`
     : `${error}: ${reason}`;
 }
 

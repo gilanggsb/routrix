@@ -8,10 +8,13 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use super::cache::{self, CacheKey};
+use super::catalog;
 use super::custom_rules::{CompiledRules, RULE_ID_PREFIX};
 use super::heuristic;
 use super::pii::{Detectors, TextHit};
 use super::policy::{Action, PrivacyPolicy};
+use super::rule_controls::CompiledControls;
 use super::types::{Category, FieldPath, Finding};
 use super::walk;
 use crate::translate::NormalizedChatRequest;
@@ -26,8 +29,11 @@ fn shared_pii() -> &'static Detectors {
 pub struct RuleSet {
     pii: &'static Detectors,
     custom: CompiledRules,
+    controls: CompiledControls,
     /// The policy the set was built from. It decides which action wins when findings overlap.
     policy: PrivacyPolicy,
+    /// Scan-cache version of `policy`. A different policy never reuses cached hits.
+    version: [u8; 32],
     #[cfg(test)]
     test_detectors: Vec<fn(&str) -> Vec<TextHit>>,
 }
@@ -44,7 +50,9 @@ impl RuleSet {
         Self {
             pii: shared_pii(),
             custom: CompiledRules::default(),
+            controls: CompiledControls::default(),
             policy: PrivacyPolicy::default(),
+            version: cache::policy_version(&PrivacyPolicy::default()),
             #[cfg(test)]
             test_detectors: Vec::new(),
         }
@@ -55,6 +63,14 @@ impl RuleSet {
     pub(super) fn with_test_detector(detector: fn(&str) -> Vec<TextHit>) -> Self {
         let mut rules = Self::built_in();
         rules.test_detectors.push(detector);
+        // A test detector changes what a scan finds, so it must not share cached hits.
+        for (byte, salt) in rules
+            .version
+            .iter_mut()
+            .zip((detector as usize).to_le_bytes())
+        {
+            *byte ^= salt;
+        }
         rules
     }
 
@@ -62,7 +78,9 @@ impl RuleSet {
     pub fn from_policy(policy: &PrivacyPolicy) -> Self {
         Self {
             custom: CompiledRules::build(&policy.custom_rules),
+            controls: CompiledControls::build(&policy.controls),
             policy: policy.clone(),
+            version: cache::policy_version(policy),
             ..Self::built_in()
         }
     }
@@ -73,15 +91,27 @@ impl RuleSet {
     }
 
     /// Hits in one string, sorted by start position. Not deduplicated against known
-    /// credentials.
+    /// credentials. Results are cached per text and policy version (positions only).
     pub fn scan_text(&self, text: &str) -> Vec<TextHit> {
+        let key = CacheKey::new(self.version, text);
+        if let Some(hits) = cache::global().get(&key) {
+            return hits;
+        }
+        let hits = self.scan_text_uncached(text);
+        cache::global().put(key, &hits);
+        hits
+    }
+
+    pub(super) fn scan_text_uncached(&self, text: &str) -> Vec<TextHit> {
         let mut hits = self.pii.scan_text(text);
         hits.extend(heuristic::scan_text(text));
         hits.extend(self.custom.scan_text(text));
+        hits.extend(catalog::scan_text(text));
         #[cfg(test)]
         for detector in &self.test_detectors {
             hits.extend(detector(text));
         }
+        self.controls.retain(text, &mut hits);
         hits.sort_by_key(|hit| (hit.range.start, hit.range.end));
         hits
     }
@@ -103,9 +133,10 @@ impl RuleSet {
     }
 }
 
-/// Higher wins when two findings overlap: credential > custom > heuristic > personal data.
+/// Higher wins when two findings overlap: credential > custom = catalog > heuristic > personal
+/// data.
 fn priority(category: Category, rule_id: &str) -> u8 {
-    if rule_id.starts_with(RULE_ID_PREFIX) {
+    if rule_id.starts_with(RULE_ID_PREFIX) || rule_id.starts_with(catalog::RULE_ID_PREFIX) {
         return 2;
     }
     match category {

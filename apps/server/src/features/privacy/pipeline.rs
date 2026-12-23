@@ -118,6 +118,7 @@ fn shadow_check(
         mode: policy::Mode::Redact,
         categories: std::collections::HashMap::new(),
         custom_rules: Vec::new(),
+        controls: Default::default(),
     };
     let mut copy = req.clone();
     match redact_and_check(&mut copy, findings, &shadow_policy, rules, known) {

@@ -28,9 +28,11 @@ const EMAIL: &str = "planted.person@corp-test.id";
 const NIK: &str = "3201011501900001";
 const CARD: &str = "4111 1111 1111 1111";
 const PROVIDER_SECRET: &str = "prov-secret-0123456789abcdef";
+/// Matches the catalog rule `github-pat`; not part of `user_text()`.
+const CATALOG_SECRET: &str = "ghp_Zk3Qw8Lm2Xv9Rt5Yb7Nc4Hd6Jf1Sg0Pa8UeK";
 
-fn planted() -> [&'static str; 4] {
-    [EMAIL, NIK, CARD, PROVIDER_SECRET]
+fn planted() -> [&'static str; 5] {
+    [EMAIL, NIK, CARD, PROVIDER_SECRET, CATALOG_SECRET]
 }
 
 fn user_text() -> String {
@@ -234,6 +236,7 @@ async fn finish(f: Fixture) {
 }
 
 mod block_and_log_tests;
+mod catalog_tests;
 mod metadata_combo_tests;
 mod preview_tests;
 mod provider_streams;

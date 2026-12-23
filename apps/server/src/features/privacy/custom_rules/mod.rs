@@ -41,6 +41,8 @@ pub struct RuleError {
     /// Rule id when it is known and safe to show.
     pub rule_id: Option<String>,
     pub reason: &'static str,
+    /// Policy field that is invalid, set for errors outside the custom rules.
+    pub field: Option<&'static str>,
 }
 
 impl RuleError {
@@ -48,21 +50,32 @@ impl RuleError {
         Self {
             rule_id: rule_id.map(str::to_owned),
             reason,
+            field: None,
+        }
+    }
+
+    /// An invalid policy field (for example `allowlist.regex`) with a fixed reason.
+    pub fn field(field: &'static str, reason: &'static str) -> Self {
+        Self {
+            rule_id: None,
+            reason,
+            field: Some(field),
         }
     }
 
     /// Short text for logs and API errors.
     pub fn message(&self) -> String {
-        match &self.rule_id {
-            Some(id) => format!("custom rule '{id}': {}", self.reason),
-            None => format!("custom rules: {}", self.reason),
+        match (&self.rule_id, self.field) {
+            (Some(id), _) => format!("custom rule '{id}': {}", self.reason),
+            (None, Some(field)) => format!("{field}: {}", self.reason),
+            (None, None) => format!("custom rules: {}", self.reason),
         }
     }
 }
 
 /// Compiles a rule regex with the size limits. ASCII mode first; a pattern that needs
 /// Unicode (for example `.`) is compiled in Unicode mode, still under the size limits.
-fn compile_regex(pattern: &str) -> Option<Regex> {
+pub(crate) fn compile_regex(pattern: &str) -> Option<Regex> {
     let build = |unicode: bool| {
         RegexBuilder::new(pattern)
             .unicode(unicode)

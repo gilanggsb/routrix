@@ -17,6 +17,7 @@ fn redact_policy() -> PrivacyPolicy {
         mode: Mode::Redact,
         categories: std::collections::HashMap::new(),
         custom_rules: Vec::new(),
+        controls: Default::default(),
     }
 }
 

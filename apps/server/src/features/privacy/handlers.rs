@@ -109,6 +109,7 @@ fn invalid_rules_response(error: custom_rules::RuleError) -> Response {
         Json(json!({
             "error": "invalid privacy policy",
             "ruleId": error.rule_id,
+            "field": error.field,
             "reason": error.reason,
         })),
     )
