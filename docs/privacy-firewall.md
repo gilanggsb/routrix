@@ -2,7 +2,7 @@
 
 Dec 21, 2026 · @Gilang
 
-Routrix can act as a privacy firewall with a single redaction point. Every inference request is already converted to `NormalizedChatRequest` before it is rendered to the provider format, so detection and placeholder replacement go there, and the original values are restored on the response path (JSON and SSE). Phases 1 and 2 use the Betterleaks secret catalog (508 rules) plus custom Indonesian personal-data patterns, all inside the Rust binary, for about 40 to 65 MB of extra RAM and about 2 ms per 100 KB prompt.
+Routrix can act as a privacy firewall with a single redaction point. Every inference request is already converted to `NormalizedChatRequest` before it is rendered to the provider format, so detection and placeholder replacement go there, and the original values are restored on the response path (JSON and SSE). Phases 1 and 2 use custom Indonesian personal-data patterns and the credentials Routrix knows. Phase 3a adds a key-shape heuristic and custom rules. Phase 3b adds the Betterleaks secret catalog (509 rules). All of it runs inside the Rust binary, with about 4 ms per 100 KB prompt in a release build (see Performance).
 
 This document refers to branch `development` at commit `d75ffba`.
 
@@ -188,11 +188,12 @@ Events that carry the full text (`response.output_text.done`, `response.output_i
 
 Gitleaks now only takes security patches, and its author moved to Betterleaks (MIT). The catalog is used as is, without running its Go code.
 
-- **Source:** `config/betterleaks.toml` from commit `774597e9e5bc6ea4216babd67abcedaafbbb22f5`, copied into the repo (for example `apps/server/assets/privacy/betterleaks.toml`) with its license. Updates go through a script that pulls a new commit, and the diff is reviewed.
-- **Content:** 508 rules with regex and 681 keywords.
+- **Source:** `config/betterleaks.toml` from commit `774597e9e5bc6ea4216babd67abcedaafbbb22f5`, copied as is into the repo at `apps/server/assets/privacy/betterleaks.toml`, with `LICENSE-betterleaks` next to it. The binary embeds it with `include_str!`. To update, run `scripts/update-betterleaks-catalog.sh` (it pulls a new commit) and review the diff. `scripts/extract-betterleaks-cases.py` rebuilds the test cases in `apps/server/tests/fixtures/betterleaks-cases.json`.
+- **Content:** 509 rules, 459 rule filters, and 1 global filter. A catalog test pins these counts, so an update must change them on purpose.
 - **Prefilter:** Aho-Corasick over all keywords (case-insensitive). Only rules whose keywords appear run their regex.
-- **Regex:** `regex::bytes::RegexBuilder` with `.unicode(false)`, which matches the ASCII semantics of RE2 in Go. In the default Unicode mode, 4 rules exceed the size limit and RAM rises to about 690 MB. In ASCII mode, the 508 rules compile in about 0.2 seconds with about 39 MB extra. Regexes compile lazily when their keyword first hits.
-- **Filters:** 460 rules have a `FilterExpr`, and 125 of them use `tokenRatio` (secret length divided by the cl100k token count, dropped at 2.5 or more). `failsTokenEfficiency` also drops candidates that contain a 5-letter English word (for strings under 12 characters, the threshold is 2.1 if there is a 4-letter word). This needs `tiktoken-rs` cl100k\_base and the Betterleaks word list.
+- **Regex:** `regex::bytes::RegexBuilder` with `.unicode(false)`, which matches the ASCII semantics of RE2 in Go. In the default Unicode mode, 4 rules exceed the size limit and RAM rises to about 690 MB. In ASCII mode, the rules compile in about 0.2 seconds with about 39 MB extra. Regexes compile lazily when their keyword first hits.
+- **Filters:** 459 rules have a `FilterExpr`, plus one global filter. Many of them use `tokenRatio` (secret length divided by the cl100k token count, dropped at 2.5 or more). The token count comes from `tiktoken-rs` with the cl100k\_base data embedded in the binary, so it works offline.
+- **Word list:** Betterleaks has a `failsTokenEfficiency` function that uses an English word list. No catalog filter calls it (a test asserts 0 uses), so the word list is not vendored.
 
 `tokenRatio` values tested in Rust:
 
@@ -204,9 +205,18 @@ Gitleaks now only takes security patches, and its author moved to Betterleaks (M
 | random GitHub token | 1.03 | kept |
 | 32-character hex | 1.00 | kept |
 
-`FilterExpr` is written in the Betterleaks expression language (`internal/exprruntime`). The first implementation step is an inventory of the functions those 460 expressions use, then an implementation in Rust. Rules with expressions that are not supported yet still run, but are lowered to `log_only` until supported, so they do not cause false redactions.
+`FilterExpr` is written in the Betterleaks expression language (`internal/exprruntime`, based on expr-lang). Routrix evaluates a Rust subset of it (`catalog/expr/`). A catalog test parses every filter. Rules with a filter that the subset does not support still run, but are lowered to `log_only`, so they cannot cause false redactions. Eight rules are in this group: `box-api-access-token`, `generic-password`, `github-legacy-oauth-client-id`, `github-legacy-oauth-client-secret` (these need `fragment_raw`), `generic-api-key` (a map closure), `mapbox-api-token`, `mapbox-secret-token`, and `upstash-developer-api-key.1` (`fromBase64` and `%`).
 
-Validation has started: 1,766 test cases were extracted statically from `rules/*.go` (Match and NoMatch literals). Rust regex results are identical to Go in both modes. Regex alone finds 923 of 936 expected Matches, while 208 of 830 NoMatches are still caught by regex and only disappear after filtering. This suite goes into CI as a catalog test, with the target that all Matches pass and all NoMatches are clean after filtering.
+Component rules (multi-part rules with `components`, 47 in the catalog) are not supported either. They run as `log_only`, as do their `skipReport` helper rules. The Betterleaks `validate`, `analyze`, and `revoke` features (live checks against the vendor) never run.
+
+The upstream allowlist holds example-looking Google keys. GitHub push protection may flag the vendored file. Maintainers should expect this when they update the catalog.
+
+Validation: 1,766 test cases were extracted from `rules/*.go` (Match and NoMatch literals) into `apps/server/tests/fixtures/betterleaks-cases.json`. Rust regex results are identical to Go in both modes. The suite runs in CI through the real detector (`catalog/suite_tests.rs`):
+
+- Match: 906 of 906 are found.
+- NoMatch: 755 of 779 are dropped. The 24 that remain come from 10 named rules, and every one of them is `log_only` (a test checks this), so they cannot redact or block. The list with reasons is in `suite_tests.rs`.
+
+Rule ids are `catalog-<id>` (for example `catalog-github-pat`), category `secret`. The report key in request details is `secret:catalog-<id>`. A catalog rule follows the `secret` action of the policy, so it may block. The key-shape heuristic never blocks (see above).
 
 Alternatives considered: Kingfisher (MongoDB, Rust, Apache-2.0) imports the Betterleaks catalog plus about 83 rules of its own and can be an extra source later. TruffleHog was rejected (AGPL, detectors are Go code), secrets-patterns-db was rejected (beta, conflicting license), detect-secrets was rejected (27 Python plugins).
 
@@ -259,12 +269,13 @@ Status: shipped in phase 3a. It catches vendor keys that have no catalog rule an
 Regex (applied to every scanned string):
 
 ```
-\b[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,10}){0,2}[-_]([A-Za-z0-9]{20,})\b
+\b[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,10}){0,2}?[-_]([A-Za-z0-9]{8,}(?:[-_][A-Za-z0-9]{8,})*)\b
 ```
 
 The shape alone matches many identifiers, so a hit must pass these filters:
 
-- The value (capture group 1) is at least 20 characters.
+- The value (capture group 1) has at least 20 letters and digits, not counting `-` and `_`.
+- If the value has `-` or `_` inside, every piece between separators needs a letter plus a digit or mixed case. Words, dates, and numbers in kebab-case or snake\_case names do not count.
 - The value mixes letters and digits. Letters only (a long word) and digits only (a number) are dropped. The exception is an all-hex value of 24 or more characters.
 - The Shannon entropy of the value is at least 3.0 bits per character.
 - The match is not next to `/`, `+`, or `\` (paths, URL segments, base64 runs).
@@ -274,16 +285,15 @@ Behavior:
 - Rule id `heuristic-key-shape`, category `secret`. There is no keyword prefilter: the regex runs on all text.
 - The action follows the `secret` category. A heuristic finding is never blocked: if the category action is `block`, the finding is redacted instead, because it is a guess. `log_only` and `redact` apply as set.
 - The Recommended preset sets `secret` to `redact`, so heuristic hits are replaced by `<RTX_SECRET_n>`.
-- The Make custom rule button and heuristic prefix table from the original design are not built yet.
-
-Known limit: the random part only allows letters and digits. A key that has `-` or `_` inside the random part can match only up to the first separator, so only a part of it is redacted. Add a custom rule for such a vendor.
+- A heuristic finding in Test text has a Make custom rule button (see Settings card). The heuristic prefix table from the original design is not built yet.
+- A random part with `-` or `_` inside is matched whole (fixed after phase 3a, which stopped at the first separator).
 
 ### Categories `credential` and `secret`
 
 Both categories use the placeholder `<RTX_SECRET_n>`, but they come from different sources:
 
 - `credential`: values Routrix knows exactly (provider keys and Routrix API keys, rule id `routrix-known-credential`). Recommended preset: `block`.
-- `secret`: keys and tokens found by shape (the heuristic) or by custom rules. Routrix does not know them. Recommended preset: `redact`.
+- `secret`: keys and tokens found by the Betterleaks catalog (`catalog-<id>`), by shape (the heuristic), or by custom rules. Routrix does not know them. Recommended preset: `redact`.
 
 Default policy: every category `log_only`.
 
@@ -292,7 +302,7 @@ Default policy: every category `log_only`.
 Several detectors can match the same text. Findings that overlap in one field are merged into one finding per merged span (`dedupe_findings` in `rules.rs`):
 
 1. The winner has the strictest action under the policy (block, then redact, then log only), so a weak rule never downgrades a block.
-2. Tie: priority `credential` > custom rules and other `secret` rules > heuristic > personal data (PII).
+2. Tie: priority `credential` > custom rules = catalog rules > heuristic > personal data (PII).
 3. Tie: the longest match, then the earliest finding.
 
 The winner's range grows to cover the whole merged span, so no fragment of a loser stays in the text.
@@ -316,6 +326,23 @@ The Settings card (phase 1 and 2) now has:
 - A `secret` row in the category table, next to the other categories.
 - A custom rules editor: list of rules, and a form with id, keywords (one per line), regex, category, and enabled. The Recommended preset does not touch custom rules.
 - A Test text box: paste text, press scan, and see the findings with ranges, categories, rule ids, and actions. It sends the unsaved rules from the editor, so a rule can be tested before saving.
+- A rule controls section (phase 3b): lists of disabled catalog rule ids, allowed values, and allowed patterns. `ruleActions` has no UI yet; set it through the settings API.
+- Catalog findings show a source label “Catalog · `<id>`” in Test text only. Usage shows category counts only.
+- A Make custom rule button on heuristic and catalog findings in Test text. It opens the rule form with a draft: the keyword is the short prefix of the finding (up to 24 characters) and the regex is that prefix plus a shape of the rest. The draft never contains the full secret value.
+- A regex that does not compile shows its error under the regex field.
+
+### Rule controls
+
+Rule controls are part of the `privacyFirewall` settings value. Code: `rule_controls.rs`.
+
+- `disabledRules`: a list of rule ids. A catalog rule can be written with or without the `catalog-` prefix (`generic-api-key` or `catalog-generic-api-key`). A disabled rule never reports. `routrix-known-credential` cannot be disabled, and credential findings are never dropped by controls.
+- `allowlist`: `{"literals": [...], "regex": [...]}`. A finding is dropped when its text equals a literal, or when a regex matches inside it (searched, not anchored). Regexes compile like custom rule regexes.
+- `ruleActions`: a map from rule id to `log_only`, `redact`, or `block`. It replaces the category action for that rule. `routrix-known-credential` cannot be set. A catalog rule that runs as `log_only` (unsupported filter or component rule) stays `log_only` whatever the action says.
+- Default: `generic-api-key` is `log_only`, because it fires on ordinary code. A `ruleActions` entry overrides this.
+
+Limits: 200 rule ids in `disabledRules`, 200 entries in `ruleActions`, 200 literals, 100 regexes, 80 bytes per rule id, 500 bytes per literal or regex.
+
+Save is strict. A bad value returns 400 with `{"error": "invalid privacy policy", "ruleId": ..., "field": ..., "reason": ...}`. `field` is one of `disabledRules`, `allowlist`, `allowlist.literals`, `allowlist.regex`, or `ruleActions`. `reason` is a fixed text, for example `too many entries`, `credential rules cannot be disabled`, `invalid regex`, `unknown action`. It never holds an entry text.
 
 ### Personal data: own patterns
 
@@ -333,7 +360,7 @@ NPWP can be added with its format pattern. Bank account numbers have no reliable
 
 ### False positives in code
 
-Long hashes (git SHAs, lockfile checksums), UUIDs, and base64 data often look like secrets. Mitigations: the `tokenRatio` filter, known noisy rules (for example `generic-api-key`) set to `log_only` by default, and a per-key allowlist of literals or regexes.
+Long hashes (git SHAs, lockfile checksums), UUIDs, and base64 data often look like secrets. Mitigations: the `tokenRatio` filter, known noisy rules (for example `generic-api-key`) set to `log_only` by default, the allowlist of literals or regexes (global for now, per key in phase 4), and `disabledRules` or `ruleActions` for one catalog rule.
 
 ## Policy
 
@@ -344,6 +371,7 @@ Policy shape (JSON):
   "mode": "redact",
   "categories": {"credential": "block", "secret": "redact", "email": "redact", "phone": "redact", "nik": "redact", "card": "redact", "ip": "log_only"},
   "disabledRules": ["generic-api-key"],
+  "ruleActions": {"github-pat": "block"},
   "allowlist": {"literals": ["support@perusahaan.co.id"], "regex": ["^sk-test-"]},
   "customRules": [{"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret", "enabled": true}],
   "systemHint": true,
@@ -427,36 +455,41 @@ General runbook:
 
 ## Performance
 
-Prototype measurements in a cloud sandbox (4 cores) with the Aho-Corasick prefilter, ASCII regex, and the tokenizer filter:
+Release-build measurements of the shipped catalog (manual benchmarks in `apps/server/src/features/privacy/bench_tests.rs`, run with `--release` and `--ignored`; numbers vary with machine load):
 
-| Prompt size | Scan time | Rules run |
-| --- | --- | --- |
-| 100 KB of code | about 2 ms | 12 |
-| 1 MB | about 33 ms | 24 |
+| Prompt size | Scan time |
+| --- | --- |
+| 100 KB of code | about 3.5 to 4 ms (one run under load: 7.5 ms) |
+| 1 MB | about 34 to 69 ms |
+| 32 MiB | about 0.8 to 1.4 s |
 
-RAM after loading the catalog and tokenizer is about 62 to 65 MB, startup 0.26 seconds. For comparison, the current Routrix image is 57.5 MB and RAM is about 20 to 60 MiB after login. All four planted fake secrets were found, and the tokenizer dropped 2 false candidates. The image size increase is not measured yet.
+The detector (catalog, Aho-Corasick, filters) loads on first use and takes about 17 to 22 ms. The release binary is about 15.4 MB after the catalog and tokenizer were added. The size before was not measured cleanly, so the increase is not known.
 
-Planned optimizations:
+The earlier prototype (cloud sandbox, 4 cores) measured about 2 ms per 100 KB, 62 to 65 MB of RAM after loading the catalog and tokenizer, and a 0.26 second startup. The RAM figures are not re-measured for the shipped code.
 
-- **Lazy regex compilation:** regexes compile when their keyword first appears, so startup and initial RAM are smaller.
-- **Per-message cache:** agents resend the whole conversation every turn. An in-memory LRU cache keyed by the SHA-256 of the message content plus the catalog and policy versions stores the list of ranges (offset, length, type), without values. Old messages are not scanned again. Limit, for example, 16 MB.
-- **Large bodies:** scans above about 256 KB run through `spawn_blocking` so tokio workers are not held. The 32 MiB maximum body is expected to take about 1 second without the cache.
+CI guard: the test `catalog_100kb_scan_within_budget` runs in a debug build. A cold 100 KB scan must take under 500 ms, and a cache hit under 50 ms. The release benchmark `bench_100kb_under_5ms` asserts under 5 ms but is ignored by default, because it needs a release build and a quiet machine.
+
+Optimizations in place:
+
+- **Lazy compilation:** the detector, each regex, and the tokenizer load on first use, so startup and initial RAM are smaller.
+- **Per-message cache** (`cache.rs`): agents resend the whole conversation every turn. A shared in-memory LRU cache keyed by the SHA-256 (`ring`) of the message text plus a hash of the policy (a policy or custom rule change gives a new version) stores the list of hits (category, rule id, byte range). It never stores the text or a matched value. Old messages are not scanned again. The size is bounded at 16 MB.
+- **Large bodies:** scans above 256 KB run through `spawn_blocking` so tokio workers are not held (`pipeline.rs`). The 32 MiB maximum body takes about 1 second without the cache.
 
 More on CPU and latency:
 
 - `off` mode adds no cost: scanning and restore are skipped entirely.
 - The parse-once refactor reduces work on failover, because the request is no longer parsed again per candidate.
 - Streaming restore only holds a buffer of about 32 bytes per channel.
-- A benchmark of 100 KB under 5 ms becomes a CI guard.
+- The 100 KB CI guard is a debug-build budget (see above).
 
 ### RAM
 
 | Component | Estimate | Notes |
 | --- | --- | --- |
 | Catalog regexes (ASCII) | up to about 39 MB | Compiled lazily, so much smaller at first |
-| cl100k tokenizer for `tokenRatio` | about 20 MB | The rest of the measured 62 to 65 MB total. Loaded lazily when a `tokenRatio` rule first hits |
+| cl100k tokenizer for `tokenRatio` | about 20 MB (prototype) | The rest of the prototype's 62 to 65 MB total. Loaded lazily when a `tokenRatio` rule first hits |
 | Routrix credentials, custom rules, heuristic | under 1 MB | Small automata |
-| Per-message LRU cache | at most 16 MB | Configurable |
+| Per-message LRU cache | at most 16 MB | Fixed bound in `cache.rs` |
 | Per request: redacted text and `RedactionMap` | the size of the request text | Temporary. A 32 MiB body means about 32 MiB extra while the request runs |
 
 ### Logs
@@ -486,7 +519,7 @@ Privacy design:
 
 ### Storage
 
-- Binary and image: the Betterleaks TOML, the cl100k BPE file (about 1.7 MB), and the word list. Estimated 3 to 5 MB extra, not measured yet.
+- Binary and image: the Betterleaks TOML and the cl100k BPE data. The word list is not included. The release binary is about 15.4 MB; the increase over the old binary is not measured.
 - Settings and custom rules: a few KB in the `settings` table.
 - Database: about 200 to 500 bytes per request in `requestDetails`, plus aggregate tables that grow per day, per key, and per rule, not per request.
 
@@ -499,7 +532,7 @@ Detection ships first, so false-positive data comes from real traffic before any
 | 1. Detection | Parse-once refactor, `privacy` module, EMAIL, PHONE, NIK, CARD, IP patterns, credentials known to Routrix, global policy with `off`, `log_only`, `block`, request detail records, error-preview scrub, Settings card with warning and confirmation dialog, Usage badge, fix for `tool_calls` in the OpenAI Chat stream fallback. Plan: `.grimoire/plans/20261221-01-privacy-firewall-phase1.md` | No planted value in the DB or logs in any mode, `block` sends nothing upstream, existing gateway tests unchanged |
 | 2. Reversible redaction | Placeholders, `RedactionMap`, restorer for JSON and SSE in 3 client formats, runtime guards, `onGuardFailure`, shadow round-trip check in `log_only`, system hint | Round trip for 3 client formats times 3 provider formats, streams split at every byte position, `proptest` round trip |
 | 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and Test text. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
-| 3b. Secret catalog | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken (`failsTokenEfficiency`), `FilterExpr` inventory and implementation, per-message cache | 1,766-case suite in CI, 100 KB benchmark under 5 ms |
+| 3b. Secret catalog (done) | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken, `FilterExpr` evaluator (Rust subset), per-message cache, rule controls (`disabledRules`, `allowlist`, `ruleActions`), Make custom rule on catalog findings. Plan: `.grimoire/plans/20261222-04-privacy-firewall-phase3b.md` | 1,766-case suite in CI (all Matches found, 24 NoMatch hits left in 10 log-only rules), 100 KB debug budget test, release benchmark |
 | 4. Per-key policy and Privacy page | Schema v8 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job | Migration and import tests, Findings tab reads only aggregate tables |
 | 5. Optional NER and tuning | `Detector` trait for external detectors (Presidio HTTP adapter or GLiNER through `gline-rs` behind a Cargo feature), looser placeholder matching, noisy-rule tuning | Indonesian names and addresses, RAM and latency measured, request detail data from real use |
 
