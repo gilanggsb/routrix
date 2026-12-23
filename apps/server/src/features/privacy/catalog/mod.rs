@@ -1,5 +1,8 @@
 //! Vendored Betterleaks rule catalog (embedded, parsed once per process).
 
+// The detector (T5) is the first caller of the filter language.
+#[allow(dead_code)]
+pub(crate) mod expr;
 mod load;
 
 #[cfg(test)]
