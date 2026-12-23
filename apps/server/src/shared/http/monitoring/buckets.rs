@@ -343,12 +343,20 @@ mod tests {
         }
         assert_eq!(window.start(10, "model-seven"), OTHER_MODEL_KEY);
         assert_eq!(window.start(10, "model-eight"), OTHER_MODEL_KEY);
-        assert_eq!(window.start(10, "vendor/custom-model"), "vendor/custom-model");
+        assert_eq!(
+            window.start(10, "vendor/custom-model"),
+            "vendor/custom-model"
+        );
 
         let history = window.history(10);
         assert!(history.valid(10));
         assert_eq!(history.models.len(), MAX_MODEL_SERIES + 1);
-        assert!(history.models.iter().any(|s| s.model == "vendor/custom-model"));
+        assert!(
+            history
+                .models
+                .iter()
+                .any(|s| s.model == "vendor/custom-model")
+        );
         let other = history
             .models
             .iter()
@@ -375,7 +383,11 @@ mod tests {
 
         let mut window = ConcurrencyWindow::default();
         for name in unsafe_names {
-            assert_eq!(window.start(5, name), OTHER_MODEL_KEY, "expected other for {name:?}");
+            assert_eq!(
+                window.start(5, name),
+                OTHER_MODEL_KEY,
+                "expected other for {name:?}"
+            );
             window.finish(5, OTHER_MODEL_KEY);
         }
         let (_, per_model) = window.snapshot(5);
