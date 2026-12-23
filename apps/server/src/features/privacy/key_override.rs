@@ -1,8 +1,7 @@
 //! Shape check for the per-key privacy override stored in `apiKeys.privacyPolicy`.
 //!
 //! The override holds only the fields a key may change. The allowlist and the custom
-//! rules stay global. `onGuardFailure` is checked here as a plain string until the
-//! policy type gets its own field.
+//! rules stay global. Every field is checked by the shared policy parser.
 
 use serde_json::{Map, Value};
 
@@ -16,8 +15,6 @@ pub const KEY_OVERRIDE_FIELDS: [&str; 5] = [
     "ruleActions",
     "onGuardFailure",
 ];
-
-const GUARD_FAILURE_VALUES: [&str; 2] = ["fail_closed", "fail_open"];
 
 fn shape(reason: &'static str) -> RuleError {
     RuleError {
@@ -39,14 +36,6 @@ pub fn validate_key_override(value: &Value) -> Result<(), RuleError> {
         return Err(shape("unknown privacyPolicy field"));
     }
     let mut probe: Map<String, Value> = object.clone();
-    if let Some(guard) = probe.remove("onGuardFailure") {
-        let valid = guard
-            .as_str()
-            .is_some_and(|text| GUARD_FAILURE_VALUES.contains(&text));
-        if !valid {
-            return Err(shape("unknown onGuardFailure"));
-        }
-    }
     // The shared parser requires a mode; an override may leave it out.
     probe
         .entry("mode")

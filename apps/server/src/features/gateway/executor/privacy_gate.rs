@@ -8,6 +8,7 @@ use crate::{
     db::Database,
     features::privacy::{
         self, PrivacyReport, RedactionMap, RedactionOutcome, RuleSet, known::KnownCredentials,
+        policy::GuardFailure,
     },
     shared::console_log::{LogEntry, console_log},
     shared::http::{ActivePrivacy, ProductionState, map_db_error},
@@ -27,6 +28,8 @@ pub(super) struct PrivacyScan {
     pub(super) redaction_map: Arc<RedactionMap>,
     pub(super) known: KnownCredentials,
     pub(super) rules: Arc<RuleSet>,
+    /// A guard failed and the policy says `fail_open`: the original request is sent.
+    pub(super) guard_failed_open: bool,
 }
 
 /// Scans and redacts the request in place, before the upstream body is rendered from it.
@@ -50,11 +53,13 @@ pub(super) async fn scan_request_privacy(
             Ok(None) => (None, Arc::default()),
             Err(response) => return Err(response),
         };
+    let guard_failed_open = guard_failed_open(&active, privacy.as_ref());
     Ok(PrivacyScan {
         privacy,
         redaction_map,
         known,
         rules: active.rules.clone(),
+        guard_failed_open,
     })
 }
 
@@ -62,7 +67,7 @@ pub(super) async fn scan_request_privacy(
 pub(super) async fn reject_on_privacy(ctx: &ExecutionContext<'_>) -> Option<Response> {
     let report = ctx.privacy.as_ref()?;
     log_privacy_findings(ctx, report);
-    if report.guard_error.is_some() {
+    if report.guard_error.is_some() && !ctx.guard_failed_open {
         return Some(record_privacy_guard_failure(ctx, report).await);
     }
     if report.blocked {
@@ -86,7 +91,24 @@ async fn scan_privacy(
     if let Err(error) = known.confirm_gateway_keys(db, normalized).await {
         return Err(map_db_error(error).into_response());
     }
-    Ok(privacy::evaluate_request(policy, active.rules.clone(), known, normalized).await)
+    // A failed guard can leave the request half redacted. `fail_open` sends the original.
+    let original = (policy.on_guard_failure == GuardFailure::FailOpen).then(|| normalized.clone());
+    let outcome = privacy::evaluate_request(policy, active.rules.clone(), known, normalized).await;
+    Ok(match (outcome, original) {
+        (Some(outcome), Some(original)) if outcome.report.guard_error.is_some() => {
+            *normalized = original;
+            Some(RedactionOutcome {
+                report: outcome.report,
+                map: RedactionMap::default(),
+            })
+        }
+        (outcome, _) => outcome,
+    })
+}
+
+fn guard_failed_open(active: &ActivePrivacy, report: Option<&PrivacyReport>) -> bool {
+    active.policy.on_guard_failure == GuardFailure::FailOpen
+        && report.is_some_and(|report| report.guard_error.is_some())
 }
 
 /// One console line per request with findings. Category counts only, never values.
@@ -116,6 +138,9 @@ fn log_privacy_findings(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
 /// the request id, stage, reason, field path, and category. Never a value.
 fn log_privacy_warning(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
     let (label, error) = match (&report.guard_error, &report.shadow) {
+        (Some(error), _) if ctx.guard_failed_open => {
+            ("privacy check failed, original sent (fail_open)", error)
+        }
         (Some(error), _) => ("request rejected, privacy check failed", error),
         (None, Some(shadow)) => match &shadow.error {
             Some(error) => ("shadow redaction check failed, original sent", error),

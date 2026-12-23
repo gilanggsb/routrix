@@ -237,6 +237,7 @@ async fn finish(f: Fixture) {
 
 mod block_and_log_tests;
 mod catalog_tests;
+mod guard_failure_policy_tests;
 mod metadata_combo_tests;
 mod preview_tests;
 mod provider_streams;
