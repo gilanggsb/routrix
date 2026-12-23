@@ -21,6 +21,7 @@ pub const SETTINGS: &str = "/api/settings";
 pub const SETTINGS_DATABASE: &str = "/api/settings/database";
 
 pub const PRIVACY_SCAN: &str = "/api/privacy/scan";
+pub const PRIVACY_FINDINGS: &str = "/api/privacy/findings";
 
 pub const PROVIDERS: &str = "/api/providers";
 pub const PROVIDER_BY_ID: &str = "/api/providers/{id}";
