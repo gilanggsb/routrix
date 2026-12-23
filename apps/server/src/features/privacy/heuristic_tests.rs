@@ -83,6 +83,29 @@ fn ignores_things_that_only_look_like_keys() {
     }
 }
 
+#[test]
+fn catches_separators_inside_the_random_part() {
+    let multi = format!("sk-proj-{}-{}", fake(ALNUM, 24, 20), fake(ALNUM, 20, 21));
+    let snake = format!("wz_live_{}-{}", fake(ALNUM, 17, 22), fake(ALNUM, 14, 23));
+    for key in [multi, snake] {
+        assert_eq!(hits(&format!("use {key} now")), vec![key.clone()]);
+    }
+}
+
+#[test]
+fn separated_words_and_ids_stay_clean() {
+    let samples = [
+        "my-component-v2-release-candidate-build-2024-final".to_owned(),
+        "snake_case_function_name_with_many_parts_and_v2_suffix".to_owned(),
+        "see /docs/getting-started-with-the-api-v2-reference-guide-2024 now".to_owned(),
+        "https://example.com/posts/how-to-use-rust-2024-edition-features-today".to_owned(),
+        "build-20241201-20241202-20241203".to_owned(),
+    ];
+    for sample in samples {
+        assert!(hits(&sample).is_empty(), "false positive in {sample}");
+    }
+}
+
 fn request(content: &str) -> NormalizedChatRequest {
     NormalizedChatRequest {
         model: "m".into(),
