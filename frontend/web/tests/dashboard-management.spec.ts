@@ -213,7 +213,17 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await updatedConnRow.getByRole('button', { name: 'Edit' }).click();
   await expect(page.locator('#conn-base-url')).toHaveValue(movedBaseUrl);
   await expect(reauthField).toHaveCount(0);
+
+  // A save error shows inside the form, keeps the input, and is gone after Cancel.
+  await page.locator('#conn-base-url').fill('https://missing.invalid/v1');
+  await page.locator('#conn-api-key').fill('typed-before-error');
+  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Could not find this host');
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await expect(page.locator('#conn-base-url')).toHaveValue('https://missing.invalid/v1');
+  await expect(page.locator('#conn-api-key')).toHaveValue('typed-before-error');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 
   // Available Models card: manual Add + Delete model under provider prefix and Import button availability.
   await expect(page.getByRole('button', { name: 'Import from /models' })).toBeEnabled();
@@ -239,6 +249,15 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Test Node' })).toBeVisible();
   await expect(page.getByText('prefix: uinode')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('#node-base-url').fill('https://missing.invalid/v1');
+  await page.getByRole('button', { name: 'Save Node' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Could not find this host');
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await expect(page.locator('#node-base-url')).toHaveValue('https://missing.invalid/v1');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 
   // Node delete uses the same password step. The server answers are mocked, so the node stays.
   await page.route('**/api/provider-nodes/*', async (route) => {

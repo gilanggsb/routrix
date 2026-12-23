@@ -25,6 +25,7 @@
     defaultBaseUrl?: string;
     providerOptions?: ReadonlyArray<ProviderOption>;
     busy: boolean;
+    errorMsg: string;
     onsubmitConnection: (
       payload: ProviderConnectionPayload,
       reauthPassword: string
@@ -42,6 +43,7 @@
       defaultBaseUrl: d.defaultBaseUrl
     })),
     busy,
+    errorMsg,
     onsubmitConnection,
     oncancel
   }: Props = $props();
@@ -97,8 +99,8 @@
     const password = reauthPassword;
     reauthPassword = '';
     reauth = await onsubmitConnection(payload, password);
-    // The retry with the password must send the same key, so it stays while the step is open.
-    if (!reauth) draft.apiKey = '';
+    // A retry must send the same key, so it stays until the save succeeds.
+    if (!reauth && !errorMsg) draft.apiKey = '';
   }
 
   async function handleTestConnection() {
@@ -151,6 +153,12 @@
         error={reauth.error}
         disabled={busy}
       />
+    </div>
+  {/if}
+
+  {#if errorMsg}
+    <div class="span-all">
+      <StatusBanner {errorMsg} />
     </div>
   {/if}
 

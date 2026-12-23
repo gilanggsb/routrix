@@ -158,6 +158,14 @@ pub(crate) fn map_db_error(error: DbError) -> ApiError {
     }
 }
 
+/// For URLs an admin typed: a host that does not resolve is named as the problem.
+pub(crate) fn map_url_check_error(error: OutboundError) -> ApiError {
+    match error {
+        OutboundError::DnsFailed => ApiError::HostNotFound,
+        other => map_outbound_error(other),
+    }
+}
+
 pub(crate) fn map_outbound_error(error: OutboundError) -> ApiError {
     match error {
         OutboundError::UnsafeUrl => ApiError::InvalidInput,

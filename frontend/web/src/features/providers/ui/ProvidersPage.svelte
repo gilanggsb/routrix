@@ -87,7 +87,10 @@
 </script>
 
 <div class="providers-page">
-  <StatusBanner errorMsg={providersState.ui.errorMsg} notice={providersState.ui.notice} />
+  <StatusBanner
+    errorMsg={providersState.formOpen ? '' : providersState.ui.errorMsg}
+    notice={providersState.ui.notice}
+  />
 
   {#if selectedProviderId}
     {#if providersState.loading && !selectedCard}
@@ -168,6 +171,7 @@
       defaultBaseUrl={providersState.connectionDefaultBaseUrl}
       providerOptions={providersState.providerFormOptions}
       busy={providersState.ui.busy}
+      errorMsg={providersState.ui.errorMsg}
       onsubmitConnection={providersState.saveConnection}
       oncancel={providersState.closeConnectionModal}
     />
@@ -182,6 +186,7 @@
       editing={providersState.editingNode}
       defaultType={providersState.defaultNodeType}
       busy={providersState.ui.busy}
+      errorMsg={providersState.ui.errorMsg}
       onsubmitNode={providersState.saveNode}
       oncancel={providersState.closeNodeModal}
     />

@@ -11,7 +11,7 @@ use crate::shared::{
     db_core::Database,
     http::{
         ApiError, ProductionState, authorize_mutation, map_db_error, map_outbound_error,
-        opt_json_non_empty_str, req_json_str, request_json,
+        map_url_check_error, opt_json_non_empty_str, req_json_str, request_json,
     },
     keys::ExternalKeyProvider,
     outbound::{OutboundRequest, PinnedTarget},
@@ -136,7 +136,7 @@ async fn resolve_validation_target(
         .outbound
         .validate_target(&target_url)
         .await
-        .map_err(map_outbound_error)?;
+        .map_err(map_url_check_error)?;
     Ok((pinned_target, request_headers))
 }
 
@@ -156,7 +156,7 @@ async fn resolve_node_validation_url(
             .outbound
             .validate_target(proxy_url)
             .await
-            .map_err(map_outbound_error)?;
+            .map_err(map_url_check_error)?;
     }
     Ok(req_json_str(node_obj, "baseUrl")?.to_owned())
 }
@@ -179,7 +179,7 @@ async fn resolve_connection_validation_url(
             .outbound
             .validate_target(proxy_url)
             .await
-            .map_err(map_outbound_error)?;
+            .map_err(map_url_check_error)?;
     }
     if let Some(api_key) = opt_json_non_empty_str(conn_obj, "apiKey")? {
         request_headers.push(("Authorization".to_owned(), format!("Bearer {api_key}")));

@@ -52,6 +52,9 @@ export class ProvidersState {
   editingNode = $state<ProviderNode | null>(null);
   defaultNodeType = $state<'openai-compatible' | 'anthropic-compatible'>('openai-compatible');
 
+  /** The open form shows the action error; the page banner sits behind the modal. */
+  formOpen = $derived(this.showConnectionModal || this.showNodeModal);
+
   /** A node delete that waits for the dashboard password. */
   nodeDelete = $state<{ id: string; name?: string; onDeleted?: () => void; step: ReauthStep } | null>(
     null
@@ -101,6 +104,7 @@ export class ProvidersState {
     this.editingConn = null;
     this.connectionDefaultProvider = card?.id;
     this.connectionDefaultBaseUrl = card?.defaultBaseUrl;
+    this.ui.errorMsg = '';
     this.showConnectionModal = true;
   };
 
@@ -108,10 +112,12 @@ export class ProvidersState {
     this.editingConn = conn;
     this.connectionDefaultProvider = conn.provider;
     this.connectionDefaultBaseUrl = undefined;
+    this.ui.errorMsg = '';
     this.showConnectionModal = true;
   };
 
   closeConnectionModal = (): void => {
+    this.ui.errorMsg = '';
     this.showConnectionModal = false;
     this.editingConn = null;
   };
@@ -119,6 +125,7 @@ export class ProvidersState {
   openAddNodeModal = (nodeType: 'openai-compatible' | 'anthropic-compatible'): void => {
     this.editingNode = null;
     this.defaultNodeType = nodeType;
+    this.ui.errorMsg = '';
     this.showNodeModal = true;
   };
 
@@ -126,10 +133,12 @@ export class ProvidersState {
     this.editingNode = node;
     this.defaultNodeType =
       node.type === 'anthropic-compatible' ? 'anthropic-compatible' : 'openai-compatible';
+    this.ui.errorMsg = '';
     this.showNodeModal = true;
   };
 
   closeNodeModal = (): void => {
+    this.ui.errorMsg = '';
     this.showNodeModal = false;
     this.editingNode = null;
   };

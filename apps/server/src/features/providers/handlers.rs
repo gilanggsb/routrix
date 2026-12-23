@@ -10,7 +10,7 @@ use crate::shared::{
     db_core::{Database, ProviderConnectionInput, ProviderConnectionRecord},
     http::{
         ApiError, Authenticated, ProductionState, authenticate_production, authorize_mutation,
-        clear_cookie_on_denied, format_epoch_utc, map_db_error, map_outbound_error, req_json_str,
+        clear_cookie_on_denied, format_epoch_utc, map_db_error, map_url_check_error, req_json_str,
         request_json,
     },
     keys::ExternalKeyProvider,
@@ -33,7 +33,7 @@ pub(crate) async fn validate_outbound_data_urls(
         outbound
             .validate_target(&url)
             .await
-            .map_err(map_outbound_error)?;
+            .map_err(map_url_check_error)?;
     }
     Ok(())
 }
