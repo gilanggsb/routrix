@@ -16,7 +16,8 @@
     exportedJsonText: string;
     importJsonText: string;
     onclearfeedback: () => void;
-    onexport: (password: string, passphrase: string) => Promise<boolean>;
+    onclearexport: () => void;
+    onexport: (password: string, passphrase: string, confirmPassphrase: string) => Promise<boolean>;
     onimport: (password: string, jsonText: string, passphrase: string) => Promise<boolean>;
     onloadfile: (file: File) => Promise<boolean>;
   }
@@ -29,6 +30,7 @@
     exportedJsonText,
     importJsonText = $bindable(''),
     onclearfeedback,
+    onclearexport,
     onexport,
     onimport,
     onloadfile
@@ -38,14 +40,17 @@
   let reauthPassword = $state('');
   // Held only while a modal is open. Cleared on submit, close, and open.
   let backupPassphrase = $state('');
+  let confirmBackupPassphrase = $state('');
   let loadedFileName = $state('');
   let showRawExport = $state(false);
   let preview = $derived(summarizeImportCandidate(importJsonText));
 
   function openExportModal() {
     onclearfeedback();
+    onclearexport();
     reauthPassword = '';
     backupPassphrase = '';
+    confirmBackupPassphrase = '';
     showRawExport = false;
     activeModal = 'export';
   }
@@ -54,6 +59,7 @@
     onclearfeedback();
     reauthPassword = '';
     backupPassphrase = '';
+    confirmBackupPassphrase = '';
     activeModal = 'import';
   }
 
@@ -62,15 +68,29 @@
     activeModal = null;
     reauthPassword = '';
     backupPassphrase = '';
+    confirmBackupPassphrase = '';
+    showRawExport = false;
+    onclearexport();
+    onclearfeedback();
   }
 
   async function handleExportSubmit(event: SubmitEvent) {
     event.preventDefault();
+    if (busy) return;
     const pwd = reauthPassword;
     const passphrase = backupPassphrase;
+    const confirm = confirmBackupPassphrase;
     reauthPassword = '';
     backupPassphrase = '';
-    await onexport(pwd, passphrase);
+    confirmBackupPassphrase = '';
+    showRawExport = false;
+    await onexport(pwd, passphrase, confirm);
+  }
+
+  function handleDownloadExport() {
+    if (busy || !exportedJsonText) return;
+    downloadJsonFile(DATABASE_EXPORT_FILENAME, exportedJsonText);
+    closeModal();
   }
 
   async function handleFileChange(event: Event) {
@@ -173,6 +193,21 @@
       />
     </div>
 
+    <div class="rx-field">
+      <label for="backup-passphrase-confirm">
+        <KeyRound size={13} class="inline-label-icon" />
+        <span>Confirm Backup Passphrase</span>
+      </label>
+      <input
+        id="backup-passphrase-confirm"
+        type="password"
+        autocomplete="new-password"
+        placeholder="Re-enter backup passphrase"
+        bind:value={confirmBackupPassphrase}
+        disabled={busy}
+      />
+    </div>
+
     {#if exportSummary}
       <div class="summary-chips" aria-label="Export summary">
         <span class="rx-badge ok">Schema v{String(exportSummary.schemaVersion ?? 2)}</span>
@@ -214,7 +249,7 @@
           class="rx-btn secondary"
           type="button"
           disabled={busy}
-          onclick={() => downloadJsonFile(DATABASE_EXPORT_FILENAME, exportedJsonText)}
+          onclick={handleDownloadExport}
         >
           <FileJson size={15} />
           <span>Save File</span>

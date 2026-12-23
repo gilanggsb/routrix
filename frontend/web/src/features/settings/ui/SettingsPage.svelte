@@ -78,6 +78,7 @@
     exportedJsonText={state.exportedJsonText}
     bind:importJsonText={state.importJsonText}
     onclearfeedback={state.clearFeedback}
+    onclearexport={state.clearExportState}
     onexport={state.exportDatabase}
     onimport={state.importDatabase}
     onloadfile={state.loadFile}
