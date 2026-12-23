@@ -157,12 +157,22 @@ export class SettingsState {
     }
   };
 
-  exportDatabase = async (pwd: string, passphrase: string): Promise<boolean> => {
-    const exported = await exportDatabaseAction(this.ui, pwd, passphrase);
+  exportDatabase = async (
+    pwd: string,
+    passphrase: string,
+    confirmPassphrase: string
+  ): Promise<boolean> => {
+    this.clearExportState();
+    const exported = await exportDatabaseAction(this.ui, pwd, passphrase, confirmPassphrase);
     if (!exported) return false;
     this.exportSummary = exported.summary;
     this.exportedJsonText = exported.jsonText;
     return true;
+  };
+
+  clearExportState = (): void => {
+    this.exportSummary = null;
+    this.exportedJsonText = '';
   };
 
   importDatabase = async (

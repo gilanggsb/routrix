@@ -462,17 +462,28 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('button', { name: 'Download Backup' }).click();
   await page.locator('#reauth-password').fill('wrong-password');
   await page.locator('#backup-passphrase').fill('e2e backup passphrase');
+  await page.locator('#backup-passphrase-confirm').fill('e2e backup passphrase');
   await page.getByRole('button', { name: 'Export Database' }).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
 
   // A short passphrase is rejected before any request is sent.
   await page.locator('#reauth-password').fill(password);
   await page.locator('#backup-passphrase').fill('short');
+  await page.locator('#backup-passphrase-confirm').fill('short');
   await page.getByRole('button', { name: 'Export Database' }).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('at least 12 characters');
 
+  // A mismatched passphrase confirmation is rejected before any request is sent.
   await page.locator('#reauth-password').fill(password);
   await page.locator('#backup-passphrase').fill('e2e backup passphrase');
+  await page.locator('#backup-passphrase-confirm').fill('e2e backup passphrasE');
+  await page.getByRole('button', { name: 'Export Database' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('do not match');
+  await expect(page.getByLabel('Export summary')).toHaveCount(0);
+
+  await page.locator('#reauth-password').fill(password);
+  await page.locator('#backup-passphrase').fill('e2e backup passphrase');
+  await page.locator('#backup-passphrase-confirm').fill('e2e backup passphrase');
   await page.getByRole('button', { name: 'Export Database' }).click();
   await expect(page.getByLabel('Export summary')).toContainText('1 API keys');
   await expect(page.getByLabel('Export summary')).toContainText('1 connections');
@@ -483,6 +494,43 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(exportedBundle).not.toContain(clientSecret);
   expect(exportedBundle).not.toContain(poolSecret);
   expect(exportedBundle).toContain('routrix-encrypted-export-v2');
+
+  // A failed re-export clears any previous export summary and Save File actions.
+  await page.locator('#reauth-password').fill(password);
+  await page.locator('#backup-passphrase').fill('e2e backup passphrase');
+  await page.locator('#backup-passphrase-confirm').fill('mismatch-passphrase');
+  await page.getByRole('button', { name: 'Export Database' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('do not match');
+  await expect(page.getByLabel('Export summary')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Save File' })).toHaveCount(0);
+
+  // Re-exporting and clicking Save File downloads the JSON, closes the dialog, and resets state.
+  await page.locator('#reauth-password').fill(password);
+  await page.locator('#backup-passphrase').fill('e2e backup passphrase');
+  await page.locator('#backup-passphrase-confirm').fill('e2e backup passphrase');
+  await page.getByRole('button', { name: 'Export Database' }).click();
+  await expect(page.getByLabel('Export summary')).toBeVisible();
+  const [backupDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Save File' }).click()
+  ]);
+  expect(backupDownload.suggestedFilename()).toBe('routrix-database-export.json');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.rx-banner[role="status"]')).toHaveCount(0);
+  await expect(page.locator('.rx-banner[role="alert"]')).toHaveCount(0);
+
+  // Reopening Download Backup starts clean with no leftover summary, buttons, or inputs.
+  await page.getByRole('button', { name: 'Download Backup' }).click();
+  const reopenedBackupDialog = page.getByRole('dialog', { name: 'Download Backup' });
+  await expect(reopenedBackupDialog).toBeVisible();
+  await expect(reopenedBackupDialog.getByLabel('Export summary')).toHaveCount(0);
+  await expect(reopenedBackupDialog.getByRole('button', { name: 'View JSON' })).toHaveCount(0);
+  await expect(reopenedBackupDialog.getByRole('button', { name: 'Save File' })).toHaveCount(0);
+  await expect(reopenedBackupDialog.getByRole('alert')).toHaveCount(0);
+  await expect(reopenedBackupDialog.getByRole('status')).toHaveCount(0);
+  await expect(page.locator('#reauth-password')).toHaveValue('');
+  await expect(page.locator('#backup-passphrase')).toHaveValue('');
+  await expect(page.locator('#backup-passphrase-confirm')).toHaveValue('');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 
   // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.

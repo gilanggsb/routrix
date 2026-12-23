@@ -1,11 +1,11 @@
-import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
+import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner.ts';
 import {
   exportDatabaseSnapshot,
   importDatabaseSnapshot,
   patchSettings,
   triggerPricingSync,
   type PricingSyncStatus
-} from '../services/settings-api';
+} from '../services/settings-api.ts';
 import {
   buildExportSummary,
   buildPricingSyncPatch,
@@ -17,11 +17,12 @@ import {
   parseImportPayload,
   parseSettingsObject,
   summarizeImportCandidate,
+  validateBackupExportInput,
   type PricingSyncFormValues,
   type SettingsFormValues
-} from './settings-pure';
+} from './settings-pure.ts';
 
-export * from './settings-pure';
+export * from './settings-pure.ts';
 
 /** Save structured settings form fields (plus optional advanced JSON), refreshing on success. */
 export async function saveSettingsFormAction(
@@ -62,19 +63,16 @@ export async function saveSettingsAction(
   return result.ok;
 }
 
-/** Export the passphrase-encrypted database bundle after checking password and passphrase. */
+/** Export the passphrase-encrypted database bundle after checking password and passphrase confirmation. */
 export async function exportDatabaseAction(
   ui: ActionState,
   password: string,
-  passphrase: string
+  passphrase: string,
+  confirmPassphrase: string
 ): Promise<{ summary: Record<string, unknown>; jsonText: string } | null> {
-  if (!password) {
-    ui.errorMsg = 'Re-authentication password is required for database export.';
-    ui.notice = '';
-    return null;
-  }
-  if (!isValidBackupPassphrase(passphrase)) {
-    ui.errorMsg = `Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters.`;
+  const validationError = validateBackupExportInput(password, passphrase, confirmPassphrase);
+  if (validationError) {
+    ui.errorMsg = validationError;
     ui.notice = '';
     return null;
   }
