@@ -114,6 +114,7 @@ export async function mockApi(
           categories: DEFAULT_CATEGORIES
         }
       },
+      '/api/privacy/findings': { days: 7, ruleCounts: {} },
       '/api/monitoring/history': MONITORING_HISTORY,
       '/api/pricing/sync': PRICING_SYNC,
       '/api/pricing': { rates: {}, overrides: {} },

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Pencil, Plus, Trash2 } from '@lucide/svelte';
   import CustomRuleForm from './CustomRuleForm.svelte';
+  import CustomRulesIo from './CustomRulesIo.svelte';
   import { scanPrivacyText } from '../services/settings-api';
   import {
     CUSTOM_RULE_LIMITS,
@@ -9,6 +10,7 @@
     ruleFormErrors,
     ruleToDraft,
     prepareDraftRule,
+    ruleFindingCountText,
     type CustomRuleDraft,
     type RuleFormErrors,
     type PrivacyCustomRule
@@ -20,10 +22,12 @@
     /** Rule id named by the last server error, shown under that rule. */
     errorRuleId: string | null;
     errorText: string;
+    /** 7-day findings per rule key, or null when the findings fetch failed. */
+    counts?: Record<string, number> | null;
     onchange: (rules: PrivacyCustomRule[]) => void;
   }
 
-  let { rules, busy, errorRuleId, errorText, onchange }: Props = $props();
+  let { rules, busy, errorRuleId, errorText, counts = null, onchange }: Props = $props();
 
   let dialogOpen = $state(false);
   let editingId = $state<string | null>(null);
@@ -114,6 +118,7 @@
       <span>Add rule</span>
     </button>
   </div>
+  <CustomRulesIo {rules} {busy} onimport={onchange} />
 
   {#if rules.length === 0}
     <p class="rx-muted custom-rules-empty">No custom rules.</p>
@@ -131,7 +136,8 @@
             </div>
             <span class="rx-field-hint">
               {rule.keywords.length}
-              {rule.keywords.length === 1 ? 'keyword' : 'keywords'}
+              {rule.keywords.length === 1 ? 'keyword' : 'keywords'} · Findings (7 days):
+              <span data-testid="rule-finding-count">{ruleFindingCountText(counts, rule.id)}</span>
             </span>
           </div>
           <label class="custom-rule-toggle">

@@ -5,6 +5,7 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { SettingsState } from '../../settings/state/settings-state.svelte';
   import '../../settings/ui/SettingsPage.css';
+  import { fetchPrivacyFindings } from '../../settings/services/privacy-findings-api';
   import {
     parsePrivacyTabHash,
     privacyTabHash,
@@ -13,6 +14,17 @@
 
   const settings = new SettingsState();
   let tab = $state<PrivacyTabId>('policy');
+  // 7-day counts per rule. Stays null when the fetch fails, so the tab shows a dash.
+  let ruleCounts = $state<Record<string, number> | null>(null);
+
+  async function loadRuleCounts(): Promise<void> {
+    try {
+      const result = await fetchPrivacyFindings(7);
+      ruleCounts = result.ok ? (result.data.ruleCounts ?? null) : null;
+    } catch {
+      ruleCounts = null;
+    }
+  }
 
   function selectTab(id: PrivacyTabId): void {
     tab = id;
@@ -28,6 +40,7 @@
     };
     window.addEventListener('hashchange', onHashChange);
     void settings.loadSettings();
+    void loadRuleCounts();
     return () => window.removeEventListener('hashchange', onHashChange);
   });
 </script>
@@ -40,6 +53,7 @@
     busy={settings.ui.busy}
     errorMsg={settings.privacyError}
     {tab}
+    {ruleCounts}
     ontabchange={selectTab}
     onsave={settings.savePrivacyFirewall}
   />

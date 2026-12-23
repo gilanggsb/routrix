@@ -22,11 +22,12 @@
     busy: boolean;
     errorMsg: string;
     tab: PrivacyTabId;
+    ruleCounts?: Record<string, number> | null;
     ontabchange: (id: PrivacyTabId) => void;
     onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
   }
 
-  let { initialValues, loading, busy, errorMsg, tab, ontabchange, onsave }: Props = $props();
+  let { initialValues, loading, busy, errorMsg, tab, ruleCounts = null, ontabchange, onsave }: Props = $props();
 
   // Draft state and actions live in the state module. "Make custom rule" in the Test text
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
@@ -110,6 +111,7 @@
           {busy}
           errorRuleId={card.shownRuleId}
           errorText={card.shownRuleError}
+          counts={ruleCounts}
           onchange={card.handleRulesChange}
         />
       </div>
