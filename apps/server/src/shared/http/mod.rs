@@ -34,7 +34,7 @@ pub(crate) use clock::{
 };
 pub(crate) use extractors::{
     gateway_body_bytes, gateway_request_json, headers_to_json, map_db_error, map_outbound_error,
-    opt_json_non_empty_str, optional_request_json, req_json_str, request_json,
+    map_url_check_error, opt_json_non_empty_str, optional_request_json, req_json_str, request_json,
     request_json_limited, require_json,
 };
 pub(crate) use guards::{
@@ -116,6 +116,7 @@ pub enum ApiError {
     Limited,
     NotFound,
     BadGateway,
+    HostNotFound,
     GatewayTimeout,
     Internal,
 }
@@ -134,7 +135,7 @@ impl ApiError {
             Self::TooLarge | Self::BackupTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Limited => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::BadGateway => StatusCode::BAD_GATEWAY,
+            Self::BadGateway | Self::HostNotFound => StatusCode::BAD_GATEWAY,
             Self::GatewayTimeout => StatusCode::GATEWAY_TIMEOUT,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -157,6 +158,7 @@ impl IntoResponse for ApiError {
             Self::Limited => "request limited",
             Self::NotFound => "alias not found",
             Self::BadGateway => "upstream request failed",
+            Self::HostNotFound => "Could not find this host. Check the URL.",
             Self::GatewayTimeout => "upstream request timed out",
             Self::Internal => "internal server error",
         };

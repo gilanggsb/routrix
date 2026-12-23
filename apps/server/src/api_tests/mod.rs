@@ -31,6 +31,7 @@ mod privacy_scan_tests;
 mod provider_models_import_tests;
 mod provider_nodes_ssrf_checks;
 mod provider_nodes_ssrf_tests;
+mod provider_url_error_tests;
 mod proxy_pricing_tests;
 mod put_secrets_preserve_tests;
 mod usage_boundary_tests;

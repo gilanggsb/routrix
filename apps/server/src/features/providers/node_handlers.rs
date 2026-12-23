@@ -10,7 +10,7 @@ use crate::shared::{
     db_core::{Database, ProviderNodeInput, ProviderNodeRecord},
     http::{
         ApiError, Authenticated, ProductionState, authenticate_production, authorize_mutation,
-        clear_cookie_on_denied, format_epoch_utc, map_db_error, map_outbound_error, req_json_str,
+        clear_cookie_on_denied, format_epoch_utc, map_db_error, map_url_check_error, req_json_str,
         request_json,
     },
     keys::ExternalKeyProvider,
@@ -100,7 +100,7 @@ async fn upsert_provider_node_request(
         .outbound
         .validate_target(base_url)
         .await
-        .map_err(map_outbound_error)?;
+        .map_err(map_url_check_error)?;
     validate_outbound_data_urls(&state.outbound, &data).await?;
 
     let (_, now) = format_epoch_utc(state.clock.now());

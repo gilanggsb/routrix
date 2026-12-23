@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ProviderNode } from '../../../lib/api-client';
+  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import type { ReauthStep } from '../logic/providers';
   import { buildNodePayload, nodeDraftFromModel } from '../logic/providers-pure';
   import type { ProviderNodePayload } from '../services/providers-api';
@@ -9,6 +10,7 @@
     editing: ProviderNode | null;
     defaultType?: 'openai-compatible' | 'anthropic-compatible';
     busy: boolean;
+    errorMsg: string;
     onsubmitNode: (
       payload: ProviderNodePayload,
       reauthPassword: string
@@ -22,6 +24,7 @@
     editing,
     defaultType = 'openai-compatible',
     busy,
+    errorMsg,
     onsubmitNode,
     oncancel
   }: Props = $props();
@@ -83,6 +86,12 @@
       />
     </div>
   {/if}
+  {#if errorMsg}
+    <div class="span-all">
+      <StatusBanner {errorMsg} />
+    </div>
+  {/if}
+
   <div class="rx-actions span-all">
     <button class="rx-btn" type="submit" disabled={busy}>
       {editing ? 'Save Node' : 'Create Node'}
