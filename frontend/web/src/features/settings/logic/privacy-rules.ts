@@ -112,6 +112,18 @@ export function ruleDialogError(message: string): string {
   return match ? match[1] : message;
 }
 
+/** Rule dialog errors keyed by field. `form` holds errors that name no single input. */
+export interface RuleFormErrors {
+  form?: string;
+  regex?: string;
+}
+
+/** Key a client or server rule message by field: regex problems go under the regex input. */
+export function ruleFormErrors(message: string): RuleFormErrors {
+  const text = ruleDialogError(message);
+  return /^regex\b/i.test(text) ? { regex: text } : { form: text };
+}
+
 /**
  * Local checks before a draft is sent to the server: rule count (for new rules) and
  * client-side validation. Returns the rule to save or the first problem.

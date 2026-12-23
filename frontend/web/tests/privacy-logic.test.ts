@@ -17,6 +17,7 @@ import {
   recommendedPrivacyPreset,
   requestModeChange,
   ruleDialogError,
+  ruleFormErrors,
   ruleIdFromServerError,
   shouldShowPrivacyWarning,
   validateCustomRule,
@@ -221,6 +222,20 @@ describe('privacy custom rules logic', () => {
       'regex does not compile or is too large'
     );
     assert.equal(ruleDialogError('Network error'), 'Network error');
+  });
+
+  it('keys rule dialog errors by field', () => {
+    assert.deepEqual(
+      ruleFormErrors("invalid privacy policy: custom rule 'r': regex does not compile or is too large"),
+      { regex: 'regex does not compile or is too large' }
+    );
+    assert.deepEqual(ruleFormErrors('Regex needs 1 to 500 characters.'), {
+      regex: 'Regex needs 1 to 500 characters.'
+    });
+    assert.deepEqual(ruleFormErrors('Each keyword needs 3 to 100 characters.'), {
+      form: 'Each keyword needs 3 to 100 characters.'
+    });
+    assert.deepEqual(ruleFormErrors('Network error'), { form: 'Network error' });
   });
 
   it('parses scan findings and builds highlight segments from UTF-16 offsets', () => {

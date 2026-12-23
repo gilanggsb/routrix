@@ -66,7 +66,11 @@ test('custom rule dialog rejects a broken regex on the server and stays open', a
   await dialog.getByLabel('Keywords').fill('acme');
   await dialog.getByLabel('Regex').fill('acme_[');
   await dialog.getByRole('button', { name: 'Add rule' }).click();
+  const regex = dialog.getByLabel('Regex');
+  await expect(dialog.getByRole('alert')).toHaveCount(1);
   await expect(dialog.getByRole('alert')).toContainText('regex does not compile');
+  await expect(regex).toHaveAttribute('aria-invalid', 'true');
+  await expect(regex).toHaveAccessibleDescription(/regex does not compile/);
   await expect(dialog).toBeVisible();
   expect(state.scanBodies).toEqual([
     { text: '', rules: [expect.objectContaining({ id: 'acme-token', regex: 'acme_[' })] }
