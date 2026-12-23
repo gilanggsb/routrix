@@ -14,6 +14,7 @@ use super::custom_rules::{CompiledRules, RULE_ID_PREFIX};
 use super::heuristic;
 use super::pii::{Detectors, TextHit};
 use super::policy::{Action, PrivacyPolicy};
+use super::rule_controls::CompiledControls;
 use super::types::{Category, FieldPath, Finding};
 use super::walk;
 use crate::translate::NormalizedChatRequest;
@@ -28,6 +29,7 @@ fn shared_pii() -> &'static Detectors {
 pub struct RuleSet {
     pii: &'static Detectors,
     custom: CompiledRules,
+    controls: CompiledControls,
     /// The policy the set was built from. It decides which action wins when findings overlap.
     policy: PrivacyPolicy,
     /// Scan-cache version of `policy`. A different policy never reuses cached hits.
@@ -48,6 +50,7 @@ impl RuleSet {
         Self {
             pii: shared_pii(),
             custom: CompiledRules::default(),
+            controls: CompiledControls::default(),
             policy: PrivacyPolicy::default(),
             version: cache::policy_version(&PrivacyPolicy::default()),
             #[cfg(test)]
@@ -75,6 +78,7 @@ impl RuleSet {
     pub fn from_policy(policy: &PrivacyPolicy) -> Self {
         Self {
             custom: CompiledRules::build(&policy.custom_rules),
+            controls: CompiledControls::build(&policy.controls),
             policy: policy.clone(),
             version: cache::policy_version(policy),
             ..Self::built_in()
@@ -107,6 +111,7 @@ impl RuleSet {
         for detector in &self.test_detectors {
             hits.extend(detector(text));
         }
+        self.controls.retain(text, &mut hits);
         hits.sort_by_key(|hit| (hit.range.start, hit.range.end));
         hits
     }

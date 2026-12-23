@@ -11,6 +11,7 @@ pub mod policy;
 pub mod redact;
 mod report;
 pub mod restore;
+pub mod rule_controls;
 pub mod rules;
 mod scan;
 mod stream_adapters;
@@ -34,6 +35,8 @@ mod policy_tests;
 mod redact_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+mod rule_controls_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]

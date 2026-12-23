@@ -109,6 +109,7 @@ fn secret_block_policy() -> PrivacyPolicy {
             (Category::Email, Action::Block),
         ]),
         custom_rules: Vec::new(),
+        controls: Default::default(),
     }
 }
 

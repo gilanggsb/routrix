@@ -24,6 +24,7 @@ mod gateway_tool_call_tests;
 mod import_9router_e2e_tests;
 mod monitoring_settings_tests;
 mod monitoring_stream_tests;
+mod privacy_controls_tests;
 mod privacy_gateway_tests;
 mod privacy_policy_tests;
 mod privacy_scan_tests;
