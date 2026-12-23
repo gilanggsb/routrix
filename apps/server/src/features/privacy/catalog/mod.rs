@@ -3,6 +3,8 @@
 mod load;
 
 #[cfg(test)]
+mod cases_tests;
+#[cfg(test)]
 mod tests;
 
 use std::sync::OnceLock;
