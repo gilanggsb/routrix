@@ -4,6 +4,7 @@ pub mod custom_rules;
 pub mod guard;
 pub(crate) mod handlers;
 pub mod heuristic;
+pub mod key_override;
 pub mod known;
 pub mod pii;
 mod pipeline;

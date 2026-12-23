@@ -237,6 +237,7 @@ fn validate_api_key_rows<'a>(
                 _ => return Err(DbError::InvalidInput),
             }
         }
+        super::key_policy_io::validate_key_policy(row)?;
         let key_hash = if let Some(hash) = row.get("keyHash") {
             let hash = hash.as_str().ok_or(DbError::InvalidInput)?;
             if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -355,7 +356,7 @@ async fn insert_validated_connections_and_keys(
     }
     for (row, key_hash) in &validated.api_keys {
         sqlx::query(
-            "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(req_str(row, "id")?)
         .bind(key_hash)
@@ -371,6 +372,7 @@ async fn insert_validated_connections_and_keys(
         .bind(row.get("lifetimeTokenLimit").and_then(Value::as_i64))
         .bind(row.get("rpmLimit").and_then(Value::as_i64))
         .bind(row.get("concurrentLimit").and_then(Value::as_i64))
+        .bind(super::key_policy_io::key_policy_text(row)?)
         .execute(&mut **tx)
         .await?;
     }

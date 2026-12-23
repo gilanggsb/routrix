@@ -23,6 +23,8 @@ pub(crate) const DELETE_ALL_TABLES: &[&str] = &[
     "DELETE FROM usageHistory",
     "DELETE FROM usageDaily",
     "DELETE FROM apiKeyUsage",
+    "DELETE FROM privacyFindingsDaily",
+    "DELETE FROM privacyHeuristicPrefixes",
     "DELETE FROM requestDetails",
     "DELETE FROM settings",
 ];
@@ -136,6 +138,7 @@ impl Database {
         if current > 0 && current < 8 {
             seal_stored_proxy_passwords(&mut tx, key_provider).await?;
         }
+        super::migrations_v9::ensure_privacy_schema(&mut tx).await?;
         sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash ON apiKeys(keyHash)")
             .execute(&mut *tx)
             .await?;

@@ -50,6 +50,8 @@ async fn fresh_open_migrate_creates_restrictive_modes_and_v2_tables() {
             "apiKeys",
             "combos",
             "kv",
+            "privacyFindingsDaily",
+            "privacyHeuristicPrefixes",
             "providerConnections",
             "providerNodes",
             "proxyPools",
@@ -651,7 +653,7 @@ async fn migration_seals_plaintext_proxy_password() {
     );
 
     db.migrate(&keys).await.unwrap();
-    assert_eq!(db.schema_version().await.unwrap(), 8);
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
     assert!(root.join("backups/pre-schema-v7.sqlite").exists());
     let after = raw_secret_rows(&db).await;
     // Order: connection, node, then pools p-empty, p-plain, p-sealed.
