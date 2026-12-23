@@ -24,7 +24,10 @@ fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
         "lifetimeTokenLimit": row.get::<Option<i64>, _>("lifetimeTokenLimit"),
         "rpmLimit": row.get::<Option<i64>, _>("rpmLimit"),
         "concurrentLimit": row.get::<Option<i64>, _>("concurrentLimit"),
-
+        // null = the key follows the global policy.
+        "privacyPolicy": row
+            .get::<Option<String>, _>("privacyPolicy")
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok()),
     })
 }
 
@@ -60,7 +63,7 @@ impl Database {
 
     pub async fn list_api_key_metadata(&self) -> Result<Vec<Value>, DbError> {
         let rows = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY createdAt, id",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys ORDER BY createdAt, id",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -107,7 +110,7 @@ impl Database {
             return Err(DbError::InvalidInput);
         }
         let row = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE id = ?",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -137,7 +140,7 @@ impl Database {
         }
         let mut tx = self.pool.begin().await?;
         let existing = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE id = ?",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -174,7 +177,7 @@ impl Database {
         .execute(&mut *tx)
         .await?;
         let updated = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE id = ?",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE id = ?",
         )
         .bind(id)
         .fetch_one(&mut *tx)
@@ -182,6 +185,25 @@ impl Database {
         tx.commit().await?;
         self.enforce_sidecar_modes()?;
         Ok(Some(api_key_metadata_from_row(&updated)))
+    }
+
+    /// Sets (`Some(json text)`) or clears (`None`) the per-key privacy override.
+    /// `false` means the key does not exist. The caller validates the text first.
+    pub async fn set_api_key_privacy_policy(
+        &self,
+        id: &str,
+        policy: Option<&str>,
+    ) -> Result<bool, DbError> {
+        if id.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        let result = sqlx::query("UPDATE apiKeys SET privacyPolicy = ? WHERE id = ?")
+            .bind(policy)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        self.enforce_sidecar_modes()?;
+        Ok(result.rows_affected() > 0)
     }
 
     pub async fn delete_api_key(&self, id: &str) -> Result<bool, DbError> {
