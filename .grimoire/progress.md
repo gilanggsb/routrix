@@ -3,6 +3,22 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Privacy firewall phase 3b (Betterleaks catalog) + 3a leftovers
+
+**Completed:** 2026-12-23 | **Branch:** `feat/privacy-firewall-phase3b` (from `development` after PR #27 and #28)
+**Plan:** .grimoire/plans/20261222-04-privacy-firewall-phase3b.md
+**Evidence:**
+- T1–T15 done, all native; every task-runner review approved with 0 fix rounds (T9 had 1 round for a timing flake).
+- Catalog: 509 rules, 459 filters + 1 global; 8 filters unsupported -> log_only. Suite: Match 906/906, NoMatch 755/779 dropped, 24 hits in 10 named log_only rules.
+- Final: `make test-rust` twice 1543 passed / 0 failed, `cargo deny check` ok, `cargo build --locked` ok, `test:unit` 169 passed, `npm run check` 0 errors, build ok, privacy Playwright 14/14.
+- Release bench: 100 KB ~3.5–4 ms, 1 MB ~34–69 ms, 32 MiB ~0.8–1.4 s.
+
+**Open:**
+- `make test-e2e` not run locally: port 20127 is held by the dev server.
+- `monitoring_restart::production_launcher_restore_and_active_not_restored` failed once under load, passed 3/3 alone (from PR #28, not this branch).
+- The vendored catalog holds upstream example Google keys; GitHub push protection may flag them on push.
+- Phase 2 limit: a backslash run past the 40-byte hold window is released unrestored.
+
 ## Done: Pindah provider saat error datang di dalam `200`
 
 **Completed:** 2026-12-22 | **Branch:** `feat/live-monitoring-dashboard`
