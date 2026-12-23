@@ -119,3 +119,72 @@ async fn stream_records_privacy_counts_without_values() {
     assert!(!console_contains_planted());
     finish(f).await;
 }
+
+/// A policy that cannot be loaded must never act as the default `log_only`.
+#[tokio::test]
+async fn unreadable_policy_rejects_and_recovers() {
+    let policy = json!({"mode": "block", "categories": {"email": "block"}});
+    let f = fixture(
+        "privacy-unreadable",
+        79,
+        Some(policy),
+        json_wire(&ok_json()),
+    )
+    .await;
+    // The policy is not cached yet, so the first request has to read it.
+    sqlx::query("ALTER TABLE settings RENAME TO settings_away")
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    let (status, body) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!planted().iter().any(|value| body.contains(value)));
+    assert!(f.hits.lock().unwrap().is_empty());
+
+    // The failure is not cached: the stored mode is back without a settings save.
+    sqlx::query("ALTER TABLE settings_away RENAME TO settings")
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    let (status, body) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("privacy_blocked"));
+    assert!(f.hits.lock().unwrap().is_empty());
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn invalid_stored_policy_rejects_until_a_valid_one_is_saved() {
+    let f = fixture("privacy-invalid", 80, None, json_wire(&ok_json())).await;
+    set_policy(&f.db, json!({"mode": "off"})).await;
+    sqlx::query(
+        "UPDATE settings SET data = json_set(data, '$.privacyFirewall', 'garbage') WHERE id = 1",
+    )
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(f.hits.lock().unwrap().is_empty());
+
+    let login_response = login(&f.router, PASSWORD).await;
+    let cookie = cookie_from(&login_response);
+    let csrf = csrf_for(&f.router, &cookie).await;
+    let saved = f
+        .router
+        .clone()
+        .oneshot(authed_request(
+            Method::PATCH,
+            "/api/settings",
+            &cookie,
+            &csrf,
+            r#"{"privacyFirewall":{"mode":"off"}}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    let (status, _) = send(&f.router, false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(f.hits.lock().unwrap().len(), 1);
+    finish(f).await;
+}

@@ -3,6 +3,25 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Fix the three Medium security audit findings
+
+**Completed:** 2026-12-23 09:37 (WIB) | **Started:** 2026-12-23 | **Branch:** `fix/audit-medium`
+**Plan:** .grimoire/plans/20261223-01-audit-medium-fixes.md
+**Evidence:**
+- T1 `224ed5f`, T2 `3a45b9d`, T3 `0c01984`, T4 `f6a3a93`: all native, each with new tests shown failing first.
+- Final: default workspace 738 passed, `server/e2e-fixture` 739 passed (1 ignored in each), `cargo fmt` clean, `npm run check` clean, 161 frontend unit tests passed, `make test-e2e` exit 0.
+- Not checked: the node and node-delete password dialogs by eye, and a dashboard password with non-Latin-1 characters.
+
+### Decisions
+
+- Ruling: a policy that cannot be loaded gives 500, not the 400/503 of other database errors - the client did nothing wrong and the auth text would mislead - a client that treats 500 differently sees another code (2026-12-23)
+- Ruling: the v1 import gate accepts every schema from 2 to the current one, and the legacy JSON import seals proxy passwords - without this the schema bump rejects v7 exports and a legacy import breaks gateway reads - none known (2026-12-23)
+- Ruling: node DELETE is checked too, and T4 handles it in the UI - deleting a node can uncover another destination for a linked key - one more password prompt in a rare case (2026-12-23)
+
+### Open
+
+- The legacy JSON import still stores other node and pool secrets (such as pool `password`) in plaintext, and `backups/legacy-db.json` keeps node and pool secrets in plaintext. Older than this plan.
+
 ## Done: Pindah provider saat error datang di dalam `200`
 
 **Completed:** 2026-12-22 | **Branch:** `feat/live-monitoring-dashboard`

@@ -118,8 +118,8 @@ fn provider_node_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ProviderNodeR
     })
 }
 
-/// Inserts a node row as given (legacy migration path: secrets stay as they
-/// are and get sealed the next time the node is rewritten).
+/// Inserts a node row as given (legacy migration path: the caller seals proxy
+/// passwords; other secrets get sealed the next time the node is rewritten).
 pub(crate) async fn insert_provider_node_row(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &Value,

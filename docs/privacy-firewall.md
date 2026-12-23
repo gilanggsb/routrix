@@ -374,6 +374,8 @@ Policy shape (JSON):
 
 Principle: an error is better than a leak, and a placeholder is better than broken JSON. Routrix never silently sends the original text as a fallback.
 
+If the stored policy cannot be read or is invalid, Routrix rejects gateway requests with 500 and logs a warning. It does not fall back to `log_only`. The failure is not cached, so the next request reads the policy again. If the setting is invalid, save the privacy settings again. A missing setting still means the default policy.
+
 ### Safe by design
 
 - Redaction works on `NormalizedChatRequest` fields, not raw bytes. The body to the provider is still rendered through serde, so the JSON is always valid.
@@ -500,7 +502,7 @@ Detection ships first, so false-positive data comes from real traffic before any
 | 2. Reversible redaction | Placeholders, `RedactionMap`, restorer for JSON and SSE in 3 client formats, runtime guards, `onGuardFailure`, shadow round-trip check in `log_only`, system hint | Round trip for 3 client formats times 3 provider formats, streams split at every byte position, `proptest` round trip |
 | 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and Test text. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
 | 3b. Secret catalog | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken (`failsTokenEfficiency`), `FilterExpr` inventory and implementation, per-message cache | 1,766-case suite in CI, 100 KB benchmark under 5 ms |
-| 4. Per-key policy and Privacy page | Schema v8 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job | Migration and import tests, Findings tab reads only aggregate tables |
+| 4. Per-key policy and Privacy page | Schema v9 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job | Migration and import tests, Findings tab reads only aggregate tables |
 | 5. Optional NER and tuning | `Detector` trait for external detectors (Presidio HTTP adapter or GLiNER through `gline-rs` behind a Cargo feature), looser placeholder matching, noisy-rule tuning | Indonesian names and addresses, RAM and latency measured, request detail data from real use |
 
 Code facts that shape the phases (checked on `b8af5ed`):

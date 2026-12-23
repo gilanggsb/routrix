@@ -27,20 +27,21 @@ pub(crate) struct PrivacyCache {
 }
 
 impl ProductionState {
-    /// Global privacy policy, cached. A missing or corrupt setting gives the default.
+    /// Global privacy policy, cached. A missing setting gives the default.
     #[cfg(test)]
     pub(crate) async fn privacy_policy(&self) -> Arc<PrivacyPolicy> {
-        self.privacy_active().await.policy.clone()
+        self.privacy_active().await.unwrap().policy.clone()
     }
 
-    /// The cached policy with its rule set.
-    pub(crate) async fn privacy_active(&self) -> Arc<ActivePrivacy> {
+    /// The cached policy with its rule set. A policy that cannot be loaded is an error and is
+    /// not cached: falling back to the default would silently turn off redact and block.
+    pub(crate) async fn privacy_active(&self) -> Result<Arc<ActivePrivacy>, DbError> {
         let cache = &self.privacy_cache;
         if let Some(active) = cache.active.read().ok().and_then(|g| g.clone()) {
-            return active;
+            return Ok(active);
         }
         let generation = cache.generation.load(Ordering::SeqCst);
-        let policy = self.load_privacy_policy().await;
+        let policy = self.load_privacy_policy().await?;
         let rules = Arc::new(RuleSet::from_policy(&policy));
         let active = Arc::new(ActivePrivacy {
             policy: Arc::new(policy),
@@ -51,7 +52,7 @@ impl ProductionState {
         {
             *guard = Some(active.clone());
         }
-        active
+        Ok(active)
     }
 
     /// Drops the cached policy. Call after a settings patch or restore/import.
@@ -95,9 +96,9 @@ impl ProductionState {
         }
     }
 
-    async fn load_privacy_policy(&self) -> PrivacyPolicy {
+    async fn load_privacy_policy(&self) -> Result<PrivacyPolicy, DbError> {
         let Some(db) = self.db.as_ref() else {
-            return PrivacyPolicy::default();
+            return Ok(PrivacyPolicy::default());
         };
         let loaded = match db.get_settings_projected().await {
             Ok(settings) => PrivacyPolicy::from_settings_lenient(&settings).map_err(|()| "invalid"),
@@ -115,14 +116,14 @@ impl ProductionState {
                         ),
                     );
                 }
-                policy
+                Ok(policy)
             }
             Err(reason) => {
                 crate::shared::console_log::console_log().warn(
                     "privacy",
-                    format!("privacy policy setting is {reason}; using default log_only policy"),
+                    format!("privacy policy setting is {reason}; gateway requests are rejected"),
                 );
-                PrivacyPolicy::default()
+                Err(DbError::Internal)
             }
         }
     }

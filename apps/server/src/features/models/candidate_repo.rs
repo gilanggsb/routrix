@@ -138,6 +138,16 @@ fn append_spec_candidates(
     }
 }
 
+/// The base URL the gateway sends this connection's credential to.
+pub(crate) fn resolve_connection_base_url(
+    provider: &str,
+    data_obj: Option<&Map<String, Value>>,
+    nodes: &[ProviderNodeRecord],
+) -> Option<String> {
+    let linked_node = find_linked_node(provider, data_obj, nodes);
+    candidate_base_url(provider, data_obj, linked_node)
+}
+
 fn extract_connection_api_key(data_obj: Option<&Map<String, Value>>) -> Option<String> {
     data_obj.and_then(|obj| {
         obj.get("apiKey")

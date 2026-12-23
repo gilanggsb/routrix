@@ -9,6 +9,7 @@ mod auth_security_tests;
 mod compatibility_crud_checks;
 mod compatibility_crud_tests;
 mod console_log_tests;
+mod credential_destination_tests;
 mod database_routes_tests;
 mod fixture_alias_tests;
 mod gateway_admission_tests;
