@@ -5,7 +5,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 // @ts-ignore Node globals are supplied by the Playwright runner.
 declare const process: { env: Record<string, string | undefined> };
 
-const baseURL = process.env.ROUTRIX_BASE_URL ?? 'http://127.0.0.1:20127';
+const baseURL = process.env.ROUTRIX_BASE_URL ?? `http://127.0.0.1:${process.env.ROUTRIX_E2E_PORT ?? '20127'}`;
 const phase = process.env.ROUTRIX_MONITORING_PHASE ?? 'phase1';
 const screenshotDir = process.env.ROUTRIX_SCREENSHOT_DIR ?? '';
 const credentialPath = process.env.ROUTRIX_TEST_CREDENTIAL_PATH ?? '';

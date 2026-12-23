@@ -8,7 +8,7 @@ import { ProductionAuthLauncher } from './production-auth-launcher.mjs';
 const root = resolve(import.meta.dirname, '../../..');
 const web = resolve(import.meta.dirname, '..');
 const host = '127.0.0.1';
-const port = 20127;
+const port = Number(process.env.ROUTRIX_E2E_PORT ?? 20127);
 const baseURL = `http://${host}:${port}`;
 const password = randomBytes(32).toString('hex');
 const tempParent = '/private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode';
@@ -60,7 +60,7 @@ const launcher = new ProductionAuthLauncher({
   testEnvironment: (directory, endpoint) => ({
     ...safeEnvironment(directory),
     PLAYWRIGHT_NO_COPY_PROMPT: '1', PWTEST_FORCE_EXIT_TIMEOUT: '1000',
-    ROUTRIX_CONTROL_DIR: directory, ROUTRIX_CDP_ENDPOINT: endpoint,
+    ROUTRIX_CONTROL_DIR: directory, ROUTRIX_CDP_ENDPOINT: endpoint, ROUTRIX_E2E_PORT: String(port),
     ROUTRIX_TEST_CREDENTIAL_PATH: join(directory, 'credential.runtime'),
     ROUTRIX_PLAYWRIGHT_OUTPUT_DIR: join(directory, 'playwright-output')
   })

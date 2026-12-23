@@ -7,7 +7,7 @@ import { createConnection, type Socket } from 'node:net';
 // @ts-ignore Node globals are supplied by the Playwright runner.
 declare const process: { env: Record<string, string | undefined> };
 
-const origin = 'http://127.0.0.1:20127';
+const origin = `http://127.0.0.1:${process.env.ROUTRIX_E2E_PORT ?? '20127'}`;
 const host = '127.0.0.1';
 const controlDirectory = process.env.ROUTRIX_CONTROL_DIR;
 const cdpEndpoint = process.env.ROUTRIX_CDP_ENDPOINT;
