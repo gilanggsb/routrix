@@ -332,7 +332,8 @@ fn checkpoint_other_peak_tracks_overlap_and_disjoint_streams() {
     let encoded = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL)
         .encode()
         .unwrap();
-    assert!(!encoded.contains("fixture-resolved"));
+    assert!(encoded.contains("fixture-resolved-a"));
+    assert!(encoded.contains("fixture-resolved-b"));
     let saved = MonitoringCheckpointV1::decode(&encoded).unwrap();
     let other = saved
         .buckets
@@ -340,7 +341,7 @@ fn checkpoint_other_peak_tracks_overlap_and_disjoint_streams() {
         .iter()
         .find(|s| s.model == "other")
         .unwrap();
-    assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[2, 1, 2]);
+    assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[0, 0, 3]);
     assert_eq!(saved.buckets.models.len(), 7);
     let restored = MonitoringTracker::new();
     saved.restore(&restored, &HealthProbe::default(), NOW, TTL);
@@ -350,7 +351,62 @@ fn checkpoint_other_peak_tracks_overlap_and_disjoint_streams() {
         .iter()
         .find(|s| s.model == "other")
         .unwrap();
-    assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[2, 1, 2]);
+    assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[0, 0, 3]);
+}
+
+#[test]
+fn checkpoint_restores_safe_unknown_model_and_collapses_unsafe_to_other() {
+    let tracker = MonitoringTracker::new();
+    let health = HealthProbe::default();
+    let epoch = bucket_at(NOW.into());
+    let too_long = "x".repeat(97);
+    {
+        let mut state = tracker.lock_state();
+        let buckets = &mut state.buckets;
+        let custom = buckets.start(epoch - 2, "vendor/custom-model");
+        buckets.finish(epoch - 2, &custom);
+        let a = buckets.start(epoch - 1, "bad model");
+        let b = buckets.start(epoch - 1, "sk-fixture-secret");
+        buckets.finish(epoch - 1, &a);
+        buckets.finish(epoch - 1, &b);
+        let c = buckets.start(epoch, too_long.as_str());
+        buckets.finish(epoch, &c);
+    }
+    let encoded = MonitoringCheckpointV1::capture(&tracker, &health, NOW, TTL)
+        .encode()
+        .unwrap();
+    assert!(encoded.contains("vendor/custom-model"));
+    assert!(!encoded.contains("bad model"));
+    assert!(!encoded.contains("sk-fixture-secret"));
+    assert!(!encoded.contains(&too_long));
+    let saved = MonitoringCheckpointV1::decode(&encoded).unwrap();
+    let restored = MonitoringTracker::new();
+    saved.restore(&restored, &HealthProbe::default(), NOW, TTL);
+    let snapshot = restored.snapshot_at(NOW);
+    let custom = snapshot
+        .model_buckets
+        .iter()
+        .find(|s| s.model == "vendor/custom-model")
+        .unwrap();
+    assert_eq!(&custom.counts[super::super::MAX_BUCKETS - 3..], &[1, 0, 0]);
+    let other = snapshot
+        .model_buckets
+        .iter()
+        .find(|s| s.model == "other")
+        .unwrap();
+    assert_eq!(&other.counts[super::super::MAX_BUCKETS - 3..], &[0, 2, 1]);
+
+    let base: Value = serde_json::from_str(&encoded).unwrap();
+    for bad_name in ["bad model", "sk-fixture-secret", too_long.as_str()] {
+        let mut invalid = base.clone();
+        let entry = invalid["buckets"]["models"][0].clone();
+        invalid["buckets"]["models"] = json!([entry]);
+        invalid["buckets"]["models"][0]["model"] = json!(bad_name);
+        assert_eq!(
+            MonitoringCheckpointV1::decode(&invalid.to_string()).unwrap_err(),
+            CheckpointError::Invalid
+        );
+    }
 }
 
 #[test]

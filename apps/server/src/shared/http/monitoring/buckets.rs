@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_ACTIVE_REQUESTS, MAX_BUCKETS, known_model};
+use super::super::monitoring_metadata::safe_model_display_name;
+use super::{MAX_ACTIVE_REQUESTS, MAX_BUCKETS};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -52,7 +53,7 @@ impl BucketHistory {
                 <= MAX_MODEL_SERIES
             && self.models.windows(2).all(|w| w[0].model < w[1].model)
             && self.models.iter().all(|s| {
-                (s.model == OTHER_MODEL_KEY || known_model(&s.model).is_some())
+                (s.model == OTHER_MODEL_KEY || is_safe_model_key(&s.model))
                     && s.counts.len() == len
                     && s.counts
                         .iter()
@@ -90,6 +91,10 @@ impl BucketHistory {
             series.counts.drain(..removed);
         }
     }
+}
+
+fn is_safe_model_key(model: &str) -> bool {
+    safe_model_display_name(model).as_deref() == Some(model)
 }
 
 fn count_bytes(value: u32) -> usize {
@@ -253,7 +258,7 @@ impl ConcurrencyWindow {
     }
 
     fn resolve_bucket_key(&self, model_key: &str) -> String {
-        if known_model(model_key).is_none() {
+        if !is_safe_model_key(model_key) {
             return OTHER_MODEL_KEY.to_owned();
         }
         if self.models.contains_key(model_key)
@@ -318,5 +323,77 @@ mod tests {
         let (expired, expired_models) = window.snapshot(8 + MAX_BUCKETS as u64);
         assert_eq!(expired, vec![0; MAX_BUCKETS]);
         assert!(expired_models.is_empty());
+    }
+
+    #[test]
+    fn unknown_safe_model_gets_own_series_and_seventh_goes_to_other() {
+        let mut window = ConcurrencyWindow::default();
+        let assigned = window.start(10, "vendor/custom-model");
+        assert_eq!(assigned, "vendor/custom-model");
+        window.finish(10, &assigned);
+
+        for name in [
+            "model-two",
+            "model-three",
+            "model-four",
+            "model-five",
+            "model-six",
+        ] {
+            assert_eq!(window.start(10, name), name);
+        }
+        assert_eq!(window.start(10, "model-seven"), OTHER_MODEL_KEY);
+        assert_eq!(window.start(10, "model-eight"), OTHER_MODEL_KEY);
+        assert_eq!(window.start(10, "vendor/custom-model"), "vendor/custom-model");
+
+        let history = window.history(10);
+        assert!(history.valid(10));
+        assert_eq!(history.models.len(), MAX_MODEL_SERIES + 1);
+        assert!(history.models.iter().any(|s| s.model == "vendor/custom-model"));
+        let other = history
+            .models
+            .iter()
+            .find(|s| s.model == OTHER_MODEL_KEY)
+            .unwrap();
+        assert_eq!(other.counts.last(), Some(&2));
+    }
+
+    #[test]
+    fn unsafe_model_names_route_to_other_and_fail_history_validation() {
+        let too_long = "m".repeat(97);
+        let unsafe_names = [
+            "",
+            "has space",
+            " padded",
+            "padded ",
+            "line\nbreak",
+            "sk-secret-key",
+            "SK-UPPER",
+            "Bearer token",
+            "bearer-token",
+            too_long.as_str(),
+        ];
+
+        let mut window = ConcurrencyWindow::default();
+        for name in unsafe_names {
+            assert_eq!(window.start(5, name), OTHER_MODEL_KEY, "expected other for {name:?}");
+            window.finish(5, OTHER_MODEL_KEY);
+        }
+        let (_, per_model) = window.snapshot(5);
+        assert_eq!(per_model.len(), 1);
+        assert_eq!(per_model[0].model, OTHER_MODEL_KEY);
+        assert_eq!(per_model[0].counts.last(), Some(&1));
+
+        for name in unsafe_names {
+            let history = BucketHistory {
+                first_epoch: 5,
+                peaks: vec![1],
+                models: vec![ModelConcurrencySeries {
+                    model: name.to_owned(),
+                    counts: vec![1],
+                }],
+                gaps: vec![false],
+            };
+            assert!(!history.valid(5), "expected invalid history for {name:?}");
+        }
     }
 }
