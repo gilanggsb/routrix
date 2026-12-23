@@ -181,8 +181,18 @@
 
   function requestsForModel(model: string): MonitoringRequest[] {
     const active = snapshot?.activeRequests ?? [];
-    if (model === 'Active streams' || model === 'other') return active.slice(0, 4);
-    return active.filter((req) => (req.model ?? 'other') === model).slice(0, 4);
+    if (model === 'Active streams') return active.slice(0, 4);
+    if (model === 'other') {
+      const named = rawSeries.map((item) => item.model).filter((name) => name !== 'other');
+      return active.filter((req) => !named.some((name) => matchesSeries(req.model, name))).slice(0, 4);
+    }
+    return active.filter((req) => matchesSeries(req.model, model)).slice(0, 4);
+  }
+
+  // Series keys hold the upstream model; request rows may carry a "provider/" prefix.
+  function matchesSeries(requestModel: string | null | undefined, seriesModel: string): boolean {
+    if (!requestModel) return false;
+    return requestModel === seriesModel || requestModel.endsWith(`/${seriesModel}`);
   }
 
   $effect(() => {
