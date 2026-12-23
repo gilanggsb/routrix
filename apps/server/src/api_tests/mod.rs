@@ -27,6 +27,7 @@ mod monitoring_settings_tests;
 mod monitoring_stream_tests;
 mod privacy_controls_tests;
 mod privacy_gateway_tests;
+mod privacy_key_state_tests;
 mod privacy_policy_tests;
 mod privacy_scan_tests;
 mod provider_models_import_tests;

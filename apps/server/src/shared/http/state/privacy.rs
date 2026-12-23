@@ -20,7 +20,9 @@ pub(crate) struct ActivePrivacy {
 #[derive(Default)]
 pub(crate) struct PrivacyCache {
     active: RwLock<Option<Arc<ActivePrivacy>>>,
-    generation: AtomicU64,
+    pub(super) generation: AtomicU64,
+    /// Parsed per-key overrides, see `privacy_key`.
+    pub(super) keys: super::privacy_key::KeyOverrides,
     /// Matcher over the provider secrets of ALL active connections, plus its own generation.
     known: RwLock<Option<Arc<KnownCredentials>>>,
     known_generation: AtomicU64,
@@ -62,6 +64,7 @@ impl ProductionState {
         if let Ok(mut guard) = cache.active.write() {
             *guard = None;
         }
+        cache.keys.clear();
     }
 
     /// Known provider secrets of every active connection, whatever model is requested.

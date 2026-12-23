@@ -208,7 +208,7 @@ async fn execute_monitored_chat(
         Ok(candidates) => candidates,
         Err(response) => return response,
     };
-    let scan = match scan_request_privacy(state, db, &mut normalized_request).await {
+    let scan = match scan_request_privacy(state, db, api_key, &mut normalized_request).await {
         Ok(scan) => scan,
         Err(response) => return response,
     };

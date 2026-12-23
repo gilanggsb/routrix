@@ -24,6 +24,7 @@ use crate::{
 };
 
 mod privacy;
+mod privacy_key;
 
 pub(crate) use privacy::{ActivePrivacy, PrivacyCache};
 

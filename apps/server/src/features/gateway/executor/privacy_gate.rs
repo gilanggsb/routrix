@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::response::{IntoResponse, Response};
 
 use crate::{
-    db::Database,
+    db::{ApiKeyAccessRecord, Database},
     features::privacy::{
         self, PrivacyReport, RedactionMap, RedactionOutcome, RuleSet, known::KnownCredentials,
         policy::GuardFailure,
@@ -36,9 +36,10 @@ pub(super) struct PrivacyScan {
 pub(super) async fn scan_request_privacy(
     state: &ProductionState,
     db: &Arc<Database>,
+    api_key: Option<&ApiKeyAccessRecord>,
     normalized_request: &mut NormalizedChatRequest,
 ) -> Result<PrivacyScan, Response> {
-    let active = match state.privacy_active().await {
+    let active = match state.privacy_active_for(api_key).await {
         Ok(active) => active,
         Err(error) => return Err(map_db_error(error).into_response()),
     };
@@ -76,8 +77,9 @@ pub(super) async fn reject_on_privacy(ctx: &ExecutionContext<'_>) -> Option<Resp
     None
 }
 
-/// Scans the request under the global policy and redacts it in place when the policy
-/// says so. `Ok(None)` means the firewall is off.
+/// Scans the request under the effective policy of the key (global policy plus the key
+/// override) and redacts it in place when the policy says so. `Ok(None)` means the firewall
+/// is off.
 async fn scan_privacy(
     db: &Arc<Database>,
     active: &ActivePrivacy,
