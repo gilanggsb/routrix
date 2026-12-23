@@ -24,11 +24,24 @@ fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
         "lifetimeTokenLimit": row.get::<Option<i64>, _>("lifetimeTokenLimit"),
         "rpmLimit": row.get::<Option<i64>, _>("rpmLimit"),
         "concurrentLimit": row.get::<Option<i64>, _>("concurrentLimit"),
-        // null = the key follows the global policy.
-        "privacyPolicy": row
-            .get::<Option<String>, _>("privacyPolicy")
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok()),
+        "privacyPolicy": super::privacy_repo::privacy_policy_json(row),
     })
+}
+
+fn access_record_from_row(r: &sqlx::sqlite::SqliteRow) -> ApiKeyAccessRecord {
+    ApiKeyAccessRecord {
+        id: r.get("id"),
+        name: r.get("name"),
+        is_active: r.get::<i64, _>("isActive") != 0,
+        access_restricted: r.get::<i64, _>("accessRestricted") != 0,
+        access_allow: r.get("accessAllow"),
+        daily_token_limit: r.get("dailyTokenLimit"),
+        monthly_token_limit: r.get("monthlyTokenLimit"),
+        lifetime_token_limit: r.get("lifetimeTokenLimit"),
+        rpm_limit: r.get("rpmLimit"),
+        concurrent_limit: r.get("concurrentLimit"),
+        privacy_policy: r.get("privacyPolicy"),
+    }
 }
 
 impl Database {
@@ -187,25 +200,6 @@ impl Database {
         Ok(Some(api_key_metadata_from_row(&updated)))
     }
 
-    /// Sets (`Some(json text)`) or clears (`None`) the per-key privacy override.
-    /// `false` means the key does not exist. The caller validates the text first.
-    pub async fn set_api_key_privacy_policy(
-        &self,
-        id: &str,
-        policy: Option<&str>,
-    ) -> Result<bool, DbError> {
-        if id.trim().is_empty() {
-            return Err(DbError::InvalidInput);
-        }
-        let result = sqlx::query("UPDATE apiKeys SET privacyPolicy = ? WHERE id = ?")
-            .bind(policy)
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        self.enforce_sidecar_modes()?;
-        Ok(result.rows_affected() > 0)
-    }
-
     pub async fn delete_api_key(&self, id: &str) -> Result<bool, DbError> {
         self.delete_row_by_id("DELETE FROM apiKeys WHERE id = ?", id)
             .await
@@ -256,19 +250,7 @@ impl Database {
         .bind(id.trim())
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|r| ApiKeyAccessRecord {
-            id: r.get("id"),
-            name: r.get("name"),
-            is_active: r.get::<i64, _>("isActive") != 0,
-            access_restricted: r.get::<i64, _>("accessRestricted") != 0,
-            access_allow: r.get("accessAllow"),
-            daily_token_limit: r.get("dailyTokenLimit"),
-            monthly_token_limit: r.get("monthlyTokenLimit"),
-            lifetime_token_limit: r.get("lifetimeTokenLimit"),
-            rpm_limit: r.get("rpmLimit"),
-            concurrent_limit: r.get("concurrentLimit"),
-            privacy_policy: r.get("privacyPolicy"),
-        }))
+        Ok(row.as_ref().map(access_record_from_row))
     }
 
     /// True when an active gateway key has this SHA-256 hash (see `gateway_key_hash`).
@@ -301,19 +283,7 @@ impl Database {
         if !constant_time_eq(stored.as_bytes(), candidate.as_bytes()) {
             return Ok(None);
         }
-        Ok(Some(ApiKeyAccessRecord {
-            id: row.get("id"),
-            name: row.get("name"),
-            is_active: row.get::<i64, _>("isActive") != 0,
-            access_restricted: row.get::<i64, _>("accessRestricted") != 0,
-            access_allow: row.get("accessAllow"),
-            daily_token_limit: row.get("dailyTokenLimit"),
-            monthly_token_limit: row.get("monthlyTokenLimit"),
-            lifetime_token_limit: row.get("lifetimeTokenLimit"),
-            rpm_limit: row.get("rpmLimit"),
-            concurrent_limit: row.get("concurrentLimit"),
-            privacy_policy: row.get("privacyPolicy"),
-        }))
+        Ok(Some(access_record_from_row(&row)))
     }
 }
 

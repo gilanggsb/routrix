@@ -51,6 +51,51 @@ async fn override_edits_apply_on_the_next_request_without_restart() {
     finish(f).await;
 }
 
+async fn put_key_policy(f: &Fixture, cookie: &str, csrf: &str, policy: Value) {
+    let body = json!({ "privacyPolicy": policy });
+    let response = f
+        .router
+        .clone()
+        .oneshot(authed_request(
+            Method::PUT,
+            "/api/keys/k-pub",
+            cookie,
+            csrf,
+            &body.to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn put_api_override_changes_the_gateway_outcome_without_restart() {
+    let f = fixture(
+        "privacy-key-put",
+        106,
+        Some(global_block()),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let cookie = cookie_from(&login(&f.router, PASSWORD).await);
+    let csrf = csrf_for(&f.router, &cookie).await;
+    // Global block applies first.
+    let first = send_text(&f.router, false, &clean_text()).await;
+    assert_eq!(first.status, StatusCode::BAD_REQUEST);
+    assert!(f.hits.lock().unwrap().is_empty());
+    // PUT an override that redacts: the next request goes upstream, cleaned.
+    put_key_policy(&f, &cookie, &csrf, json!({"mode": "redact"})).await;
+    let second = send_text(&f.router, false, &clean_text()).await;
+    assert_eq!(second.status, StatusCode::OK);
+    assert!(!upstream_has_planted(&f));
+    // PUT null: the global block is back.
+    put_key_policy(&f, &cookie, &csrf, Value::Null).await;
+    let third = send_text(&f.router, false, &clean_text()).await;
+    assert_eq!(third.status, StatusCode::BAD_REQUEST);
+    assert_eq!(f.hits.lock().unwrap().len(), 1);
+    finish(f).await;
+}
+
 #[tokio::test]
 async fn key_mode_off_is_a_kill_switch_for_that_key() {
     let f = fixture(

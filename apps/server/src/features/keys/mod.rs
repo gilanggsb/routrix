@@ -1,6 +1,7 @@
 pub(crate) mod handlers;
 pub(crate) mod limiter;
 mod privacy_policy;
+mod privacy_repo;
 pub(crate) mod quota;
 pub(crate) mod repo;
 
