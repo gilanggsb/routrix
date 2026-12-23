@@ -42,6 +42,15 @@
     dialogOpen = true;
   }
 
+  /** Open the add dialog prefilled, for a rule drafted from a Test text finding. */
+  export function openDraft(next: CustomRuleDraft) {
+    if (busy || rules.length >= CUSTOM_RULE_LIMITS.maxRules) return;
+    editingId = null;
+    draft = { ...next };
+    formErrors = {};
+    dialogOpen = true;
+  }
+
   function openEdit(rule: PrivacyCustomRule) {
     editingId = rule.id;
     draft = ruleToDraft(rule);

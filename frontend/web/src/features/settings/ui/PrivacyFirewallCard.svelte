@@ -19,9 +19,9 @@
 
   let { initialValues, loading, busy, errorMsg, onsave }: Props = $props();
 
-  // Draft state and actions live in the state module. Wiring points for new work:
-  // per-field regex errors extend the state; a "Make custom rule" callback goes
-  // from PrivacyTestText to CustomRulesEditor via card.handleRulesChange.
+  // Draft state and actions live in the state module. "Make custom rule" in the Test text
+  // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
+  let editor = $state<ReturnType<typeof CustomRulesEditor>>();
   const card = createPrivacyCardState({
     initialValues: () => initialValues,
     busy: () => busy,
@@ -74,6 +74,7 @@
       <PrivacyCategoryGrid categories={card.draftCategories} {busy} onchange={card.updateCategory} />
 
       <CustomRulesEditor
+        bind:this={editor}
         rules={card.draftRules}
         {busy}
         errorRuleId={card.shownRuleId}
@@ -114,7 +115,7 @@
     </form>
 
     <div class="privacy-test">
-      <PrivacyTestText rules={card.draftRules} />
+      <PrivacyTestText rules={card.draftRules} onmakerule={(draft) => editor?.openDraft(draft)} />
     </div>
   {/if}
 </section>
