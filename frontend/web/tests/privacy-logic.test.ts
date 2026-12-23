@@ -81,7 +81,8 @@ describe('privacy firewall config logic', () => {
       customRules: [],
       disabledRules: [],
       allowlist: { literals: [], regex: [] },
-      ruleActions: {}
+      ruleActions: {},
+      onGuardFailure: 'fail_closed' as const
     };
     const patch = buildPrivacyFirewallPatch(partialLike);
     assert.equal(patch.privacyFirewall.mode, 'block');

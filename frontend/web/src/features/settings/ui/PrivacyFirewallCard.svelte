@@ -1,13 +1,16 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Save, Sparkles } from '@lucide/svelte';
   import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
   import PrivacyFindingsPlaceholder from '../../privacy/ui/PrivacyFindingsPlaceholder.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
   import PrivacyFirewallHeader from './PrivacyFirewallHeader.svelte';
+  import PrivacyGuardFailure from './PrivacyGuardFailure.svelte';
+  import PrivacyRuleActions from './PrivacyRuleActions.svelte';
+  import PrivacySaveBar from './PrivacySaveBar.svelte';
   import PrivacyRuleControls from './PrivacyRuleControls.svelte';
+  import PrivacyModePresets from './PrivacyModePresets.svelte';
   import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
@@ -49,17 +52,7 @@
   {#if loading}
     <p class="rx-muted">Loading privacy firewall settings…</p>
   {:else}
-    {#if card.showWarning}
-      <div
-        class="rx-banner privacy-warning"
-        class:error={initialValues.mode === 'block'}
-        role="note"
-      >
-        Prompts are scanned and findings are recorded without values. Each category follows its own action, in every mode except Off: Redact swaps values for placeholders and restores them in the response, Block rejects requests that contain sensitive data, and Log only leaves the request unchanged.
-      </div>
-    {/if}
-
-    {#if errorMsg}
+    {#if errorMsg && tab !== 'policy' && tab !== 'rules'}
       <div class="rx-banner error privacy-error" role="alert">
         {errorMsg}
       </div>
@@ -75,23 +68,12 @@
         aria-labelledby="privacy-tab-policy"
         hidden={tab !== 'policy'}
       >
-        <div class="rx-field">
-          <label for="privacy-mode-select">Firewall mode</label>
-          <select
-            id="privacy-mode-select"
-            value={initialValues.mode}
-            disabled={busy}
-            onchange={card.handleModeSelectChange}
-          >
-            <option value="off">Off — do not scan prompts</option>
-            <option value="log_only">Log only — categories follow their own action</option>
-            <option value="redact">Redact — hide values from the provider</option>
-            <option value="block">Block — reject sensitive data</option>
-          </select>
-          <span class="rx-field-hint">
-            Changing the mode asks for confirmation before saving.
-          </span>
-        </div>
+        <PrivacyModePresets
+          mode={initialValues.mode}
+          {busy}
+          onselect={card.selectMode}
+          onrecommended={card.applyRecommendedPreset}
+        />
 
         <PrivacyCategoryGrid categories={card.draftCategories} {busy} onchange={card.updateCategory} />
 
@@ -101,6 +83,18 @@
           serverError={card.controlError}
           onchange={card.handleControlsChange}
         />
+
+        <PrivacyRuleActions
+          rows={card.draftActionRows}
+          {busy}
+          problem={card.actionProblem}
+          serverReason={card.controlError?.field === 'ruleActions' ? card.controlError.reason : ''}
+          onadd={card.addActionRow}
+          onremove={card.removeActionRow}
+          onupdate={card.updateActionRow}
+        />
+
+        <PrivacyGuardFailure value={card.draftGuard} {busy} onchange={card.setGuardFailure} />
       </div>
 
       <div
@@ -121,29 +115,13 @@
       </div>
 
       {#if tab === 'policy' || tab === 'rules'}
-        {#if card.rulesError && card.rulesErrorId === null}
-          <div class="rx-banner error privacy-error" role="alert">{card.rulesError}</div>
-        {/if}
-
-        {#if card.presetNotice}
-          <p class="rx-muted privacy-preset-note" role="status">{card.presetNotice}</p>
-        {/if}
-
-        <div class="rx-actions privacy-actions">
-          <button class="rx-btn" type="submit" disabled={busy}>
-            <Save size={15} />
-            <span>Save privacy settings</span>
-          </button>
-          <button
-            class="rx-btn secondary"
-            type="button"
-            disabled={busy}
-            onclick={card.applyRecommendedPreset}
-          >
-            <Sparkles size={15} />
-            <span>Recommended</span>
-          </button>
-        </div>
+        <PrivacySaveBar
+          {busy}
+          unsavedCount={card.unsavedCount}
+          errorMsg={errorMsg || (card.rulesErrorId === null ? card.rulesError : '')}
+          note={card.actionProblem ? 'Fix the rule action to save.' : card.presetNotice}
+          ondiscard={card.discardChanges}
+        />
       {/if}
     </form>
 
@@ -182,7 +160,6 @@
     min-width: 0;
   }
 
-  .privacy-warning,
   .privacy-error {
     margin-bottom: 1rem;
     overflow-wrap: break-word;
@@ -205,29 +182,5 @@
 
   .privacy-test {
     max-width: 42rem;
-  }
-
-  .privacy-form select {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-  }
-
-  .privacy-preset-note {
-    margin: 0;
-  }
-
-  @media (max-width: 640px) {
-    .privacy-card .privacy-form .privacy-actions {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0.55rem;
-      width: 100%;
-    }
-
-    .privacy-card .privacy-form .privacy-actions .rx-btn {
-      width: 100%;
-      white-space: normal;
-    }
   }
 </style>

@@ -5,3 +5,5 @@ export * from './privacy-scan.ts';
 export * from './privacy-mode.ts';
 export * from './privacy-badge.ts';
 export * from './privacy-controls.ts';
+export * from './privacy-actions.ts';
+export * from './privacy-drafts.ts';

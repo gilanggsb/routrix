@@ -5,6 +5,7 @@ import type {
   PrivacyCategory,
   PrivacyCustomRule,
   PrivacyFirewallConfig,
+  PrivacyGuardFailure,
   PrivacyMode
 } from './privacy-types.ts';
 import { CUSTOM_RULE_LIMITS, PRIVACY_CATEGORIES } from './privacy-types.ts';
@@ -18,6 +19,11 @@ export function isPrivacyMode(value: unknown): value is PrivacyMode {
 /** Validate whether a value is a supported per-category action. */
 export function isPrivacyAction(value: unknown): value is PrivacyAction {
   return value === 'log_only' || value === 'redact' || value === 'block';
+}
+
+/** Validate whether a value is a supported guard failure setting. */
+export function isGuardFailure(value: unknown): value is PrivacyGuardFailure {
+  return value === 'fail_closed' || value === 'fail_open';
 }
 
 /** Fresh copy of the default policy (mode log_only, every category log_only). */
@@ -36,7 +42,8 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
     customRules: [],
     disabledRules: [],
     allowlist: { literals: [], regex: [] },
-    ruleActions: {}
+    ruleActions: {},
+    onGuardFailure: 'fail_closed'
   };
 }
 
@@ -61,7 +68,8 @@ export function recommendedPrivacyPreset(
     customRules: [],
     disabledRules: [],
     allowlist: { literals: [], regex: [] },
-    ruleActions: {}
+    ruleActions: {},
+    onGuardFailure: 'fail_closed'
   };
 }
 
@@ -108,7 +116,8 @@ export function extractPrivacyFirewallConfig(
     customRules: extractCustomRules(obj.customRules),
     disabledRules: stringList(obj.disabledRules),
     allowlist: extractAllowlist(obj.allowlist),
-    ruleActions: extractRuleActions(obj.ruleActions)
+    ruleActions: extractRuleActions(obj.ruleActions),
+    onGuardFailure: isGuardFailure(obj.onGuardFailure) ? obj.onGuardFailure : 'fail_closed'
   };
 }
 
@@ -187,7 +196,8 @@ export function buildPrivacyFirewallPatch(
         literals: [...(config.allowlist?.literals ?? [])],
         regex: [...(config.allowlist?.regex ?? [])]
       },
-      ruleActions: { ...(config.ruleActions ?? {}) }
+      ruleActions: { ...(config.ruleActions ?? {}) },
+      onGuardFailure: isGuardFailure(config.onGuardFailure) ? config.onGuardFailure : 'fail_closed'
     }
   };
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Lock } from '@lucide/svelte';
   import {
     PRIVACY_CATEGORY_META,
     type PrivacyCategories,
@@ -13,6 +14,19 @@
 
   let { categories, busy, onchange }: Props = $props();
 </script>
+
+<div class="privacy-locked" data-testid="privacy-locked-credentials">
+  <div class="privacy-locked-row">
+    <span class="privacy-locked-label">
+      <Lock size={14} />
+      Routrix credentials
+    </span>
+    <span class="rx-badge off">Block (locked)</span>
+  </div>
+  <span class="rx-field-hint">
+    Routrix API keys and session tokens are always blocked. This cannot be changed or disabled.
+  </span>
+</div>
 
 <fieldset class="privacy-categories" disabled={busy}>
   <legend class="privacy-legend">Category actions</legend>
@@ -36,6 +50,31 @@
 </fieldset>
 
 <style>
+  .privacy-locked {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--rx-border);
+    border-radius: 0.55rem;
+    background: var(--rx-surface-muted);
+  }
+
+  .privacy-locked-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .privacy-locked-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-weight: 700;
+    color: var(--rx-text-soft);
+  }
+
   .privacy-categories {
     margin: 0;
     padding: 0;
