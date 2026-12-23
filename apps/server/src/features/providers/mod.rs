@@ -1,3 +1,4 @@
+pub(crate) mod credential_destination;
 pub(crate) mod handlers;
 pub(crate) mod legacy_9router;
 pub(crate) mod models_handlers;

@@ -13,6 +13,7 @@ prune-to: summary
 
 - Ruling: a policy that cannot be loaded gives 500, not the 400/503 of other database errors - the client did nothing wrong and the auth text would mislead - a client that treats 500 differently sees another code (2026-12-23)
 - Ruling: the v1 import gate accepts every schema from 2 to the current one, and the legacy JSON import seals proxy passwords - without this the schema bump rejects v7 exports and a legacy import breaks gateway reads - none known (2026-12-23)
+- Ruling: node DELETE is checked too, and T4 handles it in the UI - deleting a node can uncover another destination for a linked key - one more password prompt in a rare case (2026-12-23)
 
 ### Open
 

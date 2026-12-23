@@ -14,7 +14,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** the 10 Low findings, including the missing lockout on wrong reauth passwords; the proxy password following a changed proxyUrl; any change to the audit report
 **Security:** key sent to a new host through a node, not a connection: T3; two parallel requests passing the check separately: T3; migration leaves or loses a secret: T2
 **Created:** 2026-12-23 08:15 (WIB)
-**Updated:** 2026-12-23 08:15 (WIB)
+**Updated:** 2026-12-23 09:15 (WIB)
 
 Paths are relative to `apps/server/src/` unless they start with `frontend/` or `docs/`. CODER is native for all tasks. T1 is done directly; T2, T3, and T4 go through task-runner with review.
 
@@ -39,7 +39,7 @@ Paths are relative to `apps/server/src/` unless they start with `frontend/` or `
 - Note: the existing automatic pre-migration backup still holds the old plaintext (file mode 0600), and an older binary cannot open the migrated database
 - Verify: `cargo test -p server -- proxy_password migration` -> all pass
 
-### [ ] T3. Moving a stored key to a new origin needs the dashboard password
+### [x] T3. Moving a stored key to a new origin needs the dashboard password
 
 - Waits on: T2 (same storage helpers)
 - Files: `features/models/candidate_repo.rs`, `features/providers/{handlers,node_handlers,validate_handlers}.rs`, `features/providers/credential_destination.rs` (new), `shared/http/mod.rs`, `shared/http/state.rs`, `api_tests/credential_destination_tests.rs` (new), `docs/auth-flow.md`
@@ -54,7 +54,7 @@ Paths are relative to `apps/server/src/` unless they start with `frontend/` or `
 - Files: `frontend/web/src/features/providers/{services/providers-api.ts,logic/providers.ts,state/providers-state.svelte.ts}`, `ui/{ProviderConnectionForm,ProviderNodeForm}.svelte`, one shared password field component (new), `frontend/web/tests/feature-logic.test.ts`, `frontend/web/tests/dashboard-management.spec.ts`
 - Interface: on `reauth_required` the form stays open, keeps its input, shows a password field with a short reason, and sends the same save with the header. Follow DESIGN.md and the existing field in `DatabaseRecoveryCard.svelte`.
 - Test: unit: `reauth_required` leads to the password step, and the retry carries the header; e2e: change a base URL, enter the password, see it saved
-- Edge cases: wrong password: error shown, user stays signed in; cancel: nothing saved; password and API key cleared after success, cancel, or close; URL edited after the prompt: the server checks again
+- Edge cases: node delete that needs a password: same password step; wrong password: error shown, user stays signed in; cancel: nothing saved; password and API key cleared after success, cancel, or close; URL edited after the prompt: the server checks again
 - Verify: `npm run check`, `npm run test:unit`, and the dashboard e2e spec in `frontend/web` -> all pass
 
 Final check after T4: `cargo fmt --check`, `cargo test --workspace --locked`, `cargo test --workspace --features server/e2e-fixture --locked`, `npm run check`, `npm run test:unit`, `make test-e2e`.

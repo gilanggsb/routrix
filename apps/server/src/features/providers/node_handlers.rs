@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::shared::{
     db_core::{Database, ProviderNodeInput, ProviderNodeRecord},
     http::{
-        ApiError, ProductionState, authenticate_production, authorize_mutation,
+        ApiError, Authenticated, ProductionState, authenticate_production, authorize_mutation,
         clear_cookie_on_denied, format_epoch_utc, map_db_error, map_outbound_error, req_json_str,
         request_json,
     },
@@ -17,7 +17,10 @@ use crate::shared::{
     storage::redact_sensitive_json_fields,
 };
 
-use super::handlers::validate_outbound_data_urls;
+use super::{
+    credential_destination::{lock_destination, node_change_moves_secret},
+    handlers::validate_outbound_data_urls,
+};
 
 fn provider_node_json(record: ProviderNodeRecord) -> Value {
     let mut data = record.data;
@@ -32,8 +35,39 @@ fn provider_node_json(record: ProviderNodeRecord) -> Value {
     })
 }
 
+/// Whether replacing node `id` with `next` (`None` deletes it) moves a stored secret.
+async fn write_moves_secret(
+    db: &Database,
+    id: &str,
+    next: Option<&ProviderNodeInput>,
+) -> Result<bool, ApiError> {
+    let connections = db
+        .list_provider_connections_redacted()
+        .await
+        .map_err(map_db_error)?;
+    let before = db.list_provider_nodes().await.map_err(map_db_error)?;
+    let mut after: Vec<ProviderNodeRecord> = before
+        .iter()
+        .filter(|node| node.id != id)
+        .cloned()
+        .collect();
+    if let Some(input) = next {
+        after.push(ProviderNodeRecord {
+            id: input.id.clone(),
+            node_type: input.node_type.clone(),
+            name: input.name.clone(),
+            data: input.data.clone(),
+            created_at: input.created_at.clone(),
+            updated_at: input.updated_at.clone(),
+        });
+    }
+    Ok(node_change_moves_secret(&connections, &before, &after))
+}
+
 async fn upsert_provider_node_request(
     state: &ProductionState,
+    authenticated: &Authenticated,
+    headers: &HeaderMap,
     db: &Database,
     key_provider: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
@@ -70,19 +104,21 @@ async fn upsert_provider_node_request(
     validate_outbound_data_urls(&state.outbound, &data).await?;
 
     let (_, now) = format_epoch_utc(state.clock.now());
-    db.upsert_provider_node(
-        key_provider,
-        &ProviderNodeInput {
-            id: id.clone(),
-            node_type,
-            name,
-            data,
-            created_at: existing_created_at.unwrap_or_else(|| now.clone()),
-            updated_at: now,
-        },
-    )
-    .await
-    .map_err(map_db_error)?;
+    let input = ProviderNodeInput {
+        id: id.clone(),
+        node_type,
+        name,
+        data,
+        created_at: existing_created_at.unwrap_or_else(|| now.clone()),
+        updated_at: now,
+    };
+    let _destination = lock_destination(state, authenticated, headers, || {
+        write_moves_secret(db, &input.id, Some(&input))
+    })
+    .await?;
+    db.upsert_provider_node(key_provider, &input)
+        .await
+        .map_err(map_db_error)?;
     let saved = db
         .get_provider_node(&id)
         .await
@@ -116,16 +152,26 @@ pub(crate) async fn provider_nodes_post_route(
     headers: HeaderMap,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let node = upsert_provider_node_request(&state, &db, keys.as_ref(), None, value).await?;
+        let node = upsert_provider_node_request(
+            &state,
+            &authenticated,
+            &headers,
+            &db,
+            keys.as_ref(),
+            None,
+            value,
+        )
+        .await?;
         Ok::<Response, ApiError>(
             (StatusCode::CREATED, Json(json!({ "node": node }))).into_response(),
         )
@@ -140,17 +186,26 @@ pub(crate) async fn provider_nodes_put_id_route(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let node =
-            upsert_provider_node_request(&state, &db, keys.as_ref(), Some(&id), value).await?;
+        let node = upsert_provider_node_request(
+            &state,
+            &authenticated,
+            &headers,
+            &db,
+            keys.as_ref(),
+            Some(&id),
+            value,
+        )
+        .await?;
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({ "node": node }))).into_response())
     }
     .await;
@@ -162,11 +217,21 @@ pub(crate) async fn provider_nodes_delete_id_route(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
     let (db, _) = match state.persistence() {
         Ok(pair) => pair,
+        Err(error) => return error.into_response(),
+    };
+    // Deleting a node can uncover another destination for a linked connection.
+    let _destination = match lock_destination(&state, &authenticated, &headers, || {
+        write_moves_secret(&db, &id, None)
+    })
+    .await
+    {
+        Ok(guard) => guard,
         Err(error) => return error.into_response(),
     };
     match db.delete_provider_node(&id).await {

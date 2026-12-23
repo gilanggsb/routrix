@@ -71,6 +71,9 @@ pub(crate) struct ProductionState {
     pub(crate) auth: Arc<RwLock<AuthRuntimeConfig>>,
     pub(crate) auth_config_path: Option<PathBuf>,
     pub(crate) password_change_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Held across the check and the write of anything that decides where a
+    /// stored provider secret is sent.
+    pub(crate) credential_destination_lock: Arc<tokio::sync::Mutex<()>>,
     pub(crate) db: Option<Arc<Database>>,
     pub(crate) keys: Option<Arc<dyn ExternalKeyProvider>>,
     pub(crate) outbound: Arc<OutboundClient>,
@@ -419,6 +422,7 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         })),
         auth_config_path: None,
         password_change_lock: Arc::new(tokio::sync::Mutex::new(())),
+        credential_destination_lock: Arc::new(tokio::sync::Mutex::new(())),
         db,
         keys,
         outbound,

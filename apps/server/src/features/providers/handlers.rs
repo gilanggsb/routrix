@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::shared::{
     db_core::{Database, ProviderConnectionInput, ProviderConnectionRecord},
     http::{
-        ApiError, ProductionState, authenticate_production, authorize_mutation,
+        ApiError, Authenticated, ProductionState, authenticate_production, authorize_mutation,
         clear_cookie_on_denied, format_epoch_utc, map_db_error, map_outbound_error, req_json_str,
         request_json,
     },
@@ -18,7 +18,10 @@ use crate::shared::{
     storage::{preserve_missing_sensitive_json_fields, redact_sensitive_json_fields},
 };
 
-use super::repo::collect_outbound_url_strings;
+use super::{
+    credential_destination::{connection_update_moves_secret, lock_destination},
+    repo::collect_outbound_url_strings,
+};
 
 pub(crate) async fn validate_outbound_data_urls(
     outbound: &OutboundClient,
@@ -54,6 +57,8 @@ pub(crate) fn provider_connection_json(record: ProviderConnectionRecord) -> Valu
 
 async fn upsert_provider_connection_request(
     state: &ProductionState,
+    authenticated: &Authenticated,
+    headers: &HeaderMap,
     db: &Database,
     keys: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
@@ -64,8 +69,7 @@ async fn upsert_provider_connection_request(
         Some(id) => id.to_owned(),
         None => req_json_str(obj, "id")?.to_owned(),
     };
-    let (existing_created_at, existing_raw) =
-        load_existing_connection(db, path_id.is_some(), &id).await?;
+    let (_, existing_raw) = load_existing_connection(db, path_id.is_some(), &id).await?;
     let data = obj.get("data").cloned().ok_or(ApiError::InvalidInput)?;
     if !data.is_object() {
         return Err(ApiError::InvalidInput);
@@ -76,7 +80,23 @@ async fn upsert_provider_connection_request(
     }
     validate_outbound_data_urls(&state.outbound, &merged_for_ssrf).await?;
     let (_, now) = format_epoch_utc(state.clock.now());
-    let input = build_connection_input(obj, &id, data, existing_created_at, now)?;
+    let mut input = build_connection_input(obj, &id, data, None, now)?;
+    let _destination = match path_id {
+        Some(_) => {
+            lock_destination(state, authenticated, headers, || {
+                update_moves_secret(db, &input)
+            })
+            .await?
+        }
+        // A new connection carries only the secrets sent with it.
+        None => state.credential_destination_lock.lock().await,
+    };
+    // Read again under the lock: the row may have changed since the check above.
+    let (existing_created_at, existing_raw) =
+        load_existing_connection(db, path_id.is_some(), &id).await?;
+    if let Some(created_at) = existing_created_at {
+        input.created_at = created_at;
+    }
     db.upsert_provider_connection_with_existing(keys, &input, existing_raw.as_ref())
         .await
         .map_err(map_db_error)?;
@@ -87,6 +107,30 @@ async fn upsert_provider_connection_request(
         .map_err(map_db_error)?
         .ok_or(ApiError::NotFound)?;
     Ok(provider_connection_json(saved))
+}
+
+async fn update_moves_secret(
+    db: &Database,
+    input: &ProviderConnectionInput,
+) -> Result<bool, ApiError> {
+    let stored = db
+        .get_provider_connection_redacted(&input.id)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::NotFound)?;
+    let stored_data = db
+        .get_provider_connection_raw_data(&input.id)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::NotFound)?;
+    let nodes = db.list_provider_nodes().await.map_err(map_db_error)?;
+    let mut merged = input.data.clone();
+    preserve_missing_sensitive_json_fields(&stored_data, &mut merged);
+    Ok(connection_update_moves_secret(
+        (&stored.provider, &stored_data),
+        (&input.provider, &merged),
+        &nodes,
+    ))
 }
 
 async fn load_existing_connection(
@@ -167,17 +211,26 @@ pub(crate) async fn providers_post_route(
     headers: HeaderMap,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let connection =
-            upsert_provider_connection_request(&state, &db, keys.as_ref(), None, value).await?;
+        let connection = upsert_provider_connection_request(
+            &state,
+            &authenticated,
+            &headers,
+            &db,
+            keys.as_ref(),
+            None,
+            value,
+        )
+        .await?;
         Ok::<Response, ApiError>(
             (
                 StatusCode::CREATED,
@@ -219,18 +272,26 @@ pub(crate) async fn providers_put_id_route(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let connection =
-            upsert_provider_connection_request(&state, &db, keys.as_ref(), Some(&id), value)
-                .await?;
+        let connection = upsert_provider_connection_request(
+            &state,
+            &authenticated,
+            &headers,
+            &db,
+            keys.as_ref(),
+            Some(&id),
+            value,
+        )
+        .await?;
         Ok::<Response, ApiError>(
             (StatusCode::OK, Json(json!({ "connection": connection }))).into_response(),
         )
