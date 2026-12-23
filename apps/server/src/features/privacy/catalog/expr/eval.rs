@@ -13,7 +13,7 @@ const MAX_EVAL_DEPTH: usize = 256;
 
 /// A runtime error. The caller turns it into `false` (keep the finding).
 #[derive(Debug)]
-pub(super) struct EvalError(pub &'static str);
+pub(super) struct EvalError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Value {
@@ -47,7 +47,7 @@ impl<'a> Evaluator<'a> {
     fn eval(&mut self, node: &'a Node) -> Res {
         self.depth += 1;
         let out = if self.depth > MAX_EVAL_DEPTH {
-            Err(EvalError("expression too deep"))
+            Err(EvalError)
         } else {
             self.eval_node(node)
         };
@@ -108,14 +108,14 @@ impl<'a> Evaluator<'a> {
     fn eval_neg(&mut self, inner: &'a Node) -> Res {
         match self.eval(inner)? {
             Value::Num(n) => Ok(Value::Num(-n)),
-            _ => Err(EvalError("`-` needs a number")),
+            _ => Err(EvalError),
         }
     }
 
     fn eval_matches(&mut self, inner: &'a Node, re: &Regex) -> Res {
         match self.eval(inner)? {
             Value::Str(s) => Ok(Value::Bool(re.is_match(s.as_bytes()))),
-            _ => Err(EvalError("`matches` needs a string")),
+            _ => Err(EvalError),
         }
     }
 
@@ -133,7 +133,7 @@ impl<'a> Evaluator<'a> {
                     String::from_utf8_lossy(m.as_bytes()).into_owned()
                 })))
             }
-            _ => Err(EvalError("`findMatch` needs a string")),
+            _ => Err(EvalError),
         }
     }
 
@@ -151,13 +151,13 @@ impl<'a> Evaluator<'a> {
             .rev()
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v.clone())
-            .ok_or(EvalError("unbound variable"))
+            .ok_or(EvalError)
     }
 
     fn eval_bool(&mut self, node: &'a Node) -> Result<bool, EvalError> {
         match self.eval(node)? {
             Value::Bool(b) => Ok(b),
-            _ => Err(EvalError("expected a boolean")),
+            _ => Err(EvalError),
         }
     }
 
@@ -193,7 +193,7 @@ fn apply(op: BinOp, left: &Value, right: &Value) -> Res {
         }
         (BinOp::EndsWith, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a.ends_with(b.as_str()))),
         (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, a, b) => compare(op, a, b),
-        _ => Err(EvalError("operator does not fit these values")),
+        _ => Err(EvalError),
     }
 }
 
@@ -201,7 +201,7 @@ fn compare(op: BinOp, left: &Value, right: &Value) -> Res {
     let ord = match (left, right) {
         (Value::Num(a), Value::Num(b)) => a.partial_cmp(b),
         (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
-        _ => return Err(EvalError("cannot compare these values")),
+        _ => return Err(EvalError),
     };
     // A NaN has no order, so every comparison is false.
     let result = match (op, ord) {
@@ -217,17 +217,14 @@ fn compare(op: BinOp, left: &Value, right: &Value) -> Res {
 /// `list[i]`. A negative index counts from the end (expr-lang). Out of range is an error.
 fn index(obj: &Value, idx: &Value) -> Res {
     let (Value::Arr(items), Value::Num(n)) = (obj, idx) else {
-        return Err(EvalError("cannot index this value"));
+        return Err(EvalError);
     };
     if !n.is_finite() || n.fract() != 0.0 {
-        return Err(EvalError("index is not an integer"));
+        return Err(EvalError);
     }
     let pos = if *n < 0.0 { items.len() as f64 + n } else { *n };
     if pos < 0.0 {
-        return Err(EvalError("index out of range"));
+        return Err(EvalError);
     }
-    items
-        .get(pos as usize)
-        .cloned()
-        .ok_or(EvalError("index out of range"))
+    items.get(pos as usize).cloned().ok_or(EvalError)
 }

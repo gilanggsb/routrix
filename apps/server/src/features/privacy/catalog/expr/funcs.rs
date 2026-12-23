@@ -54,7 +54,7 @@ impl Func {
 }
 
 fn bad_args() -> EvalError {
-    EvalError("wrong argument types")
+    EvalError
 }
 
 pub(super) fn call(
