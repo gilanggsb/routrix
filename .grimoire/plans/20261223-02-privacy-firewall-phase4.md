@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Privacy firewall phase 4: per-key policy, Privacy page, findings, plus small leftovers
@@ -30,14 +30,14 @@ _Run or resume: read `references/plan-execute.md`._
 
 ## Tasks
 
-### [ ] T1. Schema v9: per-key policy column and aggregate tables
+### [x] T1. Schema v9: per-key policy column and aggregate tables
 
 - Waits on: none · CODER: native
 - Files: shared/db_core/mod.rs (SCHEMA_VERSION 9), migrations.rs (v9 block before the version write; move the block into a new `migrations_v9.rs` if migrations.rs would pass ~300), settings/export_repo.rs + import_repo.rs (apiKeys `privacyPolicy`, one-line hooks into a new helper module), db_tests/migrations_v9_tests.rs (new)
 - Test: fresh DB and v8 DB migrate to v9; export → import round trip keeps a per-key policy; v2–v8 bundles import with NULL; invalid per-key policy in a v9 bundle -> field error; tables and PKs exist
 - Verify: `cargo test -p server migrations` and `cargo test -p server import` -> pass
 
-### [ ] T2. Policy split and `onGuardFailure`
+### [x] T2. Policy split and `onGuardFailure`
 
 - Waits on: none · CODER: native
 - Files: features/privacy/policy.rs (286 lines: split first, e.g. policy/{mod,validate,actions}.rs), privacy_gate.rs (guard failure path), settings API types, tests (new file)
@@ -45,21 +45,21 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: both values on a forced guard failure (non-stream and stream); default is fail_closed; invalid value -> 400 field error
 - Verify: `make test-rust` -> pass
 
-### [ ] T3. Per-key policy in the gateway
+### [x] T3. Per-key policy in the gateway
 
 - Waits on: T1, T2 · CODER: native
 - Files: keys/repo.rs + db_core/models.rs (`ApiKeyAccessRecord.privacy_policy`, one-line changes), gateway/executor.rs (pass the key to `scan_request_privacy`), gateway/executor/privacy_gate.rs, shared/http/state/privacy.rs (resolve: global policy with the key override fields applied (allowlist and custom rules stay global); parsed per-key policies cached by key id + version, invalidated on key update), privacy cache version includes the resolved policy
 - Test: key with override uses it (redact vs global block, and per-key `off`); key without override uses global; editing a key policy applies on the next request without restart; invalid stored per-key policy -> 500 like global (not cached); Local Chat uses global
 - Verify: `make test-rust` -> pass
 
-### [ ] T4. Keys API for the per-key policy
+### [x] T4. Keys API for the per-key policy
 
 - Waits on: T3 · CODER: native
 - Files: keys/handlers.rs (+ new keys/privacy_policy.rs helper), frontend api types (api-client.ts), api_tests/keys_privacy_policy_tests.rs (new)
 - Behavior: GET key returns `privacyPolicy` (null = global; only the override fields: mode, categories, disabledRules, ruleActions, onGuardFailure); PATCH sets or clears it; allowlist/customRules in a key override -> 400; same validation and 400 shape as the global policy.
 - Verify: `cargo test -p server keys` -> pass
 
-### [ ] T5. Findings rollup writes
+### [x] T5. Findings rollup writes
 
 - Waits on: T1 · CODER: native
 - Files: features/privacy/rollup.rs (new: upsert daily findings + heuristic prefixes), usage/repo.rs (one call inside `record_usage_and_detail`), heuristic prefix extraction helper, tests (new file)
@@ -67,7 +67,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: counts add up across requests; prefix never contains the random part; rollback with usage; no write when there are no findings
 - Verify: `make test-rust` -> pass
 
-### [ ] T6. Retention job
+### [x] T6. Retention job
 
 - Waits on: T5 · CODER: native
 - Files: features/privacy/retention.rs (new), startup wiring (same pattern as `usage/catalog_sync.rs` scheduler), tests
@@ -75,58 +75,58 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: old rows deleted, recent kept; job function runs without the scheduler in tests
 - Verify: `cargo test -p server retention` -> pass
 
-### [ ] T7. Findings API
+### [x] T7. Findings API
 
 - Waits on: T5 · CODER: native
 - Files: features/privacy/findings_handlers.rs (new), findings_repo.rs (new), routes (`GET /api/privacy/findings?days=7|30|90`), api types, api_tests (new file)
 - Behavior: totals per category, per rule, per API key (name), per day, and top heuristic prefixes; also 7-day count per custom rule id (for the Custom rules tab). Reads only the aggregate tables. Auth like other dashboard APIs.
 - Verify: `cargo test -p server findings` -> pass
 
-### [ ] T8. Privacy page shell and move the Settings card
+### [x] T8. Privacy page shell and move the Settings card
 
 - Waits on: T2 · CODER: native
 - Files: routes.rs (`/dashboard/privacy`), frontend route + page (features/privacy-page/… or settings feature, follow existing feature layout), dashboard/logic/shell.ts nav item (+ nav count test in tests/feature-logic.test.ts), Settings page: replace the card with a link; tabs: Policy, Custom rules, Test text, Findings (Findings placeholder until T11)
 - Behavior: no change in what the moved parts do; existing privacy Playwright specs updated only for the new URL/location.
 - Verify: `npm run check`, `npm run test:unit`, `npm run build`, privacy Playwright -> pass
 
-### [ ] T9. Policy tab: ruleActions and onGuardFailure UI
+### [x] T9. Policy tab: ruleActions and onGuardFailure UI
 
 - Waits on: T8 · CODER: native
 - Files: new Policy tab components + logic (ruleActions editor: rule id + action; onGuardFailure select with a short warning for fail_open), tests
 - Verify: unit + Playwright (set ruleActions and onGuardFailure, save, reload shows them) -> pass
 
-### [ ] T10. Custom rules tab: 7-day counts and JSON import/export
+### [x] T10. Custom rules tab: 7-day counts and JSON import/export
 
 - Waits on: T7, T8 · CODER: native
 - Files: Custom rules tab components + logic (export downloads JSON of rules; import validates with the same client checks and shows per-rule errors before replacing; finding count column from T7)
 - Verify: unit (import validation, round trip) + Playwright -> pass
 
-### [ ] T11. Findings tab
+### [x] T11. Findings tab
 
 - Waits on: T7, T8 · CODER: native
 - Files: Findings tab components + logic (range select 7/30/90 days; charts per category, per rule, per API key; heuristic prefix list with "Make custom rule" using the existing draft flow); follow the `dataviz` skill and DESIGN.md
 - Verify: unit (data shaping) + Playwright (fixture data renders, Make custom rule opens the prefilled dialog, no overflow at 390 px and 1440 px) -> pass
 
-### [ ] T12. API key modal override
+### [x] T12. API key modal override
 
 - Waits on: T4, T8 · CODER: native
 - Files: features/keys/ui (modal: "Use global" or "Override" with the Policy editor reused from T9 in a compact form), keys logic/state, tests
 - Verify: unit + Playwright (set override, save, reload; switch back to global clears it) -> pass
 
-### [ ] T13. Catalog label in Usage
+### [x] T13. Catalog label in Usage
 
 - Waits on: none · CODER: native
 - Files: usage request detail privacy view (findings keys are `<category>:<rule>`; show "Catalog · <id>" for `catalog-` rules using the helper from 3b), tests
 - Verify: unit + usage privacy Playwright -> pass
 
-### [ ] T14. Stream-restore backslash limit (repro first)
+### [x] T14. Stream-restore backslash limit (repro first)
 
 - Waits on: none · CODER: native
 - Files: features/privacy/stream_restore/hold.rs and its tests
 - Behavior: write a failing test for a placeholder split by a backslash run longer than the 40-byte hold window. If it fails, fix it (bounded hold, no unbounded buffering). If it already passes (escape_tests.rs:182-224 may cover it), keep the test and close the item in progress.md and docs.
 - Verify: `cargo test -p server stream_restore` -> pass
 
-### [ ] T15. Catalog filters with `fragment_raw`
+### [x] T15. Catalog filters with `fragment_raw`
 
 - Waits on: none · CODER: native
 - Files: catalog/expr (FindingCtx gets `fragment_raw` = scanned text and match offsets; string slicing with bounds that never panic), catalog/detect.rs, expr tests, suite tests
@@ -135,19 +135,19 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: `parses_every_catalog_filter` list shrinks; suite Match still 906/906; no new NoMatch hits; `eval_never_panics` covers slicing out of range
 - Verify: `cargo test -p server catalog` and `make test-rust` -> pass
 
-### [ ] T16. Cleanup: EvalError warning and e2e port
+### [x] T16. Cleanup: EvalError warning and e2e port
 
 - Waits on: none · CODER: native
 - Files: catalog/expr/eval.rs (use or drop the unused field), Makefile + playwright configs + e2e runner scripts + provision_test_auth origin (one env var, e.g. `ROUTRIX_E2E_PORT`, default 20127, used everywhere)
 - Verify: `cargo build -p server` with 0 warnings from privacy; `ROUTRIX_E2E_PORT=<free port> make test-e2e` -> pass while the dev server holds 20127
 
-### [ ] T17. Docs
+### [x] T17. Docs
 
 - Waits on: T1–T16 · CODER: native
 - Files: docs/privacy-firewall.md (per-key policy, onGuardFailure, Privacy page tabs, aggregate tables and retention, findings API, systemHint stays on, leftovers closed, roadmap 4 done), README if it lists dashboard pages
 - Verify: reviewer reads the diff against T1–T16
 
-### [ ] T18. Close-out (main)
+### [x] T18. Close-out (main)
 
 - Waits on: T17 · CODER: main
 - Files: .grimoire/progress.md, this plan (status done, results, named exceptions)
@@ -163,3 +163,8 @@ _Run or resume: read `references/plan-execute.md`._
 - No values in aggregates, logs or errors (T5, T7).
 - `fail_open` scope: only guard failures (T2).
 - Moved UI keeps behavior (T8).
+
+## Results (2026-12-24)
+
+All tasks done. Final check passed: `make test-rust` 2x 1675/0, e2e via ROUTRIX_E2E_PORT ok, unit 219, check 0 errors, build, cargo deny, build --locked.
+Named exceptions: keys/repo.rs 395 lines (T3/T4 load + set privacy policy); generic-password, github-legacy-oauth-client-id/-secret and generic-api-key stay log_only (T15, option A); T4 uses the existing PUT route, not PATCH.
