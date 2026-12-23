@@ -1,4 +1,3 @@
-#[allow(dead_code)] // wired into the rule set in T5
 pub(crate) mod catalog;
 pub mod custom_rules;
 pub mod guard;

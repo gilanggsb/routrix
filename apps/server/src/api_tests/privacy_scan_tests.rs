@@ -251,3 +251,32 @@ async fn scan_flags_provider_secrets_until_the_connection_is_deleted() {
             .all(|i| i["ruleId"] != "routrix-known-credential")
     );
 }
+
+#[tokio::test]
+async fn scan_catalog_hit_has_utf16_offsets_and_never_echoes_the_value() {
+    let f = fixture("privacy-scan-catalog").await;
+    let token = "ghp_Zk3Qw8Lm2Xv9Rt5Yb7Nc4Hd6Jf1Sg0Pa8UeK";
+    // Emoji (2 UTF-16 units), accents and CJK sit before and after the token.
+    let text = format!("\u{1F600}\u{e9}\u{4e2d} key {token}\u{e9}\u{1F600}");
+    let (status, body) = f.scan(&json!({"text": text})).await;
+    assert_eq!(status, StatusCode::OK);
+    let found = body["findings"].as_array().unwrap();
+    let hit = found.iter().find(|i| i["ruleId"] == "catalog-github-pat");
+    let hit = hit.expect("catalog finding");
+    assert_eq!(hit["category"], "secret");
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let (start, end) = (hit["start"].as_u64().unwrap(), hit["end"].as_u64().unwrap());
+    let slice = &units[start as usize..end as usize];
+    assert_eq!(String::from_utf16(slice).unwrap(), token);
+    assert!(!body.to_string().contains(token));
+    let logged = console_log()
+        .snapshot()
+        .iter()
+        .any(|entry| serde_json::to_string(entry).is_ok_and(|text| text.contains(token)));
+    assert!(!logged);
+    let rows = sqlx::query("SELECT COUNT(*) AS n FROM requestDetails")
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows.get::<i64, _>("n"), 0);
+}

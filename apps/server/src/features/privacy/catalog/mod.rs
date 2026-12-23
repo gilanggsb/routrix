@@ -1,14 +1,19 @@
 //! Vendored Betterleaks rule catalog (embedded, parsed once per process).
 
-// The detector (T5) is the first caller of the filter language.
-#[allow(dead_code)]
+mod detect;
 pub(crate) mod expr;
 mod load;
-#[allow(dead_code)]
+mod prepare;
 pub(crate) mod token_ratio;
+
+pub(crate) use detect::{RULE_ID_PREFIX, is_log_only, scan_text};
 
 #[cfg(test)]
 mod cases_tests;
+#[cfg(test)]
+mod detect_tests;
+#[cfg(test)]
+mod suite_tests;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +32,9 @@ pub(crate) struct CatalogRule {
     pub filter_src: Option<String>,
     /// Multi-part rule (`components`); not supported yet, runs as log-only.
     pub has_components: bool,
+    /// Helper rule that upstream never reports alone (a part of a multi-part rule); runs as
+    /// log-only.
+    pub skip_report: bool,
 }
 
 #[derive(Debug, Default)]

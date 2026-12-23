@@ -26,6 +26,8 @@ struct RawRule {
     filter: Option<String>,
     #[serde(default)]
     components: Vec<toml::Value>,
+    #[serde(rename = "skipReport", default)]
+    skip_report: bool,
 }
 
 impl From<RawRule> for CatalogRule {
@@ -37,6 +39,7 @@ impl From<RawRule> for CatalogRule {
             value_group: raw.value_group,
             filter_src: raw.filter,
             has_components: !raw.components.is_empty(),
+            skip_report: raw.skip_report,
         }
     }
 }

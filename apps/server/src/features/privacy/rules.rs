@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use super::catalog;
 use super::custom_rules::{CompiledRules, RULE_ID_PREFIX};
 use super::heuristic;
 use super::pii::{Detectors, TextHit};
@@ -78,6 +79,7 @@ impl RuleSet {
         let mut hits = self.pii.scan_text(text);
         hits.extend(heuristic::scan_text(text));
         hits.extend(self.custom.scan_text(text));
+        hits.extend(catalog::scan_text(text));
         #[cfg(test)]
         for detector in &self.test_detectors {
             hits.extend(detector(text));
@@ -103,9 +105,10 @@ impl RuleSet {
     }
 }
 
-/// Higher wins when two findings overlap: credential > custom > heuristic > personal data.
+/// Higher wins when two findings overlap: credential > custom = catalog > heuristic > personal
+/// data.
 fn priority(category: Category, rule_id: &str) -> u8 {
-    if rule_id.starts_with(RULE_ID_PREFIX) {
+    if rule_id.starts_with(RULE_ID_PREFIX) || rule_id.starts_with(catalog::RULE_ID_PREFIX) {
         return 2;
     }
     match category {

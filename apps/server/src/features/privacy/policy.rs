@@ -130,10 +130,14 @@ impl PrivacyPolicy {
         }
     }
 
-    /// Action for one finding. Same as `action_for`, except heuristic hits never block: a
-    /// guess is redacted, not rejected.
+    /// Action for one finding. Same as `action_for`, except heuristic hits never block (a
+    /// guess is redacted, not rejected) and a catalog rule that cannot run in full only
+    /// reports.
     pub fn action_for_finding(&self, finding: &super::types::Finding) -> Option<Action> {
         let action = self.action_for(finding.category)?;
+        if super::catalog::is_log_only(&finding.rule_id) {
+            return Some(Action::LogOnly);
+        }
         if action == Action::Block && &*finding.rule_id == super::heuristic::RULE_ID {
             return Some(Action::Redact);
         }

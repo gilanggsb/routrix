@@ -119,7 +119,9 @@ fn regex_only_baseline() {
             .filter(|t| re.is_match(t.as_bytes()))
             .count();
     }
-    println!("regex-only baseline: Match hit {match_hits}/{match_total}, NoMatch hit {no_match_hits}/{no_match_total}");
+    println!(
+        "regex-only baseline: Match hit {match_hits}/{match_total}, NoMatch hit {no_match_hits}/{no_match_total}"
+    );
     let orphan = |f: fn(&RuleCases) -> usize| -> usize {
         ORPHAN_RULES
             .iter()
