@@ -13,6 +13,7 @@ pub mod policy;
 pub mod redact;
 mod report;
 pub mod restore;
+pub mod retention;
 pub(crate) mod rollup;
 pub mod rule_controls;
 pub mod rules;
