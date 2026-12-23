@@ -107,6 +107,7 @@ pub const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
         "dashboard/live-monitoring.html",
     ),
     ("/dashboard/console-log", "dashboard/console-log.html"),
+    ("/dashboard/privacy", "dashboard/privacy.html"),
     ("/dashboard/settings", "dashboard/settings.html"),
 ];
 

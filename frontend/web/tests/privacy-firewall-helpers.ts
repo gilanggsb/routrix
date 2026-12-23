@@ -259,3 +259,12 @@ export async function addAcmeRule(page: Page) {
   await page.getByLabel('Regex').fill('acme-[0-9]+');
   await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
 }
+
+export type PrivacyTabName = 'Policy' | 'Custom rules' | 'Test text' | 'Findings';
+
+/** Switch the Privacy page tab by its visible name. */
+export async function openTab(page: Page, name: PrivacyTabName) {
+  const tab = page.getByRole('tab', { name, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
