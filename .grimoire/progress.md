@@ -3,11 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-## In progress: Fix the three Medium security audit findings
+## Done: Fix the three Medium security audit findings
 
-**Started:** 2026-12-23 | **Branch:** `fix/audit-medium`
+**Completed:** 2026-12-23 09:37 (WIB) | **Started:** 2026-12-23 | **Branch:** `fix/audit-medium`
 **Plan:** .grimoire/plans/20261223-01-audit-medium-fixes.md
-**Next:** first open task in the plan
+**Evidence:**
+- T1 `224ed5f`, T2 `3a45b9d`, T3 `0c01984`, T4 `f6a3a93`: all native, each with new tests shown failing first.
+- Final: default workspace 738 passed, `server/e2e-fixture` 739 passed (1 ignored in each), `cargo fmt` clean, `npm run check` clean, 161 frontend unit tests passed, `make test-e2e` exit 0.
+- Not checked: the node and node-delete password dialogs by eye, and a dashboard password with non-Latin-1 characters.
 
 ### Decisions
 

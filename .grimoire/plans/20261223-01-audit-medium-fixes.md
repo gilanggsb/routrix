@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Fix the three Medium findings of the security audit
@@ -14,7 +14,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** the 10 Low findings, including the missing lockout on wrong reauth passwords; the proxy password following a changed proxyUrl; any change to the audit report
 **Security:** key sent to a new host through a node, not a connection: T3; two parallel requests passing the check separately: T3; migration leaves or loses a secret: T2
 **Created:** 2026-12-23 08:15 (WIB)
-**Updated:** 2026-12-23 09:26 (WIB)
+**Updated:** 2026-12-23 09:37 (WIB)
 
 Paths are relative to `apps/server/src/` unless they start with `frontend/` or `docs/`. CODER is native for all tasks. T1 is done directly; T2, T3, and T4 go through task-runner with review.
 
