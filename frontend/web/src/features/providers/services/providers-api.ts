@@ -94,8 +94,8 @@ export async function validateOutboundTarget(
 
 export async function validateProviderConnection(
   connectionId: string
-): Promise<ApiCallResult<{ valid: boolean; status: number }>> {
-  return apiRequest<{ valid: boolean; status: number }>(API_ROUTES.providersValidate, {
+): Promise<ApiCallResult<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>> {
+  return apiRequest<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>(API_ROUTES.providersValidate, {
     method: 'POST',
     body: { connectionId }
   });
@@ -105,8 +105,8 @@ export async function validateConnectionDraft(payload: {
   connectionId?: string;
   baseUrl?: string;
   apiKey?: string;
-}): Promise<ApiCallResult<{ valid: boolean; status: number }>> {
-  return apiRequest<{ valid: boolean; status: number }>(API_ROUTES.providersValidate, {
+}): Promise<ApiCallResult<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>> {
+  return apiRequest<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>(API_ROUTES.providersValidate, {
     method: 'POST',
     body: payload
   });
@@ -114,8 +114,8 @@ export async function validateConnectionDraft(payload: {
 
 export async function validateProviderNode(
   nodeId: string
-): Promise<ApiCallResult<{ valid: boolean; status: number }>> {
-  return apiRequest<{ valid: boolean; status: number }>(API_ROUTES.providerNodesValidate, {
+): Promise<ApiCallResult<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>> {
+  return apiRequest<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>(API_ROUTES.providerNodesValidate, {
     method: 'POST',
     body: { nodeId }
   });

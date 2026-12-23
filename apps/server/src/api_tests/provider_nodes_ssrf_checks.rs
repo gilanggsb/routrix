@@ -57,6 +57,9 @@ pub(super) async fn spawn_ssrf_probe_servers() -> (
             let response = if first_line.starts_with("GET /v1 ") {
                 b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found"
                     .as_slice()
+            } else if first_line.starts_with("GET /forbidden-v1 ") {
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nforbidden"
+                    .as_slice()
             } else {
                 b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".as_slice()
             };
@@ -168,11 +171,36 @@ pub(super) async fn verify_wire_validation_and_redirect_traps(
     let val_fallback_json = response_json(val_fallback).await;
     assert_eq!(val_fallback_json["valid"], true);
     assert_eq!(val_fallback_json["status"], 200);
+    assert_eq!(val_fallback_json["fallback"], "models");
+    assert_eq!(val_fallback_json["baseStatus"], 404);
     assert!(captured_auth.lock().unwrap().iter().any(|raw| {
         let lower = raw.to_ascii_lowercase();
         lower.starts_with("get /v1/models ")
             && lower.contains("authorization: bearer fallback-secret-key")
     }));
+
+    // A bare base URL that answers 403 (e.g. nginx forbids `/v1/`) still falls back to `/models`.
+    let forbidden_payload = json!({
+        "baseUrl": format!("http://wire-ok.example:{ok_port}/forbidden-v1")
+    })
+    .to_string();
+    let val_forbidden = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/providers/validate",
+            cookie,
+            csrf,
+            &forbidden_payload,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(val_forbidden.status(), StatusCode::OK);
+    let val_forbidden_json = response_json(val_forbidden).await;
+    assert_eq!(val_forbidden_json["valid"], true);
+    assert_eq!(val_forbidden_json["status"], 200);
+    assert_eq!(val_forbidden_json["fallback"], "models");
+    assert_eq!(val_forbidden_json["baseStatus"], 403);
 
     let trap_payload = json!({
         "baseUrl": format!("http://wire-trap.example:{trap_port}/check")

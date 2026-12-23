@@ -38,10 +38,13 @@ export function validateTargetAction(ui: ActionState, rawUrl: string) {
   });
 }
 
+/** Probe response; `fallback` is set when the bare base URL failed and `/models` was probed. */
+type ProbeResult = { valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null };
+
 /** Run a probe action and treat `valid === false` as an error rather than success. */
 async function runProbeAction(
   ui: ActionState,
-  probeFn: () => Promise<{ ok: true; status: number; data: { valid: boolean; status: number } } | { ok: false; status: number; error: string }>,
+  probeFn: () => Promise<{ ok: true; status: number; data: ProbeResult } | { ok: false; status: number; error: string }>,
   label: string
 ) {
   ui.busy = true;
@@ -53,10 +56,14 @@ async function runProbeAction(
       ui.errorMsg = formatActionError(res);
       return res;
     }
+    const via =
+      res.data.fallback === 'models'
+        ? ` via /models fallback (base URL returned HTTP ${res.data.baseStatus})`
+        : '';
     if (res.data.valid) {
-      ui.notice = `${label} verified (HTTP ${res.data.status}).`;
+      ui.notice = `${label} verified${via} (HTTP ${res.data.status}).`;
     } else {
-      ui.errorMsg = `${label} check failed (HTTP ${res.data.status}).`;
+      ui.errorMsg = `${label} check failed${via} (HTTP ${res.data.status}).`;
     }
     return res;
   } finally {

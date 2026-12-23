@@ -58,9 +58,13 @@ async fn validate_outbound_endpoint_route(
             )
             .await
             .map_err(map_outbound_error)?;
-        if response.status == StatusCode::NOT_FOUND
+        let mut fallback_base_status = None;
+        // Many OpenAI-compatible bases answer 403/405/3xx on the bare URL
+        // (e.g. nginx forbids `/v1/`), so any non-success falls back to `/models`.
+        if !response.status.is_success()
             && let Some(models_url) = models_fallback_url(&target_url)
         {
+            fallback_base_status = Some(response.status.as_u16());
             let models_target = state
                 .outbound
                 .validate_target(&models_url)
@@ -81,6 +85,8 @@ async fn validate_outbound_endpoint_route(
                 Json(json!({
                     "valid": response.status.is_success(),
                     "status": response.status.as_u16(),
+                    "fallback": fallback_base_status.map(|_| "models"),
+                    "baseStatus": fallback_base_status,
                 })),
             )
                 .into_response(),
