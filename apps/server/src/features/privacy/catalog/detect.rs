@@ -23,6 +23,9 @@ pub(crate) const RULE_ID_PREFIX: &str = "catalog-";
 const MAX_HITS_PER_TEXT: usize = 4096;
 /// Most bytes of line context given to a filter on each side of a match.
 const LINE_CONTEXT_BYTES: usize = 2048;
+/// Most bytes of text given to a filter as `fragment_raw` on each side of a match. The
+/// catalog filters read at most 8192 bytes around a match.
+const FRAGMENT_WINDOW_BYTES: usize = 16 * 1024;
 
 struct Entry {
     rule: &'static CatalogRule,
@@ -141,7 +144,8 @@ impl Detector {
             let Some(range) = secret_range(&caps, entry.rule.value_group, text) else {
                 continue;
             };
-            let ctx = finding_ctx(regex, &caps, &range, text);
+            let with_fragment = self.needs_fragment(prepared);
+            let ctx = finding_ctx(regex, &caps, &range, text, with_fragment);
             if self.dropped(prepared, &ctx) {
                 continue;
             }
@@ -151,6 +155,11 @@ impl Detector {
                 range,
             });
         }
+    }
+
+    fn needs_fragment(&self, prepared: &Prepared) -> bool {
+        let global = self.global.iter().any(Expr::needs_fragment);
+        global || prepared.filter.iter().any(Expr::needs_fragment)
     }
 
     /// Global filter first, then the rule's own. `true` means the finding is dropped.
@@ -183,6 +192,7 @@ fn finding_ctx(
     caps: &Captures,
     secret: &Range<usize>,
     text: &str,
+    with_fragment: bool,
 ) -> FindingCtx {
     let whole = caps
         .get(0)
@@ -195,12 +205,37 @@ fn finding_ctx(
             captures.insert(name.to_string(), text[widen(text, m.range())].to_string());
         }
     }
-    FindingCtx {
+    let mut ctx = FindingCtx {
         secret: text[secret.clone()].to_string(),
-        matched: text[whole].to_string(),
+        matched: text[whole.clone()].to_string(),
         line: text[line_start..line_end].to_string(),
         captures,
+        ..FindingCtx::default()
+    };
+    if with_fragment {
+        set_fragment(
+            &mut ctx,
+            text,
+            [whole.start, whole.end, line_start, line_end],
+        );
     }
+    ctx
+}
+
+/// Fills `fragment_raw` and the four offsets from `[match start, match end, line start,
+/// line end]` (byte offsets in `text`). The fragment is a window of `text` on char
+/// boundaries, and the offsets are character counts inside that window.
+fn set_fragment(ctx: &mut FindingCtx, text: &str, at: [usize; 4]) {
+    let from = at[0].saturating_sub(FRAGMENT_WINDOW_BYTES).min(at[2]);
+    let to = (at[1] + FRAGMENT_WINDOW_BYTES).max(at[3]).min(text.len());
+    let window = widen(text, from..to);
+    let fragment = &text[window.clone()];
+    let chars = |byte: usize| fragment[..byte - window.start].chars().count();
+    ctx.match_start = chars(at[0]);
+    ctx.match_end = chars(at[1]);
+    ctx.line_start = chars(at[2]);
+    ctx.line_end = chars(at[3]);
+    ctx.fragment_raw = fragment.into();
 }
 
 /// Grows a byte range outward to the nearest char boundaries. A match that starts or ends

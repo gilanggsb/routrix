@@ -11,7 +11,7 @@ const MISSED_MATCH: [(&str, &str); 0] = [];
 
 /// Rules whose NoMatch cases may still hit, with the reason. Every one of them runs as
 /// log-only (checked below), so none of these hits can redact or block.
-const NO_MATCH_EXCEPTIONS: [(&str, &str); 10] = [
+const NO_MATCH_EXCEPTIONS: [(&str, &str); 9] = [
     (
         "artifactory-api-key",
         "multi-part rule (components); log-only",
@@ -35,10 +35,6 @@ const NO_MATCH_EXCEPTIONS: [(&str, &str); 10] = [
     (
         "ebay-client-id",
         "skipReport helper of a multi-part rule; log-only",
-    ),
-    (
-        "box-api-access-token",
-        "filter needs fragment_raw slices and match offsets; log-only",
     ),
     (
         "mapbox-api-token",

@@ -13,8 +13,9 @@ use crate::features::privacy::{mask_text, scan_findings};
 use crate::translate::{NormalizedChatRequest, NormalizedMessage};
 
 const TOKEN: &str = "ghp_Zk3Qw8Lm2Xv9Rt5Yb7Nc4Hd6Jf1Sg0Pa8UeK";
-/// Fixture text of `box-api-access-token`, a rule whose filter is outside the subset.
-const LOG_ONLY_TEXT: &str = "box_client_secret=DkXZmsjUKizvL2z0WiaLvMBeQ756XCGG";
+/// Fixture text of `upstash-developer-api-key.1`, a rule whose filter is outside the subset.
+const LOG_ONLY_TEXT: &str =
+    "UPSTASH_DEVELOPER_API_KEY=\"dev@example.com:00000000-0000-0000-0000-000000000000\"";
 
 fn request(content: &str) -> NormalizedChatRequest {
     NormalizedChatRequest {
@@ -100,6 +101,21 @@ fn catalog_block_beats_a_weaker_custom_rule_on_the_same_span() {
 #[test]
 fn unsupported_rule_is_log_only() {
     assert!(is_log_only(&format!(
+        "{RULE_ID_PREFIX}upstash-developer-api-key.1"
+    )));
+    // Its filter reads `fragment_raw` and match offsets, which now run.
+    // Named exceptions: their filters run, but the rules stay log-only by design, because
+    // they are multi-part (`components`) or a helper (`skipReport`). Redacting them alone
+    // would ignore the pairing upstream requires.
+    // Why: their components or skipReport flag keeps them log_only in prepare.rs.
+    for id in [
+        "generic-password",
+        "github-legacy-oauth-client-id",
+        "github-legacy-oauth-client-secret",
+    ] {
+        assert!(is_log_only(&format!("{RULE_ID_PREFIX}{id}")), "{id}");
+    }
+    assert!(!is_log_only(&format!(
         "{RULE_ID_PREFIX}box-api-access-token"
     )));
     assert!(!is_log_only("catalog-github-pat"));
@@ -111,7 +127,7 @@ fn unsupported_rule_is_log_only() {
         let findings = scan_findings(&req, &rules, &KnownCredentials::default());
         let found = findings
             .iter()
-            .find(|f| &*f.rule_id == "catalog-box-api-access-token")
+            .find(|f| &*f.rule_id == "catalog-upstash-developer-api-key.1")
             .expect("the rule still reports");
         assert_eq!(p.action_for_finding(found), Some(Action::LogOnly), "{mode}");
         // Nothing is redacted and nothing blocks.

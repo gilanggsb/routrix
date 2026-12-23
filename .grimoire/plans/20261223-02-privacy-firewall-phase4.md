@@ -131,6 +131,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Waits on: none · CODER: native
 - Files: catalog/expr (FindingCtx gets `fragment_raw` = scanned text and match offsets; string slicing with bounds that never panic), catalog/detect.rs, expr tests, suite tests
 - Behavior: box-api-access-token, generic-password, github-legacy-oauth-client-id, github-legacy-oauth-client-secret parse and run their filters; generic-api-key only if its `map` closure is also supported cleanly, else stays log_only (named). Update the pinned unsupported list and suite exceptions.
+- Decision (2026-12-24, user chose A): filters now run, but generic-password and the two github-legacy-oauth rules stay log_only as named exceptions, because the optional-component rule (prepare.rs `has_components || skip_report`) keeps them log_only. That rule is not changed.
 - Test: `parses_every_catalog_filter` list shrinks; suite Match still 906/906; no new NoMatch hits; `eval_never_panics` covers slicing out of range
 - Verify: `cargo test -p server catalog` and `make test-rust` -> pass
 
