@@ -1,6 +1,10 @@
 import type { ApiKeyMeta } from '../../../lib/api-client';
 import { createActionState } from '../../dashboard/logic/action-runner';
 import {
+  defaultPrivacyFirewall,
+  type PrivacyFirewallConfig
+} from '../../settings/logic/privacy-pure';
+import {
   buildKeyAccessCatalog,
   createGeneratedKeyAction,
   deleteKeyAction,
@@ -11,7 +15,12 @@ import {
   updateKeyMetadataAction,
   type KeyAccessGroup
 } from '../logic/keys';
-import { fetchKeyAccessCatalog, listApiKeys, type ApiKeyLimitsPayload } from '../services/keys-api';
+import {
+  fetchKeyAccessCatalog,
+  listApiKeys,
+  fetchGlobalPrivacyPolicy,
+  type ApiKeyUpdatePayload
+} from '../services/keys-api';
 
 /** Reactive state and CRUD actions for API keys, access allow-lists, and usage limits. */
 export class KeysState {
@@ -26,6 +35,7 @@ export class KeysState {
   accessCatalogGroups = $state<KeyAccessGroup[]>([]);
   loadingCatalog = $state(false);
   limitsModalKeyId = $state<string | null>(null);
+  globalPrivacy = $state<PrivacyFirewallConfig>(defaultPrivacyFirewall());
 
   accessPickerKey = $derived(
     this.accessPickerKeyId
@@ -63,7 +73,13 @@ export class KeysState {
     });
   };
 
-  saveLimits = async (key: ApiKeyMeta, payload: ApiKeyLimitsPayload): Promise<string | null> => {
+  /** Load the global privacy policy first, so the modal opens with it. */
+  openLimits = async (key: ApiKeyMeta): Promise<void> => {
+    this.globalPrivacy = await fetchGlobalPrivacyPolicy();
+    this.limitsModalKeyId = key.id;
+  };
+
+  saveLimits = async (key: ApiKeyMeta, payload: ApiKeyUpdatePayload): Promise<string | null> => {
     return updateKeyLimitsAction(this.ui, key, payload, async () => {
       this.limitsModalKeyId = null;
       await this.loadKeys();

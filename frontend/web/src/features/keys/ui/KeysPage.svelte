@@ -110,7 +110,7 @@
             ontoggleActive={(k, next) => void keysState.toggleActive(k, next)}
             ontoggleRestrict={(k, next) => void keysState.toggleRestrict(k, next)}
             onopenAccessPicker={(k) => void keysState.openAccessPicker(k)}
-            onopenLimits={(k) => (keysState.limitsModalKeyId = k.id)}
+            onopenLimits={(k) => void keysState.openLimits(k)}
             onremoveAllowEntry={(k, entry) => void keysState.removeAllowEntry(k, entry)}
             ondelete={(id) => void keysState.deleteKey(id)}
           />
@@ -147,6 +147,7 @@
 
   <ApiKeyLimitsModal
     apiKey={keysState.limitsModalKey}
+    globalPrivacy={keysState.globalPrivacy}
     busy={keysState.ui.busy}
     onsave={keysState.saveLimits}
     onclose={() => (keysState.limitsModalKeyId = null)}
