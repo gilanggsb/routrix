@@ -19,7 +19,8 @@ import {
   toggleConnectionActiveAction,
   toggleProviderActiveAction,
   type ProviderCardItem,
-  type ProviderModelRow
+  type ProviderModelRow,
+  type ReauthStep
 } from '../logic/providers';
 import {
   fetchProviderModelCatalog,
@@ -50,6 +51,11 @@ export class ProvidersState {
   showNodeModal = $state(false);
   editingNode = $state<ProviderNode | null>(null);
   defaultNodeType = $state<'openai-compatible' | 'anthropic-compatible'>('openai-compatible');
+
+  /** A node delete that waits for the dashboard password. */
+  nodeDelete = $state<{ id: string; name?: string; onDeleted?: () => void; step: ReauthStep } | null>(
+    null
+  );
 
   catalog = $derived(buildProviderCatalog(this.connections, this.nodes));
   allCards = $derived([...this.catalog.customCards, ...this.catalog.builtinCards]);
@@ -128,11 +134,20 @@ export class ProvidersState {
     this.editingNode = null;
   };
 
-  saveConnection = async (payload: ProviderConnectionPayload): Promise<void> => {
-    await saveConnectionAction(this.ui, this.editingConn?.id ?? null, payload, async () => {
-      this.closeConnectionModal();
-      await this.loadAll();
-    });
+  saveConnection = (
+    payload: ProviderConnectionPayload,
+    reauthPassword: string
+  ): Promise<ReauthStep | null> => {
+    return saveConnectionAction(
+      this.ui,
+      this.editingConn?.id ?? null,
+      payload,
+      async () => {
+        this.closeConnectionModal();
+        await this.loadAll();
+      },
+      reauthPassword
+    );
   };
 
   deleteConnection = async (id: string, name?: string): Promise<void> => {
@@ -177,19 +192,30 @@ export class ProvidersState {
     await toggleProviderActiveAction(this.ui, card.connections, next, this.loadAll);
   };
 
-  saveNode = async (payload: ProviderNodePayload): Promise<void> => {
-    await saveNodeAction(this.ui, this.editingNode?.id ?? null, payload, async () => {
-      this.closeNodeModal();
-      await this.loadAll();
-    });
+  saveNode = (payload: ProviderNodePayload, reauthPassword: string): Promise<ReauthStep | null> => {
+    return saveNodeAction(
+      this.ui,
+      this.editingNode?.id ?? null,
+      payload,
+      async () => {
+        this.closeNodeModal();
+        await this.loadAll();
+      },
+      reauthPassword
+    );
   };
 
   testNode = async (id: string, name?: string): Promise<void> => {
     await testNodeAction(this.ui, id, name);
   };
 
-  deleteNode = async (id: string, name?: string, onDeleted?: () => void): Promise<void> => {
-    await deleteNodeAction(
+  deleteNode = async (
+    id: string,
+    name?: string,
+    onDeleted?: () => void,
+    reauthPassword = ''
+  ): Promise<void> => {
+    const step = await deleteNodeAction(
       this.ui,
       id,
       async () => {
@@ -199,8 +225,20 @@ export class ProvidersState {
         await this.loadAll();
         onDeleted?.();
       },
-      name
+      name,
+      reauthPassword
     );
+    this.nodeDelete = step ? { id, name, onDeleted, step } : null;
+  };
+
+  confirmNodeDelete = async (reauthPassword: string): Promise<void> => {
+    const pending = this.nodeDelete;
+    if (!pending) return;
+    await this.deleteNode(pending.id, pending.name, pending.onDeleted, reauthPassword);
+  };
+
+  cancelNodeDelete = (): void => {
+    if (!this.ui.busy) this.nodeDelete = null;
   };
 
   addModel = (prefix: string, modelInput: string, rows: ProviderModelRow[]) => {

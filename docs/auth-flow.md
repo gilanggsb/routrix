@@ -95,16 +95,31 @@ The CSRF token is bound to the session.
 
 ## 5. Re-authentication for sensitive operations
 
-Exporting and importing the database (`GET` and `POST /api/settings/database`) also
-need exactly one of these headers on top of the session:
+Some operations need exactly one of these headers on top of the session:
 
 - `X-Routrix-Reauth-Password`: the dashboard password, or
 - `X-Routrix-CLI-Token`: the content of the `cli-token` file.
 
-Sending both, neither, or the old shared token that early versions wrote into every
-install gets `401`. The dashboard asks for the password in the export and import
-dialogs; the CLI token is for scripts. Backups are also encrypted with a passphrase of
-at least 12 characters, sent in its own header.
+Sending both, or the old shared token that early versions wrote into every install,
+gets `401`. So does a wrong value. The CLI token is for scripts.
+
+**Database export and import** (`GET` and `POST /api/settings/database`) always need
+it; sending neither header gets `401`. The dashboard asks for the password in the
+export and import dialogs. Backups are also encrypted with a passphrase of at least 12
+characters, sent in its own header.
+
+**Moving a stored provider secret to another origin** (scheme, host and port) needs it
+too. Without either header the answer is `403 {"error": "reauth_required"}`, nothing is
+saved, and the client repeats the request with the header. This covers:
+
+- `PUT /api/providers/{id}` that keeps any stored secret and changes where it goes
+  (`baseUrl`, `url`, `provider`, `nodeId`, …);
+- `POST`, `PUT` and `DELETE` on `/api/provider-nodes` that change where the secret of
+  any connection goes, inactive connections included.
+
+A new path on the same origin needs nothing. Neither does a change that leaves the
+connection with no URL at all, or a save that replaces every stored secret with a new
+one.
 
 ## 6. Resetting a forgotten password
 

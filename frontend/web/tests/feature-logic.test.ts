@@ -219,6 +219,11 @@ import {
 import { requireSession, submitChat } from '../src/features/auth/logic/session.ts';
 import { submitPasswordChange, validatePasswordChange } from '../src/features/auth/logic/password.ts';
 import { sendGatewayChatAction } from '../src/features/dashboard/logic/chat.ts';
+import {
+  deleteNodeAction,
+  saveConnectionAction,
+  saveNodeAction
+} from '../src/features/providers/logic/providers.ts';
 
 describe('monitoring retention helpers', () => {
   it('uses safe defaults and builds the non-secret patch', () => {
@@ -2086,5 +2091,140 @@ describe('playground stream outcomes', () => {
       { role: 'assistant', content: 'Answer' },
       { role: 'user', content: 'next' }
     ]);
+  });
+});
+
+describe('provider writes that need the dashboard password', () => {
+  const typed = 'unit-reauth-value';
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const connection = buildConnectionPayload(
+    { ...connectionDraftFromModel(null), name: 'Moved', baseUrl: 'https://other.example.test/v1' },
+    'sk-unit-typed-key'
+  );
+  const node = buildNodePayload({ ...nodeDraftFromModel(null), name: 'Moved' });
+
+  type Sent = { url: string; method: string; password: string | null; body: string };
+
+  /** Fake server with a live session. `answer` replies to each provider write. */
+  async function withServer(answer: (sent: Sent) => Response, run: (writes: Sent[], calls: string[]) => Promise<void>) {
+    const origFetch = globalThis.fetch;
+    const writes: Sent[] = [];
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === API_ROUTES.auth.csrf) return json({ csrfToken: 'csrf' });
+      if (url === API_ROUTES.auth.session || url === API_ROUTES.auth.refresh) return json({});
+      const sent = {
+        url,
+        method: init?.method ?? 'GET',
+        password: new Headers(init?.headers).get(AUTH_HEADERS.reauthPassword),
+        body: String(init?.body ?? '')
+      };
+      writes.push(sent);
+      return answer(sent);
+    }) as typeof fetch;
+    try {
+      await run(writes, calls);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
+
+  /** 403 without the header, 401 for a wrong password, success for the right one. */
+  const guarded = (success: unknown) => (sent: Sent) => {
+    if (sent.password === null) return json({ error: 'reauth_required' }, 403);
+    return sent.password === typed ? json(success) : json({ error: 'unauthorized' }, 401);
+  };
+
+  const flows = [
+    {
+      name: 'connection update',
+      success: { connection: { id: 'c1', name: 'Moved' } },
+      method: 'PUT',
+      url: API_ROUTES.providerById('c1'),
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        saveConnectionAction(ui, 'c1', connection, done, password)
+    },
+    {
+      name: 'node create',
+      success: { node: { id: node.id, name: 'Moved' } },
+      method: 'POST',
+      url: API_ROUTES.providerNodes,
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        saveNodeAction(ui, null, node, done, password)
+    },
+    {
+      name: 'node update',
+      success: { node: { id: 'n1', name: 'Moved' } },
+      method: 'PUT',
+      url: API_ROUTES.providerNodeById('n1'),
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        saveNodeAction(ui, 'n1', node, done, password)
+    },
+    {
+      name: 'node delete',
+      success: { deleted: true },
+      method: 'DELETE',
+      url: API_ROUTES.providerNodeById('n1'),
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        deleteNodeAction(ui, 'n1', done, 'Node', password)
+    }
+  ];
+
+  for (const flow of flows) {
+    it(`${flow.name}: asks for the password, then retries with the header`, async () => {
+      await withServer(guarded(flow.success), async (writes, calls) => {
+        const ui = createActionState();
+        let saved = 0;
+        const done = async () => {
+          saved += 1;
+        };
+
+        const asked = await flow.run(ui, done);
+        assert.ok(asked?.reason.endsWith('Confirm your dashboard password.'));
+        assert.equal(asked?.error, '');
+        assert.equal(ui.errorMsg, '');
+        assert.equal(ui.busy, false);
+
+        const rejected = await flow.run(ui, done, 'not-the-password');
+        assert.equal(rejected?.error, 'The password was not accepted. Nothing was changed.');
+        assert.equal(ui.errorMsg, '');
+        assert.equal(saved, 0);
+        assert.ok(!calls.includes(API_ROUTES.auth.session), 'a wrong password must not end the session');
+
+        assert.equal(await flow.run(ui, done, typed), null);
+        assert.equal(saved, 1);
+        assert.ok(ui.notice !== '');
+
+        const last = writes.at(-1);
+        assert.equal(last?.method, flow.method);
+        assert.equal(last?.url, flow.url);
+        assert.equal(last?.password, typed);
+        assert.equal(writes[0].password, null);
+        assert.equal(last?.body, writes[0].body);
+        for (const sent of writes) {
+          assert.ok(!sent.url.includes(typed) && !sent.body.includes(typed));
+        }
+      });
+    });
+  }
+
+  it('keeps the password step when the retry fails for another reason', async () => {
+    await withServer(() => json({ error: 'bad target' }, 400), async () => {
+      const ui = createActionState();
+      const step = await saveConnectionAction(ui, 'c1', connection, async () => {}, typed);
+      assert.equal(step?.error, 'Request rejected (400): bad target');
+      assert.equal(ui.errorMsg, '');
+    });
+  });
+
+  it('shows other errors in the banner when no password was asked for', async () => {
+    await withServer(() => json({ error: 'forbidden' }, 403), async () => {
+      const ui = createActionState();
+      assert.equal(await saveConnectionAction(ui, 'c1', connection, async () => {}), null);
+      assert.equal(ui.errorMsg, 'forbidden');
+    });
   });
 });

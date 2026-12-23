@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { ScanSearch } from '@lucide/svelte';
+  import { ScanSearch, WandSparkles } from '@lucide/svelte';
   import { scanPrivacyText } from '../services/settings-api';
   import {
     buildHighlightSegments,
+    canDraftFromFinding,
+    draftRuleFromFinding,
+    ruleSourceLabel,
+    type CustomRuleDraft,
     type PrivacyCustomRule,
     type PrivacyScanFinding
   } from '../logic/privacy-pure';
@@ -10,9 +14,11 @@
   interface Props {
     /** Draft rules, so a rule can be tried before it is saved. */
     rules: PrivacyCustomRule[];
+    /** Opens the custom rule dialog with a rule drafted from a finding. */
+    onmakerule: (draft: CustomRuleDraft) => void;
   }
 
-  let { rules }: Props = $props();
+  let { rules, onmakerule }: Props = $props();
 
   let input = $state('');
   let scanning = $state(false);
@@ -23,6 +29,11 @@
   let hasResult = $state(false);
 
   let segments = $derived(buildHighlightSegments(scannedText, findings));
+
+  function makeRule(finding: PrivacyScanFinding) {
+    const drafted = draftRuleFromFinding(scannedText, finding);
+    if (drafted) onmakerule(drafted);
+  }
 
   async function runScan() {
     if (scanning) return;
@@ -78,7 +89,7 @@
               class="hit"
               data-category={segment.finding.category}
               data-action={segment.finding.action}
-              title={`${segment.finding.category} · ${segment.finding.ruleId} · ${segment.finding.action}`}
+              title={`${segment.finding.category} · ${ruleSourceLabel(segment.finding.ruleId)} · ${segment.finding.action}`}
               >{segment.text}</mark
             >{:else}{segment.text}{/if}{/each}</pre>
       {#if findings.length > 0}
@@ -86,8 +97,19 @@
           {#each findings as finding}
             <li>
               <span class="rx-badge">{finding.category}</span>
-              <code>{finding.ruleId}</code>
+              <code data-testid="privacy-finding-source">{ruleSourceLabel(finding.ruleId)}</code>
               <span class="rx-field-hint">{finding.action}</span>
+              {#if canDraftFromFinding(finding) && draftRuleFromFinding(scannedText, finding)}
+                <button
+                  class="rx-btn secondary small"
+                  type="button"
+                  aria-label={`Make custom rule from ${ruleSourceLabel(finding.ruleId)} finding`}
+                  onclick={() => makeRule(finding)}
+                >
+                  <WandSparkles size={14} />
+                  <span>Make custom rule</span>
+                </button>
+              {/if}
             </li>
           {/each}
         </ul>

@@ -6,10 +6,11 @@
     CUSTOM_RULE_LIMITS,
     emptyRuleDraft,
     PRIVACY_CATEGORY_META,
-    ruleDialogError,
+    ruleFormErrors,
     ruleToDraft,
     prepareDraftRule,
     type CustomRuleDraft,
+    type RuleFormErrors,
     type PrivacyCustomRule
   } from '../logic/privacy-pure';
 
@@ -27,7 +28,7 @@
   let dialogOpen = $state(false);
   let editingId = $state<string | null>(null);
   let draft = $state<CustomRuleDraft>(emptyRuleDraft());
-  let formError = $state('');
+  let formErrors = $state<RuleFormErrors>({});
   let checking = $state(false);
 
   function categoryLabel(id: string): string {
@@ -37,14 +38,23 @@
   function openAdd() {
     editingId = null;
     draft = emptyRuleDraft();
-    formError = '';
+    formErrors = {};
+    dialogOpen = true;
+  }
+
+  /** Open the add dialog prefilled, for a rule drafted from a Test text finding. */
+  export function openDraft(next: CustomRuleDraft) {
+    if (busy || rules.length >= CUSTOM_RULE_LIMITS.maxRules) return;
+    editingId = null;
+    draft = { ...next };
+    formErrors = {};
     dialogOpen = true;
   }
 
   function openEdit(rule: PrivacyCustomRule) {
     editingId = rule.id;
     draft = ruleToDraft(rule);
-    formError = '';
+    formErrors = {};
     dialogOpen = true;
   }
 
@@ -54,10 +64,10 @@
 
   async function submitDraft() {
     if (checking) return;
-    formError = '';
+    formErrors = {};
     const prepared = prepareDraftRule(draft, rules, editingId);
     if (prepared.error !== null) {
-      formError = prepared.error;
+      formErrors = ruleFormErrors(prepared.error);
       return;
     }
     const rule = prepared.rule;
@@ -66,7 +76,7 @@
     const result = await scanPrivacyText('', [rule]);
     checking = false;
     if (!result.ok) {
-      formError = ruleDialogError(result.error);
+      formErrors = ruleFormErrors(result.error);
       return;
     }
     if (!dialogOpen) return;
@@ -166,7 +176,7 @@
   open={dialogOpen}
   editing={editingId !== null}
   bind:draft
-  {formError}
+  {formErrors}
   {checking}
   onsubmit={() => void submitDraft()}
   onclose={closeDialog}

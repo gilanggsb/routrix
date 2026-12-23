@@ -112,6 +112,18 @@ export function ruleDialogError(message: string): string {
   return match ? match[1] : message;
 }
 
+/** Rule dialog errors keyed by field. `form` holds errors that name no single input. */
+export interface RuleFormErrors {
+  form?: string;
+  regex?: string;
+}
+
+/** Key a client or server rule message by field: regex problems go under the regex input. */
+export function ruleFormErrors(message: string): RuleFormErrors {
+  const text = ruleDialogError(message);
+  return /^regex\b/i.test(text) ? { regex: text } : { form: text };
+}
+
 /**
  * Local checks before a draft is sent to the server: rule count (for new rules) and
  * client-side validation. Returns the rule to save or the first problem.
@@ -129,4 +141,84 @@ export function prepareDraftRule(
   const problem = validateCustomRule(rule, others);
   if (problem) return { rule: null, error: problem };
   return { rule, error: null };
+}
+
+/** Finding fields needed to draft a rule from it. */
+export interface DraftableFinding {
+  ruleId: string;
+  start: number;
+  end: number;
+}
+
+/** Heuristic and catalog findings can seed a custom rule. */
+export function canDraftFromFinding(finding: { ruleId: string }): boolean {
+  return finding.ruleId.startsWith('heuristic-') || finding.ruleId.startsWith('catalog-');
+}
+
+const MAX_PREFIX_CHARS = 24;
+const FALLBACK_PREFIX_CHARS = 4;
+
+function escapeRegex(text: string): string {
+  return text.replace(/[\\^$.|?*+()[\]{}]/g, '\\$&');
+}
+
+/** Literal start of a key: up to the last '-' or '_' near the start, else the first characters. */
+function keyPrefix(value: string): string {
+  let cut = -1;
+  const limit = Math.min(value.length - 1, MAX_PREFIX_CHARS);
+  for (let i = 0; i < limit; i += 1) {
+    if (value[i] === '-' || value[i] === '_') cut = i + 1;
+  }
+  if (cut >= CUSTOM_RULE_LIMITS.minKeywordChars) return value.slice(0, cut);
+  return value.slice(0, Math.min(FALLBACK_PREFIX_CHARS, value.length - 1));
+}
+
+/** Character class and length range that fit the characters after the prefix. */
+function restShape(rest: string): string {
+  const parts = [
+    /[A-Z]/.test(rest) ? 'A-Z' : '',
+    /[a-z]/.test(rest) ? 'a-z' : '',
+    /[0-9]/.test(rest) ? '0-9' : '',
+    rest.includes('-') ? '\\-' : '',
+    rest.includes('_') ? '_' : ''
+  ].join('');
+  const known = /^[A-Za-z0-9_-]+$/.test(rest);
+  const cls = known ? `[${parts}]` : '\\S';
+  const min = Math.max(1, Math.floor(rest.length * 0.75));
+  const max = Math.ceil(rest.length * 1.5);
+  return `${cls}{${min},${max}}`;
+}
+
+function idFromPrefix(prefix: string): string {
+  const slug = prefix
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 30)
+    .replace(/-+$/, '');
+  return `${slug || 'my'}-key`;
+}
+
+/**
+ * Draft a custom rule from one finding of a Test text scan. The keyword is the literal
+ * prefix of the value and the regex is that prefix plus a shape of the rest. The value
+ * itself is never copied into the draft. Returns null when the finding cannot give one.
+ */
+export function draftRuleFromFinding(
+  text: string,
+  finding: DraftableFinding
+): CustomRuleDraft | null {
+  const value = text.slice(finding.start, finding.end);
+  if (value.length <= CUSTOM_RULE_LIMITS.minKeywordChars || /\s/.test(value)) return null;
+  const prefix = keyPrefix(value);
+  if (prefix.length < CUSTOM_RULE_LIMITS.minKeywordChars || prefix.length >= value.length) {
+    return null;
+  }
+  return {
+    id: idFromPrefix(prefix),
+    keywordsText: prefix,
+    regex: `${escapeRegex(prefix)}${restShape(value.slice(prefix.length))}`,
+    category: 'secret',
+    enabled: true
+  };
 }

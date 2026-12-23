@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Privacy firewall phase 3b: Betterleaks catalog, plus 3a leftovers
@@ -33,7 +33,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ## Tasks
 
-### [ ] T1. Vendored catalog and loader
+### [x] T1. Vendored catalog and loader
 
 - Waits on: none · CODER: native
 - Files: apps/server/assets/privacy/betterleaks.toml + LICENSE-betterleaks (new, from commit 774597e9), scripts/update-betterleaks-catalog.sh (new: fetch a pinned commit, copy files, print counts), features/privacy/catalog/{mod.rs, load.rs} (new), apps/server/Cargo.toml (`toml`), Cargo.lock
@@ -42,7 +42,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: a malformed TOML entry is reported by id, it does not crash the server.
 - Verify: `cargo test -p server catalog` -> pass; `cargo deny check` -> pass; scan the vendored TOML for live-looking tokens before commit
 
-### [ ] T2. Match/NoMatch case suite (regex-only baseline)
+### [x] T2. Match/NoMatch case suite (regex-only baseline)
 
 - Waits on: T1 · CODER: native
 - Files: scripts/extract-betterleaks-cases.py (new, static parse of `rules/*.go` Match/NoMatch literals, no Go needed), apps/server/tests/fixtures/betterleaks-cases.json (new, plain), features/privacy/catalog/cases_tests.rs (new)
@@ -50,7 +50,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: component cases (MatchComponent) are skipped and counted.
 - Verify: `cargo test -p server catalog` -> pass, counts in output
 
-### [ ] T3. Filter expression parser and evaluator
+### [x] T3. Filter expression parser and evaluator
 
 - Waits on: T1 · CODER: native
 - Files: features/privacy/catalog/expr/{mod.rs, lexer.rs, parser.rs, eval.rs, funcs.rs} (new)
@@ -59,7 +59,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: `parses_every_catalog_filter` (all filters + global, 0 unsupported, or a named list); `catalog_never_uses_fails_token_efficiency`; `entropy_matches_go_values`; `matches_any_and_contains_any`; `unknown_function_is_unsupported`; `eval_never_panics` (empty strings, zero tokens, split/index out of range, huge numbers, invalid regex in a filter -> false/unsupported, not a panic)
 - Verify: `cargo test -p server expr` -> pass
 
-### [ ] T4. tokenRatio with cl100k
+### [x] T4. tokenRatio with cl100k
 
 - Waits on: T3 · CODER: native
 - Files: features/privacy/catalog/token_ratio.rs (new), apps/server/Cargo.toml (`tiktoken-rs`), Cargo.lock
@@ -67,7 +67,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: `token_ratio_matches_docs_table` (all 5 docs values: your_api_key_here 4.25, changeme_password_example 6.25, AKIAIOSFODNN7EXAMPLE 2.50, 32-hex 1.00, random GitHub token 1.03; and the 2.5 drop threshold from docs:197-205)
 - Verify: `cargo test -p server token_ratio` -> pass; `cargo deny check` -> pass; MSRV build ok; no network call at init (test runs offline); binary size before/after in the report
 
-### [ ] T5. Catalog detector in the rule set
+### [x] T5. Catalog detector in the rule set
 
 - Waits on: T2, T4 · CODER: native
 - Files: features/privacy/catalog/detect.rs (new), rules.rs (plug into `RuleSet::scan_text`; catalog in the custom tier), policy action mapping (policy.rs), cases_tests.rs, privacy tests (gateway, stream, scan endpoint)
@@ -75,7 +75,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: `catalog_suite_all_matches_hit_and_no_matches_clean` (all Match found, all NoMatch dropped, or a named exceptions list with reasons); `catalog_secret_is_redacted_and_restored` (gateway, non-stream and stream); `catalog_block_action_blocks` and block-vs-redact dedupe with a custom rule on the same span; `unsupported_rule_is_log_only`; `catalog_match_next_to_multibyte_text` (no panic, ranges on boundaries, correct UTF-16 offsets in `/api/privacy/scan`); error-body path redacts catalog hits; logs, errors and the scan response never echo the secret value (extend api_tests/privacy_scan_tests.rs)
 - Verify: `make test-rust` twice -> all pass
 
-### [ ] T6. Per-message LRU cache
+### [x] T6. Per-message LRU cache
 
 - Waits on: T5 · CODER: native
 - Files: features/privacy/cache.rs (new), pipeline.rs (use it), apps/server/Cargo.toml if a crate is used
@@ -83,7 +83,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: hit returns the same findings; policy change is a miss; size bound evicts oldest; cache never holds raw text
 - Verify: `cargo test -p server privacy` -> pass
 
-### [ ] T7. Rule controls: disabledRules, allowlist, noisy defaults (backend)
+### [x] T7. Rule controls: disabledRules, allowlist, noisy defaults (backend)
 
 - Waits on: T5 · CODER: native
 - Files: privacy config/state (state/privacy.rs, policy.rs), catalog/detect.rs, config load/save + validation, tests
@@ -91,7 +91,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: disabled catalog rule finds nothing; allowlisted value is not redacted; generic-api-key default is log_only; old config without the fields loads; invalid allowlist regex is a 400 with a field error
 - Verify: `make test-rust` -> pass
 
-### [ ] T8. Rule controls in Settings (UI)
+### [x] T8. Rule controls in Settings (UI)
 
 - Waits on: T7, T11 · CODER: native
 - Files: settings/ui/PrivacyRuleControls.svelte (new), settings/logic/privacy-rules.ts or a new logic file, PrivacyFirewallCard.svelte (mount), api types, tests/privacy-logic.test.ts, Playwright privacy spec
@@ -99,7 +99,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: unit for label + validation; Playwright: disable a rule, save, Test text no longer shows it
 - Verify: `npm run test:unit`, `npm run check`, `npm run build`, privacy Playwright -> pass
 
-### [ ] T9. Benchmarks as a CI guard
+### [x] T9. Benchmarks as a CI guard
 
 - Waits on: T6 · CODER: native
 - Files: privacy tests (bench), Makefile or ci.yml only if needed
@@ -107,28 +107,28 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: `catalog_100kb_scan_within_budget` runs in `make test-rust`
 - Verify: `make test-rust` twice -> pass, no flakes
 
-### [ ] T10. Heuristic covers `-`/`_` inside the random part (leftover A)
+### [x] T10. Heuristic covers `-`/`_` inside the random part (leftover A)
 
 - Waits on: none · CODER: native
 - Files: features/privacy/heuristic.rs, heuristic_tests.rs
 - Test: `sk-proj-<chunk>-<chunk>` redacted whole; `wz_live_<17>-<…>` detected; existing no-false-positive cases still clean (dictionary words, kebab/snake-case words, UUIDs, git SHAs, paths/URL segments)
 - Verify: `cargo test -p server heuristic` -> pass
 
-### [ ] T11. Split PrivacyFirewallCard before UI changes (refactor)
+### [x] T11. Split PrivacyFirewallCard before UI changes (refactor)
 
 - Waits on: none · CODER: native
 - Files: settings/ui/PrivacyFirewallCard.svelte (298 lines), new child component(s) and logic file as needed
 - Behavior: no behavior change; leaves room for T8, T12, T13 under ~300 lines.
 - Verify: `npm run check`, `npm run test:unit`, privacy Playwright -> pass unchanged
 
-### [ ] T12. Regex error under the regex field (leftover C)
+### [x] T12. Regex error under the regex field (leftover C)
 
 - Waits on: T11 · CODER: native
 - Files: settings/logic/privacy-rules.ts (errors keyed by field), settings/ui/CustomRuleForm.svelte, PrivacyFirewallCard.svelte or its T11 child (error wiring), tests/privacy-logic.test.ts, tests/privacy-firewall-rules-ui.spec.ts
 - Test: broken regex shows its message under the regex input (`aria-describedby`), other errors stay in the form area
 - Verify: `npm run test:unit`, `npm run check`, privacy Playwright -> pass
 
-### [ ] T13. "Make custom rule" from a Test text finding (leftover B)
+### [x] T13. "Make custom rule" from a Test text finding (leftover B)
 
 - Waits on: T12 · CODER: native
 - Files: settings/ui/PrivacyTestText.svelte, CustomRulesEditor.svelte, PrivacyFirewallCard.svelte or its T11 child (callback wiring), settings/logic/privacy-rules.ts (`draftRuleFromFinding(text, finding)`: keyword = prefix, regex escaped from the matched value shape), tests
@@ -136,13 +136,13 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: unit for `draftRuleFromFinding`; Playwright: click on a finding opens the rule dialog prefilled, save works
 - Verify: `npm run test:unit`, `npm run check`, `npm run build`, privacy Playwright -> pass
 
-### [ ] T14. Docs
+### [x] T14. Docs
 
 - Waits on: T5–T13 · CODER: native
 - Files: docs/privacy-firewall.md (fix line 5 phase claim, pinned rule/filter counts, word list not used, components unsupported, rule id `catalog-<id>` and report key, priority order, cache, rule controls, bench numbers, binary size, Make custom rule on catalog findings, leftover limits removed, roadmap 3b done)
 - Verify: doc matches shipped behavior (reviewer reads the diff against T1–T13)
 
-### [ ] T15. Close-out (main)
+### [x] T15. Close-out (main)
 
 - Waits on: T14 · CODER: main
 - Files: .grimoire/progress.md (3b entry; mark PR #27 merged), this plan (status done, results, named exceptions)
@@ -159,3 +159,10 @@ _Run or resume: read `references/plan-execute.md`._
 - Panics or char-boundary bugs on odd input: T3 `eval_never_panics`, T5 multibyte test.
 - Secret values in logs, errors, cache: T5, T6.
 - Binary size and startup time from tiktoken and the catalog: T4, T9 report numbers.
+
+## Result
+
+- All 15 tasks done and committed (`T1`–`T14`; T15 is this close-out). Final check green: `make test-rust` 2× (1543 passed, 0 failed), `cargo deny check`, `cargo build --locked`, `npm run test:unit` (169), `npm run check` (0 errors), `npm run build`, privacy Playwright 14/14.
+- Not run: `make test-e2e` (port 20127 held by the user's dev server).
+- Deviations: catalog and case fixture are plain files (an encoding step was denied by the safety check); the catalog label shows in Test text only (Usage has category counts only); `ruleActions` is API-only; the 4 `fragment_raw` filters stay log_only.
+- Named exception: `apps/server/src/features/settings/handlers.rs` is 328 lines (327 before this branch).

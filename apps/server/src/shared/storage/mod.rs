@@ -25,7 +25,7 @@ pub use json_preserve::{
 };
 pub use json_secrets::{
     for_each_sensitive_string, open_sensitive_json_fields, redact_sensitive_json_fields,
-    seal_sensitive_json_fields,
+    seal_plaintext_proxy_passwords, seal_sensitive_json_fields,
 };
 
 /// Injected synthetic external-key handle. No provider lookup occurs.

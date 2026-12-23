@@ -3,28 +3,11 @@
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
   import PrivacyFirewallHeader from './PrivacyFirewallHeader.svelte';
+  import PrivacyRuleControls from './PrivacyRuleControls.svelte';
   import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
-  import {
-    buildPrivacyFirewallPatch,
-    cancelModeChange,
-    cloneCustomRules,
-    clonePrivacyCategories,
-    defaultPrivacyFirewall,
-    getModeChangeCopy,
-    isPrivacyAction,
-    isPrivacyMode,
-    recommendedPrivacyPreset,
-    requestModeChange,
-    ruleIdFromServerError,
-    shouldShowPrivacyWarning,
-    validateCustomRuleList,
-    type ModeChangeDialogState,
-    type PrivacyCategories,
-    type PrivacyCategory,
-    type PrivacyCustomRule,
-    type PrivacyFirewallConfig
-  } from '../logic/privacy-pure';
+  import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
+  import type { PrivacyFirewallConfig } from '../logic/privacy-pure';
 
   interface Props {
     initialValues: PrivacyFirewallConfig;
@@ -36,127 +19,15 @@
 
   let { initialValues, loading, busy, errorMsg, onsave }: Props = $props();
 
-  let draftCategories = $state<PrivacyCategories>(defaultPrivacyFirewall().categories);
-  let modeDialog = $state<ModeChangeDialogState>({
-    open: false,
-    currentMode: 'log_only',
-    pendingMode: null
+  // Draft state and actions live in the state module. "Make custom rule" in the Test text
+  // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
+  let editor = $state<ReturnType<typeof CustomRulesEditor>>();
+  const card = createPrivacyCardState({
+    initialValues: () => initialValues,
+    busy: () => busy,
+    errorMsg: () => errorMsg,
+    onsave: (config) => onsave(config)
   });
-  let pendingCategories = $state<PrivacyCategories | null>(null);
-  let presetNotice = $state('');
-  let draftRules = $state<PrivacyCustomRule[]>([]);
-  let rulesError = $state('');
-  let rulesErrorId = $state<string | null>(null);
-
-  $effect(() => {
-    draftCategories = clonePrivacyCategories(initialValues.categories);
-    draftRules = cloneCustomRules(initialValues.customRules);
-    rulesError = '';
-    rulesErrorId = null;
-    modeDialog = {
-      open: false,
-      currentMode: initialValues.mode,
-      pendingMode: null
-    };
-    pendingCategories = null;
-    presetNotice = '';
-  });
-
-  let showWarning = $derived(shouldShowPrivacyWarning(initialValues.mode));
-  let dialogCopy = $derived(modeDialog.pendingMode ? getModeChangeCopy(modeDialog.pendingMode) : null);
-  // The server error names the rule it rejected, so show it under that rule.
-  let serverRuleId = $derived(ruleIdFromServerError(errorMsg));
-  let shownRuleId = $derived(rulesErrorId ?? serverRuleId);
-  let shownRuleError = $derived(rulesError || (serverRuleId ? errorMsg : ''));
-
-  function checkRules(): boolean {
-    const problem = validateCustomRuleList(draftRules);
-    rulesError = problem?.message ?? '';
-    rulesErrorId = problem?.ruleId ?? null;
-    return problem === null;
-  }
-
-  function handleRulesChange(next: PrivacyCustomRule[]) {
-    presetNotice = '';
-    rulesError = '';
-    rulesErrorId = null;
-    draftRules = next;
-  }
-
-  function handleModeSelectChange(event: Event) {
-    const select = event.currentTarget as HTMLSelectElement;
-    const raw = select.value;
-    // Revert the native control immediately so the old mode stays visible until confirmed.
-    select.value = initialValues.mode;
-    if (!isPrivacyMode(raw) || raw === initialValues.mode) return;
-    pendingCategories = null;
-    modeDialog = requestModeChange(initialValues.mode, raw);
-  }
-
-  function closeModeDialog() {
-    if (busy) return;
-    modeDialog = cancelModeChange(modeDialog);
-    pendingCategories = null;
-  }
-
-  async function confirmModeChange() {
-    if (!modeDialog.pendingMode || busy) return;
-    const nextMode = modeDialog.pendingMode;
-    if (!checkRules()) {
-      modeDialog = cancelModeChange(modeDialog);
-      pendingCategories = null;
-      return;
-    }
-    const categories = clonePrivacyCategories(pendingCategories ?? draftCategories);
-    const payload = buildPrivacyFirewallPatch({
-      mode: nextMode,
-      categories,
-      customRules: draftRules
-    }).privacyFirewall;
-    const ok = await onsave(payload);
-    if (!ok) {
-      // Restore the old saved values so the error message pairs with the active state.
-      draftCategories = clonePrivacyCategories(initialValues.categories);
-    }
-    modeDialog = cancelModeChange(modeDialog);
-    pendingCategories = null;
-    presetNotice = '';
-  }
-
-  function updateCategory(category: PrivacyCategory, value: string) {
-    if (!isPrivacyAction(value)) return;
-    presetNotice = '';
-    draftCategories = {
-      ...draftCategories,
-      [category]: value
-    };
-  }
-
-  function applyRecommendedPreset() {
-    const preset = recommendedPrivacyPreset(initialValues.mode);
-    if (initialValues.mode === 'off') {
-      pendingCategories = clonePrivacyCategories(preset.categories);
-      modeDialog = requestModeChange(initialValues.mode, preset.mode);
-      return;
-    }
-    draftCategories = clonePrivacyCategories(preset.categories);
-    presetNotice = 'Recommended preset applied. Save to keep these changes.';
-  }
-
-  async function handleSaveCategories(event: SubmitEvent) {
-    event.preventDefault();
-    presetNotice = '';
-    if (!checkRules()) return;
-    const payload = buildPrivacyFirewallPatch({
-      mode: initialValues.mode,
-      categories: draftCategories,
-      customRules: draftRules
-    }).privacyFirewall;
-    const ok = await onsave(payload);
-    if (!ok) {
-      draftCategories = clonePrivacyCategories(initialValues.categories);
-    }
-  }
 </script>
 
 <section class="rx-card privacy-card" aria-labelledby="privacy-firewall-heading">
@@ -165,7 +36,7 @@
   {#if loading}
     <p class="rx-muted">Loading privacy firewall settings…</p>
   {:else}
-    {#if showWarning}
+    {#if card.showWarning}
       <div
         class="rx-banner privacy-warning"
         class:error={initialValues.mode === 'block'}
@@ -181,14 +52,14 @@
       </div>
     {/if}
 
-    <form class="settings-form privacy-form" onsubmit={handleSaveCategories}>
+    <form class="settings-form privacy-form" onsubmit={card.handleSaveCategories}>
       <div class="rx-field">
         <label for="privacy-mode-select">Firewall mode</label>
         <select
           id="privacy-mode-select"
           value={initialValues.mode}
           disabled={busy}
-          onchange={handleModeSelectChange}
+          onchange={card.handleModeSelectChange}
         >
           <option value="off">Off — do not scan prompts</option>
           <option value="log_only">Log only — categories follow their own action</option>
@@ -200,22 +71,30 @@
         </span>
       </div>
 
-      <PrivacyCategoryGrid categories={draftCategories} {busy} onchange={updateCategory} />
+      <PrivacyCategoryGrid categories={card.draftCategories} {busy} onchange={card.updateCategory} />
 
       <CustomRulesEditor
-        rules={draftRules}
+        bind:this={editor}
+        rules={card.draftRules}
         {busy}
-        errorRuleId={shownRuleId}
-        errorText={shownRuleError}
-        onchange={handleRulesChange}
+        errorRuleId={card.shownRuleId}
+        errorText={card.shownRuleError}
+        onchange={card.handleRulesChange}
       />
 
-      {#if rulesError && rulesErrorId === null}
-        <div class="rx-banner error privacy-error" role="alert">{rulesError}</div>
+      <PrivacyRuleControls
+        controls={card.draftControls}
+        {busy}
+        serverError={card.controlError}
+        onchange={card.handleControlsChange}
+      />
+
+      {#if card.rulesError && card.rulesErrorId === null}
+        <div class="rx-banner error privacy-error" role="alert">{card.rulesError}</div>
       {/if}
 
-      {#if presetNotice}
-        <p class="rx-muted privacy-preset-note" role="status">{presetNotice}</p>
+      {#if card.presetNotice}
+        <p class="rx-muted privacy-preset-note" role="status">{card.presetNotice}</p>
       {/if}
 
       <div class="rx-actions privacy-actions">
@@ -227,7 +106,7 @@
           class="rx-btn secondary"
           type="button"
           disabled={busy}
-          onclick={applyRecommendedPreset}
+          onclick={card.applyRecommendedPreset}
         >
           <Sparkles size={15} />
           <span>Recommended</span>
@@ -236,17 +115,17 @@
     </form>
 
     <div class="privacy-test">
-      <PrivacyTestText rules={draftRules} />
+      <PrivacyTestText rules={card.draftRules} onmakerule={(draft) => editor?.openDraft(draft)} />
     </div>
   {/if}
 </section>
 
 <PrivacyModeChangeDialog
-  open={modeDialog.open}
-  copy={dialogCopy}
+  open={card.modeDialogOpen}
+  copy={card.dialogCopy}
   {busy}
-  onclose={closeModeDialog}
-  onconfirm={() => void confirmModeChange()}
+  onclose={card.closeModeDialog}
+  onconfirm={() => void card.confirmModeChange()}
 />
 
 <style>

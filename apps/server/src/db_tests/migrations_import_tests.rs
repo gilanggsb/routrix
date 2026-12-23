@@ -560,3 +560,236 @@ async fn v7_migration_replaces_sealed_gateway_keys_with_hash_and_backs_up_first(
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }
+
+async fn raw_secret_rows(db: &Database) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    for sql in [
+        "SELECT data, updatedAt FROM providerConnections ORDER BY id",
+        "SELECT data, updatedAt FROM providerNodes ORDER BY id",
+        "SELECT data, updatedAt FROM proxyPools ORDER BY id",
+    ] {
+        rows.extend(
+            sqlx::query_as::<_, (String, String)>(sql)
+                .fetch_all(&db.pool)
+                .await
+                .unwrap(),
+        );
+    }
+    rows
+}
+
+fn stored_json(raw: &str) -> serde_json::Value {
+    serde_json::from_str(raw).unwrap()
+}
+
+#[tokio::test]
+async fn migration_seals_plaintext_proxy_password() {
+    let root = unique_dir("v8-proxy-password");
+    let keys = InMemoryKeyProvider::single(1, [8u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+    let key = keys.active_key().unwrap();
+    let api_key = seal_string(&key, "sk-fixture").unwrap();
+    let sealed = seal_string(&key, "sealed-proxy-fixture").unwrap();
+
+    let conn = json!({
+        "apiKey": api_key,
+        "proxyUrl": "https://proxy.example.test:8443",
+        "proxyPassword": "conn-proxy-fixture",
+        "providerSpecificData": {"proxy_password": "nested-proxy-fixture"},
+        "list": [{"ProxyPassword": "listed-proxy-fixture"}]
+    });
+    sqlx::query("INSERT INTO providerConnections (id, provider, authType, name, data, createdAt, updatedAt) VALUES ('c', 'openai', 'apikey', 'c', ?, '2026-01-01', '2026-01-02')")
+        .bind(conn.to_string())
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.insert_raw_provider_node_for_test(
+        "n",
+        "openai-compatible",
+        "n",
+        &json!({"proxy_password": "node-proxy-fixture", "apiKey": "other-field-fixture"}),
+    )
+    .await
+    .unwrap();
+    for (id, data) in [
+        (
+            "p-empty",
+            json!({"proxyUrl": "https://empty.example.test", "proxyPassword": ""}),
+        ),
+        (
+            "p-plain",
+            json!({"proxyUrl": "https://proxy.example.test:8443", "proxyPassword": "pool-proxy-fixture"}),
+        ),
+        (
+            "p-sealed",
+            json!({"proxyUrl": "https://sealed.example.test", "proxyPassword": sealed}),
+        ),
+    ] {
+        sqlx::query("INSERT INTO proxyPools (id, data, createdAt, updatedAt) VALUES (?, ?, '2026-01-01', '2026-01-02')")
+            .bind(id)
+            .bind(data.to_string())
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE _meta SET value = '7' WHERE key = 'schema_version'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let before = raw_secret_rows(&db).await;
+    assert!(
+        db.migrate_inner(&keys, MigrationFailpoint::BeforeCommit)
+            .await
+            .is_err()
+    );
+    assert_eq!(db.schema_version().await.unwrap(), 7);
+    assert!(
+        raw_secret_rows(&db).await == before,
+        "rows changed by a failed migration"
+    );
+
+    db.migrate(&keys).await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), 8);
+    assert!(root.join("backups/pre-schema-v7.sqlite").exists());
+    let after = raw_secret_rows(&db).await;
+    // Order: connection, node, then pools p-empty, p-plain, p-sealed.
+    let migrated_conn = stored_json(&after[0].0);
+    let node = stored_json(&after[1].0);
+    let plain_pool = stored_json(&after[3].0);
+    for value in [
+        &migrated_conn["proxyPassword"],
+        &migrated_conn["providerSpecificData"]["proxy_password"],
+        &migrated_conn["list"][0]["ProxyPassword"],
+        &node["proxy_password"],
+        &plain_pool["proxyPassword"],
+    ] {
+        assert!(
+            value.as_str().unwrap().starts_with("rtxe:v1:"),
+            "proxy password not sealed"
+        );
+    }
+    assert!(
+        migrated_conn["apiKey"] == conn["apiKey"] && node["apiKey"] == "other-field-fixture",
+        "another field changed"
+    );
+    assert!(after[2] == before[2], "empty proxy password row changed");
+    assert!(after[4] == before[4], "sealed proxy password row changed");
+    assert!(
+        after.iter().zip(&before).all(|(new, old)| new.1 == old.1),
+        "updatedAt changed"
+    );
+
+    // The gateway reads reject plaintext, so they prove the values open.
+    let pools = db.list_active_proxy_endpoints(&keys).await.unwrap();
+    let pool = pools.iter().find(|(id, _)| id == "p-plain").unwrap();
+    assert!(
+        pool.1.password.as_deref() == Some("pool-proxy-fixture"),
+        "pool proxy password does not open"
+    );
+    let connections = db.load_active_connections_decrypted(&keys).await.unwrap();
+    assert!(
+        connections[0].data["proxyPassword"] == "conn-proxy-fixture"
+            && connections[0].data["providerSpecificData"]["proxy_password"]
+                == "nested-proxy-fixture",
+        "connection proxy password does not open"
+    );
+
+    db.migrate(&keys).await.unwrap();
+    assert!(
+        raw_secret_rows(&db).await == after,
+        "second start changed rows"
+    );
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn legacy_import_seals_proxy_password() {
+    let root = unique_dir("legacy-proxy-password");
+    create_private_dir(&root).unwrap();
+    let legacy_db = json!({
+        "providerNodes": [{
+            "id": "node-1",
+            "type": "openai-compatible",
+            "name": "node",
+            "data": {
+                "baseUrl": "https://node.example.test/v1",
+                "proxyPassword": "node-proxy-fixture"
+            }
+        }],
+        "proxyPools": [{
+            "id": "pool-1",
+            "data": {
+                "proxyUrl": "https://proxy.example.test:8443",
+                "proxyPassword": "pool-proxy-fixture"
+            }
+        }]
+    });
+    create_new_private_file(
+        &root.join("db.json"),
+        serde_json::to_vec(&legacy_db).unwrap().as_slice(),
+    )
+    .unwrap();
+    let keys = InMemoryKeyProvider::single(1, [5u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+    assert!(db.import_legacy_json_if_needed(&keys).await.unwrap());
+
+    for (raw, _) in raw_secret_rows(&db).await {
+        assert!(
+            stored_json(&raw)["proxyPassword"]
+                .as_str()
+                .unwrap()
+                .starts_with("rtxe:v1:"),
+            "proxy password not sealed"
+        );
+    }
+    let pools = db.list_active_proxy_endpoints(&keys).await.unwrap();
+    assert!(
+        pools[0].1.password.as_deref() == Some("pool-proxy-fixture"),
+        "pool proxy password does not open"
+    );
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn import_of_v7_portable_bundle_seals_proxy_password() {
+    let root = unique_dir("v7-import-proxy-password");
+    let keys = InMemoryKeyProvider::single(1, [6u8; 32]).unwrap();
+    let db = Database::open(&root).await.unwrap();
+    db.migrate(&keys).await.unwrap();
+    let bundle = json!({
+        "format": crate::db::EXPORT_FORMAT_V1,
+        "schemaVersion": 7,
+        "settings": {},
+        "providerConnections": [],
+        "providerNodes": [],
+        "proxyPools": [{
+            "id": "pool-1",
+            "data": {
+                "proxyUrl": "https://proxy.example.test:8443",
+                "proxyPassword": "pool-proxy-fixture"
+            }
+        }],
+        "apiKeys": [],
+        "combos": [],
+        "kv": [],
+        "usageHistory": [],
+        "usageDaily": [],
+        "requestDetails": []
+    });
+    db.import_database_portable(&keys, &bundle).await.unwrap();
+    let rows = raw_secret_rows(&db).await;
+    assert!(
+        stored_json(&rows[0].0)["proxyPassword"]
+            .as_str()
+            .unwrap()
+            .starts_with("rtxe:v1:"),
+        "proxy password not sealed"
+    );
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}

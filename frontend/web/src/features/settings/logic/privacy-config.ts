@@ -1,5 +1,6 @@
 import type {
   PrivacyAction,
+  PrivacyAllowlist,
   PrivacyCategories,
   PrivacyCategory,
   PrivacyCustomRule,
@@ -32,7 +33,10 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
       credential: 'log_only',
       secret: 'log_only'
     },
-    customRules: []
+    customRules: [],
+    disabledRules: [],
+    allowlist: { literals: [], regex: [] },
+    ruleActions: {}
   };
 }
 
@@ -54,7 +58,10 @@ export function recommendedPrivacyPreset(
       credential: 'block',
       secret: 'redact'
     },
-    customRules: []
+    customRules: [],
+    disabledRules: [],
+    allowlist: { literals: [], regex: [] },
+    ruleActions: {}
   };
 }
 
@@ -95,7 +102,32 @@ export function extractPrivacyFirewallConfig(
     const candidate = rawCats[key];
     categories[key] = isPrivacyAction(candidate) ? candidate : fallbackAction;
   }
-  return { mode: obj.mode, categories, customRules: extractCustomRules(obj.customRules) };
+  return {
+    mode: obj.mode,
+    categories,
+    customRules: extractCustomRules(obj.customRules),
+    disabledRules: stringList(obj.disabledRules),
+    allowlist: extractAllowlist(obj.allowlist),
+    ruleActions: extractRuleActions(obj.ruleActions)
+  };
+}
+
+function stringList(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function extractAllowlist(raw: unknown): PrivacyAllowlist {
+  const obj = asRecord(raw);
+  return { literals: stringList(obj?.literals), regex: stringList(obj?.regex) };
+}
+
+function extractRuleActions(raw: unknown): Record<string, PrivacyAction> {
+  const obj = asRecord(raw);
+  const out: Record<string, PrivacyAction> = {};
+  for (const [id, action] of Object.entries(obj ?? {})) {
+    if (isPrivacyAction(action)) out[id] = action;
+  }
+  return out;
 }
 
 /** Lenient parse of stored rules: entries that are not valid rule objects are skipped. */
@@ -149,7 +181,13 @@ export function buildPrivacyFirewallPatch(
         regex: rule.regex,
         category: rule.category,
         enabled: rule.enabled
-      }))
+      })),
+      disabledRules: [...(config.disabledRules ?? [])],
+      allowlist: {
+        literals: [...(config.allowlist?.literals ?? [])],
+        regex: [...(config.allowlist?.regex ?? [])]
+      },
+      ruleActions: { ...(config.ruleActions ?? {}) }
     }
   };
 }

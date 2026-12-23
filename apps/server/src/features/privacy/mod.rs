@@ -20,6 +20,8 @@ pub mod types;
 pub mod walk;
 
 #[cfg(test)]
+mod bench_tests;
+#[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
 mod custom_rules_tests;

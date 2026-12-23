@@ -21,7 +21,7 @@ const MIN_ENTROPY_BITS: f64 = 3.0;
 fn shape() -> &'static Regex {
     static SHAPE: OnceLock<Regex> = OnceLock::new();
     SHAPE.get_or_init(|| {
-        Regex::new(r"\b[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,10}){0,2}[-_]([A-Za-z0-9]{20,})\b")
+        Regex::new(r"\b[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,10}){0,2}?[-_]([A-Za-z0-9]{8,}(?:[-_][A-Za-z0-9]{8,})*)\b")
             .expect("key-shape regex is valid")
     })
 }
@@ -47,6 +47,23 @@ pub fn scan_text(text: &str) -> Vec<TextHit> {
 }
 
 fn value_looks_random(value: &str) -> bool {
+    if value.contains(['-', '_']) {
+        let chunks_ok = value.split(['-', '_']).all(chunk_looks_random);
+        let joined: String = value.chars().filter(char::is_ascii_alphanumeric).collect();
+        return chunks_ok && joined_looks_random(&joined);
+    }
+    joined_looks_random(value)
+}
+
+/// One `-`/`_` separated piece of a key: needs a letter plus a digit or mixed case, so words,
+/// dates and numbers inside kebab/snake-case names do not count.
+fn chunk_looks_random(chunk: &str) -> bool {
+    let has = |f: fn(&u8) -> bool| chunk.bytes().any(|b| f(&b));
+    has(u8::is_ascii_alphabetic)
+        && (has(u8::is_ascii_digit) || (has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase)))
+}
+
+fn joined_looks_random(value: &str) -> bool {
     if value.len() < MIN_VALUE_LEN {
         return false;
     }

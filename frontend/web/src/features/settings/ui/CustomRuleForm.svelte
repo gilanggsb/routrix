@@ -3,14 +3,15 @@
   import {
     isPrivacyCategory,
     PRIVACY_CATEGORY_META,
-    type CustomRuleDraft
+    type CustomRuleDraft,
+    type RuleFormErrors
   } from '../logic/privacy-pure';
 
   interface Props {
     open: boolean;
     editing: boolean;
     draft: CustomRuleDraft;
-    formError: string;
+    formErrors: RuleFormErrors;
     checking: boolean;
     onsubmit: () => void;
     onclose: () => void;
@@ -20,7 +21,7 @@
     open,
     editing,
     draft = $bindable(),
-    formError,
+    formErrors,
     checking,
     onsubmit,
     onclose
@@ -55,9 +56,14 @@
         type="text"
         autocomplete="off"
         spellcheck="false"
+        aria-invalid={formErrors.regex ? 'true' : undefined}
+        aria-describedby={`custom-rule-regex-hint${formErrors.regex ? ' custom-rule-regex-error' : ''}`}
         bind:value={draft.regex}
       />
-      <span class="rx-field-hint">Rust regex syntax, up to 500 characters.</span>
+      <span class="rx-field-hint" id="custom-rule-regex-hint">Rust regex syntax, up to 500 characters.</span>
+      {#if formErrors.regex}
+        <p class="custom-rule-error" id="custom-rule-regex-error" role="alert">{formErrors.regex}</p>
+      {/if}
     </div>
     <div class="rx-field">
       <label for="custom-rule-category">Category</label>
@@ -78,8 +84,8 @@
       <input type="checkbox" bind:checked={draft.enabled} />
       <span>Enabled</span>
     </label>
-    {#if formError}
-      <p class="custom-rule-error" role="alert">{formError}</p>
+    {#if formErrors.form}
+      <p class="custom-rule-error" role="alert">{formErrors.form}</p>
     {/if}
     <div class="rx-actions rx-modal-actions">
       <button class="rx-btn secondary" type="button" onclick={onclose}>Cancel</button>
