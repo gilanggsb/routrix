@@ -3,7 +3,7 @@
   import type { ProviderConnection } from '../../../lib/api-client';
   import { createActionState } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import { testConnectionDraftAction } from '../logic/providers';
+  import { testConnectionDraftAction, type ReauthStep } from '../logic/providers';
   import {
     BUILTIN_PROVIDER_DEFS,
     buildConnectionPayload,
@@ -11,6 +11,7 @@
     resolveBaseUrlForProviderChange
   } from '../logic/providers-pure';
   import type { ProviderConnectionPayload } from '../services/providers-api';
+  import ReauthPasswordField from './ReauthPasswordField.svelte';
 
   interface ProviderOption {
     id: string;
@@ -24,7 +25,10 @@
     defaultBaseUrl?: string;
     providerOptions?: ReadonlyArray<ProviderOption>;
     busy: boolean;
-    onsubmitConnection: (payload: ProviderConnectionPayload) => Promise<void>;
+    onsubmitConnection: (
+      payload: ProviderConnectionPayload,
+      reauthPassword: string
+    ) => Promise<ReauthStep | null>;
     oncancel: () => void;
   }
 
@@ -45,6 +49,8 @@
   let draft = $state(connectionDraftFromModel(null));
   let previousProvider = $state('openai');
   let testUi = $state(createActionState());
+  let reauth = $state<ReauthStep | null>(null);
+  let reauthPassword = $state('');
 
   $effect(() => {
     draft = connectionDraftFromModel(editing, {
@@ -53,6 +59,8 @@
     });
     previousProvider = draft.provider;
     testUi = createActionState();
+    reauth = null;
+    reauthPassword = '';
   });
 
   let optionBaseUrls = $derived(
@@ -85,9 +93,12 @@
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    const secret = draft.apiKey;
-    draft.apiKey = '';
-    await onsubmitConnection(buildConnectionPayload(draft, secret));
+    const payload = buildConnectionPayload(draft, draft.apiKey);
+    const password = reauthPassword;
+    reauthPassword = '';
+    reauth = await onsubmitConnection(payload, password);
+    // The retry with the password must send the same key, so it stays while the step is open.
+    if (!reauth) draft.apiKey = '';
   }
 
   async function handleTestConnection() {
@@ -131,6 +142,17 @@
     />
     <span class="rx-field-hint">Stored encrypted, never echoed.</span>
   </div>
+
+  {#if reauth}
+    <div class="span-all">
+      <ReauthPasswordField
+        bind:value={reauthPassword}
+        reason={reauth.reason}
+        error={reauth.error}
+        disabled={busy}
+      />
+    </div>
+  {/if}
 
   {#if testUi.errorMsg || testUi.notice}
     <div class="span-all">

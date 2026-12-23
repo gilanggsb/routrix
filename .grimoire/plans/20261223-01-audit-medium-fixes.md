@@ -14,7 +14,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** the 10 Low findings, including the missing lockout on wrong reauth passwords; the proxy password following a changed proxyUrl; any change to the audit report
 **Security:** key sent to a new host through a node, not a connection: T3; two parallel requests passing the check separately: T3; migration leaves or loses a secret: T2
 **Created:** 2026-12-23 08:15 (WIB)
-**Updated:** 2026-12-23 09:15 (WIB)
+**Updated:** 2026-12-23 09:26 (WIB)
 
 Paths are relative to `apps/server/src/` unless they start with `frontend/` or `docs/`. CODER is native for all tasks. T1 is done directly; T2, T3, and T4 go through task-runner with review.
 
@@ -48,7 +48,7 @@ Paths are relative to `apps/server/src/` unless they start with `frontend/` or `
 - Edge cases: same origin, new path: saved; new key and no old secret kept: saved; connection without a key: saved; no origin before, one after: 403; `baseUrl` empty with `url` set: validate and gateway use the same host; parallel node and connection updates: no key moves without a password
 - Verify: `cargo test -p server credential_destination` and `cargo test -p server provider` -> all pass
 
-### [ ] T4. The provider forms ask for the password when the server needs it
+### [x] T4. The provider forms ask for the password when the server needs it
 
 - Waits on: T3
 - Files: `frontend/web/src/features/providers/{services/providers-api.ts,logic/providers.ts,state/providers-state.svelte.ts}`, `ui/{ProviderConnectionForm,ProviderNodeForm}.svelte`, one shared password field component (new), `frontend/web/tests/feature-logic.test.ts`, `frontend/web/tests/dashboard-management.spec.ts`

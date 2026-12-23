@@ -1,13 +1,18 @@
 <script lang="ts">
   import type { ProviderNode } from '../../../lib/api-client';
+  import type { ReauthStep } from '../logic/providers';
   import { buildNodePayload, nodeDraftFromModel } from '../logic/providers-pure';
   import type { ProviderNodePayload } from '../services/providers-api';
+  import ReauthPasswordField from './ReauthPasswordField.svelte';
 
   interface Props {
     editing: ProviderNode | null;
     defaultType?: 'openai-compatible' | 'anthropic-compatible';
     busy: boolean;
-    onsubmitNode: (payload: ProviderNodePayload) => Promise<void>;
+    onsubmitNode: (
+      payload: ProviderNodePayload,
+      reauthPassword: string
+    ) => Promise<ReauthStep | null>;
     oncancel: () => void;
   }
 
@@ -22,9 +27,13 @@
   }: Props = $props();
 
   let draft = $state(nodeDraftFromModel(null, 'openai-compatible'));
+  let reauth = $state<ReauthStep | null>(null);
+  let reauthPassword = $state('');
 
   $effect(() => {
     draft = nodeDraftFromModel(editing, defaultType);
+    reauth = null;
+    reauthPassword = '';
   });
 
   let typeOptions = $derived(
@@ -33,7 +42,9 @@
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    await onsubmitNode(buildNodePayload(draft));
+    const password = reauthPassword;
+    reauthPassword = '';
+    reauth = await onsubmitNode(buildNodePayload(draft), password);
   }
 </script>
 
@@ -62,6 +73,16 @@
     <label for="node-base-url">Node Base URL</label>
     <input id="node-base-url" type="text" bind:value={draft.baseUrl} required />
   </div>
+  {#if reauth}
+    <div class="span-all">
+      <ReauthPasswordField
+        bind:value={reauthPassword}
+        reason={reauth.reason}
+        error={reauth.error}
+        disabled={busy}
+      />
+    </div>
+  {/if}
   <div class="rx-actions span-all">
     <button class="rx-btn" type="submit" disabled={busy}>
       {editing ? 'Save Node' : 'Create Node'}

@@ -4,8 +4,8 @@ import {
   type ApiCallResult,
   type ProviderConnection,
   type ProviderNode
-} from '../../../lib/api-client';
-import { API_ROUTES } from '../../../lib/routes';
+} from '../../../lib/api-client.ts';
+import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes.ts';
 
 export interface ProviderConnectionPayload {
   id: string;
@@ -45,14 +45,28 @@ export async function fetchProvidersAndNodes(): Promise<{
   };
 }
 
+/**
+ * Options for a write that the server may gate with the dashboard password. A wrong password
+ * answers 401, which must not sign the user out.
+ */
+function reauthOptions(reauthPassword: string) {
+  return reauthPassword
+    ? {
+        extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
+        allowReauthDenied: true
+      }
+    : {};
+}
+
 export async function saveProviderConnection(
   editingId: string | null,
-  payload: ProviderConnectionPayload
+  payload: ProviderConnectionPayload,
+  reauthPassword = ''
 ): Promise<ApiCallResult<{ connection: ProviderConnection }>> {
   return editingId
     ? apiRequest<{ connection: ProviderConnection }>(
         API_ROUTES.providerById(editingId),
-        { method: 'PUT', body: payload }
+        { method: 'PUT', body: payload, ...reauthOptions(reauthPassword) }
       )
     : apiRequest<{ connection: ProviderConnection }>(API_ROUTES.providers, {
         method: 'POST',
@@ -66,21 +80,29 @@ export async function deleteProviderConnection(id: string): Promise<ApiCallResul
 
 export async function saveProviderNode(
   editingId: string | null,
-  payload: ProviderNodePayload
+  payload: ProviderNodePayload,
+  reauthPassword = ''
 ): Promise<ApiCallResult<{ node: ProviderNode }>> {
   return editingId
     ? apiRequest<{ node: ProviderNode }>(
         API_ROUTES.providerNodeById(editingId),
-        { method: 'PUT', body: payload }
+        { method: 'PUT', body: payload, ...reauthOptions(reauthPassword) }
       )
     : apiRequest<{ node: ProviderNode }>(API_ROUTES.providerNodes, {
         method: 'POST',
-        body: payload
+        body: payload,
+        ...reauthOptions(reauthPassword)
       });
 }
 
-export async function deleteProviderNode(id: string): Promise<ApiCallResult<unknown>> {
-  return apiRequest(API_ROUTES.providerNodeById(id), { method: 'DELETE' });
+export async function deleteProviderNode(
+  id: string,
+  reauthPassword = ''
+): Promise<ApiCallResult<unknown>> {
+  return apiRequest(API_ROUTES.providerNodeById(id), {
+    method: 'DELETE',
+    ...reauthOptions(reauthPassword)
+  });
 }
 
 export async function validateOutboundTarget(
