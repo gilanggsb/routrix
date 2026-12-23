@@ -374,6 +374,8 @@ Policy shape (JSON):
 
 Principle: an error is better than a leak, and a placeholder is better than broken JSON. Routrix never silently sends the original text as a fallback.
 
+If the stored policy cannot be read or is invalid, Routrix rejects gateway requests with 500 and logs a warning. It does not fall back to `log_only`. The failure is not cached, so the next request reads the policy again. If the setting is invalid, save the privacy settings again. A missing setting still means the default policy.
+
 ### Safe by design
 
 - Redaction works on `NormalizedChatRequest` fields, not raw bytes. The body to the provider is still rendered through serde, so the JSON is always valid.

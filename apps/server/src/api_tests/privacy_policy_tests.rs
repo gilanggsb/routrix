@@ -130,7 +130,7 @@ async fn privacy_policy_defaults_validates_patches_and_invalidates() {
     let body = response_json(get).await;
     assert_eq!(body["privacyFirewall"]["mode"], "block");
 
-    // Corrupt stored value: default plus one console warning per load.
+    // Corrupt stored value: an error, never the default, plus one console warning per load.
     // The console log is global and shared with tests running in parallel,
     // so count only policy-load warnings written after this point.
     let last_seq = console_log()
@@ -146,8 +146,8 @@ async fn privacy_policy_defaults_validates_patches_and_invalidates() {
     .await
     .unwrap();
     state.invalidate_privacy_policy();
-    assert_eq!(*state.privacy_policy().await, PrivacyPolicy::default());
-    assert_eq!(*state.privacy_policy().await, PrivacyPolicy::default());
+    assert!(state.privacy_active().await.is_err());
+    assert!(state.privacy_active().await.is_err());
     let policy_warnings = console_log()
         .snapshot()
         .iter()
@@ -157,7 +157,7 @@ async fn privacy_policy_defaults_validates_patches_and_invalidates() {
                 && e.message.starts_with("privacy policy setting is invalid")
         })
         .count();
-    assert_eq!(policy_warnings, 1);
+    assert_eq!(policy_warnings, 2);
 }
 
 fn good_rule(id: &str) -> serde_json::Value {

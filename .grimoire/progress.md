@@ -3,6 +3,16 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Fix the three Medium security audit findings
+
+**Started:** 2026-12-23 | **Branch:** `fix/audit-medium`
+**Plan:** .grimoire/plans/20261223-01-audit-medium-fixes.md
+**Next:** first open task in the plan
+
+### Decisions
+
+- Ruling: a policy that cannot be loaded gives 500, not the 400/503 of other database errors - the client did nothing wrong and the auth text would mislead - a client that treats 500 differently sees another code (2026-12-23)
+
 ## Done: Pindah provider saat error datang di dalam `200`
 
 **Completed:** 2026-12-22 | **Branch:** `feat/live-monitoring-dashboard`
