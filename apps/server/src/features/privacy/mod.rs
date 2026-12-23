@@ -4,6 +4,7 @@ pub mod custom_rules;
 pub mod guard;
 pub(crate) mod handlers;
 pub mod heuristic;
+mod heuristic_prefix;
 pub mod key_override;
 pub mod known;
 pub mod pii;
@@ -12,6 +13,7 @@ pub mod policy;
 pub mod redact;
 mod report;
 pub mod restore;
+pub(crate) mod rollup;
 pub mod rule_controls;
 pub mod rules;
 mod scan;
@@ -38,6 +40,8 @@ mod policy_tests;
 mod redact_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+mod rollup_tests;
 #[cfg(test)]
 mod rule_controls_tests;
 #[cfg(test)]

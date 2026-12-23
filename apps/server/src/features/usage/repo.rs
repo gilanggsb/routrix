@@ -91,6 +91,13 @@ impl Database {
             .await?;
         }
         upsert_daily_usage_rollup(&mut tx, input).await?;
+        crate::features::privacy::rollup::record_findings(
+            &mut tx,
+            &sanitized_detail,
+            input.api_key_id.as_deref(),
+            &input.timestamp,
+        )
+        .await;
 
         sqlx::query(
             "INSERT OR REPLACE INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, ?)",

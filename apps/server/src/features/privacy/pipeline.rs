@@ -80,6 +80,7 @@ pub(super) fn run_pipeline(
         Err(error) => return failed_outcome(policy.mode, error, started),
     };
     let mut report = build_report(policy, &findings, started);
+    report.heuristic_prefixes = super::heuristic_prefix::collect(req, &findings);
     let mut map = RedactionMap::default();
     if report.blocked {
         return RedactionOutcome { report, map };

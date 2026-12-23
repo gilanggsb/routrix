@@ -3,6 +3,7 @@ mod import_9router_tests;
 mod migrations_import_tests;
 mod migrations_v9_tests;
 mod policy_usage_tests;
+mod privacy_rollup_tests;
 mod proxy_pricing_tests;
 mod security_rotation_tests;
 mod usage_sanitization_tests;
