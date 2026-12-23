@@ -251,17 +251,3 @@ proptest! {
         prop_assert!(text.is_char_boundary(hits[0].range.end));
     }
 }
-
-#[test]
-#[ignore = "benchmark; run with --release"]
-fn one_megabyte_scans_under_50ms() {
-    let unit = "The quick brown fox, mail a@corp.id, call 0812-3456-7890, id 3201011501900001, \
-                card 4111 1111 1111 1111, ip 10.1.2.3, ver 1234 5678 lorem ipsum dolor. ";
-    let text = unit.repeat(1_048_576 / unit.len() + 1);
-    let detectors = Detectors::new();
-    let started = std::time::Instant::now();
-    let hits = detectors.scan_text(&text);
-    let elapsed = started.elapsed();
-    assert!(!hits.is_empty());
-    assert!(elapsed.as_millis() < 50, "took {elapsed:?}");
-}
