@@ -12,6 +12,11 @@ prune-to: summary
 ### Decisions
 
 - Ruling: a policy that cannot be loaded gives 500, not the 400/503 of other database errors - the client did nothing wrong and the auth text would mislead - a client that treats 500 differently sees another code (2026-12-23)
+- Ruling: the v1 import gate accepts every schema from 2 to the current one, and the legacy JSON import seals proxy passwords - without this the schema bump rejects v7 exports and a legacy import breaks gateway reads - none known (2026-12-23)
+
+### Open
+
+- The legacy JSON import still stores other node and pool secrets (such as pool `password`) in plaintext, and `backups/legacy-db.json` keeps node and pool secrets in plaintext. Older than this plan.
 
 ## Done: Pindah provider saat error datang di dalam `200`
 

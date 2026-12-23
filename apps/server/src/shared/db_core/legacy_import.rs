@@ -18,7 +18,7 @@ use crate::{
     shared::{
         keys::{ExternalKeyProvider, KeyMaterial},
         security::{create_new_private_file, validate_private_path, verify_existing_private_file},
-        storage::write_backup,
+        storage::{seal_plaintext_proxy_passwords, write_backup},
     },
 };
 
@@ -171,10 +171,14 @@ async fn apply_legacy_db_doc(
     }
     apply_legacy_credentials(tx, db_doc, key_provider, active_key, expected_counts).await?;
     for item in legacy_array(db_doc, "providerNodes", expected_counts)? {
-        insert_provider_node_row(tx, &normalize_9router_node(item)?).await?;
+        let mut node = normalize_9router_node(item)?;
+        seal_plaintext_proxy_passwords(&mut node["data"], active_key)?;
+        insert_provider_node_row(tx, &node).await?;
     }
     for item in legacy_array(db_doc, "proxyPools", expected_counts)? {
-        insert_proxy_pool_row(tx, &normalize_9router_proxy_pool(item)?).await?;
+        let mut pool = normalize_9router_proxy_pool(item)?;
+        seal_plaintext_proxy_passwords(&mut pool["data"], active_key)?;
+        insert_proxy_pool_row(tx, &pool).await?;
     }
     for item in legacy_array(db_doc, "combos", expected_counts)? {
         insert_combo_row(tx, &normalize_9router_combo(item)?).await?;

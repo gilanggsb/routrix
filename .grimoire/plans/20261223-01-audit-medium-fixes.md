@@ -29,7 +29,7 @@ Paths are relative to `apps/server/src/` unless they start with `frontend/` or `
 - Edge cases: setting missing: default `log_only`; whole setting invalid: requests rejected, and a valid settings PATCH fixes it; one invalid custom rule: skipped as today. The current test that expects the default for a corrupt setting changes to expect an error
 - Verify: `cargo test -p server privacy` -> all pass; the new test fails before the fix
 
-### [ ] T2. Proxy passwords are sealed, redacted, and migrated
+### [x] T2. Proxy passwords are sealed, redacted, and migrated
 
 - Waits on: none
 - Files: `shared/storage/json_secrets.rs`, `shared/db_core/mod.rs` (SCHEMA_VERSION), `shared/db_core/migrations.rs`, `api_tests/put_secrets_preserve_tests.rs`, `db_tests/` migration tests (edit)
