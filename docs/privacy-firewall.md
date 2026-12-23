@@ -360,7 +360,7 @@ NPWP can be added with its format pattern. Bank account numbers have no reliable
 
 ### False positives in code
 
-Long hashes (git SHAs, lockfile checksums), UUIDs, and base64 data often look like secrets. Mitigations: the `tokenRatio` filter, known noisy rules (for example `generic-api-key`) set to `log_only` by default, the allowlist of literals or regexes (global for now, per key in phase 4), and `disabledRules` or `ruleActions` for one catalog rule.
+Long hashes (git SHAs, lockfile checksums), UUIDs, and base64 data often look like secrets. Mitigations: the `tokenRatio` filter, known noisy rules (for example `generic-api-key`) set to `log_only` by default, the allowlist of literals or regexes (always global, a key cannot override it), and `disabledRules` or `ruleActions` for one catalog rule.
 
 ## Policy
 
@@ -381,8 +381,25 @@ Policy shape (JSON):
 
 - `mode` is `off`, `log_only`, `redact`, or `block`, and can be overridden per category.
 - Global settings are stored as JSON in the `settings` table under the `privacyFirewall` key, with no migration.
-- Per-key overrides are stored in a new `apiKeys.privacyPolicy` column through a migration (schema version bump). NULL means use global.
+- Per-key overrides are stored in the `apiKeys.privacyPolicy` column (schema v9). NULL means use global.
 - The dashboard Local Chat has no key and uses the global settings.
+
+### Per-key policy
+
+Status: shipped in phase 4. A key can override part of the global policy.
+
+- Override fields: `mode`, `categories`, `disabledRules`, `ruleActions`, and `onGuardFailure`. A field that is absent inherits the global value.
+- `allowlist` and `customRules` always come from the global policy. A key cannot override them.
+- Credential rules always block. A key override that sets a credential rule to another action, or disables it, returns 400 on write.
+- Per-key `mode: "off"` is a kill switch for that key. Traffic of the key is not scanned.
+- Local Chat and requests without a key use the global policy.
+- API: `GET /api/keys` includes `privacyPolicy` for each key (`null` means use global). `PUT /api/keys/:id` with a `privacyPolicy` object sets the override. `privacyPolicy: null` clears it. The override is validated like the global policy, and a bad value returns the same 400 shape.
+- The API key modal offers “Use global policy” or an override of these fields.
+- `systemHint` stays always on. It is not a per-key field.
+
+### onGuardFailure
+
+`onGuardFailure` is `fail_closed` (default) or `fail_open`. It applies only to runtime guard failures (see Runtime guards). A policy that cannot be read or is invalid is still a 500, whatever this field says. It can be set globally and per key.
 - Default for existing and new installs: `log_only`, which records findings but does not change traffic. The Settings card warns while the mode is not `off`, and a confirmation dialog appears on every mode change. The dashboard offers a “Recommended” preset (phase 1: Routrix credentials block, the rest log\_only; from phase 2: all categories redact, IP log\_only; from phase 3a: credential block, secret redact).
 
 ## Logs and dashboard
@@ -390,11 +407,12 @@ Policy shape (JSON):
 - `requestDetails.data` gets a `privacy` object with the mode, count per type, block status, and scan time, for example `{"mode": "redact", "findings": {"secret:aws-access-token": 1, "email": 2}, "blocked": false, "scanMs": 2.1}`. No values and no value hashes, because hashes of short values such as phone numbers can be brute-forced.
 - Console Log gets one line per request, for example “privacy: 3 findings redacted (secret 1, email 2)”.
 - The Usage page shows a badge with the finding count per request.
-- New dashboard page **Privacy** with four tabs. The API key modal only offers “use global” or an override.
+- Dashboard page **Privacy** (`/dashboard/privacy`, phase 4) with four tabs. The Settings page keeps a link to it. The API key modal only offers “use global” or an override.
   - **Policy:** presets, mode per category, disabled catalog rules, allowlist, `onGuardFailure`.
   - **Custom rules:** rule list (id, keywords, regex, category, mode, enabled, finding count over 7 days). The add and edit form validates the regex while typing, rejects rules without keywords or that fail to compile, and has a live test box. Rules can be exported and imported as JSON.
   - **Test text:** paste text and see the ranges and types of findings from all sources (catalog, Routrix credentials, heuristic, custom, PII). Processed locally, not stored.
   - **Findings:** charts per type, per rule, and per API key, plus a list of heuristic findings with a “Make custom rule” button.
+- Findings API `GET /api/privacy/findings?days=7|30|90` (default 7, other values return 400). It needs a dashboard session and reads only the aggregate tables. Response fields: `days`, `totals`, `byCategory`, `topRules` (top 10), `ruleCounts`, `byApiKey` (top 20, with `apiKeyId`, `name`, `deleted`), `daily` (one entry per UTC day, oldest first), and `heuristicPrefixes` (`prefix`, `count`, `lastSeenAt`). Each count object has `total`, `blocked`, `redacted`, and `logOnly`. Rows without a key show as “No key / Local Chat”.
 - Dashboard endpoint `POST /api/privacy/scan` for the Test text box: returns the ranges and types of findings, processed locally, not sent upstream, not stored. Useful to tune the allowlist.
 - Optional: response header `X-Routrix-Redactions: 3` to the client for debugging. `x-routrix-*` headers are already never forwarded upstream (`request_builder.rs`).
 
@@ -420,7 +438,7 @@ If the stored policy cannot be read or is invalid, Routrix rejects gateway reque
 | Response | Tool arguments that were valid before restore stay valid after it | Send the arguments with placeholders, record the error |
 | Response | Remaining placeholders from the map count as `unresolved`; similar forms (`<rtx_email_1>`) count as `nearMiss` | Recorded, does not block |
 
-The `onGuardFailure` field (`fail_closed` or `fail_open`) is added to the policy.
+The `onGuardFailure` field (`fail_closed` or `fail_open`) is part of the policy and applies only to these guard failures (see onGuardFailure).
 
 ### Rollout and tests
 
@@ -443,7 +461,7 @@ The `onGuardFailure` field (`fail_closed` or `fail_open`) is added to the policy
 | Request guard fails | Request rejected, nothing sent | Check the trace, reproduce in Test text, fix; meanwhile set the key to `log_only` |
 | Provider returns 4xx after redaction | Error forwarded with `redacted=true`, not retried with the original text | Replay through opt-in debug |
 | Restore makes tool arguments invalid | Send the placeholder version | Fix escaping, add a test |
-| Model changes the placeholder | Client sees the placeholder | Allowlist that value or set the key to `log_only`; if frequent, loose matching (phase 4) |
+| Model changes the placeholder | Client sees the placeholder | Allowlist that value or set the key to `log_only`; if frequent, loose matching (phase 5) |
 | Leak (false negative) | None | Rotate the secret (the only real fix), add a rule or custom regex |
 | Widespread bug after an update | — | Global kill switch to `off` or roll back |
 
@@ -513,8 +531,9 @@ Privacy design:
 
 - **No periodic flush and no new write transaction.** Privacy data is written in the same `record_usage_and_detail` transaction, following the `upsert_daily_usage_rollup` pattern. No extra writer queues, and privacy data commits or rolls back with usage.
 - The `privacy` object in `requestDetails.data` adds about 200 to 500 bytes per request and follows the existing retention.
-- New table `privacyFindingsDaily` (`day`, `apiKeyId`, `ruleId`, `category`, `action`, `count`), with a composite primary key on all columns except `count`, 90-day retention. The Findings tab reads from this table, not from `requestDetails` JSON.
-- New table `privacyHeuristicPrefixes` (`prefix`, `count`, `lastSeenAt`) for the “Make custom rule” button. Only prefixes such as `wz_live_` are stored, not values.
+- Table `privacyFindingsDaily` (`day`, `apiKeyId`, `ruleId`, `category`, `action`, `count`), with a composite primary key on all columns except `count` (schema v9). Only counts are stored, never values. Rows without a key use `apiKeyId` `''`. The Findings tab reads from this table, not from `requestDetails` JSON.
+- Table `privacyHeuristicPrefixes` (`prefix`, `count`, `lastSeenAt`) for the “Make custom rule” button. Only prefixes such as `wz_live_` are stored, not values.
+- Retention: a job deletes rows older than 90 days from both tables. It runs at startup and then daily (`privacy/retention.rs`).
 - All privacy writes use `INSERT ... ON CONFLICT DO UPDATE`, not SELECT then UPDATE. sqlx transactions are `DEFERRED` by default, and a transaction that starts with a read and then upgrades to a write can fail with `SQLITE_BUSY` at once, without waiting for `busy_timeout`.
 - The opt-in debug table is the only separate write: 24-hour TTL, size limit per key. Today the only periodic DB job is the pricing scheduler (`features/usage/catalog_sync.rs:237-275`), so TTL cleanup and the 90-day retention need a new job with the same pattern, or run now and then during writes.
 - Existing limits that do not come from this feature: the 4-connection pool is shared, and every usage SSE event runs a query per subscriber. Usage write failures are only logged to the console without retry, and privacy data inherits that behavior.
@@ -535,8 +554,15 @@ Detection ships first, so false-positive data comes from real traffic before any
 | 2. Reversible redaction | Placeholders, `RedactionMap`, restorer for JSON and SSE in 3 client formats, runtime guards, `onGuardFailure`, shadow round-trip check in `log_only`, system hint | Round trip for 3 client formats times 3 provider formats, streams split at every byte position, `proptest` round trip |
 | 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and Test text. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
 | 3b. Secret catalog (done) | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken, `FilterExpr` evaluator (Rust subset), per-message cache, rule controls (`disabledRules`, `allowlist`, `ruleActions`), Make custom rule on catalog findings. Plan: `.grimoire/plans/20261222-04-privacy-firewall-phase3b.md` | 1,766-case suite in CI (all Matches found, 24 NoMatch hits left in 10 log-only rules), 100 KB debug budget test, release benchmark |
-| 4. Per-key policy and Privacy page | Schema v9 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job | Migration and import tests, Findings tab reads only aggregate tables |
+| 4. Per-key policy and Privacy page (done) | Schema v9 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job, `onGuardFailure` (`fail_open`) for guard failures, `GET /api/privacy/findings`. Plan: `.grimoire/plans/20261223-02-privacy-firewall-phase4.md` | Migration and import tests, Findings tab reads only aggregate tables |
 | 5. Optional NER and tuning | `Detector` trait for external detectors (Presidio HTTP adapter or GLiNER through `gline-rs` behind a Cargo feature), looser placeholder matching, noisy-rule tuning | Indonesian names and addresses, RAM and latency measured, request detail data from real use |
+
+Phase 4 closed these leftovers:
+
+- Backslash at a stream boundary: no bug found. Boundary tests were added for escapes in stream restore.
+- `fragment_raw` is supported in catalog filters. `generic-password` and the two `github-legacy-oauth` rules stay `log_only` by decision, and so does `generic-api-key`.
+- The `EvalError` warning is fixed.
+- The e2e tests can use `ROUTRIX_E2E_PORT` when port 20127 is busy.
 
 Code facts that shape the phases (checked on `b8af5ed`):
 
@@ -558,7 +584,7 @@ NER options for phase 5:
 
 ## Risks
 
-- **The model changes the placeholder** (lowercase, missing brackets, translated), so the value does not come back. Mitigation: short ASCII format, system prompt hint, tests on the models in use, and loose matching in phase 4.
+- **The model changes the placeholder** (lowercase, missing brackets, translated), so the value does not come back. Mitigation: short ASCII format, system prompt hint, tests on the models in use, and loose matching in phase 5.
 - **The model loses context.** Tasks that need the value (checking an email format, debugging an expired token) can fail. Mitigation: allowlist or `log_only` mode per key.
 - **Values split by the model** (for example an email spelled letter by letter) cannot be restored.
 - **False negatives:** new secret formats and free-form PII such as names and addresses pass through until phase 3.
@@ -575,14 +601,14 @@ Settled on Dec 21, 2026:
 - Phase order: detection first (`log_only` and `block`), reversible redaction in phase 2.
 - Default for existing and new installs: `log_only`. The Settings card shows a persistent warning while the mode is not `off`, and a confirmation dialog appears when the mode changes.
 - Credentials known to Routrix default to `log_only`; the “Recommended” preset sets them to `block`.
-- Phase 1 configuration is a Settings card; the Privacy page comes in phase 4.
+- Phase 1 configuration is a Settings card; the Privacy page came in phase 4 (the Settings page keeps a link).
 
 Settled for phase 2 (Dec 21, 2026):
 
 - Placeholder format is `<RTX_<TYPE>_<n>>` (for example `<RTX_EMAIL_1>`). NIK and card numbers are redacted, and the placeholder keeps the last 4 digits (`<RTX_CARD_1_4321>`).
 - Mode is `off | log_only | redact | block`; each category is `log_only | redact | block`. The "Recommended" preset: credential `block`; secret (from phase 3a), email, phone, NIK, card `redact`; IP `log_only`. The default install stays `log_only`.
 - Streaming stays real time: a short tail is held back only while it can still become a placeholder.
-- A request-side guard failure rejects the request (`privacy_internal_error`); there is no `fail_open`. The admin sees it as a server warn log, `guardError` in the request detail, a red "privacy error" badge in Usage, and the request id in the client error.
+- A request-side guard failure rejects the request (`privacy_internal_error`); `fail_closed` is the default. `fail_open` came in phase 4 as an opt-in. The admin sees it as a server warn log, `guardError` in the request detail, a red "privacy error" badge in Usage, and the request id in the client error.
 - In `log_only`, a shadow check runs redact and restore silently and records the result (`shadow`); the original is sent.
 - A response-side restore failure sends the placeholder version and is recorded as `unresolved` or `restore_invalid`; it is never rejected.
 - Usage shows `redacted` and `restore` counts, the `shadow` result, and the `guardError` badge. Details from phase 1 show as before.
@@ -590,7 +616,7 @@ Settled for phase 2 (Dec 21, 2026):
 
 Still open:
 
-1. Do phase 5, or stop at phase 4.
+1. Do phase 5, or stop at phase 4 (done).
 
 ## References
 
