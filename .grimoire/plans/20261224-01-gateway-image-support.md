@@ -113,7 +113,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Test: `text_only_model_gets_placeholder`, `vision_model_keeps_image`, `unknown_model_keeps_image`, `fallback_to_text_only_candidate_strips_only_that_attempt`.
 - Verify: `cargo test vision` -> pass.
 
-### [ ] T9. Docs
+### [x] T9. Docs
+
+- Loaded: none; skills: none
 
 - Waits on: T4, T5, T8
 - Read first: none: docs only

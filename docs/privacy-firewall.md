@@ -18,7 +18,7 @@ Goals:
 Non-goals:
 
 - This is not perfect DLP. Pattern-based detection will miss some values, mainly person names and addresses (covered in phase 3).
-- No redaction of images or files. Routrix already drops non-text content during normalization (`collect_claude_block` and `extract_text_field` only take text), so no images are sent to providers.
+- No redaction of images or files. Images are forwarded to providers. The firewall scans the text next to images, but never pixels or base64. Whether to block images under the firewall is an open item.
 - No protection for data sent before the feature is turned on.
 
 ## Market comparison
