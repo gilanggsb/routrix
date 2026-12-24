@@ -64,7 +64,7 @@ async fn restores_text_and_tool_args_for_each_client_format() {
 }
 
 #[tokio::test]
-async fn invented_and_lowercase_placeholders_are_counted_not_restored() {
+async fn invented_placeholders_are_left_and_lowercase_ones_are_restored() {
     let answer = json!({"id":"t","object":"chat.completion","model":"gpt-primary",
         "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant",
             "content":"<RTX_EMAIL_1> <RTX_EMAIL_9> <rtx_email_1>"}}],
@@ -80,11 +80,11 @@ async fn invented_and_lowercase_placeholders_are_counted_not_restored() {
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(
         body["choices"][0]["message"]["content"],
-        format!("{EMAIL} <RTX_EMAIL_9> <rtx_email_1>")
+        format!("{EMAIL} <RTX_EMAIL_9> {EMAIL}")
     );
     assert_eq!(
         reply.header.as_deref(),
-        Some("redacted=1;restored=1;unresolved=1")
+        Some("redacted=1;restored=2;unresolved=1")
     );
     let rows = wait_for_rows(&f).await;
     assert_eq!(rows[0].1["privacy"]["restore"]["nearMiss"], 1);

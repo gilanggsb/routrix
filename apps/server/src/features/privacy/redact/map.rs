@@ -54,7 +54,7 @@ impl RedactionMap {
 
     /// Restores into plain text: the raw value is inserted.
     pub fn restore_text(&self, text: &str) -> Restored {
-        self.restore_with(text, placeholder_regex(), |value| value.to_owned())
+        self.restore_in_context(text, false, false)
     }
 
     /// Restores into the inside of a JSON string literal (no surrounding quotes), such as
@@ -62,10 +62,32 @@ impl RedactionMap {
     /// whose `<` or `>` is written as `\u003c` / `\u003e` (some providers escape HTML
     /// characters) is restored too.
     pub fn restore_json_text(&self, text: &str) -> Restored {
-        self.restore_with(text, json_placeholder_regex(), json_escape)
+        self.restore_in_context(text, true, false)
     }
 
-    fn restore_with(&self, text: &str, regex: &Regex, render: impl Fn(&str) -> String) -> Restored {
+    /// Restores one piece of a longer text. `after_word` tells that the text before this
+    /// piece ended with a word character, so a bracket-less placeholder at its very start is
+    /// part of a longer word and is left alone. Used by the stream, which sees pieces.
+    pub(in super::super) fn restore_in_context(
+        &self,
+        text: &str,
+        json_text: bool,
+        after_word: bool,
+    ) -> Restored {
+        if json_text {
+            self.restore_with(text, json_placeholder_regex(), json_escape, after_word)
+        } else {
+            self.restore_with(text, loose_placeholder_regex(), str::to_owned, after_word)
+        }
+    }
+
+    fn restore_with(
+        &self,
+        text: &str,
+        regex: &Regex,
+        render: impl Fn(&str) -> String,
+        after_word: bool,
+    ) -> Restored {
         let mut out = String::with_capacity(text.len());
         let (mut restored, mut unresolved) = (0u32, 0u32);
         let mut cursor = 0usize;
@@ -73,22 +95,27 @@ impl RedactionMap {
         for found in regex.find_iter(text) {
             out.push_str(&text[cursor..found.start()]);
             cursor = found.end();
-            if starts_with_escaped_backslash(text, found.start()) {
+            let matched = found.as_str();
+            let literal = starts_with_escaped_backslash(text, found.start())
+                || (after_word && found.start() == 0 && is_bare(matched));
+            if literal {
                 // `\\u003c...`: the backslash is itself escaped, so this is literal text.
-                out.push_str(found.as_str());
+                // Or a bare placeholder glued to the word before it.
+                out.push_str(matched);
                 continue;
             }
-            match self
-                .values
-                .get(canonical_placeholder(found.as_str()).as_ref())
-            {
+            let key = loose_key(matched);
+            match self.values.get(&key) {
                 Some(value) => {
                     out.push_str(&render(&value.0));
                     restored += 1;
                 }
                 None => {
-                    out.push_str(found.as_str());
-                    unresolved += 1;
+                    out.push_str(matched);
+                    // Only the exact form is counted: a loose look-alike is just text.
+                    if canonical_placeholder(matched) == key {
+                        unresolved += 1;
+                    }
                 }
             }
         }
@@ -101,14 +128,50 @@ impl RedactionMap {
     }
 }
 
+/// `RTX_<TYPE>_<n>[_dddd]` in any case, without brackets.
+const LOOSE_BODY: &str = r"(?i-u:RTX_[A-Z]+)_[0-9]+(?:_[0-9]{4})?";
+
+/// Plain text, exact or loose: `<RTX_EMAIL_1>`, `<rtx_email_1>`, `< RTX_EMAIL_1 >` (up to two
+/// blanks inside the brackets) or `RTX_EMAIL_1` with no brackets. Brackets come in pairs. A
+/// bracket-less form needs a word boundary on both sides. Only ids in the map are restored.
+fn loose_placeholder_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(&format!(
+            r"<[ \t]{{0,2}}{LOOSE_BODY}[ \t]{{0,2}}>|\b{LOOSE_BODY}\b"
+        ))
+        .expect("static loose placeholder pattern must compile")
+    })
+}
+
 /// Placeholders inside JSON text: `<` and `>` may be written as `\u003c` / `\u003e`
-/// (any hex case, mixed with the plain character).
+/// (any hex case, mixed with the plain character). Loose forms as in plain text.
 fn json_placeholder_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?:<|\\u003[cC])RTX_([A-Z]+)_([0-9]+)(?:_[0-9]{4})?(?:>|\\u003[eE])")
-            .expect("static json placeholder pattern must compile")
+        let open = r"(?:<|\\u003[cC])";
+        let close = r"(?:>|\\u003[eE])";
+        Regex::new(&format!(
+            r"{open}[ \t]{{0,2}}{LOOSE_BODY}[ \t]{{0,2}}{close}|\b{LOOSE_BODY}\b"
+        ))
+        .expect("static json placeholder pattern must compile")
     })
+}
+
+/// True for a match without brackets.
+fn is_bare(matched: &str) -> bool {
+    matched.starts_with(['R', 'r'])
+}
+
+/// The map key of a loose match: plain `<`, upper case, no blanks, plain `>`.
+fn loose_key(matched: &str) -> String {
+    let plain = canonical_placeholder(matched);
+    let body: String = plain
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | ' ' | '\t'))
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    format!("<{body}>")
 }
 
 /// The map key of a matched placeholder: plain `<` and `>`.

@@ -106,7 +106,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Verify: `cargo build --locked`, `cargo deny check`, `docker build` -> ok
 - T7 notes: Dockerfile copies `.cargo/` and `crates/` in planner and server stages and installs `g++`; runtime stays distroless `cc`. Image (aarch64) 46.1 MB -> 56.2 MB, starts and serves `/`. CI/release need no change (ubuntu has g++, stub avoids the ORT download). Dependabot cargo weekly added. Golden test stays manual (see crates/ner-engine/README.md).
 
-### [ ] T8. Loose placeholder matching
+### [x] T8. Loose placeholder matching
 
 - Waits on: T3 · CODER: native
 - Files: redact/map.rs (regex + lookup), stream_restore/hold.rs (hold trigger without `<`), restore.rs, tests (new file)

@@ -33,6 +33,8 @@ pub(super) use hold::{HoldBuffer, MAX_HELD_BYTES};
 /// State of one channel.
 struct Channel {
     buffer: HoldBuffer,
+    /// The text is JSON text (tool arguments): values are inserted JSON-escaped.
+    json_text: bool,
     /// A frame of this channel, kept only while text is held. It is the model for the frame
     /// that carries the tail if no frame of the channel comes before the end.
     template: Option<Template>,
@@ -184,6 +186,7 @@ impl StreamRestorer {
         };
         let channel = self.channels.entry(slot.key).or_insert_with(|| Channel {
             buffer: HoldBuffer::default(),
+            json_text: slot.json_text,
             template: None,
         });
         let out = channel
@@ -230,7 +233,10 @@ impl StreamRestorer {
             let Some(mut channel) = self.channels.remove(&key) else {
                 continue;
             };
-            let text = channel.buffer.take_held();
+            let text =
+                channel
+                    .buffer
+                    .take_held(&self.map, channel.json_text, &mut self.delta_stats);
             if !text.is_empty() {
                 flushed.push(Flushed {
                     key,

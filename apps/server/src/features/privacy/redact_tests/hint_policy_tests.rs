@@ -132,9 +132,9 @@ fn restore_leaves_invented_and_broken_placeholders() {
     let restored = map.restore_text("<RTX_EMAIL_1> <RTX_EMAIL_9> <RTX_EMAIL_1 <rtx_email_1>");
     assert_eq!(
         restored.text,
-        "a@corp.co.id <RTX_EMAIL_9> <RTX_EMAIL_1 <rtx_email_1>"
+        "a@corp.co.id <RTX_EMAIL_9> <a@corp.co.id a@corp.co.id"
     );
-    assert_eq!((restored.restored, restored.unresolved), (1, 1));
+    assert_eq!((restored.restored, restored.unresolved), (3, 1));
 }
 
 #[test]

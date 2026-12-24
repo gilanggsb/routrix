@@ -241,7 +241,11 @@ fn long_backslash_run_with_partial_escape_at_the_end_is_held() {
     let mut buffer = HoldBuffer::default();
     let released = buffer.push(&"\\".repeat(45), &map, true, &mut stats);
     same(released.len(), 44, "all but the last backslash released");
-    same(buffer.take_held(), "\\".to_owned(), "last backslash held");
+    same(
+        buffer.take_held(&map, true, &mut stats),
+        "\\".to_owned(),
+        "last backslash held",
+    );
     // An even run of the same length holds nothing.
     let released = buffer.push(&"\\".repeat(44), &map, true, &mut stats);
     same(released.len(), 44, "even run released whole");

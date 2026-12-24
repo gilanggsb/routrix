@@ -282,4 +282,5 @@ mod final_frame_tests;
 mod full_text_tests;
 mod hold_split_tests;
 mod lanes_prop_tests;
+mod loose_tests;
 mod passthrough_tests;

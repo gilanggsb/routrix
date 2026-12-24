@@ -13,6 +13,9 @@ const PLACEHOLDER_NAME: &[u8] = b"RTX_";
 #[derive(Debug, Default)]
 pub(in super::super) struct HoldBuffer {
     held: String,
+    /// The last character released before `held` is a word character. A bracket-less
+    /// placeholder right after it is part of a longer word.
+    last_word: bool,
 }
 
 impl HoldBuffer {
@@ -31,25 +34,41 @@ impl HoldBuffer {
     ) -> String {
         let mut text = std::mem::take(&mut self.held);
         text.push_str(delta);
-        let tail_start = held_tail_start(&text, json_text);
+        let tail_start = held_tail_start(&text, json_text, self.last_word);
         self.held = text.split_off(tail_start);
-        restore(&text, map, json_text, stats)
+        let out = restore(&text, map, json_text, self.last_word, stats);
+        if let Some(last) = text.chars().next_back() {
+            self.last_word = is_word_char(last);
+        }
+        out
     }
 
-    /// Releases the held tail as is. It is not a whole placeholder, so there is nothing to
-    /// restore.
-    pub(in super::super) fn take_held(&mut self) -> String {
-        std::mem::take(&mut self.held)
+    /// Releases the held tail at the end of its channel. A bracket-less placeholder can still
+    /// be whole here (it ends where the text ends), so the tail is restored like any text.
+    pub(in super::super) fn take_held(
+        &mut self,
+        map: &RedactionMap,
+        json_text: bool,
+        stats: &mut RestoreStats,
+    ) -> String {
+        let text = std::mem::take(&mut self.held);
+        restore(&text, map, json_text, self.last_word, stats)
     }
 }
 
-fn restore(text: &str, map: &RedactionMap, json_text: bool, stats: &mut RestoreStats) -> String {
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn restore(
+    text: &str,
+    map: &RedactionMap,
+    json_text: bool,
+    after_word: bool,
+    stats: &mut RestoreStats,
+) -> String {
     stats.near_miss += count_near_misses(text);
-    let restored = if json_text {
-        map.restore_json_text(text)
-    } else {
-        map.restore_text(text)
-    };
+    let restored = map.restore_in_context(text, json_text, after_word);
     stats.restored += restored.restored;
     stats.unresolved += restored.unresolved;
     restored.text
@@ -57,16 +76,17 @@ fn restore(text: &str, map: &RedactionMap, json_text: bool, stats: &mut RestoreS
 
 /// Byte index where the held tail starts, or `text.len()` when nothing must be held.
 ///
-/// A tail starts at a `<`, or in JSON text at a `\` that may start a `\u003c` escape. The
-/// earliest start that is still a possible placeholder wins. A start further back than
-/// `MAX_HELD_BYTES` is never held.
-fn held_tail_start(text: &str, json_text: bool) -> usize {
+/// A tail starts at a `<`, at an `R`/`r` that may begin a bracket-less placeholder, or in JSON
+/// text at a `\` that may start a `\u003c` escape. The earliest start that is still a
+/// possible placeholder wins. A start further back than `MAX_HELD_BYTES` is never held.
+fn held_tail_start(text: &str, json_text: bool, last_word: bool) -> usize {
     let bytes = text.as_bytes();
     let window_start = bytes.len().saturating_sub(MAX_HELD_BYTES);
     for start in window_start..bytes.len() {
         let is_start = match bytes[start] {
             b'<' => true,
             b'\\' => json_text && backslash_may_start_escape(bytes, start, window_start),
+            b'R' | b'r' => starts_word(text, start, last_word),
             _ => false,
         };
         if is_start && may_become_placeholder(&bytes[start..], json_text) {
@@ -74,6 +94,15 @@ fn held_tail_start(text: &str, json_text: bool) -> usize {
         }
     }
     bytes.len()
+}
+
+/// True when the character before `at` is not a word character (`last_word` for the start of
+/// the text), so a bracket-less placeholder can begin at `at`.
+fn starts_word(text: &str, at: usize, last_word: bool) -> bool {
+    match text[..at].chars().next_back() {
+        Some(prev) => !is_word_char(prev),
+        None => !last_word,
+    }
 }
 
 /// True when the backslash at `at` may be the start of a held tail in JSON text.
@@ -138,17 +167,53 @@ fn take_marker(input: &[u8], plain: u8, hex_last: u8, json_text: bool) -> Marker
     }
 }
 
-/// True when `tail` (starting with `<` or, in JSON text, `\u003c`) is the start of
-/// `<RTX_<TYPE>_<n>[_dddd]>` and the closing `>` is not there yet. Case does not matter:
-/// look-alikes are held too, so a split `<rtx_email_1>` is still counted as a near miss.
+/// Skips up to two blanks. `None` when there are more: the pattern allows only two.
+fn skip_blanks(bytes: &[u8]) -> Option<&[u8]> {
+    let blanks = bytes
+        .iter()
+        .take_while(|byte| matches!(**byte, b' ' | b'\t'))
+        .count();
+    (blanks <= 2).then(|| &bytes[blanks..])
+}
+
+/// True when `tail` (starting with `R`/`r`) may still become a bracket-less placeholder
+/// `RTX_<TYPE>_<n>[_dddd]`: only word characters so far, in that shape. A complete one is
+/// still held, because the next character can extend it (`RTX_EMAIL_10`).
+fn bare_may_become_placeholder(tail: &[u8]) -> bool {
+    let name = PLACEHOLDER_NAME;
+    if tail.len() <= name.len() {
+        return name[..tail.len()].eq_ignore_ascii_case(tail);
+    }
+    if !tail[..name.len()].eq_ignore_ascii_case(name) {
+        return false;
+    }
+    let mut parts = tail[name.len()..].split(|byte| *byte == b'_');
+    let letters = parts.next().unwrap_or_default();
+    let number = parts.next();
+    let last4 = parts.next();
+    letters.iter().all(u8::is_ascii_alphabetic)
+        && number.is_none_or(|n| n.iter().all(u8::is_ascii_digit))
+        && last4.is_none_or(|n| n.len() <= 4 && n.iter().all(u8::is_ascii_digit))
+        && parts.next().is_none()
+}
+
+/// True when `tail` (starting with `<` or, in JSON text, `\u003c`, or a bare `R`/`r`) is the
+/// start of `<RTX_<TYPE>_<n>[_dddd]>` and the closing `>` is not there yet. Up to two blanks
+/// may sit inside the brackets. Case does not matter: look-alikes are held too.
 fn may_become_placeholder(tail: &[u8], json_text: bool) -> bool {
     if tail.len() > MAX_HELD_BYTES {
         return false;
+    }
+    if matches!(tail.first(), Some(b'R' | b'r')) {
+        return bare_may_become_placeholder(tail);
     }
     let after_open = match take_marker(tail, b'<', b'c', json_text) {
         Marker::Full(rest) => rest,
         Marker::Partial => return true,
         Marker::No => return false,
+    };
+    let Some(after_open) = skip_blanks(after_open) else {
+        return false;
     };
     let name = PLACEHOLDER_NAME;
     if after_open.len() <= name.len() {
@@ -165,6 +230,8 @@ fn may_become_placeholder(tail: &[u8], json_text: bool) -> bool {
         .count();
     // The rest must be the start of the closing `>`. A whole closing means the placeholder
     // is complete, so it is not a tail.
-    let closing = &body[body_len..];
+    let Some(closing) = skip_blanks(&body[body_len..]) else {
+        return false;
+    };
     closing.is_empty() || matches!(take_marker(closing, b'>', b'e', json_text), Marker::Partial)
 }
