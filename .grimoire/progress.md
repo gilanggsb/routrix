@@ -3,6 +3,20 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Toast untuk error tindakan dashboard
+
+**Completed:** 2026-12-24 14:40 (WIB) | **Started:** 2026-12-24 13:38 (WIB) | **Branch:** `feat/error-toast`
+**Plan:** `.grimoire/plans/20261223-02-error-toast.md`
+**Summary:** Restarted cleanly after stashing prior T1 attempt; completed T1–T3 plus user-approved follow-up migrating `SettingsPage` without auto-commit. Built page-owned reusable `ErrorToast.svelte` + `DashboardShell.css` rules + `DESIGN.md` update (T1), migrated top-level action/load errors on `ProvidersPage`, `KeysPage`, `ModelsPage`, `ProxyPoolsPage` while preserving notices and inline modal errors (T2), migrated `ConsoleLogPage` with `loadError || ui.errorMsg` priority, targeted dismiss (`pickConsoleError`/`dismissConsoleError`), and SSE unmount cleanup (T3), and migrated `SettingsPage` by isolating `backupUi` for Export/Import modals (promoting import success notice to page `StatusBanner`).
+**Evidence:**
+- Red-first runs recorded before each task: T1 (13/14 failed), T2 (3/3 failed), T3 (unit export red + Playwright 1/1 failed), Settings follow-up (Playwright 1/1 failed on missing toast).
+- Final checks: `npm run check` (`svelte-check found 0 errors and 0 warnings`), `npm run test:unit` (`177 passed, 0 failed`), `npm run build` (13 prerendered routes, `13 script and 1 style attribute hash(es)`), `npx playwright test --config tests/error-toast-playwright.config.ts` (`19 passed, 0 failed`), and `npx playwright test --config tests/privacy-firewall-playwright.config.ts` (`14 passed, 0 failed`). Earlier `npm run test:e2e:dashboard` passed `4/4` before the user started the dev server on port `20127`; re-run after Settings follow-up skipped (`canonical port unavailable`).
+- Visually inspected rendered screenshots at `1440×900`, `375×750`, and `375×240`.
+
+### Decisions
+
+- Ruling: Fixed-to-flow viewport height threshold set at `<= 30rem` (`480px`) with `:has(.rx-error-toast)` clearance active only at `>= 30.0625rem` (`481px`), and toast `z-index: 35` (below `.rx-mobile-bar` `40`, drawer `50/55`, modal `60`) - guarantees sticky mobile bar, toast controls, and 44px bottom controls stay reachable/clickable from `160px` to `4000px` including `375×421/422` and `34px` safe-area inset without pushing desktop bottom controls off-screen - cost if wrong: one media-query value tweak in `DashboardShell.css` (2026-12-24).
+
 ## Done: Privacy firewall phase 4 (per-key policy, findings, Privacy page) + leftovers
 
 **Completed:** 2026-12-24 | **Branch:** `feat/privacy-firewall-phase4` (from `development` fdac08e)

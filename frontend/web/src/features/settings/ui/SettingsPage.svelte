@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { KeyRound } from '@lucide/svelte';
   import ChangePasswordForm from '../../auth/ui/ChangePasswordForm.svelte';
+  import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
@@ -12,6 +13,14 @@
   import './SettingsPage.css';
 
   const state = new SettingsState();
+  let busy = $derived(state.ui.busy || state.backupUi.busy);
+  let toastError = $derived(state.ui.errorMsg);
+
+  function dismissError() {
+    if (state.ui.errorMsg === toastError) {
+      state.ui.errorMsg = '';
+    }
+  }
 
   onMount(() => {
     void state.loadSettings();
@@ -19,14 +28,15 @@
 </script>
 
 <div class="settings-page">
-  <StatusBanner errorMsg={state.ui.errorMsg} notice={state.ui.notice} />
+  <StatusBanner notice={state.ui.notice} />
+  <ErrorToast message={toastError} ondismiss={dismissError} />
   <SettingsConfigCard
     requireLogin={state.requireLogin}
     mitmSudoConfigured={state.mitmSudoConfigured}
     initialValues={state.settingsForm}
     settingsJsonText={state.settingsJsonText}
     loading={state.loading}
-    busy={state.ui.busy}
+    {busy}
     onsave={state.saveSettings}
   />
   <MonitoringRetentionCard
@@ -34,7 +44,7 @@
     status={state.monitoringStatus}
     statusError={state.monitoringError}
     loading={state.loading}
-    busy={state.ui.busy}
+    {busy}
     onrefresh={state.refreshMonitoring}
     onsave={state.saveMonitoringRetention}
     onclear={state.clearMonitoring}
@@ -44,7 +54,7 @@
     initialValues={state.pricingSyncForm}
     status={state.pricingSyncStatus}
     loading={state.loading}
-    busy={state.ui.busy}
+    {busy}
     syncing={state.syncingPricing}
     onsave={state.savePricingSync}
     onreset={state.resetPricingSyncDefaults}
@@ -65,9 +75,9 @@
     <ChangePasswordForm />
   </section>
   <DatabaseRecoveryCard
-    busy={state.ui.busy}
-    modalError={state.ui.errorMsg}
-    modalNotice={state.ui.notice}
+    {busy}
+    modalError={state.backupUi.errorMsg}
+    modalNotice={state.backupUi.notice}
     exportSummary={state.exportSummary}
     exportedJsonText={state.exportedJsonText}
     bind:importJsonText={state.importJsonText}

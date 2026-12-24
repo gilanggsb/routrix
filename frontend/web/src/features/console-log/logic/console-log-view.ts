@@ -188,3 +188,32 @@ export function formatDetailText(entry: LogEntry): string {
   if (entry.detail) lines.push('', 'detail:', entry.detail);
   return lines.join('\n');
 }
+
+export type ConsoleErrorSource = 'load' | 'action';
+
+export interface ActiveConsoleError {
+  source: ConsoleErrorSource;
+  message: string;
+}
+
+/** Pick the single top-level console log error (`loadError` takes priority over `actionError`). */
+export function pickConsoleError(loadError: string, actionError: string): ActiveConsoleError | null {
+  if (loadError) return { source: 'load', message: loadError };
+  if (actionError) return { source: 'action', message: actionError };
+  return null;
+}
+
+/** Clear only the dismissed source when its message still matches so newer errors survive. */
+export function dismissConsoleError(
+  current: { loadError: string; actionError: string },
+  dismissed: ActiveConsoleError | null
+): { loadError: string; actionError: string } {
+  if (!dismissed) return current;
+  if (dismissed.source === 'load' && current.loadError === dismissed.message) {
+    return { ...current, loadError: '' };
+  }
+  if (dismissed.source === 'action' && current.actionError === dismissed.message) {
+    return { ...current, actionError: '' };
+  }
+  return current;
+}

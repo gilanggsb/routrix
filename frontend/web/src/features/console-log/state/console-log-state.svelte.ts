@@ -13,6 +13,11 @@ import {
   type LogBuffer,
   type LogEntry
 } from '../logic/console-log';
+import {
+  dismissConsoleError,
+  pickConsoleError,
+  type ActiveConsoleError
+} from '../logic/console-log-view';
 import { clearConsoleLogs, fetchConsoleLogs, subscribeConsoleLogs } from '../services/console-log-api';
 
 export const LEVEL_FILTER_OPTIONS: Array<{ value: LevelFilter; label: string }> = [
@@ -33,6 +38,9 @@ export class ConsoleLogState {
   connection = $state<'connecting' | 'connected' | 'reconnecting'>('connecting');
   loadError = $state('');
   ui = $state(createActionState());
+  activeError = $derived<ActiveConsoleError | null>(
+    pickConsoleError(this.loadError, this.ui.errorMsg)
+  );
 
   entries = $derived(this.buffer.entries);
   pendingCount = $derived(this.buffer.pending.length);
@@ -107,5 +115,14 @@ export class ConsoleLogState {
 
   dismissDropped = (): void => {
     this.buffer = { ...this.buffer, dropped: 0 };
+  };
+
+  dismissError = (target: ActiveConsoleError | null): void => {
+    const next = dismissConsoleError(
+      { loadError: this.loadError, actionError: this.ui.errorMsg },
+      target
+    );
+    this.loadError = next.loadError;
+    this.ui.errorMsg = next.actionError;
   };
 }

@@ -36,7 +36,9 @@ import {
   shortProviderId,
   formatEntriesText,
   formatLogTime,
-  isScrolledToBottom
+  isScrolledToBottom,
+  pickConsoleError,
+  dismissConsoleError
 } from '../src/features/console-log/logic/console-log-view.ts';
 
 describe('console log client logic', () => {
@@ -412,5 +414,38 @@ describe('API key filter, parsing, context, and HTML safety', () => {
     assert.equal(modalSrc.includes('{@html'), false);
     assert.ok(pageSrc.includes('{entry.api_key_name}'));
     assert.ok(modalSrc.includes('{entry.api_key_name}'));
+  });
+});
+
+describe('console log error priority and targeted dismiss', () => {
+  it('picks loadError over actionError and exposes actionError once loadError clears', () => {
+    assert.equal(pickConsoleError('', ''), null);
+    assert.deepEqual(pickConsoleError('load failed', ''), { source: 'load', message: 'load failed' });
+    assert.deepEqual(pickConsoleError('load failed', 'clear failed'), {
+      source: 'load',
+      message: 'load failed'
+    });
+    assert.deepEqual(pickConsoleError('', 'clear failed'), {
+      source: 'action',
+      message: 'clear failed'
+    });
+  });
+
+  it('dismisses only the matching source/message and preserves newer or secondary errors', () => {
+    const both = { loadError: 'load failed', actionError: 'clear failed' };
+    const afterLoadDismiss = dismissConsoleError(both, { source: 'load', message: 'load failed' });
+    assert.deepEqual(afterLoadDismiss, { loadError: '', actionError: 'clear failed' });
+
+    const afterStaleDismiss = dismissConsoleError(
+      { loadError: 'newer load failed', actionError: '' },
+      { source: 'load', message: 'load failed' }
+    );
+    assert.deepEqual(afterStaleDismiss, { loadError: 'newer load failed', actionError: '' });
+
+    const afterActionDismiss = dismissConsoleError(afterLoadDismiss, {
+      source: 'action',
+      message: 'clear failed'
+    });
+    assert.deepEqual(afterActionDismiss, { loadError: '', actionError: '' });
   });
 });
