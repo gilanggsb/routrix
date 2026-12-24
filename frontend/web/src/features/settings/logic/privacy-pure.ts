@@ -9,3 +9,4 @@ export * from './privacy-actions.ts';
 export * from './privacy-drafts.ts';
 export * from './privacy-rules-io.ts';
 export * from './privacy-finding-label.ts';
+export * from './privacy-preset.ts';

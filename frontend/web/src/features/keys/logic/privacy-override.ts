@@ -1,7 +1,8 @@
 import type { ApiKeyPrivacyPolicy } from '../../../lib/api-client.ts';
 import {
   addControlEntry,
-  privacyModeLabel,
+  effectivePrivacyPreset,
+  privacyPresetLabel,
   removeControlEntry,
   PRIVACY_CATEGORY_META,
   type PrivacyAction,
@@ -125,7 +126,7 @@ export function globalPolicySummary(global: PrivacyFirewallConfig): string {
   const blocked = OVERRIDE_CATEGORIES.filter((m) => global.categories[m.id] === 'block').map(
     (m) => m.label.toLowerCase()
   );
-  const label = privacyModeLabel(global.mode);
+  const label = privacyPresetLabel(effectivePrivacyPreset(global.mode, global.categories));
   return blocked.length > 0 ? `${label}, blocks ${blocked.join(', ')}` : label;
 }
 

@@ -27,7 +27,8 @@ export const DEFAULT_CATEGORIES = {
   nik: 'log_only',
   card: 'log_only',
   ip: 'log_only',
-  credential: 'block'
+  credential: 'log_only',
+  secret: 'log_only'
 };
 
 export type FixtureDetail = {
@@ -111,7 +112,11 @@ export async function mockApi(
         mitmSudoConfigured: false,
         privacyFirewall: {
           mode,
-          categories: DEFAULT_CATEGORIES
+          // A mode card sets every category, so redact/block fixtures use that action.
+          categories:
+            mode === 'redact' || mode === 'block'
+              ? Object.fromEntries(Object.keys(DEFAULT_CATEGORIES).map((c) => [c, mode]))
+              : DEFAULT_CATEGORIES
         }
       },
       '/api/privacy/findings': { days: 7, ruleCounts: {} },

@@ -1,16 +1,23 @@
 <script lang="ts">
-  import { MODE_PRESETS, modeBannerText, type PrivacyMode } from '../logic/privacy-pure';
+  import {
+    MODE_PRESETS,
+    modeBannerText,
+    type PrivacyMode,
+    type PrivacyPresetState
+  } from '../logic/privacy-pure';
   import PrivacyModeBadge from './PrivacyModeBadge.svelte';
   import PrivacySection from './PrivacySection.svelte';
 
   interface Props {
     mode: PrivacyMode;
+    /** Effective preset from the saved categories; decides the pressed card and the badge. */
+    preset: PrivacyPresetState;
     busy: boolean;
     onselect: (mode: PrivacyMode) => void;
     onrecommended: () => void;
   }
 
-  let { mode, busy, onselect, onrecommended }: Props = $props();
+  let { mode, preset, busy, onselect, onrecommended }: Props = $props();
 
   let banner = $derived(modeBannerText(mode));
 </script>
@@ -25,23 +32,23 @@
   hint="Pick a starting point. You can still change each category below. Changing the mode asks for confirmation."
 >
   {#snippet aside()}
-    <PrivacyModeBadge {mode} />
+    <PrivacyModeBadge state={preset} />
   {/snippet}
 
   <div class="presets" role="group" aria-label="Firewall mode">
-    {#each MODE_PRESETS as preset (preset.mode)}
+    {#each MODE_PRESETS as card (card.mode)}
       <button
         class="preset"
         type="button"
         disabled={busy}
-        aria-pressed={mode === preset.mode}
-        onclick={() => onselect(preset.mode)}
+        aria-pressed={preset === card.mode}
+        onclick={() => onselect(card.mode)}
       >
-        <b>{preset.label}</b>
-        <span>{preset.hint}</span>
+        <b>{card.label}</b>
+        <span>{card.hint}</span>
       </button>
     {/each}
-    <button class="preset" type="button" disabled={busy} aria-pressed="false" onclick={onrecommended}>
+    <button class="preset" type="button" disabled={busy} aria-pressed={preset === 'recommended'} onclick={onrecommended}>
       <b>Recommended</b>
       <span>Credentials block, secrets and PII redact, IP log only.</span>
     </button>

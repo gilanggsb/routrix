@@ -1,5 +1,6 @@
 import {
   addRuleActionRow,
+  categoriesForMode,
   buildDraftPayload,
   cancelModeChange,
   controlErrorFromServer,
@@ -7,6 +8,7 @@ import {
   countUnsavedChanges,
   defaultPrivacyFirewall,
   draftsFromSaved,
+  effectivePrivacyPreset,
   getModeChangeCopy,
   isGuardFailure,
   isPrivacyAction,
@@ -161,10 +163,11 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
 
   /** A preset card was chosen. The mode only changes after the dialog is confirmed. */
   function selectMode(raw: string) {
-    const savedMode = deps.initialValues().mode;
-    if (!isPrivacyMode(raw) || raw === savedMode) return;
-    pendingCategories = null;
-    modeDialog = requestModeChange(savedMode, raw);
+    const saved = deps.initialValues();
+    if (!isPrivacyMode(raw) || effectivePrivacyPreset(saved.mode, saved.categories) === raw) return;
+    // A card is a preset: every category takes its action (off keeps them).
+    pendingCategories = categoriesForMode(raw, draftCategories);
+    modeDialog = { open: true, currentMode: saved.mode, pendingMode: raw };
   }
 
   function closeModeDialog() {

@@ -11,7 +11,7 @@
     "build": "vite build && node scripts/write-csp-hashes.mjs",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test:unit": "node --experimental-strip-types --test tests/feature-logic.test.ts tests/privacy-logic.test.ts tests/privacy-controls.test.ts tests/privacy-actions.test.ts tests/privacy-draft-rule.test.ts tests/privacy-tabs.test.ts tests/privacy-rules-io.test.ts tests/privacy-findings.test.ts tests/privacy-finding-label.test.ts tests/privacy-override.test.ts tests/usage-detail-logic.test.ts tests/console-log.test.ts tests/live-monitoring.test.ts tests/markdown-pure.test.ts",
+    "test:unit": "node --experimental-strip-types --test tests/feature-logic.test.ts tests/privacy-logic.test.ts tests/privacy-preset.test.ts tests/privacy-controls.test.ts tests/privacy-actions.test.ts tests/privacy-draft-rule.test.ts tests/privacy-tabs.test.ts tests/privacy-rules-io.test.ts tests/privacy-findings.test.ts tests/privacy-finding-label.test.ts tests/privacy-override.test.ts tests/usage-detail-logic.test.ts tests/console-log.test.ts tests/live-monitoring.test.ts tests/markdown-pure.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:production-auth": "node scripts/run-production-auth-e2e.mjs",
     "test:e2e:dashboard": "node scripts/run-dashboard-e2e.mjs"

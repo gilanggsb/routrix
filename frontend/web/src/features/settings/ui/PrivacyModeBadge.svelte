@@ -1,20 +1,20 @@
 <script lang="ts">
-  import { privacyModeLabel, type PrivacyMode } from '../logic/privacy-pure';
+  import { privacyPresetLabel, type PrivacyPresetState } from '../logic/privacy-pure';
 
   interface Props {
-    mode: PrivacyMode;
+    state: PrivacyPresetState;
   }
 
-  let { mode }: Props = $props();
+  let { state }: Props = $props();
 </script>
 
 <div class="security-flags" aria-label="Privacy firewall status">
   <span
     class="rx-badge privacy-mode-badge"
-    class:privacy-mode-info={mode === 'log_only' || mode === 'redact'}
-    class:privacy-mode-danger={mode === 'block'}
+    class:privacy-mode-info={state !== 'off' && state !== 'block'}
+    class:privacy-mode-danger={state === 'block'}
   >
-    <span>Mode: {privacyModeLabel(mode)}</span>
+    <span>Mode: {privacyPresetLabel(state)}</span>
   </span>
 </div>
 

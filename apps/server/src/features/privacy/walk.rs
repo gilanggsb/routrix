@@ -4,6 +4,8 @@ use super::types::FieldPath;
 use crate::translate::NormalizedChatRequest;
 
 /// Calls `visit` for every text field of the request that can carry user data.
+/// Tool call ids are skipped: they are structure, and the matching `tool_call_id` on the
+/// tool result is never visited, so rewriting one side would break the pair upstream.
 /// Tool call arguments are parsed as JSON and every string inside is visited decoded;
 /// invalid JSON is visited as plain text.
 pub fn walk_request(req: &NormalizedChatRequest, visit: &mut dyn FnMut(&FieldPath, &str)) {
@@ -18,7 +20,6 @@ pub fn walk_request(req: &NormalizedChatRequest, visit: &mut dyn FnMut(&FieldPat
         }
         for (j, call) in message.tool_calls.iter().enumerate() {
             let call_path = base.clone().key("tool_calls").index(j);
-            visit(&call_path.clone().key("id"), &call.id);
             visit(&call_path.clone().key("name"), &call.name);
             let args_path = call_path.key("arguments");
             match serde_json::from_str::<Value>(&call.arguments) {
@@ -80,7 +81,6 @@ pub fn walk_request_mut(
         }
         for (j, call) in message.tool_calls.iter_mut().enumerate() {
             let call_path = base.clone().key("tool_calls").index(j);
-            visit(&call_path.clone().key("id"), &mut call.id);
             visit(&call_path.clone().key("name"), &mut call.name);
             let args_path = call_path.key("arguments");
             match serde_json::from_str::<Value>(&call.arguments) {
