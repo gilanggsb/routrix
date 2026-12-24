@@ -17,6 +17,7 @@ mod gateway_body_limit_tests;
 mod gateway_error_in_200_tests;
 mod gateway_fallback_checks;
 mod gateway_fallback_tests;
+mod gateway_image_canary_tests;
 mod gateway_monitoring_hooks;
 mod gateway_quota_tests;
 mod gateway_stream_limits;

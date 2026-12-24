@@ -92,7 +92,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Edge cases: import limit stays 32 MiB (test unchanged).
 - Verify: `cargo test gateway_body_limit` -> pass.
 
-### [ ] T7. No base64 in any output
+### [x] T7. No base64 in any output
+
+- Loaded: references/code-rules.md, references/code-rules-review-checklist.md (via coder/reviewer); skills: none
 
 - Waits on: T4
 - Read first: references/code-rules.md, references/code-rules-review-checklist.md
