@@ -2,8 +2,13 @@
 //! test manifest path (`allow_http`); production always requires https.
 
 mod archive_tests;
+mod detector_tests;
+mod golden_tests;
+mod ruleset_tests;
+mod runtime_tests;
 mod server;
 mod state_tests;
+mod stub;
 
 use std::collections::HashMap;
 
@@ -48,6 +53,7 @@ async fn ok_path_downloads_verifies_extracts_and_installs() {
     lib.extract = Some(Extract {
         member: "pkg/lib/libort.so.1".into(),
         max_bytes: 1024,
+        sha256: String::new(),
     });
     let dir = temp_dir("ok");
     let ner = manager(

@@ -79,7 +79,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: local test server serves a fake model: ok path, wrong hash, too large, cancel, redirect to another host refused.
 - Verify: `cargo test -p server ner` -> pass
 
-### [ ] T5. NER detector in the scan
+### [x] T5. NER detector in the scan
 
 - Waits on: T2, T3, T4 · CODER: native
 - Files: crates/ner-engine (new workspace crate, the only one that depends on gline-rs/ort, per "Upgrade design" 1 and 5), privacy/ner/{detector,chunk,labels,address_cues}.rs (new), detector registration, privacy settings `ner: {enabled, threshold}` (policy parse + validate), cache key includes NER state
@@ -94,6 +94,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Waits on: T4, T5 · CODER: agy
 - Files: features/privacy/ui/NerSection.svelte (new), logic/ner-state.svelte.ts (new), services api, reuse ModalDialog pattern from PrivacyModeChangeDialog, Playwright test (new)
 - Behavior: status card; "Enable name and address detection" opens the confirm dialog (size, RAM, local only, license); progress bar with cancel; ready state with threshold and remove; errors shown in plain words.
+- From T5: Indonesian address cues run whenever `ner.enabled` is true, even before the model is installed; say so in the UI copy. Thresholds are per label (`ner.thresholds.person`, `.address`).
 - Verify: `npm run check`, unit, Playwright privacy specs -> pass
 
 ### [ ] T7. Build, Docker and CI
@@ -101,6 +102,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Waits on: T1, T5 · CODER: native
 - Files: Cargo.toml (workspace member ner-engine), Dockerfile (add g++, no ORT download at build), .github/dependabot.yml (cargo), CI job for the golden test, .github/workflows/ci.yml, release.yml, deny.toml if needed
 - Behavior: default build and Docker image still build with `--locked`, `cargo deny` passes, image size change noted; CI builds and tests the NER path.
+- From T5: `.cargo/config.toml` sets `ORT_LIB_LOCATION` to `crates/ner-engine/ort-stub` so ort-sys never downloads ORT at build time. The Dockerfile copies only `apps/server`, so the Docker build is broken until it also copies `.cargo/` and `crates/`. CI behavior of the stub is not tested yet. Golden baseline (real model, 2026-12-24): ID person 0.90, address 0.75 (0.84 with cues); EN 0.96 / 0.92.
 - Verify: `cargo build --locked`, `cargo deny check`, `docker build` -> ok
 
 ### [ ] T8. Loose placeholder matching

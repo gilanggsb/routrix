@@ -10,13 +10,12 @@ use std::collections::HashMap;
 use super::cache::{self, CacheKey};
 use super::catalog;
 use super::custom_rules::{CompiledRules, RULE_ID_PREFIX};
-use super::detector::{self, Detector};
+use super::detector::{self, Detector, DetectorFailure};
+use super::ner::address_cues::AddressCueDetector;
 use super::pii::TextHit;
 use super::policy::{Action, PrivacyPolicy};
 use super::rule_controls::CompiledControls;
 use super::types::{Category, FieldPath, Finding};
-use super::walk;
-use crate::translate::NormalizedChatRequest;
 
 /// Built-in personal-data detectors, the key-shape heuristic, the catalog, and the custom
 /// rules of the policy, as one detector list.
@@ -28,6 +27,8 @@ pub struct RuleSet {
     /// Scan-cache version of `policy` and the detectors. A different policy never reuses cached
     /// hits.
     version: [u8; 32],
+    /// A detector runs a model (NER): scanning is slow and can fail, see `try_scan_text`.
+    fallible: bool,
 }
 
 impl Default for RuleSet {
@@ -53,11 +54,11 @@ impl RuleSet {
             controls,
             policy,
             version,
+            fallible: false,
         }
     }
 
-    /// Mixes the version parts of the detectors into the cache version. A detector with no
-    /// part of its own leaves the version unchanged.
+    /// Mixes the detector version parts into the cache version (none: unchanged).
     fn fold_detector_versions(&mut self) {
         for part in self.detectors.iter().map(|d| d.version_part()) {
             if part.is_empty() {
@@ -70,27 +71,42 @@ impl RuleSet {
         }
     }
 
-    /// Built-in detectors plus one extra detector, to prove which rule set a stage used.
+    /// Built-ins plus one extra detector, to prove which rule set a stage used.
     #[cfg(test)]
     pub(super) fn with_test_detector(detector: fn(&str) -> Vec<TextHit>) -> Self {
         let mut rules = Self::built_in();
         rules
             .detectors
             .push(Box::new(detector::FnDetector(detector)));
-        // A test detector changes what a scan finds, so it must not share cached hits.
-        rules.fold_detector_versions();
+        rules.fold_detector_versions(); // it must not share cached hits
         rules
     }
 
-    /// Builds the rule set for a policy, compiling its enabled custom rules.
+    /// Builds the rule set for a policy, compiling its enabled custom rules. When the policy
+    /// turns NER on, the address cues join the detectors (they need no model).
     pub fn from_policy(policy: &PrivacyPolicy) -> Self {
+        Self::from_policy_with_ner(policy, None)
+    }
+
+    /// Like `from_policy`, plus the model detector (rebuild when the model changes).
+    pub fn from_policy_with_ner(policy: &PrivacyPolicy, ner: Option<Box<dyn Detector>>) -> Self {
         let mut rules = Self::build(
             CompiledRules::build(&policy.custom_rules),
             CompiledControls::build(&policy.controls),
             policy.clone(),
         );
+        if policy.ner.enabled {
+            rules.detectors.push(Box::new(AddressCueDetector));
+            rules.detectors.extend(ner);
+        }
+        rules.fallible = rules.detectors.iter().any(|d| d.is_fallible());
         rules.fold_detector_versions();
         rules
+    }
+
+    /// True when a scan runs a model, so callers must not run it on an async worker.
+    pub fn runs_inference(&self) -> bool {
+        self.fallible
     }
 
     /// Merges overlapping findings, using the policy this set was built from.
@@ -99,43 +115,57 @@ impl RuleSet {
     }
 
     /// Hits in one string, sorted by start position. Not deduplicated against known
-    /// credentials. Results are cached per text and policy version (positions only).
+    /// credentials. Results are cached per text and policy version (positions only). Never
+    /// runs the model: use `try_scan_text` for that.
     pub fn scan_text(&self, text: &str) -> Vec<TextHit> {
+        if self.fallible {
+            // The cache holds results with model hits, so this partial result stays out of it.
+            return self.scan_text_uncached(text);
+        }
+        self.try_scan_text(text).unwrap_or_default()
+    }
+
+    /// Like `scan_text`, with the model detector. `Err` when the model could not scan.
+    pub fn try_scan_text(&self, text: &str) -> Result<Vec<TextHit>, DetectorFailure> {
+        #[cfg(test)]
+        if text.contains("__force_privacy_ner_failure__") {
+            return Err(DetectorFailure {
+                detector: "ner",
+                reason: "timeout",
+            });
+        }
         let key = CacheKey::new(self.version, text);
         if let Some(hits) = cache::global().get(&key) {
-            return hits;
+            return Ok(hits);
         }
-        let hits = self.scan_text_uncached(text);
+        let hits = self.collect(text, true)?;
         cache::global().put(key, &hits);
-        hits
+        Ok(hits)
     }
 
     pub(super) fn scan_text_uncached(&self, text: &str) -> Vec<TextHit> {
-        let mut hits: Vec<TextHit> = self.detectors.iter().flat_map(|d| d.scan(text)).collect();
-        self.controls.retain(text, &mut hits);
-        hits.sort_by_key(|hit| (hit.range.start, hit.range.end));
-        hits
+        self.collect(text, false).unwrap_or_default()
     }
 
-    /// Findings of every text field of a request, in request order.
-    pub fn scan_request(&self, req: &NormalizedChatRequest) -> Vec<Finding> {
-        let mut findings = Vec::new();
-        walk::walk_request(req, &mut |field, text| {
-            for hit in self.scan_text(text) {
-                findings.push(Finding {
-                    category: hit.category,
-                    rule_id: hit.rule_id,
-                    field: field.clone(),
-                    range: hit.range,
-                });
+    /// Sorted hits after the rule controls. A fallible detector takes part only with
+    /// `with_model`.
+    fn collect(&self, text: &str, with_model: bool) -> Result<Vec<TextHit>, DetectorFailure> {
+        let mut hits = Vec::new();
+        for detector in &self.detectors {
+            if !detector.is_fallible() {
+                hits.extend(detector.scan(text));
+            } else if with_model {
+                hits.extend(detector.try_scan(text)?);
             }
-        });
-        findings
+        }
+        self.controls.retain(text, &mut hits);
+        hits.sort_by_key(|hit| (hit.range.start, hit.range.end));
+        Ok(hits)
     }
 }
 
-/// Higher wins when two findings overlap: credential > custom = catalog > heuristic > personal
-/// data.
+/// Higher wins when two findings overlap: credential > custom = catalog > heuristic = NER >
+/// personal data.
 fn priority(category: Category, rule_id: &str) -> u8 {
     if rule_id.starts_with(RULE_ID_PREFIX) || rule_id.starts_with(catalog::RULE_ID_PREFIX) {
         return 2;
@@ -144,6 +174,7 @@ fn priority(category: Category, rule_id: &str) -> u8 {
         Category::Credential => 3,
         Category::Secret if rule_id.starts_with("heuristic-") => 1,
         Category::Secret => 2,
+        Category::Person | Category::Address => 1,
         _ => 0,
     }
 }

@@ -20,6 +20,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 libc = "0.2.191"
+ner-engine = { path = "../../crates/ner-engine", version = "0.1.0" }
 regex = "1.13.2"
 ring = "0.17.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

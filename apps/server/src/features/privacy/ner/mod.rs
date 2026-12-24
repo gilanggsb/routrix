@@ -1,14 +1,22 @@
 //! Optional NER model: manifest, download, verification and status.
 //!
-//! This module only manages files. It never loads the model (that is the NER detector).
+//! `NerManager` manages the files and, through `runtime`, hands out the engine and the model
+//! detector. The detector itself (chunking, thresholds, address cues) never names the
+//! inference library: that stays in the `ner-engine` crate.
 //! States: `not_installed`, `downloading{bytes,total}`, `verifying`, `ready`,
 //! `update_available` (installed manifest version differs), `failed{reason}` and
 //! `unavailable{reason}` (no data dir, or no pinned runtime for this platform).
 
+pub mod address_cues;
 mod archive;
+mod chunk;
+pub mod config;
+pub mod detector;
 mod download;
 mod job;
+mod labels;
 pub mod manifest;
+mod runtime;
 pub mod store;
 
 #[cfg(test)]
@@ -58,6 +66,9 @@ pub struct NerManager {
     manifest: Result<Arc<Manifest>, String>,
     allow_http: bool,
     shared: Arc<Mutex<Shared>>,
+    /// The loaded engine, shared by every request (see `runtime`).
+    engine: runtime::Slot,
+    loader: runtime::LoadFn,
 }
 
 pub(super) fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -99,6 +110,8 @@ impl NerManager {
             client,
             manifest,
             allow_http,
+            engine: runtime::Slot::default(),
+            loader: runtime::load_gliner,
             shared: Arc::new(Mutex::new(Shared {
                 status,
                 installed,
@@ -201,6 +214,7 @@ impl NerManager {
         if let Some(store) = &self.store {
             store.remove_all();
         }
+        self.engine.clear();
         shared.installed = None;
         shared.status = Status::NotInstalled;
     }

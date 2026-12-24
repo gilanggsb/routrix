@@ -19,6 +19,12 @@ allow = [
     "CDLA-Permissive-2.0", # webpki-roots (Mozilla CA data)
 ]
 
+# option-ext (MPL-2.0, file-level copyleft) comes in through gline-rs -> tokenizers -> hf-hub ->
+# dirs and is used unmodified. Allowed for this one crate only.
+[[licenses.exceptions]]
+name = "option-ext"
+allow = ["MPL-2.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

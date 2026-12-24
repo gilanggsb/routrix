@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use super::super::custom_rules::{self, RuleError};
+use super::super::ner::config::NerConfig;
 use super::super::rule_controls::{self, RuleControls};
 use super::super::types::Category;
 use super::{
     ALL_CATEGORIES, Action, GuardFailure, Mode, PrivacyPolicy, SETTINGS_KEY, parse_category,
 };
 
-const OWN_FIELDS: [&str; 4] = ["mode", "categories", "customRules", "onGuardFailure"];
+const OWN_FIELDS: [&str; 5] = ["mode", "categories", "customRules", "onGuardFailure", "ner"];
 
 fn shape(reason: &'static str) -> RuleError {
     RuleError {
@@ -62,6 +63,7 @@ impl PrivacyPolicy {
             custom_rules: Vec::new(),
             controls: RuleControls::parse(object)?,
             on_guard_failure: parse_guard_failure(object.get("onGuardFailure"))?,
+            ner: NerConfig::parse(object.get("ner"))?,
         };
         let mut skipped = Vec::new();
         match object.get("customRules") {
@@ -88,6 +90,7 @@ impl PrivacyPolicy {
             "categories": categories,
             "customRules": custom_rules::rules_to_value(&self.custom_rules),
             "onGuardFailure": self.on_guard_failure.as_str(),
+            "ner": self.ner.to_value(),
         });
         if let Some(object) = value.as_object_mut() {
             object.extend(self.controls.to_value());

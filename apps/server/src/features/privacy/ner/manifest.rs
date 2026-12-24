@@ -32,6 +32,9 @@ pub struct Extract {
     /// Exact path of the member inside the archive.
     pub member: String,
     pub max_bytes: u64,
+    /// Lowercase hex SHA-256 of the extracted file. The engine checks it again before it loads
+    /// the library, because loading a native library runs its code.
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +55,13 @@ pub struct Manifest {
     pub version: String,
     pub engine_api: u32,
     pub assets: Vec<Asset>,
+}
+
+impl Asset {
+    /// SHA-256 of the file as it sits in the install directory.
+    pub fn file_sha256(&self) -> &str {
+        self.extract.as_ref().map_or(&self.sha256, |e| &e.sha256)
+    }
 }
 
 impl Manifest {
@@ -76,7 +86,7 @@ impl Manifest {
     }
 
     pub fn for_platform(platform: &str) -> Option<Self> {
-        let (sha256, size, member, lib) = ort_entry(platform)?;
+        let (sha256, size, member, lib, lib_sha256) = ort_entry(platform)?;
         let hf = |file: &str, sha256: &str, size: u64, name: &str| Asset {
             name: name.to_owned(),
             url: format!("{HF_BASE}/{HF_REVISION}/{file}"),
@@ -110,6 +120,7 @@ impl Manifest {
                     extract: Some(Extract {
                         member: format!("{archive}/lib/{member}"),
                         max_bytes: MAX_LIB_BYTES,
+                        sha256: lib_sha256.to_owned(),
                     }),
                     hosts: strings(GITHUB_HOSTS),
                 },
@@ -118,26 +129,31 @@ impl Manifest {
     }
 }
 
-/// `(archive sha256, archive size, member name in lib/, installed file name)`.
-fn ort_entry(platform: &str) -> Option<(&'static str, u64, &'static str, &'static str)> {
+type OrtEntry = (&'static str, u64, &'static str, &'static str, &'static str);
+
+/// `(archive sha256, archive size, member name in lib/, installed file name, library sha256)`.
+fn ort_entry(platform: &str) -> Option<OrtEntry> {
     Some(match platform {
         "osx-arm64" => (
             "b678fc3c2354c771fea4fba420edeccfba205140088334df801e7fc40e83a57a",
             7_878_242,
             "libonnxruntime.1.20.1.dylib",
             "libonnxruntime.1.20.1.dylib",
+            "530cdb5a0de774677d369a83ec8912b0242e9769acd12d34b61412ee6ae368ae",
         ),
         "linux-x64" => (
             "67db4dc1561f1e3fd42e619575c82c601ef89849afc7ea85a003abbac1a1a105",
             6_191_581,
             "libonnxruntime.so.1.20.1",
             "libonnxruntime.so.1.20.1",
+            "a5faaf78a37590d3fe640f887620e74f6022d34550172b91ad2131bf0ad77d64",
         ),
         "linux-aarch64" => (
             "ae4fedbdc8c18d688c01306b4b50c63de3445cdf2dbd720e01a2fa3810b8106a",
             5_366_376,
             "libonnxruntime.so.1.20.1",
             "libonnxruntime.so.1.20.1",
+            "f8407a59e7e4c4dddf3b6e01198a24444aa66ac4ad93b4b4284b6e98d1f938b1",
         ),
         _ => return None,
     })

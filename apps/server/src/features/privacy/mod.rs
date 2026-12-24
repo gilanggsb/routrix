@@ -74,6 +74,6 @@ pub use types::{Category, FieldPath, Finding};
 
 #[cfg(test)]
 use pipeline::run_pipeline;
+use scan::try_scan_findings;
 #[cfg(test)]
-use scan::scan_all;
-use scan::scan_findings;
+use scan::{scan_all, scan_findings};

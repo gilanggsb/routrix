@@ -20,7 +20,7 @@ use super::policy::{Action, PrivacyPolicy};
 use super::redact::{RedactionMap, add_system_hint};
 use super::types::{Category, FieldPath, Segment};
 use super::walk::walk_request;
-use super::{RuleSet, scan_findings};
+use super::{RuleSet, try_scan_findings};
 use crate::features::gateway::translate::{FormatLabel, render_request};
 use crate::translate::NormalizedChatRequest;
 
@@ -32,6 +32,8 @@ pub enum GuardReason {
     RoundtripMismatch,
     ToolArgsInvalid,
     ScanPanic,
+    /// A fallible detector (the NER model) could not scan: timeout or model error.
+    DetectorFailed,
 }
 
 impl GuardReason {
@@ -42,6 +44,7 @@ impl GuardReason {
             Self::RoundtripMismatch => "roundtrip_mismatch",
             Self::ToolArgsInvalid => "tool_args_invalid",
             Self::ScanPanic => "scan_panic",
+            Self::DetectorFailed => "detector_failed",
         }
     }
 }
@@ -233,7 +236,8 @@ fn check_rescan(
     rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<(), GuardError> {
-    let findings = scan_findings(redacted, rules, known);
+    let findings = try_scan_findings(redacted, rules, known)
+        .map_err(|_| GuardError::new("guard", GuardReason::DetectorFailed))?;
     match findings
         .iter()
         .find(|f| policy.action_for_finding(f) == Some(Action::Redact))

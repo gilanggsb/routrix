@@ -6,6 +6,11 @@
 //! and a part of the scan-cache version (`version_part`), so a detector with its own state never
 //! shares cached hits with a different state. `scan` may be slow: callers run it inline for
 //! small text and in `spawn_blocking` for large text.
+//!
+//! A detector that can fail (the NER model: timeout, load error) is `is_fallible`. Its hits come
+//! only from `try_scan`; its `scan` finds nothing, so the infallible path (stored-text masking,
+//! rule preview) never runs a model. A `try_scan` error is a guard failure and follows
+//! `onGuardFailure`.
 
 use std::sync::OnceLock;
 
@@ -13,6 +18,13 @@ use super::catalog;
 use super::custom_rules::CompiledRules;
 use super::heuristic;
 use super::pii::{Detectors, TextHit};
+
+/// Why a fallible detector could not scan. Names only, never a value from the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DetectorFailure {
+    pub detector: &'static str,
+    pub reason: &'static str,
+}
 
 pub trait Detector: Send + Sync {
     /// Stable name, for tests and logs.
@@ -32,6 +44,16 @@ pub trait Detector: Send + Sync {
 
     /// Hits in one string. Not sorted, not deduplicated.
     fn scan(&self, text: &str) -> Vec<TextHit>;
+
+    /// True when only `try_scan` finds hits and it can fail or take long (runs a model).
+    fn is_fallible(&self) -> bool {
+        false
+    }
+
+    /// Hits in one string, or why the detector could not scan.
+    fn try_scan(&self, text: &str) -> Result<Vec<TextHit>, DetectorFailure> {
+        Ok(self.scan(text))
+    }
 }
 
 fn shared_pii() -> &'static Detectors {

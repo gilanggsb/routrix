@@ -240,6 +240,7 @@ mod catalog_tests;
 mod guard_failure_policy_tests;
 mod key_policy_tests;
 mod metadata_combo_tests;
+mod ner_failure_tests;
 mod preview_tests;
 mod provider_streams;
 mod request_fixtures;

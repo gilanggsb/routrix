@@ -4,7 +4,7 @@ use super::policy::{self, PrivacyPolicy};
 use super::redact::{self, RedactionMap};
 use super::report::{RedactionOutcome, Shadow, build_report, failed_outcome};
 use super::rules::RuleSet;
-use super::scan::scan_all;
+use super::scan::try_scan_all;
 use super::types::Finding;
 use super::walk;
 use crate::translate::NormalizedChatRequest;
@@ -37,7 +37,8 @@ pub async fn evaluate_request(
     let started = std::time::Instant::now();
     let mut text_bytes = 0usize;
     walk::walk_request(req, &mut |_, text| text_bytes += text.len());
-    if text_bytes <= INLINE_SCAN_MAX_BYTES {
+    // A model scan is slow: never run it on an async worker.
+    if text_bytes <= INLINE_SCAN_MAX_BYTES && !rules.runs_inference() {
         return Some(run_pipeline(policy, &rules, &known, req, started));
     }
     // Move the request into the blocking task instead of cloning it, so image data
@@ -91,8 +92,12 @@ pub(super) fn run_pipeline(
     req: &mut NormalizedChatRequest,
     started: std::time::Instant,
 ) -> RedactionOutcome {
-    let findings = match guarded("scan", || scan_all(req, rules, known)) {
-        Ok(findings) => findings,
+    let findings = match guarded("scan", || try_scan_all(req, rules, known)) {
+        Ok(Ok(findings)) => findings,
+        Ok(Err(_)) => {
+            let error = GuardError::new("scan", GuardReason::DetectorFailed);
+            return failed_outcome(policy.mode, error, started);
+        }
         Err(error) => return failed_outcome(policy.mode, error, started),
     };
     let mut report = build_report(policy, &findings, started);
@@ -137,6 +142,7 @@ fn shadow_check(
         custom_rules: Vec::new(),
         controls: Default::default(),
         on_guard_failure: Default::default(),
+        ner: Default::default(),
     };
     let mut copy = req.clone();
     match redact_and_check(&mut copy, findings, &shadow_policy, rules, known) {

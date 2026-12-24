@@ -1,0 +1,8 @@
+# gline-rs depends on `ort` with its default features, which include `download-binaries`.
+# With `load-dynamic` the build script would still fetch a ~20 MB ONNX Runtime archive from
+# the network, and it fails on targets without a prebuilt archive. Setting ORT_LIB_LOCATION
+# (to any path) makes ort-sys skip that download. The runtime library is never linked: it is
+# loaded at run time from the pinned, hash-checked file that the model manager installs.
+# An ORT_LIB_LOCATION already set in the environment wins over this value.
+[env]
+ORT_LIB_LOCATION = { value = "crates/ner-engine/ort-stub", relative = true }
