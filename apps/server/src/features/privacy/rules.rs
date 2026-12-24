@@ -6,36 +6,28 @@
 //! value that can be compared.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use super::cache::{self, CacheKey};
 use super::catalog;
 use super::custom_rules::{CompiledRules, RULE_ID_PREFIX};
-use super::heuristic;
-use super::pii::{Detectors, TextHit};
+use super::detector::{self, Detector};
+use super::pii::TextHit;
 use super::policy::{Action, PrivacyPolicy};
 use super::rule_controls::CompiledControls;
 use super::types::{Category, FieldPath, Finding};
 use super::walk;
 use crate::translate::NormalizedChatRequest;
 
-fn shared_pii() -> &'static Detectors {
-    static PII: OnceLock<Detectors> = OnceLock::new();
-    PII.get_or_init(Detectors::new)
-}
-
-/// Built-in personal-data detectors, the key-shape heuristic, and the custom rules of the
-/// policy.
+/// Built-in personal-data detectors, the key-shape heuristic, the catalog, and the custom
+/// rules of the policy, as one detector list.
 pub struct RuleSet {
-    pii: &'static Detectors,
-    custom: CompiledRules,
+    detectors: Vec<Box<dyn Detector>>,
     controls: CompiledControls,
     /// The policy the set was built from. It decides which action wins when findings overlap.
     policy: PrivacyPolicy,
-    /// Scan-cache version of `policy`. A different policy never reuses cached hits.
+    /// Scan-cache version of `policy` and the detectors. A different policy never reuses cached
+    /// hits.
     version: [u8; 32],
-    #[cfg(test)]
-    test_detectors: Vec<fn(&str) -> Vec<TextHit>>,
 }
 
 impl Default for RuleSet {
@@ -47,14 +39,34 @@ impl Default for RuleSet {
 impl RuleSet {
     /// Only the built-in detectors.
     pub fn built_in() -> Self {
+        Self::build(
+            CompiledRules::default(),
+            CompiledControls::default(),
+            PrivacyPolicy::default(),
+        )
+    }
+
+    fn build(custom: CompiledRules, controls: CompiledControls, policy: PrivacyPolicy) -> Self {
+        let version = cache::policy_version(&policy);
         Self {
-            pii: shared_pii(),
-            custom: CompiledRules::default(),
-            controls: CompiledControls::default(),
-            policy: PrivacyPolicy::default(),
-            version: cache::policy_version(&PrivacyPolicy::default()),
-            #[cfg(test)]
-            test_detectors: Vec::new(),
+            detectors: detector::built_in_detectors(custom),
+            controls,
+            policy,
+            version,
+        }
+    }
+
+    /// Mixes the version parts of the detectors into the cache version. A detector with no
+    /// part of its own leaves the version unchanged.
+    fn fold_detector_versions(&mut self) {
+        for part in self.detectors.iter().map(|d| d.version_part()) {
+            if part.is_empty() {
+                continue;
+            }
+            let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+            ctx.update(&self.version);
+            ctx.update(&part);
+            self.version.copy_from_slice(ctx.finish().as_ref());
         }
     }
 
@@ -62,27 +74,23 @@ impl RuleSet {
     #[cfg(test)]
     pub(super) fn with_test_detector(detector: fn(&str) -> Vec<TextHit>) -> Self {
         let mut rules = Self::built_in();
-        rules.test_detectors.push(detector);
+        rules
+            .detectors
+            .push(Box::new(detector::FnDetector(detector)));
         // A test detector changes what a scan finds, so it must not share cached hits.
-        for (byte, salt) in rules
-            .version
-            .iter_mut()
-            .zip((detector as usize).to_le_bytes())
-        {
-            *byte ^= salt;
-        }
+        rules.fold_detector_versions();
         rules
     }
 
     /// Builds the rule set for a policy, compiling its enabled custom rules.
     pub fn from_policy(policy: &PrivacyPolicy) -> Self {
-        Self {
-            custom: CompiledRules::build(&policy.custom_rules),
-            controls: CompiledControls::build(&policy.controls),
-            policy: policy.clone(),
-            version: cache::policy_version(policy),
-            ..Self::built_in()
-        }
+        let mut rules = Self::build(
+            CompiledRules::build(&policy.custom_rules),
+            CompiledControls::build(&policy.controls),
+            policy.clone(),
+        );
+        rules.fold_detector_versions();
+        rules
     }
 
     /// Merges overlapping findings, using the policy this set was built from.
@@ -103,14 +111,7 @@ impl RuleSet {
     }
 
     pub(super) fn scan_text_uncached(&self, text: &str) -> Vec<TextHit> {
-        let mut hits = self.pii.scan_text(text);
-        hits.extend(heuristic::scan_text(text));
-        hits.extend(self.custom.scan_text(text));
-        hits.extend(catalog::scan_text(text));
-        #[cfg(test)]
-        for detector in &self.test_detectors {
-            hits.extend(detector(text));
-        }
+        let mut hits: Vec<TextHit> = self.detectors.iter().flat_map(|d| d.scan(text)).collect();
         self.controls.retain(text, &mut hits);
         hits.sort_by_key(|hit| (hit.range.start, hit.range.end));
         hits

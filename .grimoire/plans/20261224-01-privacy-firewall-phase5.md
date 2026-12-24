@@ -56,7 +56,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Do: build `gline-rs` with `ort` `load-dynamic` and with `download-binaries` on macOS arm64 and in a glibc Linux container; check if a musl static binary can load the runtime. Run the 3 candidate models on an Indonesian test set (about 40 sentences: names, addresses, plus negatives like product names and code) and an English set. Measure precision/recall per label, peak RAM, and latency per 384-token chunk.
 - Result: a table, the chosen model, the link mode, and whether the Docker builder must move to glibc (`x86_64-unknown-linux-gnu`). **Stop and ask before T2.**
 
-### [ ] T2. `Detector` trait (behavior-preserving)
+### [x] T2. `Detector` trait (behavior-preserving)
 
 - Waits on: T1 · CODER: native
 - Files: features/privacy/detector.rs (new), rules.rs (scan_text_uncached iterates detectors), pii.rs, heuristic, catalog, custom_rules adapters
@@ -83,6 +83,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 - Waits on: T2, T3, T4 · CODER: native
 - Files: crates/ner-engine (new workspace crate, the only one that depends on gline-rs/ort, per "Upgrade design" 1 and 5), privacy/ner/{detector,chunk,labels,address_cues}.rs (new), detector registration, privacy settings `ner: {enabled, threshold}` (policy parse + validate), cache key includes NER state
+- From T2: `Detector::scan` returns `Vec<TextHit>` with no error path; add a fallible route for NER (timeout/model error -> guard failure). `version_part` is folded once when the RuleSet is built, so rebuild the RuleSet when NER config or the installed model version changes.
 - Behavior: when enabled and ready, runs in `spawn_blocking` with a time budget; chunking with overlap and span dedupe; labels mapped to `person`/`address`; timeout/error -> guard failure path. Disabled or not ready -> no-op.
 - Test: with a stub detector (trait) for unit tests; one ignored test that runs the real model if present.
 - Verify: `make test-rust` -> pass

@@ -1,6 +1,7 @@
 mod cache;
 pub(crate) mod catalog;
 pub mod custom_rules;
+pub(crate) mod detector;
 pub(crate) mod findings_api;
 mod findings_repo;
 pub mod guard;
