@@ -10,7 +10,7 @@
   let { value, busy, onchange }: Props = $props();
 </script>
 
-<div class="rx-field guard-failure">
+<div class="rx-card rx-field guard-failure">
   <label for="privacy-guard-failure">If a safety check fails</label>
   <select
     id="privacy-guard-failure"
@@ -31,3 +31,13 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .guard-failure {
+    min-width: 0;
+  }
+
+  .guard-failure select {
+    max-width: 34rem;
+  }
+</style>

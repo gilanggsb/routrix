@@ -28,7 +28,7 @@
 
   {#each rows as row, index (index)}
     {@const error = problem?.index === index ? problem.message : ''}
-    <div class="rule-actions-row">
+    <div class="rx-field rule-actions-row">
       <input
         type="text"
         autocomplete="off"
@@ -97,14 +97,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 8.5rem auto;
     gap: 0.5rem;
+    align-items: center;
     min-width: 0;
-  }
-
-  .rule-actions-row input,
-  .rule-actions-row select {
-    min-width: 0;
-    width: 100%;
-    box-sizing: border-box;
   }
 
   .rule-actions-error {

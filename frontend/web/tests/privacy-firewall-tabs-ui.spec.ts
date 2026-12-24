@@ -51,3 +51,21 @@ test('tab bar scrolls inside itself at 375 px with no page overflow', async ({ p
   expect(bar.scrollWidth).toBeGreaterThan(bar.clientWidth);
   await assertNoHorizontalOverflow(page, 375);
 });
+
+test('Findings tab is reachable and scrolled into view at 375 px', async ({ page }) => {
+  await mockApi(page);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto('/dashboard/privacy#findings');
+  const tab = page.getByRole('tab', { name: 'Findings', exact: true });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(async () => {
+    const bar = await page.getByRole('tablist').boundingBox();
+    const box = await tab.boundingBox();
+    return bar !== null && box !== null && box.x >= bar.x && box.x + box.width <= bar.x + bar.width + 1;
+  }).toBe(true);
+
+  await page.goto('/dashboard/privacy');
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await assertNoHorizontalOverflow(page, 375);
+});

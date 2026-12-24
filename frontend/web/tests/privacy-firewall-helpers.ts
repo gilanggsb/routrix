@@ -257,7 +257,7 @@ export async function addAcmeRule(page: Page) {
   await page.getByRole('button', { name: 'Add rule' }).click();
   await page.getByLabel('Rule id').fill('acme-token');
   await page.getByLabel('Keywords').fill('acme');
-  await page.getByLabel('Regex').fill('acme-[0-9]+');
+  await page.getByLabel('Regex', { exact: true }).fill('acme-[0-9]+');
   await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
 }
 

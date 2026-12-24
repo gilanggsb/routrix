@@ -5,6 +5,7 @@
     type PrivacyCategories,
     type PrivacyCategory
   } from '../logic/privacy-pure';
+  import PrivacySection from './PrivacySection.svelte';
 
   interface Props {
     categories: PrivacyCategories;
@@ -15,39 +16,41 @@
   let { categories, busy, onchange }: Props = $props();
 </script>
 
-<div class="privacy-locked" data-testid="privacy-locked-credentials">
-  <div class="privacy-locked-row">
-    <span class="privacy-locked-label">
-      <Lock size={14} />
-      Routrix credentials
+<PrivacySection id="privacy-categories-heading" title="Category actions">
+  <div class="privacy-locked" data-testid="privacy-locked-credentials">
+    <div class="privacy-locked-row">
+      <span class="privacy-locked-label">
+        <Lock size={14} />
+        Routrix credentials
+      </span>
+      <span class="rx-badge off">Block (locked)</span>
+    </div>
+    <span class="rx-field-hint">
+      Routrix API keys and session tokens are always blocked. This cannot be changed or disabled.
     </span>
-    <span class="rx-badge off">Block (locked)</span>
   </div>
-  <span class="rx-field-hint">
-    Routrix API keys and session tokens are always blocked. This cannot be changed or disabled.
-  </span>
-</div>
 
-<fieldset class="privacy-categories" disabled={busy}>
-  <legend class="privacy-legend">Category actions</legend>
-  <div class="privacy-category-grid">
-    {#each PRIVACY_CATEGORY_META as item}
-      <div class="rx-field privacy-category-item">
-        <label for={`privacy-cat-${item.id}`}>{item.label}</label>
-        <select
-          id={`privacy-cat-${item.id}`}
-          value={categories[item.id]}
-          onchange={(e) => onchange(item.id, (e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="log_only">Log only</option>
-          <option value="redact">Redact</option>
-          <option value="block">Block</option>
-        </select>
-        <span class="rx-field-hint">{item.description}</span>
-      </div>
-    {/each}
-  </div>
-</fieldset>
+  <fieldset class="privacy-categories" disabled={busy}>
+    <legend class="privacy-legend">Other categories</legend>
+    <div class="privacy-category-grid">
+      {#each PRIVACY_CATEGORY_META as item}
+        <div class="rx-field privacy-category-item">
+          <label for={`privacy-cat-${item.id}`}>{item.label}</label>
+          <select
+            id={`privacy-cat-${item.id}`}
+            value={categories[item.id]}
+            onchange={(e) => onchange(item.id, (e.currentTarget as HTMLSelectElement).value)}
+          >
+            <option value="log_only">Log only</option>
+            <option value="redact">Redact</option>
+            <option value="block">Block</option>
+          </select>
+          <span class="rx-field-hint">{item.description}</span>
+        </div>
+      {/each}
+    </div>
+  </fieldset>
+</PrivacySection>
 
 <style>
   .privacy-locked {

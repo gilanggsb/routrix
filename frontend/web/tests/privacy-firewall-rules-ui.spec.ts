@@ -45,7 +45,7 @@ test('custom rule form blocks a short keyword and shows the server error under t
   await page.getByRole('button', { name: 'Add rule' }).click();
   await page.getByLabel('Rule id').fill('acme-token');
   await page.getByLabel('Keywords').fill('ab');
-  await page.getByLabel('Regex').fill('acme-[0-9]+');
+  await page.getByLabel('Regex', { exact: true }).fill('acme-[0-9]+');
   await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('3 to 100 characters');
 
@@ -67,9 +67,9 @@ test('custom rule dialog rejects a broken regex on the server and stays open', a
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Rule id').fill('acme-token');
   await dialog.getByLabel('Keywords').fill('acme');
-  await dialog.getByLabel('Regex').fill('acme_[');
+  await dialog.getByLabel('Regex', { exact: true }).fill('acme_[');
   await dialog.getByRole('button', { name: 'Add rule' }).click();
-  const regex = dialog.getByLabel('Regex');
+  const regex = dialog.getByLabel('Regex', { exact: true });
   await expect(dialog.getByRole('alert')).toHaveCount(1);
   await expect(dialog.getByRole('alert')).toContainText('regex does not compile');
   await expect(regex).toHaveAttribute('aria-invalid', 'true');
@@ -79,7 +79,7 @@ test('custom rule dialog rejects a broken regex on the server and stays open', a
     { text: '', rules: [expect.objectContaining({ id: 'acme-token', regex: 'acme_[' })] }
   ]);
 
-  await dialog.getByLabel('Regex').fill('acme_[0-9]+');
+  await dialog.getByLabel('Regex', { exact: true }).fill('acme_[0-9]+');
   await dialog.getByRole('button', { name: 'Add rule' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-rule-id="acme-token"]')).toBeVisible();

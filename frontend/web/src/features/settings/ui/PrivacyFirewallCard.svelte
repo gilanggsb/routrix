@@ -7,13 +7,13 @@
   import type { PrivacyFindings } from '../services/privacy-findings-api';
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
-  import PrivacyFirewallHeader from './PrivacyFirewallHeader.svelte';
   import PrivacyGuardFailure from './PrivacyGuardFailure.svelte';
   import PrivacyRuleActions from './PrivacyRuleActions.svelte';
   import PrivacySaveBar from './PrivacySaveBar.svelte';
   import PrivacyRuleControls from './PrivacyRuleControls.svelte';
   import PrivacyModePresets from './PrivacyModePresets.svelte';
   import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
+  import PrivacySection from './PrivacySection.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
   import type { CustomRuleDraft, PrivacyFirewallConfig } from '../logic/privacy-pure';
@@ -50,9 +50,8 @@
   }
 </script>
 
-<section class="rx-card privacy-card" aria-labelledby="privacy-firewall-heading">
-  <PrivacyFirewallHeader mode={initialValues.mode} />
-
+<!-- Page-level landmark. The tabs and section cards sit directly on the page. -->
+<div class="privacy-root" role="region" aria-label="Privacy Firewall">
   {#if loading}
     <p class="rx-muted">Loading privacy firewall settings…</p>
   {:else}
@@ -64,7 +63,7 @@
 
     <PrivacyTabs active={tab} onselect={ontabchange} />
 
-    <form class="settings-form privacy-form" onsubmit={card.handleSaveCategories}>
+    <form class="privacy-form" onsubmit={card.handleSaveCategories}>
       <div
         class="privacy-panel"
         role="tabpanel"
@@ -86,17 +85,17 @@
           {busy}
           serverError={card.controlError}
           onchange={card.handleControlsChange}
-        />
-
-        <PrivacyRuleActions
-          rows={card.draftActionRows}
-          {busy}
-          problem={card.actionProblem}
-          serverReason={card.controlError?.field === 'ruleActions' ? card.controlError.reason : ''}
-          onadd={card.addActionRow}
-          onremove={card.removeActionRow}
-          onupdate={card.updateActionRow}
-        />
+        >
+          <PrivacyRuleActions
+            rows={card.draftActionRows}
+            {busy}
+            problem={card.actionProblem}
+            serverReason={card.controlError?.field === 'ruleActions' ? card.controlError.reason : ''}
+            onadd={card.addActionRow}
+            onremove={card.removeActionRow}
+            onupdate={card.updateActionRow}
+          />
+        </PrivacyRuleControls>
 
         <PrivacyGuardFailure value={card.draftGuard} {busy} onchange={card.setGuardFailure} />
       </div>
@@ -111,6 +110,7 @@
         <CustomRulesEditor
           bind:this={editor}
           rules={card.draftRules}
+          categories={card.draftCategories}
           {busy}
           errorRuleId={card.shownRuleId}
           errorText={card.shownRuleError}
@@ -131,13 +131,19 @@
     </form>
 
     <div
-      class="privacy-panel privacy-test"
+      class="privacy-panel"
       role="tabpanel"
       id="privacy-panel-test"
       aria-labelledby="privacy-tab-test"
       hidden={tab !== 'test'}
     >
-      <PrivacyTestText rules={card.draftRules} onmakerule={(draft) => void makeRule(draft)} />
+      <PrivacySection
+        id="privacy-test-heading"
+        title="Test text"
+        hint="Paste a prompt to see what the firewall would find with your current rules."
+      >
+        <PrivacyTestText rules={card.draftRules} onmakerule={(draft) => void makeRule(draft)} />
+      </PrivacySection>
     </div>
 
     <div
@@ -154,7 +160,7 @@
       />
     </div>
   {/if}
-</section>
+</div>
 
 <PrivacyModeChangeDialog
   open={card.modeDialogOpen}
@@ -165,7 +171,7 @@
 />
 
 <style>
-  .privacy-card {
+  .privacy-root {
     min-width: 0;
   }
 
@@ -175,7 +181,8 @@
   }
 
   .privacy-form {
-    max-width: 42rem;
+    display: grid;
+    gap: 1.25rem;
     min-width: 0;
   }
 
@@ -185,11 +192,7 @@
 
   .privacy-panel {
     display: grid;
-    gap: 1rem;
+    gap: 1.25rem;
     min-width: 0;
-  }
-
-  .privacy-test {
-    max-width: 42rem;
   }
 </style>

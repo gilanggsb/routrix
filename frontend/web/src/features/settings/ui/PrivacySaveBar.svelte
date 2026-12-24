@@ -44,29 +44,39 @@
 
 <style>
   .save-bar {
-    display: grid;
-    gap: 0.65rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    align-items: center;
+    justify-content: space-between;
     min-width: 0;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--rx-border);
+    border-radius: 0.85rem;
+    background: var(--rx-surface-solid);
   }
 
   .save-bar.sticky {
     position: sticky;
     bottom: 0;
     z-index: 5;
-    padding: 0.75rem 0.85rem;
-    border: 1px solid var(--rx-border-strong);
-    border-radius: 0.85rem;
-    background: var(--rx-surface-solid);
+    border-color: var(--rx-border-strong);
     box-shadow: 0 -0.5rem 1.5rem rgba(0, 0, 0, 0.35);
   }
 
   .save-error {
+    flex: 1 0 100%;
     margin: 0;
     overflow-wrap: anywhere;
   }
 
   .save-status {
+    flex: 1 1 14rem;
     margin: 0;
+  }
+
+  .save-bar .privacy-actions {
+    margin-left: auto;
   }
 
   @media (max-width: 640px) {
@@ -75,6 +85,7 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 0.55rem;
       width: 100%;
+      margin-left: 0;
     }
 
     .save-bar .privacy-actions .rx-btn {

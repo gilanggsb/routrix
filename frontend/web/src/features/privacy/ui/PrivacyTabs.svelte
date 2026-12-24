@@ -12,6 +12,13 @@
 
   let { active, onselect }: Props = $props();
 
+  // The bar scrolls on narrow screens. Keep the active tab in view, also after a hash load.
+  $effect(() => {
+    document
+      .getElementById(`privacy-tab-${active}`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+
   function handleKeydown(event: KeyboardEvent): void {
     const next = nextPrivacyTab(active, event.key);
     if (!next) return;

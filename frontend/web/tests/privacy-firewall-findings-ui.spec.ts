@@ -115,7 +115,7 @@ test('Findings tab renders data, switches range, and makes a rule from a prefix'
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Rule id')).toHaveValue('svc-tok-stg-key');
   await expect(dialog.getByLabel('Keywords')).toHaveValue('svc_tok_stg_');
-  await expect(dialog.getByLabel('Regex')).toHaveValue(/^svc_tok_stg_/);
+  await expect(dialog.getByLabel('Regex', { exact: true })).toHaveValue(/^svc_tok_stg_/);
 });
 
 test('Findings tab shows empty and error states', async ({ page }) => {

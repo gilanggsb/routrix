@@ -35,7 +35,7 @@ test('Make custom rule from a finding opens the dialog prefilled and saves', asy
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Rule id')).toHaveValue('wz-live-key');
   await expect(dialog.getByLabel('Keywords')).toHaveValue('wz_live_');
-  const regex = dialog.getByLabel('Regex');
+  const regex = dialog.getByLabel('Regex', { exact: true });
   await expect(regex).toHaveValue(/^wz_live_\[/);
   expect(await regex.inputValue()).not.toContain(VALUE);
 

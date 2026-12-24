@@ -88,9 +88,9 @@ test('client validation shows an error under the input and blocks the entry', as
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
 
-  const regex = card.getByLabel('Allowed patterns', { exact: true });
+  const regex = card.getByLabel('Regex patterns', { exact: true });
   await regex.fill('([unclosed');
-  await card.getByRole('button', { name: 'Add to allowed patterns' }).click();
+  await card.getByRole('button', { name: 'Add to regex patterns' }).click();
   const error = card.locator('#rule-controls-regex-error');
   await expect(error).toContainText('does not compile');
   await expect(regex).toHaveAttribute('aria-describedby', /rule-controls-regex-error/);
@@ -106,10 +106,10 @@ test('a server field error shows under the matching input', async ({ page }) => 
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
 
-  await card.getByLabel('Allowed patterns', { exact: true }).fill('^abc$');
-  await card.getByLabel('Allowed patterns', { exact: true }).press('Enter');
+  await card.getByLabel('Regex patterns', { exact: true }).fill('^abc$');
+  await card.getByLabel('Regex patterns', { exact: true }).press('Enter');
   await card.getByRole('button', { name: 'Save privacy settings' }).click();
   const error = card.locator('#rule-controls-regex-error');
   await expect(error).toHaveText('invalid regex');
-  await expect(card.getByLabel('Allowed patterns', { exact: true })).toHaveAttribute('aria-describedby', /rule-controls-regex-error/);
+  await expect(card.getByLabel('Regex patterns', { exact: true })).toHaveAttribute('aria-describedby', /rule-controls-regex-error/);
 });

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { MODE_PRESETS, modeBannerText, type PrivacyMode } from '../logic/privacy-pure';
+  import PrivacyModeBadge from './PrivacyModeBadge.svelte';
+  import PrivacySection from './PrivacySection.svelte';
 
   interface Props {
     mode: PrivacyMode;
@@ -13,14 +15,18 @@
   let banner = $derived(modeBannerText(mode));
 </script>
 
-<div class="presets-block">
-  <div>
-    <h3 class="presets-title">Mode preset</h3>
-    <p class="rx-muted presets-hint">
-      Pick a starting point. You can still change each category below. Changing the mode asks for
-      confirmation.
-    </p>
-  </div>
+{#if banner}
+  <div class="rx-banner privacy-warning" class:error={mode === 'block'} role="note">{banner}</div>
+{/if}
+
+<PrivacySection
+  id="privacy-mode-heading"
+  title="Mode preset"
+  hint="Pick a starting point. You can still change each category below. Changing the mode asks for confirmation."
+>
+  {#snippet aside()}
+    <PrivacyModeBadge {mode} />
+  {/snippet}
 
   <div class="presets" role="group" aria-label="Firewall mode">
     {#each MODE_PRESETS as preset (preset.mode)}
@@ -40,31 +46,12 @@
       <span>Credentials block, secrets and PII redact, IP log only.</span>
     </button>
   </div>
-
-  {#if banner}
-    <div class="rx-banner privacy-warning" class:error={mode === 'block'} role="note">{banner}</div>
-  {/if}
-</div>
+</PrivacySection>
 
 <style>
-  .presets-block {
-    display: grid;
-    gap: 0.85rem;
-    min-width: 0;
-  }
-
-  .presets-title {
-    margin: 0 0 0.25rem;
-    font-size: 0.95rem;
-  }
-
-  .presets-hint {
-    margin: 0;
-  }
-
   .presets {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     gap: 0.65rem;
   }
 
@@ -81,7 +68,6 @@
     color: var(--rx-text-soft);
     text-align: left;
     cursor: pointer;
-    overflow-wrap: anywhere;
   }
 
   .preset b {
@@ -115,18 +101,6 @@
 
   .privacy-warning {
     margin: 0;
-    overflow-wrap: anywhere;
-  }
-
-  @media (max-width: 900px) {
-    .presets {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
-  @media (max-width: 420px) {
-    .presets {
-      grid-template-columns: minmax(0, 1fr);
-    }
+    overflow-wrap: break-word;
   }
 </style>

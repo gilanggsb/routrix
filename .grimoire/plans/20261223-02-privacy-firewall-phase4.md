@@ -169,7 +169,7 @@ _Run or resume: read `references/plan-execute.md`._
 All tasks done. Final check passed: `make test-rust` 2x 1675/0, e2e via ROUTRIX_E2E_PORT ok, unit 219, check 0 errors, build, cargo deny, build --locked.
 Named exceptions: keys/repo.rs 395 lines (T3/T4 load + set privacy policy); generic-password, github-legacy-oauth-client-id/-secret and generic-api-key stay log_only (T15, option A); T4 uses the existing PUT route, not PATCH.
 
-### [ ] T19. Privacy page layout matches the approved mockup (follow-up, 2026-12-24)
+### [x] T19. Privacy page layout matches the approved mockup (follow-up, 2026-12-24)
 
 - CODER: native · UI only, no behavior change
 - Why: T8 reused the old PrivacyFirewallCard inside the page, so Policy, Custom rules and Test text keep the old card wrapper, a ~690 px column and the old list layout.
