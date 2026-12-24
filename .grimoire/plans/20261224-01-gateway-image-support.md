@@ -15,7 +15,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Out of scope:** PDF, audio, files; fetching URLs; per-model vision override in the UI/DB; firewall image rule; the `401 dashboard auth denied` issue with both auth headers.
 **Security:** (1) Base64 leaks to logs, usage, details, monitoring or debug: covered by T7. (2) Privacy walk skips text next to an image, or a custom regex rewrites base64 and corrupts it: covered by T5. (3) Body limit to 128 MiB raises memory per request: covered by T6 (limit test, privacy pipeline clones only text).
 **Created:** 2026-12-24 21:31 WIB
-**Updated:** 2026-12-24 21:31 WIB
+**Updated:** 2026-12-25 WIB
 
 Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 
@@ -123,6 +123,8 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Verify: `grep -n "no images are sent" docs/` -> no match.
 
 ### [ ] T10. Full run and live check
+
+- Progress: `make test-rust` exit 0 (server lib 838 passed x2, 0 failed). Clippy `-D warnings`: 47 errors, same count as base d30b848, none new. Live check waits on the user.
 
 - Waits on: T1-T9
 - Read first: none: verification only
