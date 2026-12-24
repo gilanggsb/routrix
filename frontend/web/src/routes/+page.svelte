@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ArrowRight, Waypoints } from '@lucide/svelte';
+  import { ArrowRight } from '@lucide/svelte';
+  import RoutrixMark from '../lib/components/RoutrixMark.svelte';
   import { APP_ROUTES } from '../lib/routes';
   import RouteDiagram from './RouteDiagram.svelte';
   import './home.css';
@@ -26,7 +27,7 @@
     <header class="home-topbar">
       <div class="home-brand">
         <span class="home-brand-mark" aria-hidden="true">
-          <Waypoints size={18} />
+          <RoutrixMark size={20} />
         </span>
         <span class="home-brand-name">Routrix</span>
       </div>
