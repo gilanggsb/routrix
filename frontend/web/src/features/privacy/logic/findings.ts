@@ -39,6 +39,8 @@ export interface BarRow {
   /** Text for screen readers. */
   summary: string;
   deleted?: boolean;
+  /** Rule category. Set on rule rows only. */
+  category?: string;
 }
 
 function n(value: unknown): number {
@@ -79,7 +81,7 @@ export function summarizeSplit(label: string, split: Split): string {
 }
 
 function buildRows(
-  items: ReadonlyArray<{ key: string; label: string; split: Split; deleted?: boolean }>
+  items: ReadonlyArray<{ key: string; label: string; split: Split; deleted?: boolean; category?: string }>
 ): BarRow[] {
   const max = items.reduce((m, item) => Math.max(m, item.split.total), 0);
   return items.map((item) => ({
@@ -90,7 +92,8 @@ function buildRows(
     widthPct: scalePct(item.split.total, max),
     segments: segmentsOf(item.split),
     summary: summarizeSplit(item.label, item.split),
-    deleted: item.deleted
+    deleted: item.deleted,
+    category: item.category
   }));
 }
 
@@ -116,12 +119,17 @@ export function categoryRows(
 
 /** Top rules, highest first, cut to `limit`. */
 export function ruleRows(
-  topRules: ReadonlyArray<SplitInput & { ruleId?: string }> | null | undefined,
+  topRules: ReadonlyArray<SplitInput & { ruleId?: string; category?: string }> | null | undefined,
   limit = TOP_RULES_SHOWN
 ): BarRow[] {
   const items = (topRules ?? [])
     .filter((rule) => !!rule.ruleId)
-    .map((rule) => ({ key: rule.ruleId as string, label: rule.ruleId as string, split: toSplit(rule) }))
+    .map((rule) => ({
+      key: rule.ruleId as string,
+      label: rule.ruleId as string,
+      split: toSplit(rule),
+      category: rule.category
+    }))
     .sort((a, b) => b.split.total - a.split.total)
     .slice(0, limit);
   return buildRows(items);

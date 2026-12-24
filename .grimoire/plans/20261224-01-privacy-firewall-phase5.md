@@ -114,7 +114,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: round trips in stream and non-stream for each variant; a near-miss id not in the map stays as is.
 - Verify: `make test-rust` -> pass
 
-### [ ] T9. Findings shortcut for noisy rules
+### [x] T9. Findings shortcut for noisy rules
 
 - Waits on: none · CODER: native
 - Files: features/privacy/ui findings top-rules table (action menu), logic helper (new), unit test

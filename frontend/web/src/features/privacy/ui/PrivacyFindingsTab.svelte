@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import FindingsBars from './FindingsBars.svelte';
+  import FindingsRulesCard from './FindingsRulesCard.svelte';
   import FindingsKpis from './FindingsKpis.svelte';
   import FindingsDaily from './FindingsDaily.svelte';
   import FindingsPrefixes from './FindingsPrefixes.svelte';
+  import type { RuleShortcutKind } from '../logic/rule-shortcut';
   import {
     FINDINGS_RANGES,
     apiKeyRows,
@@ -16,6 +18,7 @@
     type FindingsDays
   } from '../logic/findings';
   import type { CustomRuleDraft } from '../../settings/logic/privacy-rules';
+  import type { PrivacyFirewallConfig } from '../../settings/logic/privacy-types';
   import {
     fetchPrivacyFindings,
     type PrivacyFindings
@@ -26,9 +29,24 @@
     onloaded: (days: FindingsDays, data: PrivacyFindings | null) => void;
     ongotopolicy: () => void;
     onmakerule: (draft: CustomRuleDraft) => void;
+    /** Saved policy. The rule shortcuts read it to show what a rule already does. */
+    policy: PrivacyFirewallConfig;
+    busy: boolean;
+    /** Unsaved edits on other tabs. A shortcut save discards them. */
+    unsavedCount: number;
+    /** Save one rule shortcut through the normal save flow. */
+    onruleshortcut: (ruleId: string, kind: RuleShortcutKind) => Promise<boolean>;
   }
 
-  let { onloaded, ongotopolicy, onmakerule }: Props = $props();
+  let {
+    onloaded,
+    ongotopolicy,
+    onmakerule,
+    policy,
+    busy,
+    unsavedCount,
+    onruleshortcut
+  }: Props = $props();
 
   let days = $state<FindingsDays>(7);
   let status = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -133,7 +151,13 @@
     <div class="two">
       <section class="rx-card" aria-labelledby="findings-rules-heading">
         <h3 id="findings-rules-heading">Top rules <span class="rx-muted">(top 8)</span></h3>
-        <FindingsBars rows={rules} label="Findings per rule" stacked mono />
+        <FindingsRulesCard
+          rows={rules}
+          {policy}
+          {busy}
+          {unsavedCount}
+          {onruleshortcut}
+        />
       </section>
       <section class="rx-card" aria-labelledby="findings-keys-heading">
         <h3 id="findings-keys-heading">By API key</h3>

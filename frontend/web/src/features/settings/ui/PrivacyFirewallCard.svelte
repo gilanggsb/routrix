@@ -5,6 +5,7 @@
   import NerSection from '../../privacy/ui/NerSection.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
   import type { FindingsDays } from '../../privacy/logic/findings';
+  import { applyRuleShortcut, type RuleShortcutKind } from '../../privacy/logic/rule-shortcut';
   import type { PrivacyFindings } from '../services/privacy-findings-api';
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
@@ -46,6 +47,13 @@
     errorMsg: () => errorMsg,
     onsave: (config) => onsave(config)
   });
+
+  // Findings shortcut: add one ruleActions or disabledRules entry to the saved policy and save.
+  async function saveRuleShortcut(ruleId: string, kind: RuleShortcutKind): Promise<boolean> {
+    const next = applyRuleShortcut(initialValues, ruleId, kind);
+    if (!next.config) return false;
+    return onsave(next.config);
+  }
 
   // The editor stays mounted while its tab is hidden, so the dialog opens after the switch.
   async function makeRule(draft: CustomRuleDraft): Promise<void> {
@@ -165,6 +173,10 @@
         onloaded={onfindings}
         ongotopolicy={() => ontabchange('policy')}
         onmakerule={(draft) => void makeRule(draft)}
+        policy={initialValues}
+        {busy}
+        unsavedCount={card.unsavedCount}
+        onruleshortcut={saveRuleShortcut}
       />
     </div>
   {/if}
