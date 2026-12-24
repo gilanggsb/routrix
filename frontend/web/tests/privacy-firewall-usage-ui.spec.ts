@@ -17,7 +17,7 @@ test('request details privacy badges match DESIGN.md tones and fit 390 px and 14
         data: {
           privacy: {
             mode: 'block',
-            findings: { 'credential:routrix-known-credential': 1, 'email:regex': 2 },
+            findings: { 'credential:routrix-known-credential': 1, 'email:regex': 2, 'secret:catalog-github-pat': 1 },
             blocked: true,
             scanMs: 3
           }
@@ -63,9 +63,13 @@ test('request details privacy badges match DESIGN.md tones and fit 390 px and 14
 
   const blockedRow = page.locator('tbody tr', { hasText: 'det-blocked' });
   const blockedBadge = blockedRow.locator('.privacy-badge');
-  await expect(blockedBadge).toHaveText('Blocked · 3');
+  await expect(blockedBadge).toHaveText('Blocked · 4');
   await expect(blockedBadge).not.toHaveClass(/\b(ok|redacted|off)\b/);
   expect(await readBadgeColors(blockedBadge)).toEqual(BADGE_COLORS.danger);
+  const labels = blockedRow.getByTestId('privacy-finding-labels');
+  await expect(labels).toContainText('Catalog · github-pat');
+  await expect(labels).toContainText('Email');
+  await expect(labels).toContainText('credential:routrix-known-credential');
 
   const loggedRow = page.locator('tbody tr', { hasText: 'det-logged' });
   const loggedBadge = loggedRow.locator('.privacy-badge');

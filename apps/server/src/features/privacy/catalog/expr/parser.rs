@@ -3,7 +3,7 @@
 use super::Unsupported;
 use super::ast::{BinOp, Field, Node, tree_depth};
 use super::calls::build_call;
-use super::lexer::{Tok, lex};
+use super::lexer::{Tok, lex, symbol_op};
 use super::pattern::compile as compile_regex;
 
 /// Deepest nesting (parens, calls, chains) a filter may have.
@@ -171,21 +171,34 @@ impl Parser {
         let mut node = self.parse_primary()?;
         loop {
             if self.eat(&Tok::LBracket) {
-                if self.peek() == Some(&Tok::Colon) {
-                    return Err(Unsupported::new("slices are not supported"));
-                }
-                let index = self.parse_expr()?;
-                if self.peek() == Some(&Tok::Colon) {
-                    return Err(Unsupported::new("slices are not supported"));
-                }
-                self.expect(&Tok::RBracket)?;
-                node = Node::Index(Box::new(node), Box::new(index));
+                node = self.parse_index_or_slice(node)?;
             } else if self.peek() == Some(&Tok::Dot) {
                 return Err(Unsupported::new("member access is not supported"));
             } else {
                 return Ok(node);
             }
         }
+    }
+
+    /// After `[`: `[i]`, `[a:b]`, `[a:]`, `[:b]` or `[:]`.
+    fn parse_index_or_slice(&mut self, obj: Node) -> Result<Node, Unsupported> {
+        let from = self.parse_opt(&Tok::Colon)?;
+        if !self.eat(&Tok::Colon) {
+            self.expect(&Tok::RBracket)?;
+            let index = from.ok_or_else(|| Unsupported::new("empty index"))?;
+            return Ok(Node::Index(Box::new(obj), index));
+        }
+        let to = self.parse_opt(&Tok::RBracket)?;
+        self.expect(&Tok::RBracket)?;
+        Ok(Node::Slice(Box::new(obj), from, to))
+    }
+
+    /// An expression, or `None` when the next token is `stop`.
+    fn parse_opt(&mut self, stop: &Tok) -> Result<Option<Box<Node>>, Unsupported> {
+        if self.peek() == Some(stop) {
+            return Ok(None);
+        }
+        self.parse_expr().map(|n| Some(Box::new(n)))
     }
 
     fn parse_primary(&mut self) -> Result<Node, Unsupported> {
@@ -256,6 +269,11 @@ impl Parser {
             "secret" => Ok(Node::Field(Field::Secret)),
             "match" => Ok(Node::Field(Field::Match)),
             "line" => Ok(Node::Field(Field::Line)),
+            "fragment_raw" => Ok(Node::Field(Field::FragmentRaw)),
+            "match_start_idx" => Ok(Node::Field(Field::MatchStart)),
+            "match_end_idx" => Ok(Node::Field(Field::MatchEnd)),
+            "match_line_start_idx" => Ok(Node::Field(Field::LineStart)),
+            "match_line_end_idx" => Ok(Node::Field(Field::LineEnd)),
             "captures" => Ok(Node::Capture(self.parse_key()?)),
             other => Err(Unsupported::new(format!(
                 "unsupported finding field `{other}`"
@@ -266,21 +284,5 @@ impl Parser {
     fn parse_attributes(&mut self) -> Result<Node, Unsupported> {
         self.parse_key()?;
         Ok(Node::Attr)
-    }
-}
-
-fn symbol_op(tok: &Tok, level: u8) -> Option<BinOp> {
-    match (level, tok) {
-        (0, Tok::Or) => Some(BinOp::Or),
-        (1, Tok::And) => Some(BinOp::And),
-        (2, Tok::Eq) => Some(BinOp::Eq),
-        (2, Tok::Ne) => Some(BinOp::Ne),
-        (2, Tok::Lt) => Some(BinOp::Lt),
-        (2, Tok::Le) => Some(BinOp::Le),
-        (2, Tok::Gt) => Some(BinOp::Gt),
-        (2, Tok::Ge) => Some(BinOp::Ge),
-        (3, Tok::Plus) => Some(BinOp::Add),
-        (3, Tok::Minus) => Some(BinOp::Sub),
-        _ => None,
     }
 }

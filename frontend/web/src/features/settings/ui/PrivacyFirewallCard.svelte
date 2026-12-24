@@ -1,23 +1,40 @@
 <script lang="ts">
-  import { Save, Sparkles } from '@lucide/svelte';
+  import { tick } from 'svelte';
+  import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
+  import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
+  import type { PrivacyTabId } from '../../privacy/logic/tabs';
+  import type { FindingsDays } from '../../privacy/logic/findings';
+  import type { PrivacyFindings } from '../services/privacy-findings-api';
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
-  import PrivacyFirewallHeader from './PrivacyFirewallHeader.svelte';
+  import PrivacyGuardFailure from './PrivacyGuardFailure.svelte';
+  import PrivacyRuleActions from './PrivacyRuleActions.svelte';
+  import PrivacySaveBar from './PrivacySaveBar.svelte';
   import PrivacyRuleControls from './PrivacyRuleControls.svelte';
+  import PrivacyModePresets from './PrivacyModePresets.svelte';
   import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
+  import PrivacySection from './PrivacySection.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
-  import type { PrivacyFirewallConfig } from '../logic/privacy-pure';
+  import {
+    effectivePrivacyPreset,
+    type CustomRuleDraft,
+    type PrivacyFirewallConfig
+  } from '../logic/privacy-pure';
 
   interface Props {
     initialValues: PrivacyFirewallConfig;
     loading: boolean;
     busy: boolean;
     errorMsg: string;
+    tab: PrivacyTabId;
+    ruleCounts?: Record<string, number> | null;
+    ontabchange: (id: PrivacyTabId) => void;
+    onfindings?: (days: FindingsDays, data: PrivacyFindings | null) => void;
     onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
   }
 
-  let { initialValues, loading, busy, errorMsg, onsave }: Props = $props();
+  let { initialValues, loading, busy, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
 
   // Draft state and actions live in the state module. "Make custom rule" in the Test text
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
@@ -28,97 +45,127 @@
     errorMsg: () => errorMsg,
     onsave: (config) => onsave(config)
   });
+
+  // The editor stays mounted while its tab is hidden, so the dialog opens after the switch.
+  async function makeRule(draft: CustomRuleDraft): Promise<void> {
+    ontabchange('rules');
+    await tick();
+    editor?.openDraft(draft);
+  }
 </script>
 
-<section class="rx-card privacy-card" aria-labelledby="privacy-firewall-heading">
-  <PrivacyFirewallHeader mode={initialValues.mode} />
-
+<!-- Page-level landmark. The tabs and section cards sit directly on the page. -->
+<div class="privacy-root" role="region" aria-label="Privacy Firewall">
   {#if loading}
     <p class="rx-muted">Loading privacy firewall settings…</p>
   {:else}
-    {#if card.showWarning}
-      <div
-        class="rx-banner privacy-warning"
-        class:error={initialValues.mode === 'block'}
-        role="note"
-      >
-        Prompts are scanned and findings are recorded without values. Each category follows its own action, in every mode except Off: Redact swaps values for placeholders and restores them in the response, Block rejects requests that contain sensitive data, and Log only leaves the request unchanged.
-      </div>
-    {/if}
-
-    {#if errorMsg}
+    {#if errorMsg && tab !== 'policy' && tab !== 'rules'}
       <div class="rx-banner error privacy-error" role="alert">
         {errorMsg}
       </div>
     {/if}
 
-    <form class="settings-form privacy-form" onsubmit={card.handleSaveCategories}>
-      <div class="rx-field">
-        <label for="privacy-mode-select">Firewall mode</label>
-        <select
-          id="privacy-mode-select"
-          value={initialValues.mode}
-          disabled={busy}
-          onchange={card.handleModeSelectChange}
+    <PrivacyTabs active={tab} onselect={ontabchange} />
+
+    <form class="privacy-form" onsubmit={card.handleSaveCategories}>
+      <div
+        class="privacy-panel"
+        role="tabpanel"
+        id="privacy-panel-policy"
+        aria-labelledby="privacy-tab-policy"
+        hidden={tab !== 'policy'}
+      >
+        <PrivacyModePresets
+          mode={initialValues.mode}
+          preset={effectivePrivacyPreset(initialValues.mode, initialValues.categories)}
+          {busy}
+          onselect={card.selectMode}
+          onrecommended={card.applyRecommendedPreset}
+        />
+
+        <PrivacyCategoryGrid categories={card.draftCategories} {busy} onchange={card.updateCategory} />
+
+        <PrivacyRuleControls
+          controls={card.draftControls}
+          {busy}
+          serverError={card.controlError}
+          onchange={card.handleControlsChange}
         >
-          <option value="off">Off — do not scan prompts</option>
-          <option value="log_only">Log only — categories follow their own action</option>
-          <option value="redact">Redact — hide values from the provider</option>
-          <option value="block">Block — reject sensitive data</option>
-        </select>
-        <span class="rx-field-hint">
-          Changing the mode asks for confirmation before saving.
-        </span>
+          <PrivacyRuleActions
+            rows={card.draftActionRows}
+            {busy}
+            problem={card.actionProblem}
+            serverReason={card.controlError?.field === 'ruleActions' ? card.controlError.reason : ''}
+            onadd={card.addActionRow}
+            onremove={card.removeActionRow}
+            onupdate={card.updateActionRow}
+          />
+        </PrivacyRuleControls>
+
+        <PrivacyGuardFailure value={card.draftGuard} {busy} onchange={card.setGuardFailure} />
       </div>
 
-      <PrivacyCategoryGrid categories={card.draftCategories} {busy} onchange={card.updateCategory} />
-
-      <CustomRulesEditor
-        bind:this={editor}
-        rules={card.draftRules}
-        {busy}
-        errorRuleId={card.shownRuleId}
-        errorText={card.shownRuleError}
-        onchange={card.handleRulesChange}
-      />
-
-      <PrivacyRuleControls
-        controls={card.draftControls}
-        {busy}
-        serverError={card.controlError}
-        onchange={card.handleControlsChange}
-      />
-
-      {#if card.rulesError && card.rulesErrorId === null}
-        <div class="rx-banner error privacy-error" role="alert">{card.rulesError}</div>
-      {/if}
-
-      {#if card.presetNotice}
-        <p class="rx-muted privacy-preset-note" role="status">{card.presetNotice}</p>
-      {/if}
-
-      <div class="rx-actions privacy-actions">
-        <button class="rx-btn" type="submit" disabled={busy}>
-          <Save size={15} />
-          <span>Save privacy settings</span>
-        </button>
-        <button
-          class="rx-btn secondary"
-          type="button"
-          disabled={busy}
-          onclick={card.applyRecommendedPreset}
-        >
-          <Sparkles size={15} />
-          <span>Recommended</span>
-        </button>
+      <div
+        class="privacy-panel"
+        role="tabpanel"
+        id="privacy-panel-rules"
+        aria-labelledby="privacy-tab-rules"
+        hidden={tab !== 'rules'}
+      >
+        <CustomRulesEditor
+          bind:this={editor}
+          rules={card.draftRules}
+          categories={card.draftCategories}
+          {busy}
+          errorRuleId={card.shownRuleId}
+          errorText={card.shownRuleError}
+          counts={ruleCounts}
+          onchange={card.handleRulesChange}
+        />
       </div>
+
+      {#if tab === 'policy' || tab === 'rules'}
+        <PrivacySaveBar
+          {busy}
+          unsavedCount={card.unsavedCount}
+          errorMsg={errorMsg || (card.rulesErrorId === null ? card.rulesError : '')}
+          note={card.actionProblem ? 'Fix the rule action to save.' : card.presetNotice}
+          ondiscard={card.discardChanges}
+        />
+      {/if}
     </form>
 
-    <div class="privacy-test">
-      <PrivacyTestText rules={card.draftRules} onmakerule={(draft) => editor?.openDraft(draft)} />
+    <div
+      class="privacy-panel"
+      role="tabpanel"
+      id="privacy-panel-test"
+      aria-labelledby="privacy-tab-test"
+      hidden={tab !== 'test'}
+    >
+      <PrivacySection
+        id="privacy-test-heading"
+        title="Test text"
+        hint="Paste a prompt to see what the firewall would find with your current rules."
+      >
+        <PrivacyTestText rules={card.draftRules} onmakerule={(draft) => void makeRule(draft)} />
+      </PrivacySection>
+    </div>
+
+    <div
+      class="privacy-panel"
+      role="tabpanel"
+      id="privacy-panel-findings"
+      aria-labelledby="privacy-tab-findings"
+      hidden={tab !== 'findings'}
+    >
+      <PrivacyFindingsTab
+        onloaded={onfindings}
+        ongotopolicy={() => ontabchange('policy')}
+        onmakerule={(draft) => void makeRule(draft)}
+      />
     </div>
   {/if}
-</section>
+</div>
 
 <PrivacyModeChangeDialog
   open={card.modeDialogOpen}
@@ -129,49 +176,28 @@
 />
 
 <style>
-  .privacy-card {
+  .privacy-root {
     min-width: 0;
   }
 
-  .privacy-warning,
   .privacy-error {
     margin-bottom: 1rem;
     overflow-wrap: break-word;
   }
 
   .privacy-form {
-    max-width: 42rem;
+    display: grid;
+    gap: 1.25rem;
     min-width: 0;
   }
 
-  .privacy-test {
-    max-width: 42rem;
-    margin-top: 1.25rem;
-    padding-top: 1.25rem;
-    border-top: 1px solid var(--rx-border);
+  .privacy-panel[hidden] {
+    display: none;
   }
 
-  .privacy-form select {
-    width: 100%;
+  .privacy-panel {
+    display: grid;
+    gap: 1.25rem;
     min-width: 0;
-    box-sizing: border-box;
-  }
-
-  .privacy-preset-note {
-    margin: 0;
-  }
-
-  @media (max-width: 640px) {
-    .privacy-card .privacy-form .privacy-actions {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0.55rem;
-      width: 100%;
-    }
-
-    .privacy-card .privacy-form .privacy-actions .rx-btn {
-      width: 100%;
-      white-space: normal;
-    }
   }
 </style>

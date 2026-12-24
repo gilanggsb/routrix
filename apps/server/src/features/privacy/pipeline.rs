@@ -80,6 +80,7 @@ pub(super) fn run_pipeline(
         Err(error) => return failed_outcome(policy.mode, error, started),
     };
     let mut report = build_report(policy, &findings, started);
+    report.heuristic_prefixes = super::heuristic_prefix::collect(req, &findings);
     let mut map = RedactionMap::default();
     if report.blocked {
         return RedactionOutcome { report, map };
@@ -119,6 +120,7 @@ fn shadow_check(
         categories: std::collections::HashMap::new(),
         custom_rules: Vec::new(),
         controls: Default::default(),
+        on_guard_failure: Default::default(),
     };
     let mut copy = req.clone();
     match redact_and_check(&mut copy, findings, &shadow_policy, rules, known) {

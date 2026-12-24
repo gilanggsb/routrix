@@ -77,6 +77,18 @@
     min-width: 0;
   }
 
+  .rx-mobile-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    flex-shrink: 0;
+    border-radius: 0.45rem;
+    border: 1px solid rgba(120, 212, 255, 0.32);
+    background: var(--rx-input-bg);
+  }
+
   .rx-mobile-title {
     color: #fff;
     font-size: 1.02rem;
@@ -163,6 +175,28 @@
   .rx-error-toast {
     animation: none;
   }
+}
+
+.rx-brand-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.rx-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex-shrink: 0;
+  border-radius: 0.55rem;
+  border: 1px solid rgba(120, 212, 255, 0.32);
+  background: var(--rx-input-bg);
+}
+
+.rx-brand-copy {
+  min-width: 0;
 }
 
 .rx-brand strong {

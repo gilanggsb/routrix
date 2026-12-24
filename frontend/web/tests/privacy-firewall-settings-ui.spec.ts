@@ -15,8 +15,8 @@ test('settings privacy mode badge colors match DESIGN.md semantics', async ({ pa
   for (const entry of cases) {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await mockApi(page, { privacyMode: entry.mode });
-    await page.goto('/dashboard/settings');
-    await expect(page.getByRole('heading', { name: 'Privacy Firewall' })).toBeVisible();
+    await page.goto('/dashboard/privacy');
+    await expect(page.getByRole('heading', { name: 'Privacy', level: 1 })).toBeVisible();
 
     const badge = page
       .getByRole('region', { name: 'Privacy Firewall' })
@@ -34,8 +34,8 @@ test('settings page has no horizontal overflow at 390 px and 1440 px', async ({ 
   page.on('pageerror', (error) => errors.push(error.message));
 
   await mockApi(page, { privacyMode: 'block' });
-  await page.goto('/dashboard/settings');
-  await expect(page.getByRole('heading', { name: 'Privacy Firewall' })).toBeVisible();
+  await page.goto('/dashboard/privacy');
+  await expect(page.getByRole('heading', { name: 'Privacy', level: 1 })).toBeVisible();
 
   for (const width of [390, 1440]) {
     await assertNoHorizontalOverflow(page, width);

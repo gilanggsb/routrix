@@ -1,9 +1,13 @@
 mod cache;
 pub(crate) mod catalog;
 pub mod custom_rules;
+pub(crate) mod findings_api;
+mod findings_repo;
 pub mod guard;
 pub(crate) mod handlers;
 pub mod heuristic;
+mod heuristic_prefix;
+pub mod key_override;
 pub mod known;
 pub mod pii;
 mod pipeline;
@@ -11,6 +15,8 @@ pub mod policy;
 pub mod redact;
 mod report;
 pub mod restore;
+pub mod retention;
+pub(crate) mod rollup;
 pub mod rule_controls;
 pub mod rules;
 mod scan;
@@ -38,6 +44,8 @@ mod redact_tests;
 #[cfg(test)]
 mod restore_tests;
 #[cfg(test)]
+mod rollup_tests;
+#[cfg(test)]
 mod rule_controls_tests;
 #[cfg(test)]
 mod rules_tests;
@@ -45,6 +53,8 @@ mod rules_tests;
 mod stream_restore_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_id_tests;
 
 pub use guard::{GuardError, GuardReason};
 pub use pii::Detectors;

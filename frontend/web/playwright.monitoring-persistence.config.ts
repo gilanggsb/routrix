@@ -15,7 +15,7 @@ export default defineConfig({
       throw new Error('owned output directory unavailable');
     })(),
   use: {
-    baseURL: process.env.ROUTRIX_BASE_URL ?? 'http://127.0.0.1:20127',
+    baseURL: process.env.ROUTRIX_BASE_URL ?? `http://127.0.0.1:${process.env.ROUTRIX_E2E_PORT ?? '20127'}`,
     browserName: 'chromium',
     trace: 'off',
     screenshot: 'off',

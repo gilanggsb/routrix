@@ -5,14 +5,10 @@ use super::{Expr, FindingCtx, Tokenizer};
 use crate::features::privacy::catalog::catalog;
 
 /// Filters that stay unsupported on purpose. They run as log-only.
-/// Each needs `fragment_raw` or match offsets (not in `FindingCtx`), slices,
-/// `map`/`#` closures, or `fromBase64`.
-const EXPECTED_UNSUPPORTED: [&str; 8] = [
-    "box-api-access-token",
+/// `generic-api-key` needs a `map` closure with `#`, the mapbox rules need `fromBase64`
+/// and closures, and `upstash-developer-api-key.1` needs `fromBase64`.
+const EXPECTED_UNSUPPORTED: [&str; 4] = [
     "generic-api-key",
-    "generic-password",
-    "github-legacy-oauth-client-id",
-    "github-legacy-oauth-client-secret",
     "mapbox-api-token",
     "mapbox-secret-token",
     "upstash-developer-api-key.1",
@@ -33,6 +29,7 @@ fn ctx(secret: &str) -> FindingCtx {
         matched: format!("key = {secret}"),
         line: format!("key = {secret}"),
         captures: HashMap::new(),
+        ..FindingCtx::default()
     }
 }
 
@@ -138,8 +135,8 @@ fn unknown_function_is_unsupported() {
         r#"nope(finding["secret"])"#,
         r#"validate(finding["secret"])"#,
         r#"fromBase64(finding["secret"])"#,
-        r#"finding["fragment_raw"] contains "x""#,
-        r#"finding["secret"][1:2] == "x""#,
+        r#"finding["no_such_field"] contains "x""#,
+        r#"finding["secret"][:] matches y"#,
         "unknownVar",
         r#"matchesAny(finding["secret"], ["(unclosed"])"#,
         r#"finding["secret"] matches "[""#,
@@ -237,6 +234,14 @@ fn eval_never_panics() {
         r#"1 ? true : false"#,
         r#"!"x""#,
         r#"max() > 1"#,
+        r#"finding["secret"][99999:] == "a""#,
+        r#"finding["secret"][-99999:99999] == "a""#,
+        r#"finding["secret"][5:2] == "a""#,
+        r#"finding["secret"][1e300:] == "a""#,
+        r#"finding["secret"][0.5:] == "a""#,
+        r#"finding["fragment_raw"][finding["match_start_idx"]:99999] == "a""#,
+        r#"split(finding["secret"], ",")[1:99999] == []"#,
+        r#"1[0:1] == 1"#,
     ];
     for src in sources {
         // Unsupported at parse time is fine too. A panic is not.

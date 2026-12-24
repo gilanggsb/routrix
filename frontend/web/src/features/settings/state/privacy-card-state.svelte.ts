@@ -1,25 +1,34 @@
 import {
-  buildPrivacyFirewallPatch,
+  addRuleActionRow,
+  categoriesForMode,
+  buildDraftPayload,
   cancelModeChange,
-  cloneControls,
   controlErrorFromServer,
-  cloneCustomRules,
   clonePrivacyCategories,
+  countUnsavedChanges,
   defaultPrivacyFirewall,
+  draftsFromSaved,
+  effectivePrivacyPreset,
   getModeChangeCopy,
+  isGuardFailure,
   isPrivacyAction,
   isPrivacyMode,
   recommendedPrivacyPreset,
+  removeRuleActionRow,
   requestModeChange,
   ruleIdFromServerError,
-  shouldShowPrivacyWarning,
+  updateRuleActionRow,
   validateCustomRuleList,
+  validateRuleActionRows,
   type ModeChangeDialogState,
   type PrivacyControls,
   type PrivacyCategories,
   type PrivacyCategory,
   type PrivacyCustomRule,
-  type PrivacyFirewallConfig
+  type PrivacyFirewallConfig,
+  type PrivacyGuardFailure,
+  type RuleActionProblem,
+  type RuleActionRow
 } from '../logic/privacy-pure';
 
 export interface PrivacyCardDeps {
@@ -50,14 +59,26 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     disabledRules: [],
     allowlist: { literals: [], regex: [] }
   });
+  let draftActionRows = $state<RuleActionRow[]>([]);
+  let actionProblem = $state<RuleActionProblem | null>(null);
+  let draftGuard = $state<PrivacyGuardFailure>('fail_closed');
+
+  /** Put every draft back to the given saved values and clear draft errors. */
+  function loadDrafts(saved: PrivacyFirewallConfig) {
+    const drafts = draftsFromSaved(saved);
+    draftCategories = drafts.categories;
+    draftRules = drafts.rules;
+    draftControls = drafts.controls;
+    draftActionRows = drafts.actionRows;
+    draftGuard = drafts.guard;
+    actionProblem = null;
+    rulesError = '';
+    rulesErrorId = null;
+  }
 
   $effect(() => {
     const initialValues = deps.initialValues();
-    draftCategories = clonePrivacyCategories(initialValues.categories);
-    draftRules = cloneCustomRules(initialValues.customRules);
-    draftControls = cloneControls(initialValues);
-    rulesError = '';
-    rulesErrorId = null;
+    loadDrafts(initialValues);
     modeDialog = {
       open: false,
       currentMode: initialValues.mode,
@@ -67,7 +88,6 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     presetNotice = '';
   });
 
-  let showWarning = $derived(shouldShowPrivacyWarning(deps.initialValues().mode));
   let dialogCopy = $derived(modeDialog.pendingMode ? getModeChangeCopy(modeDialog.pendingMode) : null);
   // The server error names the rule it rejected, so show it under that rule.
   let serverRuleId = $derived(ruleIdFromServerError(deps.errorMsg()));
@@ -76,15 +96,49 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
 
   let controlError = $derived(controlErrorFromServer(deps.errorMsg()));
 
-  /** Payload for a save: the drafts, plus the stored rule actions that no UI edits yet. */
   function buildPayload(mode: PrivacyFirewallConfig['mode'], categories: PrivacyCategories) {
-    return buildPrivacyFirewallPatch({
-      mode,
-      categories,
-      customRules: draftRules,
-      ...cloneControls(draftControls),
-      ruleActions: deps.initialValues().ruleActions
-    }).privacyFirewall;
+    return buildDraftPayload(mode, categories, {
+      rules: draftRules,
+      controls: draftControls,
+      actionRows: draftActionRows,
+      guard: draftGuard
+    });
+  }
+
+  let unsavedCount = $derived(
+    countUnsavedChanges(
+      deps.initialValues(),
+      buildPayload(deps.initialValues().mode, draftCategories)
+    )
+  );
+
+  function handleActionRowsChange(next: RuleActionRow[]) {
+    presetNotice = '';
+    actionProblem = null;
+    draftActionRows = next;
+  }
+
+  function addActionRow() {
+    handleActionRowsChange(addRuleActionRow(draftActionRows));
+  }
+
+  function removeActionRow(index: number) {
+    handleActionRowsChange(removeRuleActionRow(draftActionRows, index));
+  }
+
+  function updateActionRow(index: number, patch: Partial<RuleActionRow>) {
+    handleActionRowsChange(updateRuleActionRow(draftActionRows, index, patch));
+  }
+
+  function setGuardFailure(value: string) {
+    if (!isGuardFailure(value)) return;
+    presetNotice = '';
+    draftGuard = value;
+  }
+
+  function discardChanges() {
+    loadDrafts(deps.initialValues());
+    presetNotice = '';
   }
 
   function handleControlsChange(next: PrivacyControls) {
@@ -96,7 +150,8 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     const problem = validateCustomRuleList(draftRules);
     rulesError = problem?.message ?? '';
     rulesErrorId = problem?.ruleId ?? null;
-    return problem === null;
+    actionProblem = validateRuleActionRows(draftActionRows);
+    return problem === null && actionProblem === null;
   }
 
   function handleRulesChange(next: PrivacyCustomRule[]) {
@@ -106,15 +161,13 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftRules = next;
   }
 
-  function handleModeSelectChange(event: Event) {
-    const initialValues = deps.initialValues();
-    const select = event.currentTarget as HTMLSelectElement;
-    const raw = select.value;
-    // Revert the native control immediately so the old mode stays visible until confirmed.
-    select.value = initialValues.mode;
-    if (!isPrivacyMode(raw) || raw === initialValues.mode) return;
-    pendingCategories = null;
-    modeDialog = requestModeChange(initialValues.mode, raw);
+  /** A preset card was chosen. The mode only changes after the dialog is confirmed. */
+  function selectMode(raw: string) {
+    const saved = deps.initialValues();
+    if (!isPrivacyMode(raw) || effectivePrivacyPreset(saved.mode, saved.categories) === raw) return;
+    // A card is a preset: every category takes its action (off keeps them).
+    pendingCategories = categoriesForMode(raw, draftCategories);
+    modeDialog = { open: true, currentMode: saved.mode, pendingMode: raw };
   }
 
   function closeModeDialog() {
@@ -180,6 +233,18 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     get draftCategories() {
       return draftCategories;
     },
+    get draftActionRows() {
+      return draftActionRows;
+    },
+    get actionProblem() {
+      return actionProblem;
+    },
+    get draftGuard() {
+      return draftGuard;
+    },
+    get unsavedCount() {
+      return unsavedCount;
+    },
     get draftControls() {
       return draftControls;
     },
@@ -201,9 +266,6 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     get rulesErrorId() {
       return rulesErrorId;
     },
-    get showWarning() {
-      return showWarning;
-    },
     get dialogCopy() {
       return dialogCopy;
     },
@@ -213,9 +275,14 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     get shownRuleError() {
       return shownRuleError;
     },
+    addActionRow,
+    removeActionRow,
+    updateActionRow,
+    setGuardFailure,
+    discardChanges,
     handleRulesChange,
     handleControlsChange,
-    handleModeSelectChange,
+    selectMode,
     closeModeDialog,
     confirmModeChange,
     updateCategory,

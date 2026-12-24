@@ -194,8 +194,10 @@ import {
   extractSettingsFormValues,
   parseImportPayload,
   parseSettingsObject,
-  summarizeImportCandidate
+  summarizeImportCandidate,
+  validateBackupExportInput
 } from '../src/features/settings/logic/settings-pure.ts';
+import { exportDatabaseAction } from '../src/features/settings/logic/settings.ts';
 import {
   buildChatCompletionRequest,
   collectPlaygroundModelOptions,
@@ -314,8 +316,8 @@ describe('dashboard action runner and shell logic', () => {
   });
 
   it('exposes all dashboard nav items and maps health status copy & 204 probe', async () => {
-    assert.equal(DASHBOARD_NAV_ITEMS.length, 10);
-    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 10);
+    assert.equal(DASHBOARD_NAV_ITEMS.length, 11);
+    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 11);
     assert.equal(healthStatusText(null), 'Checking…');
     assert.equal(healthStatusText(true), 'API Healthy (204)');
     assert.equal(healthStatusText(false), 'Health Unreachable');
@@ -1162,6 +1164,49 @@ describe('encrypted backup v2 helpers', () => {
     assert.equal(isValidBackupPassphrase('short'), false);
     assert.equal(isValidBackupPassphrase('exactly12chr'), true);
     assert.equal(isValidBackupPassphrase('a long backup passphrase'), true);
+  });
+
+  it('validates password, passphrase length, and passphrase confirmation before export', async () => {
+    assert.ok(/password is required/i.test(validateBackupExportInput('', 'exactly12chr', 'exactly12chr')));
+    assert.ok(/at least 12 characters/i.test(validateBackupExportInput('pwd', 'short', 'short')));
+    assert.ok(/do not match/i.test(validateBackupExportInput('pwd', 'exactly12chr', '')));
+    assert.ok(/do not match/i.test(validateBackupExportInput('pwd', 'exactly12chr', 'Exactly12chr')));
+    assert.ok(/do not match/i.test(validateBackupExportInput('pwd', 'exactly12chr', 'exactly12chr ')));
+    assert.equal(validateBackupExportInput('pwd', 'exactly12chr', 'exactly12chr'), '');
+    assert.equal(validateBackupExportInput('pwd', 'kata-sandi-🔐1', 'kata-sandi-🔐1'), '');
+
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    try {
+      globalThis.fetch = (async () => {
+        fetchCalls += 1;
+        return new Response(
+          JSON.stringify({
+            format: 'routrix-encrypted-export-v2',
+            schemaVersion: 7,
+            summary: { providerConnections: 1, providerNodes: 0, proxyPools: 0, apiKeys: 2, requestDetails: 0 },
+            ciphertext: 'AAAA'
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const ui = createActionState();
+      ui.notice = 'stale notice';
+      const rejected = await exportDatabaseAction(ui, 'pwd', 'long-passphrase', 'different-passphrase');
+      assert.equal(rejected, null);
+      assert.equal(fetchCalls, 0);
+      assert.equal(ui.notice, '');
+      assert.ok(/do not match/i.test(ui.errorMsg));
+
+      const exported = await exportDatabaseAction(ui, 'pwd', 'long-passphrase', 'long-passphrase');
+      assert.ok(exported);
+      assert.equal(fetchCalls, 1);
+      assert.equal(ui.errorMsg, '');
+      assert.equal(exported.summary.apiKeys, 2);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it('detects v2 envelopes and reads counts from the clear-text summary', () => {

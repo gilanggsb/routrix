@@ -845,6 +845,10 @@ async fn run(args: &[String]) -> Result<(), String> {
             );
             if let Some((db, _)) = &loaded.persistence {
                 api::spawn_pricing_sync_scheduler(db.clone(), Arc::new(SystemClock));
+                server::features::privacy::retention::spawn_retention_scheduler(
+                    db.clone(),
+                    Arc::new(SystemClock),
+                );
             }
             (
                 loaded_app(

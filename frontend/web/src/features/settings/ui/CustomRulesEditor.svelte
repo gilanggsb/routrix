@@ -1,39 +1,44 @@
 <script lang="ts">
-  import { Pencil, Plus, Trash2 } from '@lucide/svelte';
+  import { Plus } from '@lucide/svelte';
   import CustomRuleForm from './CustomRuleForm.svelte';
+  import CustomRulesIo from './CustomRulesIo.svelte';
+  import CustomRulesTable from './CustomRulesTable.svelte';
+  import PrivacySection from './PrivacySection.svelte';
   import { scanPrivacyText } from '../services/settings-api';
   import {
     CUSTOM_RULE_LIMITS,
     emptyRuleDraft,
-    PRIVACY_CATEGORY_META,
     ruleFormErrors,
     ruleToDraft,
     prepareDraftRule,
     type CustomRuleDraft,
+    type PrivacyCategories,
     type RuleFormErrors,
     type PrivacyCustomRule
   } from '../logic/privacy-pure';
 
   interface Props {
     rules: PrivacyCustomRule[];
+    /** Draft category actions, shown as the action of each rule. */
+    categories: PrivacyCategories;
     busy: boolean;
     /** Rule id named by the last server error, shown under that rule. */
     errorRuleId: string | null;
     errorText: string;
+    /** 7-day findings per rule key, or null when the findings fetch failed. */
+    counts?: Record<string, number> | null;
     onchange: (rules: PrivacyCustomRule[]) => void;
   }
 
-  let { rules, busy, errorRuleId, errorText, onchange }: Props = $props();
+  let { rules, categories, busy, errorRuleId, errorText, counts = null, onchange }: Props = $props();
 
   let dialogOpen = $state(false);
   let editingId = $state<string | null>(null);
   let draft = $state<CustomRuleDraft>(emptyRuleDraft());
   let formErrors = $state<RuleFormErrors>({});
   let checking = $state(false);
-
-  function categoryLabel(id: string): string {
-    return PRIVACY_CATEGORY_META.find((c) => c.id === id)?.label ?? id;
-  }
+  let importErrors = $state<string[]>([]);
+  let importNotice = $state('');
 
   function openAdd() {
     editingId = null;
@@ -95,81 +100,65 @@
   }
 </script>
 
-<div class="custom-rules" data-testid="custom-rules">
-  <div class="custom-rules-head">
-    <div>
-      <h3 class="custom-rules-title">Custom rules</h3>
-      <p class="rx-muted custom-rules-copy">
-        A rule runs its regex only on text that holds one of its keywords. Matches follow the
-        action of the rule category.
-      </p>
-    </div>
-    <button
-      class="rx-btn secondary small"
-      type="button"
-      disabled={busy || rules.length >= CUSTOM_RULE_LIMITS.maxRules}
-      onclick={openAdd}
-    >
-      <Plus size={14} />
-      <span>Add rule</span>
-    </button>
-  </div>
+<div data-testid="custom-rules">
+  <PrivacySection
+    id="privacy-custom-rules-heading"
+    title="Custom rules"
+    hint="A rule runs its regex only on text that holds one of its keywords. Matches follow the action of the rule category. Findings count covers the last 7 days."
+  >
+    {#snippet aside()}
+      <div class="custom-rules-actions">
+        <CustomRulesIo
+          {rules}
+          {busy}
+          onimport={onchange}
+          bind:errors={importErrors}
+          bind:notice={importNotice}
+        >
+          <button
+            class="rx-btn small"
+            type="button"
+            disabled={busy || rules.length >= CUSTOM_RULE_LIMITS.maxRules}
+            onclick={openAdd}
+          >
+            <Plus size={14} />
+            <span>Add rule</span>
+          </button>
+        </CustomRulesIo>
+      </div>
+    {/snippet}
 
-  {#if rules.length === 0}
-    <p class="rx-muted custom-rules-empty">No custom rules.</p>
-  {:else}
-    <ul class="custom-rule-list">
-      {#each rules as rule (rule.id)}
-        <li class="custom-rule" data-rule-id={rule.id}>
-          <div class="custom-rule-main">
-            <div class="custom-rule-name">
-              <code>{rule.id}</code>
-              <span class="rx-badge">{categoryLabel(rule.category)}</span>
-              {#if !rule.enabled}
-                <span class="rx-badge off">Disabled</span>
-              {/if}
-            </div>
-            <span class="rx-field-hint">
-              {rule.keywords.length}
-              {rule.keywords.length === 1 ? 'keyword' : 'keywords'}
-            </span>
-          </div>
-          <label class="custom-rule-toggle">
-            <input
-              type="checkbox"
-              checked={rule.enabled}
-              disabled={busy}
-              onchange={(e) => toggleRule(rule.id, (e.currentTarget as HTMLInputElement).checked)}
-            />
-            <span>Enabled</span>
-          </label>
-          <div class="custom-rule-actions">
-            <button
-              class="rx-btn secondary small"
-              type="button"
-              disabled={busy}
-              aria-label={`Edit rule ${rule.id}`}
-              onclick={() => openEdit(rule)}
-            >
-              <Pencil size={14} />
-            </button>
-            <button
-              class="rx-btn danger small"
-              type="button"
-              disabled={busy}
-              aria-label={`Delete rule ${rule.id}`}
-              onclick={() => removeRule(rule.id)}
-            >
-              <Trash2 size={14} />
-            </button>
-          </div>
-          {#if errorRuleId === rule.id && errorText}
-            <p class="custom-rule-error" role="alert">{errorText}</p>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
+    {#if importErrors.length > 0}
+      <div class="rx-banner error" role="alert" data-testid="rules-import-errors">
+        <p class="import-title">Import failed. Nothing was changed.</p>
+        <ul class="import-errors">
+          {#each importErrors as message (message)}
+            <li>{message}</li>
+          {/each}
+        </ul>
+      </div>
+    {:else if importNotice}
+      <p class="rx-muted import-notice" role="status" data-testid="rules-import-notice">{importNotice}</p>
+    {/if}
+
+    {#if rules.length === 0}
+      <p class="rx-muted custom-rules-empty">
+        No custom rules. Add one, or import a JSON file.
+      </p>
+    {:else}
+      <CustomRulesTable
+        {rules}
+        {categories}
+        {busy}
+        {errorRuleId}
+        {errorText}
+        {counts}
+        onedit={openEdit}
+        onremove={removeRule}
+        ontoggle={toggleRule}
+      />
+    {/if}
+  </PrivacySection>
 </div>
 
 <CustomRuleForm
@@ -183,91 +172,36 @@
 />
 
 <style>
-  .custom-rules {
-    display: grid;
-    gap: 0.75rem;
+  .custom-rules-actions {
     min-width: 0;
   }
 
-  .custom-rules-head {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    align-items: flex-start;
-    justify-content: space-between;
+  .import-title {
+    margin: 0 0 0.25rem;
+    font-weight: 600;
   }
 
-  .custom-rules-title {
+  .import-errors {
     margin: 0;
-    font-size: 0.85rem;
-    font-weight: 700;
-    color: var(--rx-text-soft);
+    padding-left: 1.1rem;
+    overflow-wrap: anywhere;
   }
 
-  .custom-rules-copy,
+  .import-notice {
+    margin: 0;
+    font-size: 0.82rem;
+  }
+
   .custom-rules-empty {
-    margin: 0.2rem 0 0;
-    font-size: 0.82rem;
-  }
-
-  .custom-rule-list {
-    display: grid;
-    gap: 0.5rem;
     margin: 0;
-    padding: 0;
-    list-style: none;
+    padding: 1rem;
+    border: 1px dashed var(--rx-border-strong);
+    border-radius: 0.7rem;
   }
 
-  .custom-rule {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem 0.85rem;
-    align-items: center;
-    border: 1px solid var(--rx-border);
-    border-radius: 0.5rem;
-    padding: 0.6rem 0.75rem;
-    background: var(--rx-surface-muted);
-    min-width: 0;
-  }
-
-  .custom-rule-main {
-    display: grid;
-    gap: 0.25rem;
-    flex: 1 1 12rem;
-    min-width: 0;
-  }
-
-  .custom-rule-name {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    align-items: center;
-    min-width: 0;
-  }
-
-  .custom-rule-name code {
-    overflow-wrap: anywhere;
-    color: var(--rx-text);
-  }
-
-  .custom-rule-toggle {
-    display: inline-flex;
-    gap: 0.4rem;
-    align-items: center;
-    font-size: 0.85rem;
-    color: var(--rx-text-soft);
-  }
-
-  .custom-rule-actions {
-    display: flex;
-    gap: 0.4rem;
-  }
-
-  .custom-rule-error {
-    flex: 1 0 100%;
-    margin: 0;
-    font-size: 0.82rem;
-    color: var(--rx-danger);
-    overflow-wrap: anywhere;
+  @media (max-width: 640px) {
+    .custom-rules-actions :global(.rx-btn) {
+      min-height: 2.75rem;
+    }
   }
 </style>

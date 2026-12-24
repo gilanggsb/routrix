@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockRuleApi } from './privacy-firewall-helpers';
+import { mockRuleApi, openTab } from './privacy-firewall-helpers';
 
 const VALUE = 'wz_live_Ab3dEf6hIj9lMn2pQr5tUv8x';
 
@@ -21,11 +21,12 @@ test('Make custom rule from a finding opens the dialog prefilled and saves', asy
       }
     });
   });
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
   await expect(card.getByLabel('Secret')).toBeVisible();
 
-  await card.getByLabel('Test text').fill(`key ${VALUE} end`);
+  await openTab(page, 'Test text');
+  await card.getByRole('textbox', { name: 'Test text' }).fill(`key ${VALUE} end`);
   await card.getByRole('button', { name: 'Scan text' }).click();
   // Only heuristic and catalog findings get the button.
   await expect(card.getByRole('button', { name: /Make custom rule/ })).toHaveCount(1);
@@ -34,12 +35,14 @@ test('Make custom rule from a finding opens the dialog prefilled and saves', asy
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Rule id')).toHaveValue('wz-live-key');
   await expect(dialog.getByLabel('Keywords')).toHaveValue('wz_live_');
-  const regex = dialog.getByLabel('Regex');
+  const regex = dialog.getByLabel('Regex', { exact: true });
   await expect(regex).toHaveValue(/^wz_live_\[/);
   expect(await regex.inputValue()).not.toContain(VALUE);
 
   await dialog.getByRole('button', { name: 'Add rule' }).click();
   await expect(dialog).toHaveCount(0);
+  // Make custom rule switches to the Custom rules tab.
+  await expect(page.getByRole('tab', { name: 'Custom rules' })).toHaveAttribute('aria-selected', 'true');
   await expect(card.locator('[data-rule-id="wz-live-key"]')).toBeVisible();
 
   await card.getByRole('button', { name: 'Save privacy settings' }).click();

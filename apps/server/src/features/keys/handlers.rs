@@ -6,6 +6,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
+use super::privacy_policy::{invalid_policy_response, parse_privacy_policy_field};
 use crate::shared::{
     db_core::ApiKeyInput,
     http::{
@@ -196,6 +197,18 @@ pub(crate) async fn api_keys_put_id_route(
         };
         let access_allow_ref = access_allow_owned.as_ref().map(|inner| inner.as_deref());
         let limits = parse_limits(obj)?;
+        let policy = match parse_privacy_policy_field(obj) {
+            Ok(policy) => policy,
+            Err(error) => return Ok(invalid_policy_response(error)),
+        };
+        if let Some(policy) = policy
+            && !db
+                .set_api_key_privacy_policy(&id, policy.as_deref())
+                .await
+                .map_err(map_db_error)?
+        {
+            return Err(ApiError::NotFound);
+        }
         let updated = db
             .update_api_key_metadata(
                 &id,

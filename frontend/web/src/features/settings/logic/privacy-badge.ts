@@ -5,6 +5,7 @@ import type {
   PrivacyShadowInfo
 } from './privacy-types.ts';
 import { asRecord, nonNegativeInt, text } from './privacy-util.ts';
+import { describeFindings } from './privacy-finding-label.ts';
 
 /** Parse requestDetails.data.privacy for the Usage badge. Returns null when absent or invalid. */
 export function extractPrivacyBadgeInfo(data: unknown): PrivacyBadgeInfo | null {
@@ -89,8 +90,8 @@ export function formatPrivacyBadgeTitle(info: PrivacyBadgeInfo): string {
         : `Shadow check failed: ${info.shadow.stage || 'unknown'}/${info.shadow.reason || 'unknown'}`
     );
   }
-  const breakdown = Object.entries(info.findings)
-    .map(([rule, n]) => `${rule} (${n})`)
+  const breakdown = describeFindings(info.findings)
+    .map((item) => `${item.label} (${item.count})`)
     .join(', ');
   if (breakdown) parts.push(breakdown);
   if (info.scanMs !== null) parts.push(`Scan: ${info.scanMs} ms`);

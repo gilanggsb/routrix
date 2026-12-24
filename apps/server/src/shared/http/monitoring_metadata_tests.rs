@@ -188,6 +188,7 @@ fn access_record(name: &str) -> ApiKeyAccessRecord {
         lifetime_token_limit: None,
         rpm_limit: None,
         concurrent_limit: None,
+        privacy_policy: None,
     }
 }
 

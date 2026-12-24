@@ -4,13 +4,14 @@ import {
   deleteApiKey,
   saveApiKey,
   updateApiKeyLimits,
-  type ApiKeyLimitsPayload,
+  type ApiKeyUpdatePayload,
   type CreateApiKeyPayload
 } from '../services/keys-api';
 import { generatePlaintextApiKey, generateUniqueKeyId } from './keys-pure';
 
 export * from './keys-pure';
 export * from './limits-pure';
+export * from './privacy-override';
 
 /** Create or update an API key and refresh state on success. */
 export function saveKeyAction(
@@ -89,7 +90,7 @@ export function updateKeyMetadataAction(
 export async function updateKeyLimitsAction(
   ui: ActionState,
   key: ApiKeyMeta,
-  payload: ApiKeyLimitsPayload,
+  payload: ApiKeyUpdatePayload,
   onSuccess: () => Promise<void>
 ): Promise<string | null> {
   const res = await runApiAction(ui, () => updateApiKeyLimits(key.id, payload), {

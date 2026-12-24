@@ -10,6 +10,7 @@ export const APP_ROUTES = {
   proxyPools: '/dashboard/proxy-pools',
   usage: '/dashboard/usage',
   consoleLog: '/dashboard/console-log',
+  privacy: '/dashboard/privacy',
   settings: '/dashboard/settings',
   liveMonitoring: '/dashboard/live-monitoring'
 } as const;
@@ -58,7 +59,8 @@ export const API_ROUTES = {
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',
   settingsDatabase: '/api/settings/database',
-  privacyScan: '/api/privacy/scan'
+  privacyScan: '/api/privacy/scan',
+  privacyFindings: '/api/privacy/findings'
 } as const;
 
 export const AUTH_HEADERS = {

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { Plus, X } from '@lucide/svelte';
+  import PrivacySection from './PrivacySection.svelte';
   import {
     addControlEntry,
     removeControlEntry,
@@ -14,31 +16,36 @@
     /** Error from the last save, with the field it names. */
     serverError: { field: ControlField; reason: string } | null;
     onchange: (next: PrivacyControls) => void;
+    /** Per-rule actions, shown under the controls in the same card. */
+    children?: Snippet;
   }
 
-  let { controls, busy, serverError, onchange }: Props = $props();
+  let { controls, busy, serverError, onchange, children }: Props = $props();
 
-  const KINDS: { kind: ControlKind; field: ControlField; label: string; hint: string; placeholder: string }[] = [
+  const KINDS: { kind: ControlKind; field: ControlField; label: string; hint: string; placeholder: string; showLabel: boolean }[] = [
     {
       kind: 'disabled',
       field: 'disabledRules',
       label: 'Disabled rules',
-      hint: 'Catalog rule ids to switch off, such as generic-api-key. Credential rules cannot be disabled.',
-      placeholder: 'Rule id'
+      hint: '',
+      placeholder: 'Rule id, such as catalog-slack-bot-token',
+      showLabel: false
     },
     {
       kind: 'literal',
       field: 'allowlist.literals',
-      label: 'Allowed values',
+      label: 'Literals',
       hint: 'Exact values the firewall must not report.',
-      placeholder: 'Exact value'
+      placeholder: 'Exact value',
+      showLabel: true
     },
     {
       kind: 'regex',
       field: 'allowlist.regex',
-      label: 'Allowed patterns',
+      label: 'Regex patterns',
       hint: 'A finding is skipped when this regex matches inside it. Not anchored.',
-      placeholder: 'Regex'
+      placeholder: 'Regex',
+      showLabel: true
     }
   ];
 
@@ -81,73 +88,121 @@
   }
 </script>
 
-<fieldset class="rule-controls" disabled={busy} data-testid="privacy-rule-controls">
-  <legend class="rule-controls-legend">Rule controls</legend>
-  {#each KINDS as item}
-    {@const error = errorFor(item.kind, item.field)}
-    {@const list = listFor(item.kind)}
-    <div class="rx-field rule-controls-group" data-kind={item.kind}>
+{#snippet group(item: (typeof KINDS)[number])}
+  {@const error = errorFor(item.kind, item.field)}
+  {@const list = listFor(item.kind)}
+  <div class="rx-field rule-controls-group" data-kind={item.kind}>
+    {#if item.showLabel}
       <label for={`rule-controls-${item.kind}`}>{item.label}</label>
-      <div class="rule-controls-add">
-        <input
-          id={`rule-controls-${item.kind}`}
-          type="text"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder={item.placeholder}
-          aria-invalid={error ? 'true' : undefined}
-          aria-describedby={`rule-controls-${item.kind}-hint${error ? ` rule-controls-${item.kind}-error` : ''}`}
-          bind:value={inputs[item.kind]}
-          onkeydown={(e) => handleKeydown(e, item.kind)}
-        />
-        <button
-          class="rx-btn secondary"
-          type="button"
-          aria-label={`Add to ${item.label.toLowerCase()}`}
-          onclick={() => add(item.kind)}
-        >
-          <Plus size={15} />
-          <span>Add</span>
-        </button>
-      </div>
-      <span class="rx-field-hint" id={`rule-controls-${item.kind}-hint`}>{item.hint}</span>
-      {#if error}
-        <p class="rule-controls-error" id={`rule-controls-${item.kind}-error`} role="alert">{error}</p>
-      {/if}
-      {#if list.length > 0}
-        <ul class="rule-controls-list" aria-label={`${item.label} list`}>
-          {#each list as value}
-            <li class="rule-controls-item">
-              <code>{value}</code>
-              <button
-                class="rule-controls-remove"
-                type="button"
-                aria-label={`Remove ${value}`}
-                onclick={() => remove(item.kind, value)}
-              >
-                <X size={14} />
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
+    {/if}
+    <div class="rule-controls-add">
+      <input
+        id={`rule-controls-${item.kind}`}
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder={item.placeholder}
+        aria-label={item.showLabel ? undefined : item.label}
+        aria-invalid={error ? 'true' : undefined}
+        aria-describedby={`rule-controls-${item.kind}-hint${error ? ` rule-controls-${item.kind}-error` : ''}`}
+        bind:value={inputs[item.kind]}
+        onkeydown={(e) => handleKeydown(e, item.kind)}
+      />
+      <button
+        class="rx-btn secondary"
+        type="button"
+        aria-label={`Add to ${item.label.toLowerCase()}`}
+        onclick={() => add(item.kind)}
+      >
+        <Plus size={15} />
+        <span>Add</span>
+      </button>
     </div>
-  {/each}
-</fieldset>
+    {#if item.hint}
+      <span class="rx-field-hint" id={`rule-controls-${item.kind}-hint`}>{item.hint}</span>
+    {/if}
+    {#if error}
+      <p class="rule-controls-error" id={`rule-controls-${item.kind}-error`} role="alert">{error}</p>
+    {/if}
+    {#if list.length > 0}
+      <ul class="rule-controls-list" aria-label={`${item.label} list`}>
+        {#each list as value}
+          <li class="rule-controls-item">
+            <code>{value}</code>
+            <button
+              class="rule-controls-remove"
+              type="button"
+              aria-label={`Remove ${value}`}
+              onclick={() => remove(item.kind, value)}
+            >
+              <X size={14} />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/snippet}
+
+<PrivacySection
+  id="privacy-rule-controls-heading"
+  title="Rule controls"
+  hint="Turn off noisy catalog rules, allow known safe text, or give one rule its own action."
+>
+  <fieldset
+    class="rule-controls"
+    disabled={busy}
+    aria-labelledby="privacy-rule-controls-heading"
+    data-testid="privacy-rule-controls"
+  >
+    <div class="rule-controls-column">
+      <div>
+        <h3 class="rule-controls-heading">Disabled catalog rules</h3>
+        <p class="rx-field-hint" id="rule-controls-disabled-hint">
+          These rules never fire. Credential rules cannot be disabled.
+        </p>
+      </div>
+      {@render group(KINDS[0])}
+    </div>
+    <div class="rule-controls-column">
+      <div>
+        <h3 class="rule-controls-heading">Allowlist</h3>
+        <p class="rx-field-hint">Text matching these is never flagged.</p>
+      </div>
+      {@render group(KINDS[1])}
+      {@render group(KINDS[2])}
+    </div>
+  </fieldset>
+  {#if children}
+    <div class="rule-controls-more">{@render children()}</div>
+  {/if}
+</PrivacySection>
 
 <style>
   .rule-controls {
     display: grid;
-    gap: 1rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem 1.5rem;
     margin: 0;
     padding: 0;
     border: 0;
     min-width: 0;
   }
 
-  .rule-controls-legend {
-    padding: 0;
-    margin-bottom: 0.65rem;
+  .rule-controls-more {
+    padding-top: 1rem;
+    border-top: 1px solid var(--rx-border);
+  }
+
+  .rule-controls-column {
+    display: grid;
+    gap: 1rem;
+    align-content: start;
+    min-width: 0;
+  }
+
+  .rule-controls-heading {
+    margin: 0;
     font-size: 0.85rem;
     font-weight: 700;
     color: var(--rx-text-soft);
@@ -216,6 +271,12 @@
   .rule-controls-remove:focus-visible {
     outline: 2px solid var(--rx-accent);
     outline-offset: 1px;
+  }
+
+  @media (max-width: 860px) {
+    .rule-controls {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   @media (max-width: 640px) {

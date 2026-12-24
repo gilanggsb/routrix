@@ -6,7 +6,7 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
-  import PrivacyFirewallCard from './PrivacyFirewallCard.svelte';
+  import PrivacyLinkCard from './PrivacyLinkCard.svelte';
   import PricingSyncCard from './PricingSyncCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import MonitoringRetentionCard from './MonitoringRetentionCard.svelte';
@@ -49,13 +49,7 @@
     onsave={state.saveMonitoringRetention}
     onclear={state.clearMonitoring}
   />
-  <PrivacyFirewallCard
-    initialValues={state.privacyFirewall}
-    loading={state.loading}
-    {busy}
-    errorMsg={state.privacyError}
-    onsave={state.savePrivacyFirewall}
-  />
+  <PrivacyLinkCard />
   <PricingSyncCard
     initialValues={state.pricingSyncForm}
     status={state.pricingSyncStatus}
@@ -88,6 +82,7 @@
     exportedJsonText={state.exportedJsonText}
     bind:importJsonText={state.importJsonText}
     onclearfeedback={state.clearFeedback}
+    onclearexport={state.clearExportState}
     onexport={state.exportDatabase}
     onimport={state.importDatabase}
     onloadfile={state.loadFile}

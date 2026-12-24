@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use sqlx::SqliteConnection;
+use sqlx::{Sqlite, SqliteConnection, Transaction};
 
 use crate::shared::{
     console_log::{LogEntry, console_log},
@@ -109,16 +109,14 @@ impl Database {
         checkpoint: MonitoringCheckpointV1,
     ) -> Result<(), DbError> {
         let mut tx = self.pool.begin().await?;
-        write_checkpoint(&mut tx, checkpoint).await?;
-        tx.commit().await?;
-        Ok(())
+        let written = write_checkpoint(&mut tx, checkpoint).await;
+        finish_tx(tx, written).await
     }
 
     pub(crate) async fn delete_monitoring_checkpoint(&self) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
-        let deleted = delete_checkpoint(&mut tx).await?;
-        tx.commit().await?;
-        Ok(deleted)
+        let deleted = delete_checkpoint(&mut tx).await;
+        finish_tx(tx, deleted).await
     }
 
     pub(crate) async fn monitoring_checkpoint_bytes(&self) -> Result<usize, DbError> {
@@ -130,6 +128,25 @@ impl Database {
         .fetch_optional(&self.pool)
         .await?;
         usize::try_from(bytes.unwrap_or(0)).map_err(|_| DbError::Internal)
+    }
+}
+
+/// Commits on success. On failure it rolls back now: a dropped sqlx transaction rolls back
+/// later, so its write lock could still be held when the next statement runs and fail it
+/// with SQLITE_BUSY (a read-then-write upgrade does not wait for `busy_timeout`).
+pub(super) async fn finish_tx<T>(
+    tx: Transaction<'_, Sqlite>,
+    result: Result<T, DbError>,
+) -> Result<T, DbError> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = tx.rollback().await;
+            Err(error)
+        }
     }
 }
 

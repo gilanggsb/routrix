@@ -54,6 +54,7 @@ fn redact_policy() -> PrivacyPolicy {
         categories: std::collections::HashMap::new(),
         custom_rules: Vec::new(),
         controls: Default::default(),
+        on_guard_failure: Default::default(),
     }
 }
 

@@ -46,7 +46,18 @@ export interface ApiKeyMeta {
   lifetimeTokenLimit?: number | null;
   rpmLimit?: number | null;
   concurrentLimit?: number | null;
+  /** Per-key privacy override. null = the key follows the global policy. */
+  privacyPolicy?: ApiKeyPrivacyPolicy | null;
   usage?: ApiKeyUsageSummary;
+}
+
+/** Only the fields a key may override. Allowlist and custom rules stay global. */
+export interface ApiKeyPrivacyPolicy {
+  mode?: string;
+  categories?: Record<string, string>;
+  disabledRules?: string[];
+  ruleActions?: Record<string, string>;
+  onGuardFailure?: string;
 }
 
 export interface ComboItem {

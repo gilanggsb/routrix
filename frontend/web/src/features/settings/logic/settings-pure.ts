@@ -149,6 +149,24 @@ export function isValidBackupPassphrase(passphrase: string): boolean {
   return Array.from(passphrase).length >= MIN_BACKUP_PASSPHRASE_LENGTH;
 }
 
+/** Validate dashboard password, backup passphrase length, and passphrase confirmation. */
+export function validateBackupExportInput(
+  password: string,
+  passphrase: string,
+  confirmPassphrase: string
+): string {
+  if (!password) {
+    return 'Re-authentication password is required for database export.';
+  }
+  if (!isValidBackupPassphrase(passphrase)) {
+    return `Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters.`;
+  }
+  if (passphrase !== confirmPassphrase) {
+    return 'Backup passphrase and confirmation do not match.';
+  }
+  return '';
+}
+
 /** Summarize counts of key collections inside an exported database bundle. */
 export function buildExportSummary(data: Record<string, unknown>): Record<string, unknown> {
   if (data.format === 'routrix-encrypted-export-v2') {
@@ -189,7 +207,7 @@ export function downloadJsonFile(filename: string, text: string): void {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /** Detect whether a parsed JSON value matches Routrix export v1 or legacy 9router db.json. */

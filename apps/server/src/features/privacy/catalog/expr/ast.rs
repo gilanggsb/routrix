@@ -9,6 +9,12 @@ pub(super) enum Field {
     Secret,
     Match,
     Line,
+    /// The scanned text around the match (a window of it, see `FindingCtx`).
+    FragmentRaw,
+    MatchStart,
+    MatchEnd,
+    LineStart,
+    LineEnd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +52,8 @@ pub(super) enum Node {
     Bin(BinOp, Box<Node>, Box<Node>),
     Ternary(Box<Node>, Box<Node>, Box<Node>),
     Index(Box<Node>, Box<Node>),
+    /// `obj[from:to]`; either end may be missing.
+    Slice(Box<Node>, Option<Box<Node>>, Option<Box<Node>>),
     Matches(Box<Node>, Regex),
     /// `None` means an empty pattern list (never matches).
     MatchesAny(Box<Node>, Option<Regex>),
@@ -53,14 +61,32 @@ pub(super) enum Node {
     Call(Func, Vec<Node>),
 }
 
-pub(super) fn tree_depth(node: &Node) -> usize {
-    let children: Vec<&Node> = match node {
+fn children(node: &Node) -> Vec<&Node> {
+    match node {
         Node::Array(items) | Node::Call(_, items) => items.iter().collect(),
         Node::Let(_, a, b) | Node::Bin(_, a, b) | Node::Index(a, b) => vec![a, b],
+        Node::Slice(a, from, to) => [Some(a), from.as_ref(), to.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|b| &**b)
+            .collect(),
         Node::Not(a) | Node::Neg(a) => vec![a],
         Node::Ternary(a, b, c) => vec![a, b, c],
         Node::Matches(a, _) | Node::MatchesAny(a, _) | Node::FindMatch(a, _) => vec![a],
         _ => Vec::new(),
-    };
-    1 + children.into_iter().map(tree_depth).max().unwrap_or(0)
+    }
+}
+
+pub(super) fn tree_depth(node: &Node) -> usize {
+    1 + children(node)
+        .into_iter()
+        .map(tree_depth)
+        .max()
+        .unwrap_or(0)
+}
+
+/// `true` when the tree reads `fragment_raw` or a match offset.
+pub(super) fn reads_fragment(node: &Node) -> bool {
+    matches!(node, Node::Field(f) if !matches!(f, Field::Secret | Field::Match | Field::Line))
+        || children(node).into_iter().any(reads_fragment)
 }

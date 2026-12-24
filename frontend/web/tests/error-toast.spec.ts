@@ -793,12 +793,11 @@ test.describe('T3 console log error priority and SSE lifecycle', () => {
   });
 });
 
-test.describe('T4 settings page migration with isolated backup modal and privacy inline errors', () => {
-  test('settings: top-level save/load errors use ErrorToast, backup modal and privacy errors stay inline without duplicating toast', async ({ page }) => {
+test.describe('T4 settings page migration with isolated backup modal errors', () => {
+  test('settings: top-level save/load errors use ErrorToast, backup modal errors stay inline without duplicating toast', async ({ page }) => {
     let patchSettingsCalls = 0;
     let exportCalls = 0;
     let failSettingsSave = true;
-    let failPrivacySave = false;
 
     await page.route('**/api/**', async (route) => {
       const req = route.request();
@@ -830,11 +829,7 @@ test.describe('T4 settings page migration with isolated backup modal and privacy
       }
       if (pathname === '/api/settings' && req.method() === 'PATCH') {
         patchSettingsCalls += 1;
-        const body = req.postDataJSON() as Record<string, unknown>;
-        if ('privacyFirewall' in body && failPrivacySave) {
-          return route.fulfill({ status: 400, json: { error: 'Privacy save rejected' } });
-        }
-        if (failSettingsSave && !('privacyFirewall' in body)) {
+        if (failSettingsSave) {
           return route.fulfill({ status: 500, json: { error: 'Settings save failed' } });
         }
         return route.fulfill({ json: {} });
@@ -912,6 +907,7 @@ test.describe('T4 settings page migration with isolated backup modal and privacy
     await expect(dialog).toBeVisible();
     await dialog.locator('#reauth-password').fill('wrong-pass');
     await dialog.locator('#backup-passphrase').fill('valid-twelve-char-pass');
+    await dialog.locator('#backup-passphrase-confirm').fill('valid-twelve-char-pass');
     await dialog.getByRole('button', { name: 'Export Database' }).click();
     await expect(dialog.getByRole('alert')).toContainText('Wrong backup password');
     expect(exportCalls).toBe(1);
@@ -931,12 +927,6 @@ test.describe('T4 settings page migration with isolated backup modal and privacy
     await expect(page.locator('.settings-page > .rx-banner.success[role="status"]')).toContainText(
       'Imported encrypted database snapshot atomically.'
     );
-    await expect(toast).toHaveCount(0);
-
-    // Privacy Firewall failure stays inline in PrivacyFirewallCard without duplicating ErrorToast.
-    failPrivacySave = true;
-    await page.getByRole('button', { name: 'Save privacy settings' }).click();
-    await expect(page.locator('.privacy-error[role="alert"]')).toContainText('Privacy save rejected');
     await expect(toast).toHaveCount(0);
   });
 });
