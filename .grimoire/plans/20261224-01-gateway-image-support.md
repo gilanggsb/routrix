@@ -45,7 +45,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Edge cases: malformed data URI (no `;base64,`): 400 with clear message (test: `malformed_data_uri_rejected`). Missing url: 400. `detail` absent: `None`.
 - Verify: `cargo test image_parse` -> pass.
 
-### [ ] T3. Parse Claude images
+### [x] T3. Parse Claude images
+
+- Loaded: references/code-rules.md (earlier, via coder); skills: none
 
 - Waits on: T1
 - Read first: references/code-rules.md

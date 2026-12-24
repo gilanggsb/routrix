@@ -286,3 +286,52 @@ pub(super) fn extract_text_field(val: Option<&Value>) -> String {
         _ => String::new(),
     }
 }
+
+/// Claude `image` block: `source` is `{type:"base64",media_type,data}` or `{type:"url",url}`.
+pub(super) fn parse_claude_image(
+    block: &Map<String, Value>,
+) -> Result<ImagePart, TranslationError> {
+    let source = block
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or(TranslationError::InvalidPayload)?;
+    let field = |name: &str| {
+        source
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or(TranslationError::InvalidPayload)
+    };
+    let source = match source.get("type").and_then(Value::as_str) {
+        Some("base64") => ImageSource::Base64 {
+            media_type: field("media_type")?,
+            data: field("data")?,
+        },
+        Some("url") => ImageSource::Url(field("url")?),
+        _ => return Err(TranslationError::InvalidPayload),
+    };
+    Ok(ImagePart {
+        source,
+        detail: None,
+    })
+}
+
+/// Claude `tool_result.content`: a string, or text and image blocks in order.
+/// Neighbouring text pieces join without a separator, as `extract_text_field` does.
+pub(super) fn claude_tool_result_parts(
+    val: Option<&Value>,
+) -> Result<Vec<ContentPart>, TranslationError> {
+    let Some(Value::Array(items)) = val else {
+        return Ok(ContentPart::from_text(extract_text_field(val)));
+    };
+    let mut parts = Vec::new();
+    for item in items {
+        let is_image = item.get("type").and_then(Value::as_str) == Some("image");
+        match (is_image, item.as_object()) {
+            (true, Some(block)) => parts.push(ContentPart::Image(parse_claude_image(block)?)),
+            _ => push_text(&mut parts, item_text(item).unwrap_or_default()),
+        }
+    }
+    Ok(parts)
+}

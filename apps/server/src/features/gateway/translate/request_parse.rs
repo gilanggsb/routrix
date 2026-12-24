@@ -5,7 +5,8 @@ use super::{
     ContentPart, FormatLabel, NormalizedChatRequest, NormalizedMessage, NormalizedToolCall,
     TranslationError,
     request_parse_helpers::{
-        extract_parts, parse_openai_tool_calls, parse_responses_item, parse_tools,
+        claude_tool_result_parts, extract_parts, parse_claude_image, parse_openai_tool_calls,
+        parse_responses_item, parse_tools,
     },
 };
 
@@ -142,7 +143,7 @@ fn parse_claude_messages(
             .and_then(Value::as_str)
             .ok_or(TranslationError::InvalidPayload)?;
         match msg.get("content") {
-            Some(Value::Array(blocks)) => parse_claude_blocks(role, blocks, messages),
+            Some(Value::Array(blocks)) => parse_claude_blocks(role, blocks, messages)?,
             other => messages.push(NormalizedMessage {
                 role: role.to_owned(),
                 content: ContentPart::from_text(extract_text_field(other)),
@@ -155,8 +156,12 @@ fn parse_claude_messages(
     Ok(())
 }
 
-fn parse_claude_blocks(role: &str, blocks: &[Value], messages: &mut Vec<NormalizedMessage>) {
-    let mut text_acc = Vec::new();
+fn parse_claude_blocks(
+    role: &str,
+    blocks: &[Value],
+    messages: &mut Vec<NormalizedMessage>,
+) -> Result<(), TranslationError> {
+    let mut content = Vec::new();
     let mut reasoning_acc = Vec::new();
     let mut calls = Vec::new();
     let mut tool_results = Vec::new();
@@ -164,46 +169,56 @@ fn parse_claude_blocks(role: &str, blocks: &[Value], messages: &mut Vec<Normaliz
         if let Some(b) = blk.as_object() {
             collect_claude_block(
                 b,
-                &mut text_acc,
+                &mut content,
                 &mut reasoning_acc,
                 &mut calls,
                 &mut tool_results,
-            );
+            )?;
         }
     }
-    if !text_acc.is_empty() || !calls.is_empty() || !reasoning_acc.is_empty() {
+    if !content.is_empty() || !calls.is_empty() || !reasoning_acc.is_empty() {
+        content.retain(|part| !matches!(part, ContentPart::Text(t) if t.is_empty()));
         messages.push(NormalizedMessage {
             role: role.to_owned(),
-            content: ContentPart::from_text(text_acc.join("\n")),
+            content,
             reasoning_content: (!reasoning_acc.is_empty()).then(|| reasoning_acc.join("\n")),
             tool_calls: calls,
             tool_call_id: None,
         });
     }
-    for (call_id, res_text) in tool_results {
+    for (call_id, res_parts) in tool_results {
         messages.push(NormalizedMessage {
             role: "tool".to_owned(),
-            content: ContentPart::from_text(res_text),
+            content: res_parts,
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: call_id,
         });
     }
+    Ok(())
 }
 
+/// Text blocks join with a newline; images stay where they appeared.
 fn collect_claude_block(
     b: &Map<String, Value>,
-    text_acc: &mut Vec<String>,
+    content: &mut Vec<ContentPart>,
     reasoning_acc: &mut Vec<String>,
     calls: &mut Vec<NormalizedToolCall>,
-    tool_results: &mut Vec<(Option<String>, String)>,
-) {
+    tool_results: &mut Vec<(Option<String>, Vec<ContentPart>)>,
+) -> Result<(), TranslationError> {
     match b.get("type").and_then(Value::as_str) {
         Some("text") => {
             if let Some(t) = b.get("text").and_then(Value::as_str) {
-                text_acc.push(t.to_owned());
+                match content.last_mut() {
+                    Some(ContentPart::Text(last)) => {
+                        last.push('\n');
+                        last.push_str(t);
+                    }
+                    _ => content.push(ContentPart::Text(t.to_owned())),
+                }
             }
         }
+        Some("image") => content.push(ContentPart::Image(parse_claude_image(b)?)),
         Some("thinking") => {
             if let Some(t) = b.get("thinking").and_then(Value::as_str) {
                 reasoning_acc.push(t.to_owned());
@@ -230,10 +245,11 @@ fn collect_claude_block(
                 .get("tool_use_id")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            tool_results.push((call_id, extract_text_field(b.get("content"))));
+            tool_results.push((call_id, claude_tool_result_parts(b.get("content"))?));
         }
         _ => {}
     }
+    Ok(())
 }
 
 fn parse_responses_input(

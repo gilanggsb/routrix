@@ -221,3 +221,101 @@ fn unknown_part_type_is_dropped_and_known_parts_stay() {
     let req = parse(FormatLabel::OpenAi, body).unwrap();
     assert_eq!(req.messages[0].content, vec![text("a")]);
 }
+
+fn claude(messages: Value) -> Value {
+    json!({ "model": "m", "messages": messages })
+}
+
+fn claude_base64(media_type: &str, data: &str) -> Value {
+    json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } })
+}
+
+fn claude_url(url: &str) -> Value {
+    json!({ "type": "image", "source": { "type": "url", "url": url } })
+}
+
+#[test]
+fn claude_base64_image_parsed() {
+    let body = claude(json!([{ "role": "user", "content": [
+        { "type": "text", "text": "a" },
+        claude_base64("image/png", PNG),
+        { "type": "text", "text": "b" }
+    ] }]));
+    let req = parse(FormatLabel::Claude, body).unwrap();
+    assert_eq!(req.messages.len(), 1);
+    assert_eq!(
+        req.messages[0].content,
+        vec![text("a"), png_part(None), text("b")]
+    );
+}
+
+#[test]
+fn claude_url_image_parsed() {
+    let body = claude(json!([{ "role": "user", "content": [
+        claude_url("https://x/1.png")
+    ] }]));
+    let req = parse(FormatLabel::Claude, body).unwrap();
+    assert_eq!(req.messages[0].content, vec![url_part("https://x/1.png")]);
+}
+
+#[test]
+fn claude_tool_result_image_kept() {
+    let body = claude(json!([{ "role": "user", "content": [
+        { "type": "tool_result", "tool_use_id": "tu_1", "content": [
+            { "type": "text", "text": "shot" },
+            claude_base64("image/png", PNG)
+        ] }
+    ] }]));
+    let req = parse(FormatLabel::Claude, body).unwrap();
+    assert_eq!(req.messages.len(), 1);
+    let tool = &req.messages[0];
+    assert_eq!(tool.role, "tool");
+    assert_eq!(tool.tool_call_id.as_deref(), Some("tu_1"));
+    assert_eq!(tool.content, vec![text("shot"), png_part(None)]);
+}
+
+#[test]
+fn claude_image_only_turn_kept() {
+    let body = claude(json!([{ "role": "user", "content": [
+        claude_url("https://x/1.png")
+    ] }]));
+    let req = parse(FormatLabel::Claude, body).unwrap();
+    assert_eq!(req.messages.len(), 1);
+    assert!(req.messages[0].has_images());
+    assert_eq!(req.messages[0].text(), "");
+}
+
+#[test]
+fn claude_text_blocks_still_join_with_newline() {
+    let body = claude(json!([{ "role": "user", "content": [
+        { "type": "text", "text": "a" }, { "type": "text", "text": "b" }
+    ] }]));
+    let req = parse(FormatLabel::Claude, body).unwrap();
+    assert_eq!(req.messages[0].content, vec![text("a\nb")]);
+}
+
+#[test]
+fn claude_bad_image_source_rejected() {
+    for image in [
+        json!({ "type": "image", "source": { "type": "file", "file_id": "f" } }),
+        json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "" } }),
+        json!({ "type": "image", "source": { "type": "base64", "data": PNG } }),
+        json!({ "type": "image", "source": { "type": "url", "url": "" } }),
+        json!({ "type": "image" }),
+    ] {
+        let plain = claude(json!([{ "role": "user", "content": [image.clone()] }]));
+        assert_eq!(
+            parse(FormatLabel::Claude, plain),
+            Err(TranslationError::InvalidPayload),
+            "{image}"
+        );
+        let nested = claude(json!([{ "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "t", "content": [image.clone()] }
+        ] }]));
+        assert_eq!(
+            parse(FormatLabel::Claude, nested),
+            Err(TranslationError::InvalidPayload),
+            "{image}"
+        );
+    }
+}
