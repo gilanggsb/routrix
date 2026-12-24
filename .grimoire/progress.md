@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
 **Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
-**Next:** T10 live check - blocked: needs user API key and OK to run a branch build on the routrix-data volume
+**Next:** T11 (user added clippy cleanup to this branch, 2026-12-25)
 
 ### Decisions
 

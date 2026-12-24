@@ -1,5 +1,5 @@
 <!-- plan
-status: blocked
+status: in-progress
 phase: 1 of 1
 -->
 # Plan: gateway image support
@@ -122,13 +122,26 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Files: docs/privacy-firewall.md (Non-goals: images now pass, pixels not scanned, open item), user docs for gateway (input shapes, URL pass-through, tool/assistant image move, vision placeholder, 128 MiB)
 - Verify: `grep -n "no images are sent" docs/` -> no match.
 
-### [ ] T10. Full run and live check
+### [x] T10. Full run and live check
+
+- Loaded: none; skills: ardia
+- Live (2026-12-25, branch image on a copy of routrix-data, test key via Ardia): text-only vs image input tokens: gemini-3.8-flash chat 18->1098, claude-haiku-5.5 chat 34->244, claude-haiku-5.5 /v1/messages 34->244, gpt-6-luna /v1/responses 24->217; all answered "NOTA 7429 / Tujuan Wonosobo". deepseek-v4-flash got the placeholder (21->32 tokens, answered NO IMAGE, 200). https URL pass-through: gemini-3.8-flash and claude-haiku-5.5 described an httpbin PNG correctly; a Wikimedia URL failed at the provider (their download), not in Routrix.
 
 - Progress: `make test-rust` exit 0 (server lib 838 passed x2, 0 failed). Clippy `-D warnings`: 47 errors, same count as base d30b848, none new. Live check waits on the user.
 
 - Waits on: T1-T9
 - Read first: none: verification only
 - Verify: full server `cargo test` and clippy -> pass. Live (user runs or approves, deployed build): "NOTA 7429" image on one model per format returns "7429", input tokens higher than text only; Gemini with https URL tested and result recorded; a DeepSeek model returns the placeholder answer, not an error.
+
+### [ ] T11. Clear pre-existing clippy errors
+
+- Waits on: T10
+- Read first: references/code-rules.md
+- Files: files named by `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` (47 errors at base d30b848)
+- Interface: no behavior change; lint fixes only (Default struct init, too_many_arguments via allow or param struct where small, unused_io_amount via write_all/read_exact)
+- Test: existing suite unchanged
+- Edge cases: none: lint-only
+- Verify: clippy `-D warnings` -> exit 0; `make test-rust` -> exit 0
 
 ## Review focus
 
