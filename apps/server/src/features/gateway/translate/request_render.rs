@@ -1,6 +1,10 @@
 use serde_json::{Map, Value, json};
 
-use super::{FormatLabel, NormalizedChatRequest};
+use super::request_render_image::{
+    ASSISTANT_MARKER, assistant_text, chat_image, claude_image, content_value,
+    merge_into_claude_user, moved_user_message, push_moved, responses_image, tool_marker,
+};
+use super::{FormatLabel, NormalizedChatRequest, NormalizedMessage};
 
 pub(super) fn render_request(to: FormatLabel, req: &NormalizedChatRequest) -> Value {
     match to {
@@ -15,8 +19,26 @@ fn render_openai_request(req: &NormalizedChatRequest) -> Value {
     if let Some(sys) = &req.system {
         rendered_msgs.push(json!({ "role": "system", "content": sys }));
     }
+    // Images chat cannot hold (tool, assistant) wait here for the end of the
+    // tool run, then go out as one `user` message.
+    let mut moved = Vec::new();
     for msg in &req.messages {
+        if msg.role != "tool" && !moved.is_empty() {
+            rendered_msgs.push(moved_user_message(std::mem::take(&mut moved)));
+        }
         rendered_msgs.push(render_openai_message(msg));
+        match msg.role.as_str() {
+            "tool" if msg.has_images() => {
+                push_moved(&mut moved, &tool_marker(msg), msg, "text", chat_image);
+            }
+            "assistant" if msg.has_images() => {
+                push_moved(&mut moved, ASSISTANT_MARKER, msg, "text", chat_image);
+            }
+            _ => {}
+        }
+    }
+    if !moved.is_empty() {
+        rendered_msgs.push(moved_user_message(moved));
     }
     let mut out = Map::new();
     out.insert("model".to_owned(), Value::String(req.model.clone()));
@@ -50,10 +72,17 @@ fn render_openai_request(req: &NormalizedChatRequest) -> Value {
     Value::Object(out)
 }
 
-fn render_openai_message(msg: &super::NormalizedMessage) -> Value {
+fn render_openai_message(msg: &NormalizedMessage) -> Value {
     let mut m = Map::new();
     m.insert("role".to_owned(), Value::String(msg.role.clone()));
-    m.insert("content".to_owned(), Value::String(msg.text()));
+    let content = if msg.role == "assistant" {
+        Value::String(assistant_text(msg))
+    } else if msg.role == "tool" {
+        Value::String(msg.text())
+    } else {
+        content_value(msg, "text", chat_image)
+    };
+    m.insert("content".to_owned(), content);
     if let Some(tc_id) = &msg.tool_call_id {
         m.insert("tool_call_id".to_owned(), Value::String(tc_id.clone()));
     }
@@ -75,7 +104,7 @@ fn render_openai_message(msg: &super::NormalizedMessage) -> Value {
 }
 
 fn render_claude_request(req: &NormalizedChatRequest) -> Value {
-    let rendered_msgs: Vec<Value> = req.messages.iter().map(render_claude_message).collect();
+    let rendered_msgs = render_claude_messages(&req.messages);
     let mut out = Map::new();
     out.insert("model".to_owned(), Value::String(req.model.clone()));
     if let Some(sys) = &req.system {
@@ -109,22 +138,57 @@ fn render_claude_request(req: &NormalizedChatRequest) -> Value {
     Value::Object(out)
 }
 
-fn render_claude_message(msg: &super::NormalizedMessage) -> Value {
-    let text = msg.text();
+fn claude_is_assistant(msg: &NormalizedMessage) -> bool {
+    msg.role != "tool" && (msg.role == "assistant" || !msg.tool_calls.is_empty())
+}
+
+fn render_claude_messages(messages: &[NormalizedMessage]) -> Vec<Value> {
+    let mut out = Vec::new();
+    // Assistant images become a `user` turn after it. When the next turn is
+    // already `user`, they join it, so roles still alternate.
+    let mut moved = Vec::new();
+    for msg in messages {
+        let mut rendered = render_claude_message(msg);
+        if !moved.is_empty() {
+            let blocks = std::mem::take(&mut moved);
+            if rendered["role"] == "user" {
+                merge_into_claude_user(&mut rendered, blocks);
+            } else {
+                out.push(moved_user_message(blocks));
+            }
+        }
+        out.push(rendered);
+        if claude_is_assistant(msg) && msg.has_images() {
+            push_moved(&mut moved, ASSISTANT_MARKER, msg, "text", claude_image);
+        }
+    }
+    if !moved.is_empty() {
+        out.push(moved_user_message(moved));
+    }
+    out
+}
+
+fn render_claude_message(msg: &NormalizedMessage) -> Value {
     if msg.role == "tool" {
         return json!({
             "role": "user",
             "content": [{
                 "type": "tool_result",
                 "tool_use_id": msg.tool_call_id.clone().unwrap_or_else(|| "call_0".to_owned()),
-                "content": text,
+                "content": content_value(msg, "text", claude_image),
             }]
         });
     }
+    let text = msg.text();
     if msg.tool_calls.is_empty() {
+        let content = if claude_is_assistant(msg) {
+            Value::String(assistant_text(msg))
+        } else {
+            content_value(msg, "text", claude_image)
+        };
         return json!({
-            "role": if msg.role == "assistant" { "assistant" } else { "user" },
-            "content": text,
+            "role": if claude_is_assistant(msg) { "assistant" } else { "user" },
+            "content": content,
         });
     }
     let mut blocks = Vec::new();
@@ -145,17 +209,35 @@ fn render_claude_message(msg: &super::NormalizedMessage) -> Value {
 
 fn render_responses_request(req: &NormalizedChatRequest) -> Value {
     let mut input_items = Vec::new();
+    // Assistant images go out as a `user` message after its call items.
+    let mut moved = Vec::new();
     for msg in &req.messages {
-        let text = msg.text();
+        if msg.role != "tool" && !moved.is_empty() {
+            input_items.push(moved_user_message(std::mem::take(&mut moved)));
+        }
         if msg.role == "tool" {
             input_items.push(json!({
                 "type": "function_call_output",
                 "call_id": msg.tool_call_id.clone().unwrap_or_else(|| "call_0".to_owned()),
-                "output": text,
+                "output": content_value(msg, "input_text", responses_image),
             }));
         } else {
-            if !text.is_empty() || msg.tool_calls.is_empty() {
-                input_items.push(json!({ "role": msg.role, "content": text }));
+            let content = if msg.role == "assistant" {
+                Value::String(assistant_text(msg))
+            } else {
+                content_value(msg, "input_text", responses_image)
+            };
+            if content.as_str() != Some("") || msg.tool_calls.is_empty() {
+                input_items.push(json!({ "role": msg.role, "content": content }));
+            }
+            if msg.role == "assistant" && msg.has_images() {
+                push_moved(
+                    &mut moved,
+                    ASSISTANT_MARKER,
+                    msg,
+                    "input_text",
+                    responses_image,
+                );
             }
             for tc in &msg.tool_calls {
                 input_items.push(json!({
@@ -166,6 +248,9 @@ fn render_responses_request(req: &NormalizedChatRequest) -> Value {
                 }));
             }
         }
+    }
+    if !moved.is_empty() {
+        input_items.push(moved_user_message(moved));
     }
     let mut out = Map::new();
     out.insert("model".to_owned(), Value::String(req.model.clone()));

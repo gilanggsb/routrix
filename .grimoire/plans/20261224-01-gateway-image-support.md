@@ -57,7 +57,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Edge cases: unknown source type: 400. Empty data: 400.
 - Verify: `cargo test image_parse` -> pass.
 
-### [ ] T4. Render images for 3 provider formats
+### [x] T4. Render images for 3 provider formats
+
+- Loaded: references/code-rules.md (earlier, via coder); skills: none
 
 - Waits on: T2, T3
 - Read first: references/code-rules.md

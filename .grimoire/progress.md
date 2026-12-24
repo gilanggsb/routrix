@@ -7,10 +7,14 @@ prune-to: summary
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
 **Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
-**Next:** T4
+**Next:** T5
 
 ### Decisions
 
+- Ruling: chat assistant tool_calls + images: moved images wait until the tool-message run ends - never split tool_calls from replies - cost if wrong: reorder in one renderer (2026-12-24)
+- Ruling: Claude moved images merge into the next user turn after its tool_result blocks - keeps strict alternation - cost if wrong: small renderer change (2026-12-24)
+- Ruling: image-only assistant renders "[image moved to next user turn]" - Claude rejects empty assistant text - cost if wrong: text tweak (2026-12-24)
+- Ruling: `detail` dropped for Claude, kept for chat/Responses - Claude has no such field - cost if wrong: none (2026-12-24)
 - Ruling: malformed image input returns the existing generic InvalidInput 400 body, and `extract_parts` returns `Result` - the executor maps all parse errors to one message - cost if wrong: a clearer per-error message later (2026-12-24)
 ## Done: Toast untuk error tindakan dashboard
 

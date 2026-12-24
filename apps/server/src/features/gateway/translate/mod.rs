@@ -2,6 +2,7 @@ mod error_frames;
 mod request_parse;
 mod request_parse_helpers;
 mod request_render;
+mod request_render_image;
 mod response;
 mod response_from_openai;
 mod responses_item;
