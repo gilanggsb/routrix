@@ -33,7 +33,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Edge cases: empty text: `content` empty vec renders `""` as today (test: `empty_content_renders_empty_string`).
 - Verify: `cargo test -p <server crate>` -> all pass, 0 expected-output changes in `git diff` of test files.
 
-### [ ] T2. Parse OpenAI chat and Responses images
+### [x] T2. Parse OpenAI chat and Responses images
+
+- Loaded: references/code-rules.md (earlier, via coder); skills: none
 
 - Waits on: T1
 - Read first: references/code-rules.md

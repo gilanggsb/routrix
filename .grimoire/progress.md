@@ -7,10 +7,11 @@ prune-to: summary
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
 **Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
-**Next:** T2
+**Next:** T3
 
 ### Decisions
 
+- Ruling: malformed image input returns the existing generic InvalidInput 400 body, and `extract_parts` returns `Result` - the executor maps all parse errors to one message - cost if wrong: a clearer per-error message later (2026-12-24)
 ## Done: Toast untuk error tindakan dashboard
 
 **Completed:** 2026-12-24 14:40 (WIB) | **Started:** 2026-12-24 13:38 (WIB) | **Branch:** `feat/error-toast`

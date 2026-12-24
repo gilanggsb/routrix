@@ -5,6 +5,7 @@ use crate::stream::SseFrame;
 use super::*;
 
 mod fallback_tests;
+mod image_parse_tests;
 mod render_matrix_tests;
 mod render_text_tests;
 mod stream_support;

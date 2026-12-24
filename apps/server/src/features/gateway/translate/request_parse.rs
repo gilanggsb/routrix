@@ -4,7 +4,9 @@ pub(super) use super::request_parse_helpers::extract_text_field;
 use super::{
     ContentPart, FormatLabel, NormalizedChatRequest, NormalizedMessage, NormalizedToolCall,
     TranslationError,
-    request_parse_helpers::{parse_openai_tool_calls, parse_responses_item, parse_tools},
+    request_parse_helpers::{
+        extract_parts, parse_openai_tool_calls, parse_responses_item, parse_tools,
+    },
 };
 
 pub(super) fn parse_request(
@@ -88,8 +90,8 @@ fn parse_openai_messages(
             .get("role")
             .and_then(Value::as_str)
             .ok_or(TranslationError::InvalidPayload)?;
-        let content = extract_text_field(msg.get("content"));
         if role == "system" || role == "developer" {
+            let content = extract_text_field(msg.get("content"));
             if !content.is_empty() {
                 system_parts.push(content);
             }
@@ -102,7 +104,7 @@ fn parse_openai_messages(
             .unwrap_or_default();
         messages.push(NormalizedMessage {
             role: role.to_owned(),
-            content: ContentPart::from_text(content),
+            content: extract_parts(msg.get("content"))?,
             reasoning_content: msg
                 .get("reasoning_content")
                 .and_then(Value::as_str)
@@ -258,7 +260,7 @@ fn parse_responses_input(
         Some(Value::Array(items)) if !items.is_empty() => {
             for item in items {
                 let entry = item.as_object().ok_or(TranslationError::InvalidPayload)?;
-                parse_responses_item(entry, system_parts, messages);
+                parse_responses_item(entry, system_parts, messages)?;
             }
             Ok(())
         }
