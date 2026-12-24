@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: blocked
 phase: 1 of 1
 -->
 # Plan: gateway image support
