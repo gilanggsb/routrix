@@ -93,6 +93,7 @@ fn spawn_launcher(mut command: Command) -> Child {
         }
     }
     let _ = child.kill();
+    let _ = child.wait();
     panic!("production launcher did not become ready");
 }
 

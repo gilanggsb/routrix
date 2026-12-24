@@ -52,7 +52,7 @@ const NO_MATCH_EXCEPTIONS: [(&str, &str); 9] = [
 
 fn found_by(rule: &str, text: &str) -> bool {
     let id = format!("{RULE_ID_PREFIX}{rule}");
-    scan_text(text).iter().any(|h| &*h.rule_id == id)
+    scan_text(text).iter().any(|h| *h.rule_id == id)
 }
 
 struct Outcome {

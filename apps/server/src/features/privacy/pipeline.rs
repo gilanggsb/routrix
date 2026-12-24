@@ -40,7 +40,11 @@ pub async fn evaluate_request(
     if text_bytes <= INLINE_SCAN_MAX_BYTES {
         return Some(run_pipeline(policy, &rules, &known, req, started));
     }
-    let mut owned = req.clone();
+    // Move the request into the blocking task instead of cloning it, so image data
+    // (up to the body limit) is not copied. `req` stays an empty shell until the
+    // task returns; a join error leaves it empty, and its guard error makes the
+    // caller reject the request or restore its own copy.
+    let mut owned = std::mem::replace(req, empty_request());
     let owned_policy = policy.clone();
     let joined = tokio::task::spawn_blocking(move || {
         let outcome = run_pipeline(&owned_policy, &rules, &known, &mut owned, started);
@@ -58,6 +62,18 @@ pub async fn evaluate_request(
             started,
         ),
     })
+}
+
+fn empty_request() -> NormalizedChatRequest {
+    NormalizedChatRequest {
+        model: String::new(),
+        system: None,
+        messages: Vec::new(),
+        tools: Vec::new(),
+        stream: false,
+        temperature: None,
+        max_tokens: None,
+    }
 }
 
 /// Runs one stage and turns a panic into a guard error, so a bug in a detector or in the

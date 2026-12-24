@@ -70,7 +70,7 @@ pub(super) fn email_map() -> Arc<RedactionMap> {
             policy::{Mode, PrivacyPolicy},
             redact::redact_request,
         },
-        translate::{NormalizedChatRequest, NormalizedMessage},
+        translate::{ContentPart, NormalizedChatRequest, NormalizedMessage},
     };
     let value = "ann@corp.co.id";
     let mut req = NormalizedChatRequest {
@@ -78,7 +78,7 @@ pub(super) fn email_map() -> Arc<RedactionMap> {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: value.into(),
+            content: ContentPart::from_text(value.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
@@ -94,9 +94,11 @@ pub(super) fn email_map() -> Arc<RedactionMap> {
         field: FieldPath::new().key("messages").index(0).key("content"),
         range: 0..value.len(),
     }];
-    let mut policy = PrivacyPolicy::default();
-    policy.mode = Mode::Redact;
-    policy.categories.clear();
+    let policy = PrivacyPolicy {
+        mode: Mode::Redact,
+        categories: Default::default(),
+        ..Default::default()
+    };
     let map = redact_request(&mut req, &findings, &policy);
     assert_eq!(map.redacted_count(), 1, "test map must hold one value");
     Arc::new(map)

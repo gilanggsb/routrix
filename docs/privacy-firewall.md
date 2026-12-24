@@ -18,7 +18,7 @@ Goals:
 Non-goals:
 
 - This is not perfect DLP. Pattern-based detection will miss some values, mainly person names and addresses (covered in phase 3).
-- No redaction of images or files. Routrix already drops non-text content during normalization (`collect_claude_block` and `extract_text_field` only take text), so no images are sent to providers.
+- No redaction of images or files. Images are forwarded to providers. The firewall scans the text next to images, but never pixels or base64. Whether to block images under the firewall is an open item.
 - No protection for data sent before the feature is turned on.
 
 ## Market comparison
@@ -72,7 +72,7 @@ Proposed changes:
 
 ## Request flow
 
-1. Authentication, the 32 MiB body limit, and validation run as they do now.
+1. Authentication, the 128 MiB body limit, and validation run as they do now.
 2. `parse_request(client_format, body)` runs once and produces a `NormalizedChatRequest`.
 3. The policy comes from the API key, or from the global settings if the key has no override. In `off` mode the flow is exactly the same as now.
 4. All text fields are scanned (see Detection). The result is a list of findings with type, byte range, and rule id.
@@ -83,7 +83,7 @@ Proposed changes:
 
 ```mermaid
 flowchart TD
-    A["Client request<br/>/v1/chat/completions, /v1/messages, /v1/responses"] --> B["Auth, 32 MiB body limit, validation"]
+    A["Client request<br/>/v1/chat/completions, /v1/messages, /v1/responses"] --> B["Auth, 128 MiB body limit, validation"]
     B --> C["parse_request once<br/>NormalizedChatRequest"]
     C --> D{"Policy<br/>API key or global"}
     D -- off --> R1["Render from original request"]
@@ -493,7 +493,7 @@ Optimizations in place:
 
 - **Lazy compilation:** the detector, each regex, and the tokenizer load on first use, so startup and initial RAM are smaller.
 - **Per-message cache** (`cache.rs`): agents resend the whole conversation every turn. A shared in-memory LRU cache keyed by the SHA-256 (`ring`) of the message text plus a hash of the policy (a policy or custom rule change gives a new version) stores the list of hits (category, rule id, byte range). It never stores the text or a matched value. Old messages are not scanned again. The size is bounded at 16 MB.
-- **Large bodies:** scans above 256 KB run through `spawn_blocking` so tokio workers are not held (`pipeline.rs`). The 32 MiB maximum body takes about 1 second without the cache.
+- **Large bodies:** scans above 256 KB run through `spawn_blocking` so tokio workers are not held (`pipeline.rs`). A 32 MiB body takes about 1 second without the cache.
 
 More on CPU and latency:
 
@@ -510,7 +510,7 @@ More on CPU and latency:
 | cl100k tokenizer for `tokenRatio` | about 20 MB (prototype) | The rest of the prototype's 62 to 65 MB total. Loaded lazily when a `tokenRatio` rule first hits |
 | Routrix credentials, custom rules, heuristic | under 1 MB | Small automata |
 | Per-message LRU cache | at most 16 MB | Fixed bound in `cache.rs` |
-| Per request: redacted text and `RedactionMap` | the size of the request text | Temporary. A 32 MiB body means about 32 MiB extra while the request runs |
+| Per request: redacted text and `RedactionMap` | the size of the request text | Temporary. Counts text only: image data is not scanned or copied. 32 MiB of text means about 32 MiB extra while the request runs |
 
 ### Logs
 

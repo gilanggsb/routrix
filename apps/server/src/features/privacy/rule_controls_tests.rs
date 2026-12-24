@@ -55,8 +55,10 @@ fn allowlisted_literal_and_regex_are_not_reported() {
 
 #[test]
 fn generic_api_key_defaults_to_log_only_and_can_be_overridden() {
-    let mut policy = PrivacyPolicy::default();
-    policy.mode = Mode::Redact;
+    let mut policy = PrivacyPolicy {
+        mode: Mode::Redact,
+        ..Default::default()
+    };
     policy.categories.insert(Category::Secret, Action::Redact);
     let f = finding("catalog-generic-api-key");
     assert_eq!(policy.action_for_finding(&f), Some(Action::LogOnly));

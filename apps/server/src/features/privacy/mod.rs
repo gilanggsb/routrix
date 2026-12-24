@@ -36,6 +36,8 @@ mod guard_tests;
 #[cfg(test)]
 mod heuristic_tests;
 #[cfg(test)]
+mod image_tests;
+#[cfg(test)]
 mod known_tests;
 #[cfg(test)]
 mod policy_tests;

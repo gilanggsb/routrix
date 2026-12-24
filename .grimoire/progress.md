@@ -3,6 +3,23 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Gateway image support
+
+**Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
+**Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
+**Completed:** 2026-12-25 (WIB). T1-T11 done; live check passed on chat, messages, responses; clippy -D warnings clean; make test-rust exit 0.
+
+### Decisions
+
+- Ruling: vision table lives in shared/http/model_caps.rs; text-only list also has text-embedding and qwen*coder; placeholder text joins the neighbour text with no separator - matches existing text-join rule - cost if wrong: one-line tweak (2026-12-24)
+- Ruling: nginx serves import and gateway in one block, so nginx is 128m and the 32 MiB import cap is enforced only in the app - user kept import at 32 MiB - cost if wrong: none, app still returns 413 (2026-12-24)
+- Ruling: privacy blocking path moves the request into spawn_blocking (no clone) - avoids copying image data - cost if wrong: small revert (2026-12-24)
+- Ruling: count_tokens = (raw body chars minus image payload)/4 + 1000 per image; Responses file_id images count 0 - keeps old text counts identical - cost if wrong: estimate tweak (2026-12-24)
+- Ruling: chat assistant tool_calls + images: moved images wait until the tool-message run ends - never split tool_calls from replies - cost if wrong: reorder in one renderer (2026-12-24)
+- Ruling: Claude moved images merge into the next user turn after its tool_result blocks - keeps strict alternation - cost if wrong: small renderer change (2026-12-24)
+- Ruling: image-only assistant renders "[image moved to next user turn]" - Claude rejects empty assistant text - cost if wrong: text tweak (2026-12-24)
+- Ruling: `detail` dropped for Claude, kept for chat/Responses - Claude has no such field - cost if wrong: none (2026-12-24)
+- Ruling: malformed image input returns the existing generic InvalidInput 400 body, and `extract_parts` returns `Result` - the executor maps all parse errors to one message - cost if wrong: a clearer per-error message later (2026-12-24)
 ## Done: Toast untuk error tindakan dashboard
 
 **Completed:** 2026-12-24 14:40 (WIB) | **Started:** 2026-12-24 13:38 (WIB) | **Branch:** `feat/error-toast`

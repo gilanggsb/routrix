@@ -305,6 +305,13 @@ pub fn app_with_persistence_and_path(
     )
 }
 
+type MonitoringParts = (
+    Arc<MonitoringTracker>,
+    Arc<HealthProbe>,
+    Arc<dyn server::features::monitoring::persistence::PersistenceCoordinator>,
+);
+
+#[allow(clippy::too_many_arguments)]
 fn production_app(
     frontend: &Path,
     config: Option<AuthConfig>,
@@ -313,11 +320,7 @@ fn production_app(
     keys: Option<Arc<dyn ExternalKeyProvider>>,
     client_ip: &ClientIpPolicy,
     active_connections: Option<Arc<AtomicUsize>>,
-    monitoring: Option<(
-        Arc<MonitoringTracker>,
-        Arc<HealthProbe>,
-        Arc<dyn server::features::monitoring::persistence::PersistenceCoordinator>,
-    )>,
+    monitoring: Option<MonitoringParts>,
     stream_limits: StreamLimits,
 ) -> Router {
     let readiness = Readiness {
@@ -673,11 +676,7 @@ fn loaded_app(
     loaded: LoadedProduction,
     client_ip: &ClientIpPolicy,
     active_connections: Option<Arc<AtomicUsize>>,
-    monitoring: Option<(
-        Arc<MonitoringTracker>,
-        Arc<HealthProbe>,
-        Arc<dyn server::features::monitoring::persistence::PersistenceCoordinator>,
-    )>,
+    monitoring: Option<MonitoringParts>,
     stream_limits: StreamLimits,
 ) -> Router {
     let (db, keys) = match loaded.persistence {

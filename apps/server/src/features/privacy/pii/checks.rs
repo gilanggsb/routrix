@@ -44,7 +44,7 @@ pub(crate) fn luhn_valid(digits: &str) -> bool {
         sum += d;
         double = !double;
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 pub(super) fn card_prefix_ok(digits: &str) -> bool {

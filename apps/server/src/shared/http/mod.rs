@@ -6,6 +6,7 @@ pub(crate) mod extractors;
 pub(crate) mod guards;
 pub(crate) mod legacy_fixture;
 pub(crate) mod live_usage;
+pub(crate) mod model_caps;
 pub(crate) mod monitoring;
 pub(crate) mod monitoring_loop;
 mod monitoring_metadata;
@@ -79,9 +80,11 @@ pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 /// dashboard chat). Coding agents such as Claude Code or Codex resend the whole
 /// conversation, tool schemas and pasted images on every turn, so these bodies
 /// are routinely far above the 64 KB management limit. The body is read only
-/// after the API key or dashboard session has been checked.
-pub const MAX_GATEWAY_BODY_BYTES: usize = 32 * 1024 * 1024;
-/// Matches nginx `client_max_body_size 32m;`. Export compresses bundles with
+/// after the API key or dashboard session has been checked. Matches nginx
+/// `client_max_body_size 128m;`.
+pub const MAX_GATEWAY_BODY_BYTES: usize = 128 * 1024 * 1024;
+/// Enforced in the app: nginx allows 128m for all routes, so this is the real
+/// import cap. Export compresses bundles with
 /// gzip before encryption and refuses envelopes above this size.
 pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;

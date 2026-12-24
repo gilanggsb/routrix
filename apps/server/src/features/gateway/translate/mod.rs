@@ -2,6 +2,7 @@ mod error_frames;
 mod request_parse;
 mod request_parse_helpers;
 mod request_render;
+mod request_render_image;
 mod response;
 mod response_from_openai;
 mod responses_item;
@@ -100,10 +101,58 @@ pub struct NormalizedChatRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedMessage {
     pub role: String,
-    pub content: String,
+    pub content: Vec<ContentPart>,
     pub reasoning_content: Option<String>,
     pub tool_calls: Vec<NormalizedToolCall>,
     pub tool_call_id: Option<String>,
+}
+
+impl NormalizedMessage {
+    /// The text parts joined in order; images contribute nothing.
+    pub fn text(&self) -> String {
+        self.content
+            .iter()
+            .filter_map(|part| match part {
+                ContentPart::Text(text) => Some(text.as_str()),
+                ContentPart::Image(_) => None,
+            })
+            .collect()
+    }
+
+    pub fn has_images(&self) -> bool {
+        self.content
+            .iter()
+            .any(|part| matches!(part, ContentPart::Image(_)))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentPart {
+    Text(String),
+    Image(ImagePart),
+}
+
+impl ContentPart {
+    /// A single text part, or no parts at all for empty text.
+    pub fn from_text(text: String) -> Vec<ContentPart> {
+        if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![ContentPart::Text(text)]
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePart {
+    pub source: ImageSource,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageSource {
+    Base64 { media_type: String, data: String },
+    Url(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

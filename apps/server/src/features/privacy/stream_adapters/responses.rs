@@ -8,7 +8,9 @@ pub(super) struct Responses;
 
 /// Event type -> (lane, field holding the lane number, is JSON text). The delta string is
 /// always at `/delta`.
-const RESPONSES_DELTAS: &[(&str, fn(u64) -> Lane, &str, bool)] = &[
+type DeltaSpec = (&'static str, fn(u64) -> Lane, &'static str, bool);
+
+const RESPONSES_DELTAS: &[DeltaSpec] = &[
     (
         "response.output_text.delta",
         Lane::Text,

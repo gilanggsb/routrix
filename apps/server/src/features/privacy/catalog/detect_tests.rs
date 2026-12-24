@@ -10,7 +10,7 @@ use crate::features::privacy::redact::redact_request;
 use crate::features::privacy::rules::RuleSet;
 use crate::features::privacy::types::Category;
 use crate::features::privacy::{mask_text, scan_findings};
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 const TOKEN: &str = "ghp_Zk3Qw8Lm2Xv9Rt5Yb7Nc4Hd6Jf1Sg0Pa8UeK";
 /// Fixture text of `upstash-developer-api-key.1`, a rule whose filter is outside the subset.
@@ -23,7 +23,7 @@ fn request(content: &str) -> NormalizedChatRequest {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: content.into(),
+            content: ContentPart::from_text(content.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
@@ -133,7 +133,7 @@ fn unsupported_rule_is_log_only() {
         // Nothing is redacted and nothing blocks.
         let map = redact_request(&mut req, &findings, &p);
         assert!(map.is_empty(), "{mode}");
-        assert_eq!(req.messages[0].content, LOG_ONLY_TEXT);
+        assert_eq!(req.messages[0].text(), LOG_ONLY_TEXT);
     }
 }
 

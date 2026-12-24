@@ -7,7 +7,7 @@ use super::known::KnownCredentials;
 use super::policy::{Action, Mode, PrivacyPolicy};
 use super::rules::RuleSet;
 use super::{Category, run_pipeline};
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 /// Fake random text from a fixed seed (xorshift), so tests never hold a real key.
 fn fake(alphabet: &str, len: usize, seed: u64) -> String {
@@ -112,7 +112,7 @@ fn request(content: &str) -> NormalizedChatRequest {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: content.into(),
+            content: ContentPart::from_text(content.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
@@ -160,7 +160,7 @@ fn heuristic_only_hit_under_secret_block_is_redacted_not_blocked() {
         outcome.report.findings.get("secret:heuristic-key-shape"),
         Some(&1)
     );
-    assert!(!req.messages[0].content.contains(&key));
+    assert!(!req.messages[0].text().contains(&key));
 }
 
 #[test]

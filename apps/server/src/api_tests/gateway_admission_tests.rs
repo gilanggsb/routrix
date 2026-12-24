@@ -609,11 +609,11 @@ async fn preheader_cancel_holds_admission_until_connection_termination() {
     let server = tokio::spawn(async move {
         let (mut first, _) = listener.accept().await.unwrap();
         let mut buf = [0; 4096];
-        first.read(&mut buf).await.unwrap();
+        let _bytes_read = first.read(&mut buf).await.unwrap();
         server_dispatches.fetch_add(1, Ordering::SeqCst);
         let _ = request_seen.send(());
         let (mut next, _) = listener.accept().await.unwrap();
-        next.read(&mut buf).await.unwrap();
+        let _bytes_read = next.read(&mut buf).await.unwrap();
         server_dispatches.fetch_add(1, Ordering::SeqCst);
         let body = json!({"id":"chatcmpl-test","object":"chat.completion","model":"gpt-primary","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}).to_string();
         let response = format!(

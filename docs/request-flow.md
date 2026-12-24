@@ -9,7 +9,7 @@ same flow serves `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, their
 flowchart TD
     A[Client request] --> B{API key valid?}
     B -- no --> X1[401]
-    B -- yes --> C{JSON body, at most 32 MiB?}
+    B -- yes --> C{JSON body, at most 128 MiB?}
     C -- no --> X2[400 or 413]
     C -- yes --> D{model allowed for this key,<br/>body valid for its format?}
     D -- no --> X3[403 or 400]
@@ -34,7 +34,7 @@ session instead and may pick one of your keys to act as.
 
 ## 2. Body
 
-The request needs `Content-Type: application/json` and a JSON body of at most 32 MiB,
+The request needs `Content-Type: application/json` and a JSON body of at most 128 MiB,
 read only after the key check. Larger bodies get `413`, anything else that is not JSON
 gets `400`.
 
@@ -127,8 +127,27 @@ attempt, including the "trying next" steps.
 | --- | --- |
 | `GET /v1` | Lists the advertised endpoints. Needs a key. |
 | `GET /v1/models`, `/v1/models/info`, `/v1beta/models` | Model lists for clients, filtered by the key's model allow-list. Need a key. |
-| `POST /v1/messages/count_tokens` | Local estimate only, never sent upstream: about one token per 4 characters of the request body. |
+| `POST /v1/messages/count_tokens` | Local estimate only, never sent upstream: about one token per 4 characters of the request body, plus about 1000 tokens per image (image data is not counted as text). |
 | `POST /v1/responses/compact` | Same flow as `/v1/responses`, always non-streaming. |
 | `POST /v1/web/fetch` | Fetches `{"url": ...}` through the same outbound guard (public addresses only) and returns status, final URL, content type and up to 512 KiB of body. |
 
 Key limits do not apply to these routes; see [API key limits and quotas](api-keys.md).
+
+## Images
+
+The gateway accepts images in three input shapes:
+
+- OpenAI chat: `image_url` content parts.
+- Claude messages: `image` blocks with a base64 or URL source.
+- OpenAI Responses: `input_image` items.
+
+Routrix converts the image to the format of the chosen provider.
+
+- Remote image URLs go to the provider as they are. Routrix never fetches them.
+- OpenAI chat tool results and assistant turns can hold images. Routrix moves them to a following user message. It adds the marker `[image from tool call <id>]` or `[image from assistant turn]` before the image. The original place gets `[image moved to next user turn]`.
+- Text-only models get `[image omitted: model has no vision support]` in place of the image. The list of models is in `apps/server/src/shared/http/model_caps.rs`.
+- A malformed image returns `400`.
+- The gateway body limit is 128 MiB, so base64 images fit.
+- `POST /v1/messages/count_tokens` counts about 1000 tokens per image.
+
+The privacy firewall scans the text next to images. It never scans pixels or base64. See [Privacy firewall](privacy-firewall.md).

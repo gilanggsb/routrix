@@ -95,7 +95,7 @@ host arrive from. The proxy must:
 
 - forward to `http://127.0.0.1:20127` and pass the browser's `Origin` header unchanged,
 - set `X-Forwarded-For`,
-- allow request bodies up to 32 MiB,
+- allow request bodies up to 128 MiB,
 - not buffer responses, because chat and the live pages use server-sent events.
 
 For nginx:
@@ -107,7 +107,7 @@ location / {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_http_version 1.1;
     proxy_buffering off;
-    client_max_body_size 32m;
+    client_max_body_size 128m;
 }
 ```
 

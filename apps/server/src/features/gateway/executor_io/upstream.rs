@@ -6,7 +6,10 @@ use serde_json::Value;
 use crate::{
     db::ExecutionCandidate,
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
-    shared::http::{ApiError, map_outbound_error},
+    shared::{
+        console_log::{LogEntry, console_log},
+        http::{ApiError, map_outbound_error, model_caps::supports_vision},
+    },
     stream::collect_sse_frames,
 };
 
@@ -14,8 +17,8 @@ use super::super::{
     executor::ExecutionContext,
     monitoring::{is_upstream_failure, output_tokens},
     translate::{
-        FormatLabel, NormalizedChatRequest, aggregate_sse_to_client_json, maybe_emit_request_trace,
-        render_request, translate_response,
+        ContentPart, FormatLabel, NormalizedChatRequest, NormalizedMessage,
+        aggregate_sse_to_client_json, maybe_emit_request_trace, render_request, translate_response,
     },
 };
 
@@ -26,8 +29,7 @@ pub(crate) async fn build_upstream_request(
     raw_request_body: &Value,
     upstream_url: String,
 ) -> Result<OutboundRequest, Response> {
-    let mut prepared_req = normalized.clone();
-    prepared_req.model = candidate.upstream_model.clone();
+    let prepared_req = prepare_request(normalized, &candidate.upstream_model);
     let translated_req = render_request(candidate.format, &prepared_req);
     maybe_emit_request_trace(
         ctx.client_format,
@@ -66,6 +68,54 @@ pub(crate) async fn build_upstream_request(
         req = req.with_proxy(outbound_proxy);
     }
     Ok(req)
+}
+
+const IMAGE_OMITTED: &str = "[image omitted: model has no vision support]";
+
+/// The request for one attempt. A model without vision gets a copy whose images
+/// are text placeholders; the shared request keeps its images for the next candidate.
+fn prepare_request(normalized: &NormalizedChatRequest, model: &str) -> NormalizedChatRequest {
+    let image_count = normalized
+        .messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter(|part| matches!(part, ContentPart::Image(_)))
+        .count();
+    if image_count == 0 || supports_vision(model) {
+        let mut prepared = normalized.clone();
+        prepared.model = model.to_owned();
+        return prepared;
+    }
+    console_log().push(LogEntry::info(
+        "gateway",
+        format!("{image_count} image(s) replaced by a placeholder: {model} has no vision support"),
+    ));
+    NormalizedChatRequest {
+        model: model.to_owned(),
+        system: normalized.system.clone(),
+        messages: normalized
+            .messages
+            .iter()
+            .map(|message| NormalizedMessage {
+                role: message.role.clone(),
+                content: message.content.iter().map(omit_image).collect(),
+                reasoning_content: message.reasoning_content.clone(),
+                tool_calls: message.tool_calls.clone(),
+                tool_call_id: message.tool_call_id.clone(),
+            })
+            .collect(),
+        tools: normalized.tools.clone(),
+        stream: normalized.stream,
+        temperature: normalized.temperature,
+        max_tokens: normalized.max_tokens,
+    }
+}
+
+fn omit_image(part: &ContentPart) -> ContentPart {
+    match part {
+        ContentPart::Text(text) => ContentPart::Text(text.clone()),
+        ContentPart::Image(_) => ContentPart::Text(IMAGE_OMITTED.to_owned()),
+    }
 }
 
 pub(super) async fn decode_non_streaming_response(

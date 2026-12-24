@@ -160,7 +160,7 @@ routrix.example.com {
 
 For nginx, also:
 
-- allow large bodies: inference routes take up to 32 MiB (`client_max_body_size 32m;`),
+- allow large bodies: inference routes take up to 128 MiB (`client_max_body_size 128m;`),
 - turn off buffering for streamed responses (`proxy_buffering off;`), since chat
   completions and the live usage and console log pages use server-sent events,
 - forward the browser's `Origin` header unchanged (nginx does by default).
@@ -175,7 +175,7 @@ server {
     server_name routrix.example.com;
     # ssl_certificate and ssl_certificate_key here
 
-    client_max_body_size 32m;
+    client_max_body_size 128m;
 
     location / {
         proxy_pass http://127.0.0.1:20127;
@@ -245,7 +245,7 @@ process is up: it always answers `204`.
 
 Inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,
 `/v1/responses`, `/v1/responses/compact`, their `/api/v1/*` aliases and the dashboard
-chat) accept JSON bodies up to 32 MiB, read only after the API key or session check;
+chat) accept JSON bodies up to 128 MiB, read only after the API key or session check;
 larger bodies get `413`. Management routes keep a 64 KiB limit.
 
 ### Security headers

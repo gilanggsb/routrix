@@ -4,7 +4,7 @@ use super::policy::{Mode, PrivacyPolicy};
 use super::redact::redact_request;
 use super::restore::{RestoreStats, restore_client_json};
 use super::{Category, FieldPath, Finding, RedactionMap};
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 /// A value with a quote, a backslash, and a newline: the worst case for JSON text.
 const NASTY: &str = "a\"b\\c\nd@corp.co.id";
@@ -16,7 +16,7 @@ fn map_with(value: &str) -> RedactionMap {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: value.into(),
+            content: ContentPart::from_text(value.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
@@ -32,9 +32,11 @@ fn map_with(value: &str) -> RedactionMap {
         field: FieldPath::new().key("messages").index(0).key("content"),
         range: 0..value.len(),
     }];
-    let mut policy = PrivacyPolicy::default();
-    policy.mode = Mode::Redact;
-    policy.categories.clear();
+    let policy = PrivacyPolicy {
+        mode: Mode::Redact,
+        categories: Default::default(),
+        ..Default::default()
+    };
     let map = redact_request(&mut req, &findings, &policy);
     assert_eq!(map.redacted_count(), 1);
     map

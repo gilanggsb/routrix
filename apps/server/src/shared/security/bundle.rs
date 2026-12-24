@@ -317,12 +317,12 @@ fn b64_encode(bytes: &[u8]) -> String {
 
 fn b64_decode(text: &str) -> Result<Vec<u8>, SecurityError> {
     let bytes = text.as_bytes();
-    if bytes.is_empty() || bytes.len() % 4 != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
         return Err(SecurityError::InvalidInput);
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
     let last = bytes.len() / 4 - 1;
-    for (index, quad) in bytes.chunks_exact(4).enumerate() {
+    for (index, quad) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let pad = quad.iter().rev().take_while(|byte| **byte == b'=').count();
         if pad > 2 || (pad > 0 && index != last) {
             return Err(SecurityError::InvalidInput);

@@ -45,9 +45,8 @@ async fn restores_text_and_tool_args_for_each_client_format() {
                 format!("mail {EMAIL} done"),
                 "{case}"
             );
-            assert_eq!(
+            assert!(
                 tool_arguments(client, &body)["to"].as_str() == Some(EMAIL),
-                true,
                 "{case}: tool arguments"
             );
             assert_eq!(

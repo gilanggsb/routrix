@@ -35,8 +35,10 @@ fn nothing_to_redact_leaves_request_untouched() {
     let findings = scan_request(&req, &Detectors::new());
 
     // Policy only logs.
-    let mut log_only = PrivacyPolicy::default();
-    log_only.mode = Mode::LogOnly;
+    let log_only = PrivacyPolicy {
+        mode: Mode::LogOnly,
+        ..Default::default()
+    };
     let map = redact_request(&mut req, &findings, &log_only);
     assert!(map.is_empty());
     assert_eq!(req, before);
