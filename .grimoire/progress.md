@@ -3,6 +3,14 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Gateway image support
+
+**Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
+**Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
+**Next:** T1
+
+### Decisions
+
 ## Done: Toast untuk error tindakan dashboard
 
 **Completed:** 2026-12-24 14:40 (WIB) | **Started:** 2026-12-24 13:38 (WIB) | **Branch:** `feat/error-toast`
