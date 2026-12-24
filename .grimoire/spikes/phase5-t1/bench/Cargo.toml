@@ -1,0 +1,24 @@
+[package]
+name = "ner-bench"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gline-rs = "=1.1.0"
+libc = "0.2"
+orp = "=1.0.0"
+ort = "=2.0.0-rc.9"
+regex = { version = "1.13.2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokenizers = { version = "0.21", default-features = false }
+
+[features]
+# Build B: ONNX Runtime loaded at runtime (ORT_DYLIB_PATH or NER_ORT_LIB)
+dyn = ["gline-rs/load-dynamic", "ort/load-dynamic"]
+
+[profile.release]
+strip = true
+
+[patch.crates-io]
+gline-rs = { path = "../gline-rs-patched" }

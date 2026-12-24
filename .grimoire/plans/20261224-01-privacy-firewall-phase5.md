@@ -36,11 +36,11 @@ _Run or resume: read `references/plan-execute.md`._
 - NER sees prompt text in memory only; findings store ids, categories, ranges, never values (same as today).
 - Loose matching only restores ids already in the map, so a model cannot inject other values.
 **Created:** 2026-12-24 (WIB)
-**Updated:** 2026-12-24 (WIB), approved: run T1, then stop
+**Updated:** 2026-12-24 (WIB), T1 done, waiting for approval to continue
 
 ## Tasks
 
-### [ ] T1. Spike: build, run and pick the model (no production code)
+### [x] T1. Spike: build, run and pick the model (no production code)
 
 - Waits on: none · CODER: native
 - Files: a throwaway crate under the scratchpad (not committed); results written into this plan under "T1 results"
@@ -115,4 +115,17 @@ _Run or resume: read `references/plan-execute.md`._
 
 ## T1 results
 
-_(filled after the spike)_
+Full report, test sets, bench source and scripts: `.grimoire/spikes/phase5-t1/` (RESULTS.md). Measured on macOS arm64 and Linux glibc aarch64 (amd64 not measured).
+
+- **Model:** `knowledgator/gliner-pii-base-v1.0`, `onnx/model_quint8.onnx` (196,757,174 B, sha256 `0514c8fd…1d19`) + `tokenizer.json` (8,649,232 B, sha256 `ee028763…8ad1`), revision `5401231a6168725c3e8c7255a8992d6160db4f3d`, Apache-2.0. Labels `"person name"`, `"full address"`. `gliner-pii-small` does not load in gline-rs 1.1.0; `gliner_multi_pii-v1` needs ~1.3 GB RSS and loses recall on longer text.
+- **Quality (60-line set, written for the spike, may be overfit):** at person 0.45 / address 0.15, Indonesian F1 0.90 person / 0.75 address; English 0.96 / 0.92. One global 0.5 threshold drops Indonesian address recall to ~0.3.
+- **Cost:** load 0.6–0.8 s; peak RSS 0.4–0.6 GB Linux, 0.7–0.9 GB macOS; ~21 ms per short line, ~63 ms per 74-word chunk (4 threads).
+- **Link mode:** `load-dynamic` works on macOS and Linux gnu (binary +~0 MB; ORT 1.20.1 library ~25 MB downloaded with the model, pinned sha256). Build with `ORT_LIB_LOCATION` set, or ort-sys still downloads ORT at build time. A missing library makes ort rc.9 panic: check the file and guard the load.
+- **Docker:** no target change. The server is already glibc (`rust:1-slim-bookworm`, no `--target`; musl is only the cargo-chef download). The builder needs `g++` (tokenizers builds esaxx-rs). musl does not work in any variant.
+- **Threads:** `GLiNER<SpanMode>` is `Send + Sync`; one `Arc<GLiNER>` shared by 4 threads scales almost linearly.
+
+**Plan changes from T1 (apply in later tasks):**
+- T4: manifest pins the model, tokenizer and the ORT 1.20.1 library per platform (macOS arm64, Linux x86_64, Linux aarch64); confirm dialog shows ~222 MB download and ~0.6–0.9 GB RAM.
+- T5: thresholds per label (defaults person 0.5, address 0.3), not one global value. Chunk by sentence, ≤ ~60 words (gline-rs does not chunk and silently truncates after 512 words). Add Indonesian address cues (Jl./Jalan, Gg., RT/RW, Kel./Kec./Kab., 5-digit postal code) to lift address recall. Use the spike test sets as the ignored real-model test.
+- T7: add `g++` to the Docker builder; set `ORT_LIB_LOCATION`/disable ort download in builds; `cargo deny` must cover gline-rs extras (hf-hub, ureq, onig, esaxx-rs); measure amd64.
+- Risk: `ort = "=2.0.0-rc.9"` is an old pinned release candidate.

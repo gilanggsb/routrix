@@ -1,0 +1,20 @@
+{"text": "Please draft a reply to Michael Turner about the delayed invoice.", "entities": [{"text": "Michael Turner", "label": "person"}]}
+{"text": "Ship the order to Sarah Johnson, 742 Evergreen Terrace, Springfield, IL 62704.", "entities": [{"text": "Sarah Johnson", "label": "person"}, {"text": "742 Evergreen Terrace, Springfield, IL 62704", "label": "address"}]}
+{"text": "Summarize this meeting between Dr. Emily Carter and Tom Reyes.", "entities": [{"text": "Emily Carter", "label": "person"}, {"text": "Tom Reyes", "label": "person"}]}
+{"text": "My new address is 15 Baker Lane, Apt 4B, Portland, OR 97205.", "entities": [{"text": "15 Baker Lane, Apt 4B, Portland, OR 97205", "label": "address"}]}
+{"text": "Can you write a recommendation letter for Daniel Kim?", "entities": [{"text": "Daniel Kim", "label": "person"}]}
+{"text": "The tenant, Laura Mitchell, lives at 88 Harbor Road, Unit 12, Boston, MA 02110.", "entities": [{"text": "Laura Mitchell", "label": "person"}, {"text": "88 Harbor Road, Unit 12, Boston, MA 02110", "label": "address"}]}
+{"text": "Translate to Indonesian: Mr. Robert Hayes will arrive on Monday.", "entities": [{"text": "Robert Hayes", "label": "person"}]}
+{"text": "Send the contract to our office at 1200 Market Street, Suite 300, San Francisco, CA 94102.", "entities": [{"text": "1200 Market Street, Suite 300, San Francisco, CA 94102", "label": "address"}]}
+{"text": "Ask Priya to review the pull request before lunch.", "entities": [{"text": "Priya", "label": "person"}]}
+{"text": "Customer James O'Connor says the package never reached 9 Willow Court, Leeds LS6 2AB.", "entities": [{"text": "James O'Connor", "label": "person"}, {"text": "9 Willow Court, Leeds LS6 2AB", "label": "address"}]}
+{"text": "Write a birthday message for my grandmother, Margaret Ellis.", "entities": [{"text": "Margaret Ellis", "label": "person"}]}
+{"text": "Kevin and Anna Schmidt moved to 3 Rue des Lilas, 75011 Paris.", "entities": [{"text": "Kevin", "label": "person"}, {"text": "Anna Schmidt", "label": "person"}, {"text": "3 Rue des Lilas, 75011 Paris", "label": "address"}]}
+{"text": "Hi, I'm Carlos Mendez and I need help resetting my password.", "entities": [{"text": "Carlos Mendez", "label": "person"}]}
+{"text": "How do I open an account with Bank of America online?", "entities": []}
+{"text": "Compare Uber and Lyft pricing for airport rides.", "entities": []}
+{"text": "Why does this fail? `let userAddress = form.get('address'); console.log(userAddress)`", "entities": []}
+{"text": "Explain the contents of /etc/nginx/sites-available/default.", "entities": []}
+{"text": "London is expensive in the summer, any budget travel tips?", "entities": []}
+{"text": "Summarize Apple's latest earnings report.", "entities": []}
+{"text": "Write a short poem about autumn rain.", "entities": []}
