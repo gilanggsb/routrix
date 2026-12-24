@@ -168,3 +168,11 @@ _Run or resume: read `references/plan-execute.md`._
 
 All tasks done. Final check passed: `make test-rust` 2x 1675/0, e2e via ROUTRIX_E2E_PORT ok, unit 219, check 0 errors, build, cargo deny, build --locked.
 Named exceptions: keys/repo.rs 395 lines (T3/T4 load + set privacy policy); generic-password, github-legacy-oauth-client-id/-secret and generic-api-key stay log_only (T15, option A); T4 uses the existing PUT route, not PATCH.
+
+### [ ] T19. Privacy page layout matches the approved mockup (follow-up, 2026-12-24)
+
+- CODER: native · UI only, no behavior change
+- Why: T8 reused the old PrivacyFirewallCard inside the page, so Policy, Custom rules and Test text keep the old card wrapper, a ~690 px column and the old list layout.
+- Reference: mockup screenshots in the session scratchpad (`mockups/privacy-page{,-custom,-test}-{1440,375}.png`); current UI in `ui-shots/`.
+- Behavior: tabs at page level (no "Privacy Firewall" wrapper card, no duplicate title); full content width; Policy split into section cards (Mode preset with warning banner, Category actions with locked credential row, Rule controls with disabled rules + allowlist + per-rule actions, If a safety check fails); preset cards fit without broken words; Custom rules as a table (ID, keywords, regex, category, action, enabled, findings 7d) with Import/Export/Add in the card header, cards under 640 px; Test text in a full-width card; save bar in its own card, sticky at the bottom while there are unsaved changes.
+- Verify: check, unit, build, privacy Playwright; screenshots at 1440 and 375 compared with the mockup; grimoire ui-design review.
