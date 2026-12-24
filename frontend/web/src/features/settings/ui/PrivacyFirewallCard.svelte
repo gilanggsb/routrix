@@ -16,7 +16,11 @@
   import PrivacySection from './PrivacySection.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
-  import type { CustomRuleDraft, PrivacyFirewallConfig } from '../logic/privacy-pure';
+  import {
+    effectivePrivacyPreset,
+    type CustomRuleDraft,
+    type PrivacyFirewallConfig
+  } from '../logic/privacy-pure';
 
   interface Props {
     initialValues: PrivacyFirewallConfig;
@@ -73,6 +77,7 @@
       >
         <PrivacyModePresets
           mode={initialValues.mode}
+          preset={effectivePrivacyPreset(initialValues.mode, initialValues.categories)}
           {busy}
           onselect={card.selectMode}
           onrecommended={card.applyRecommendedPreset}

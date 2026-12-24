@@ -71,7 +71,7 @@ async function openModal(page: Page) {
 test('set an override, save, reload, then switch back to global clears it', async ({ page }) => {
   const state = await mockKeysApi(page);
   let dialog = await openModal(page);
-  await expect(dialog.getByText('Currently: Redact, blocks nik.')).toBeVisible();
+  await expect(dialog.getByText('Currently: Custom, blocks nik.')).toBeVisible();
   await expect(dialog.getByRole('radio', { name: /Use global policy/ })).toBeChecked();
   await expect(dialog.getByTestId('key-privacy-override')).toHaveCount(0);
 

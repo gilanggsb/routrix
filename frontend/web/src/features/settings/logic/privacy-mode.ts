@@ -38,7 +38,7 @@ export function getModeChangeCopy(nextMode: PrivacyMode): ModeChangeCopy {
   if (nextMode === 'block') {
     return {
       title: 'Switch to Block mode?',
-      body: 'Requests containing sensitive data in categories set to Block will be rejected with HTTP 400. Clients may fail until sensitive data is removed. Prompts are scanned and findings are recorded without values.',
+      body: 'Every category is set to Block. Requests containing sensitive data will be rejected with HTTP 400. Clients may fail until sensitive data is removed. Prompts are scanned and findings are recorded without values.',
       confirmLabel: 'Enable Block mode',
       danger: true
     };
@@ -46,7 +46,7 @@ export function getModeChangeCopy(nextMode: PrivacyMode): ModeChangeCopy {
   if (nextMode === 'redact') {
     return {
       title: 'Switch to Redact mode?',
-      body: 'Values in categories set to Redact are replaced with placeholders such as <RTX_EMAIL_1> before the request reaches the provider. Routrix puts the original values back in the response. NIK and card numbers keep their last 4 digits in the placeholder. If a privacy check fails, the request is rejected and the reason is shown in Usage.',
+      body: 'Every category is set to Redact. Sensitive values are replaced with placeholders such as <RTX_EMAIL_1> before the request reaches the provider. Routrix puts the original values back in the response. NIK and card numbers keep their last 4 digits in the placeholder. If a privacy check fails, the request is rejected and the reason is shown in Usage.',
       confirmLabel: 'Enable Redact mode',
       danger: false
     };
@@ -61,7 +61,7 @@ export function getModeChangeCopy(nextMode: PrivacyMode): ModeChangeCopy {
   }
   return {
     title: 'Switch to Log only mode?',
-    body: 'Prompts are scanned and finding counts are recorded without storing values. Categories set to Log only are left unchanged. Categories set to Redact or Block still redact or reject.',
+    body: 'Every category is set to Log only. Prompts are scanned and finding counts are recorded without storing values. Traffic is sent unchanged.',
     confirmLabel: 'Switch to Log only',
     danger: false
   };

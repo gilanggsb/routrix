@@ -105,6 +105,7 @@ describe('key privacy disabled rules and summary', () => {
     assert.equal(globalPolicySummary(defaultPrivacyFirewall()), 'Log only');
     const rec = recommendedPrivacyPreset('redact');
     rec.categories.nik = 'block';
-    assert.equal(globalPolicySummary(rec), 'Redact, blocks nik');
+    assert.equal(globalPolicySummary(rec), 'Custom, blocks nik');
+    assert.equal(globalPolicySummary(recommendedPrivacyPreset('log_only')), 'Recommended');
   });
 });

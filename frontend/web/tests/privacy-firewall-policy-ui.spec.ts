@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertNoHorizontalOverflow, DEFAULT_CATEGORIES, mockApi, openTab } from './privacy-firewall-helpers';
 
-type Stored = { ruleActions: Record<string, string>; onGuardFailure: string };
+type Stored = { ruleActions: Record<string, string>; onGuardFailure: string; categories?: Record<string, string> };
 
 /** Stateful stub: PATCH stores ruleActions and onGuardFailure, GET returns them. */
 async function mockPolicyApi(page: Page, options: { rejectActions?: boolean; initial?: Partial<Stored> } = {}) {
@@ -35,7 +35,7 @@ async function mockPolicyApi(page: Page, options: { rejectActions?: boolean; ini
           mitmSudoConfigured: false,
           privacyFirewall: {
             mode: 'log_only',
-            categories: DEFAULT_CATEGORIES,
+            categories: options.initial?.categories ?? DEFAULT_CATEGORIES,
             ruleActions: state.ruleActions,
             onGuardFailure: state.onGuardFailure
           }
@@ -165,4 +165,25 @@ test('save bar stays in view while there are unsaved changes, at 375 px', async 
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(bar).toBeInViewport();
   await assertNoHorizontalOverflow(page, 375);
+});
+
+test('Recommended saved as log_only shows as Recommended, and the Log only card logs everything', async ({ page }) => {
+  const recommended = {
+    email: 'redact', phone: 'redact', nik: 'redact', card: 'redact',
+    ip: 'log_only', credential: 'block', secret: 'redact'
+  };
+  const state = await mockPolicyApi(page, { initial: { categories: recommended } });
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  const modes = card.getByRole('group', { name: 'Firewall mode' });
+  await expect(card.locator('.security-flags .rx-badge')).toHaveText('Mode: Recommended');
+  await expect(modes.getByRole('button', { name: /^Recommended/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(modes.getByRole('button', { name: /^Log only/ })).toHaveAttribute('aria-pressed', 'false');
+
+  await modes.getByRole('button', { name: /^Log only/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Switch to Log only' }).click();
+  await expect.poll(() => state.patches.length).toBe(1);
+  const sent = state.patches[0].privacyFirewall;
+  expect(sent.mode).toBe('log_only');
+  expect(Object.values(sent.categories as Record<string, string>).every((a) => a === 'log_only')).toBe(true);
 });
