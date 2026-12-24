@@ -179,7 +179,6 @@ fn walker_covers_all_fields() {
         "system",
         "messages[0].content",
         "messages[0].reasoning_content",
-        "messages[0].tool_calls[0].id",
         "messages[0].tool_calls[0].name",
         "messages[0].tool_calls[0].arguments.to",
         "messages[0].tool_calls[0].arguments.list[0].n",
@@ -190,6 +189,8 @@ fn walker_covers_all_fields() {
     ] {
         assert!(paths.contains(&expected), "missing {expected}");
     }
+    // Tool call ids are structure; see tool_id_tests.rs.
+    assert!(!paths.contains(&"messages[0].tool_calls[0].id"));
     let findings = scan_request(&req, &Detectors::new());
     let fields: Vec<String> = findings.iter().map(|f| f.field.to_string()).collect();
     assert_eq!(

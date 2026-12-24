@@ -53,6 +53,8 @@ mod rules_tests;
 mod stream_restore_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_id_tests;
 
 pub use guard::{GuardError, GuardReason};
 pub use pii::Detectors;
