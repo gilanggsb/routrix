@@ -127,6 +127,7 @@ async fn per_key_policy_round_trips_through_export_and_import() {
     let keys = InMemoryKeyProvider::single(1, [3u8; 32]).unwrap();
     let db = Database::open(&root).await.unwrap();
     db.migrate(&keys).await.unwrap();
+    // Pre-NER bundle: neither person nor address exists in its category map.
     let policy = json!({
         "mode": "redact",
         "categories": {"email": "block"},
@@ -149,6 +150,14 @@ async fn per_key_policy_round_trips_through_export_and_import() {
     db.import_database_portable(&keys, &exported).await.unwrap();
     let stored: Value = serde_json::from_str(&stored_policy(&db).await.unwrap()).unwrap();
     assert_eq!(stored, policy);
+    let applied = crate::features::privacy::key_override::apply_key_override(
+        &crate::features::privacy::policy::PrivacyPolicy::recommended(),
+        &stored.to_string(),
+    )
+    .unwrap();
+    use crate::features::privacy::{policy::Action, types::Category};
+    assert_eq!(applied.action_for(Category::Person), Some(Action::LogOnly));
+    assert_eq!(applied.action_for(Category::Address), Some(Action::LogOnly));
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }

@@ -12,7 +12,7 @@ export interface FindingLabel {
   count: number;
 }
 
-const PII_CATEGORIES = new Set(['email', 'phone', 'nik', 'card', 'ip']);
+const PII_CATEGORIES = new Set(['email', 'phone', 'nik', 'card', 'ip', 'person', 'address']);
 const MAX_INLINE = 3;
 
 function categoryLabel(category: string): string {

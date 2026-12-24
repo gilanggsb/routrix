@@ -14,12 +14,14 @@ pub use validate::{validate_settings_patch, validate_settings_patch_detail};
 /// Settings JSON key that holds the global policy.
 pub const SETTINGS_KEY: &str = "privacyFirewall";
 
-const ALL_CATEGORIES: [Category; 7] = [
+const ALL_CATEGORIES: [Category; 9] = [
     Category::Email,
     Category::Phone,
     Category::Nik,
     Category::Card,
     Category::Ip,
+    Category::Person,
+    Category::Address,
     Category::Credential,
     Category::Secret,
 ];

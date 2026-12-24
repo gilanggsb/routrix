@@ -20,6 +20,10 @@ describe("effective privacy preset", () => {
       effectivePrivacyPreset("redact", rec.categories),
       "recommended",
     );
+    assert.equal(rec.categories.person, "log_only");
+    assert.equal(rec.categories.address, "log_only");
+    const changed = { ...rec.categories, person: "redact" as const };
+    assert.equal(effectivePrivacyPreset(rec.mode, changed), "custom");
   });
 
   it("follows the categories, not the saved mode", () => {

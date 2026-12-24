@@ -9,6 +9,8 @@ export const PRIVACY_CATEGORIES = [
   'nik',
   'card',
   'ip',
+  'person',
+  'address',
   'credential',
   'secret'
 ] as const;
@@ -65,6 +67,8 @@ export const PRIVACY_CATEGORY_META: readonly PrivacyCategoryMeta[] = [
   { id: 'nik', label: 'NIK', description: 'Indonesian national ID numbers' },
   { id: 'card', label: 'Card', description: 'Payment card numbers' },
   { id: 'ip', label: 'IP address', description: 'IPv4 and IPv6 addresses' },
+  { id: 'person', label: 'Person name', description: 'Names need the NER model to be detected' },
+  { id: 'address', label: 'Address', description: 'Addresses need the NER model to be detected' },
   { id: 'credential', label: 'Credential', description: 'Provider API keys. Routrix credentials above are always blocked.' },
   { id: 'secret', label: 'Secret', description: 'Other keys and tokens found by shape or custom rules' }
 ];

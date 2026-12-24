@@ -13,6 +13,8 @@ fn default_is_log_only_everywhere() {
         Category::Nik,
         Category::Card,
         Category::Ip,
+        Category::Person,
+        Category::Address,
         Category::Credential,
     ] {
         assert_eq!(policy.action_for(category), Some(Action::LogOnly));
@@ -33,6 +35,34 @@ fn recommended_preset_matches_plan() {
         assert_eq!(policy.action_for(category), Some(Action::Redact));
     }
     assert_eq!(policy.action_for(Category::Ip), Some(Action::LogOnly));
+    for category in [Category::Person, Category::Address] {
+        assert_eq!(policy.action_for(category), Some(Action::LogOnly));
+    }
+}
+
+#[test]
+fn person_and_address_parse_round_trip_and_default_to_log_only() {
+    let policy = PrivacyPolicy::from_value(&json!({
+        "mode": "log_only",
+        "categories": {"person": "redact", "address": "block"}
+    }))
+    .unwrap();
+    assert_eq!(policy.action_for(Category::Person), Some(Action::Redact));
+    assert_eq!(policy.action_for(Category::Address), Some(Action::Block));
+    assert_eq!(policy.to_value()["categories"]["person"], "redact");
+    assert_eq!(policy.to_value()["categories"]["address"], "block");
+    assert_eq!(PrivacyPolicy::from_value(&policy.to_value()), Ok(policy));
+    for (category, name, placeholder) in [
+        (Category::Person, "person", "PERSON"),
+        (Category::Address, "address", "ADDRESS"),
+    ] {
+        assert_eq!(category.as_str(), name);
+        assert_eq!(category.placeholder_type(), placeholder);
+        assert_eq!(
+            PrivacyPolicy::default().action_for(category),
+            Some(Action::LogOnly)
+        );
+    }
 }
 
 #[test]
@@ -59,6 +89,31 @@ fn phase1_stored_policy_parses_unchanged() {
             .unwrap();
     assert_eq!(policy.action_for(Category::Email), Some(Action::LogOnly));
     assert_eq!(policy.action_for(Category::Card), Some(Action::Block));
+    assert_eq!(policy.action_for(Category::Person), Some(Action::Block));
+    assert_eq!(policy.action_for(Category::Address), Some(Action::Block));
+}
+
+#[test]
+fn person_and_address_custom_rules_and_key_override_parse() {
+    use super::custom_rules::parse_rule;
+    use super::key_override::{apply_key_override, validate_key_override};
+    for category in ["person", "address"] {
+        let rule = json!({
+            "id": "example", "keywords": ["example"], "regex": "example",
+            "category": category
+        });
+        assert_eq!(parse_rule(&rule).unwrap().category.as_str(), category);
+        let override_value = json!({"categories": {(category): "redact"}});
+        assert!(validate_key_override(&override_value).is_ok());
+        let applied =
+            apply_key_override(&PrivacyPolicy::default(), &override_value.to_string()).unwrap();
+        let category = if category == "person" {
+            Category::Person
+        } else {
+            Category::Address
+        };
+        assert_eq!(applied.action_for(category), Some(Action::Redact));
+    }
 }
 
 #[test]

@@ -64,7 +64,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: existing privacy tests unchanged and green; a test that the detector list matches the old sources.
 - Verify: `make test-rust` -> pass
 
-### [ ] T3. Categories `person` and `address`
+### [x] T3. Categories `person` and `address`
 
 - Waits on: T2 · CODER: opencode
 - Files: privacy/types.rs, policy/mod.rs (ALL_CATEGORIES, presets), policy/parse.rs, custom_rules/parse.rs, redact/builder.rs, frontend privacy-types.ts, privacy-config.ts, privacy-finding-label.ts, PrivacyCategoryGrid.svelte, tests

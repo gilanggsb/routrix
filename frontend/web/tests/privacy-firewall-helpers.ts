@@ -27,6 +27,8 @@ export const DEFAULT_CATEGORIES = {
   nik: 'log_only',
   card: 'log_only',
   ip: 'log_only',
+  person: 'log_only',
+  address: 'log_only',
   credential: 'log_only',
   secret: 'log_only'
 };

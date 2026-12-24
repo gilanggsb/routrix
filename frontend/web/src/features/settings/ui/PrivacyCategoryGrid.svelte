@@ -46,6 +46,9 @@
             <option value="block">Block</option>
           </select>
           <span class="rx-field-hint">{item.description}</span>
+          {#if item.id === 'person' || item.id === 'address'}
+            <span class="rx-field-hint">Needs the name and address model (Privacy, NER, coming later).</span>
+          {/if}
         </div>
       {/each}
     </div>

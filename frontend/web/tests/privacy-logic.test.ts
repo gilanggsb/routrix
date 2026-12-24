@@ -41,6 +41,8 @@ describe('privacy firewall config logic', () => {
     }
     assert.equal(fromLogOnly.categories.secret, 'redact');
     assert.equal(fromLogOnly.categories.ip, 'log_only');
+    assert.equal(fromLogOnly.categories.person, 'log_only');
+    assert.equal(fromLogOnly.categories.address, 'log_only');
 
     const fromOff = recommendedPrivacyPreset('off');
     assert.equal(fromOff.mode, 'log_only');
@@ -89,6 +91,8 @@ describe('privacy firewall config logic', () => {
     assert.deepEqual(Object.keys(patch.privacyFirewall.categories).sort(), [...PRIVACY_CATEGORIES].sort());
     assert.equal(patch.privacyFirewall.categories.email, 'log_only');
     assert.equal(patch.privacyFirewall.categories.credential, 'log_only');
+    assert.equal(patch.privacyFirewall.categories.person, 'log_only');
+    assert.equal(patch.privacyFirewall.categories.address, 'log_only');
 
     assert.deepEqual(extractPrivacyFirewallConfig({}), defaultPrivacyFirewall());
     assert.deepEqual(extractPrivacyFirewallConfig({ privacyFirewall: 'bad' }), defaultPrivacyFirewall());

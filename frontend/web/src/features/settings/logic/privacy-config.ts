@@ -36,6 +36,8 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
       nik: 'log_only',
       card: 'log_only',
       ip: 'log_only',
+      person: 'log_only',
+      address: 'log_only',
       credential: 'log_only',
       secret: 'log_only'
     },
@@ -48,7 +50,8 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
 }
 
 /**
- * Recommended preset: credential block; secret, email, phone, NIK and card redact; IP log_only.
+ * Recommended preset: credential block; secret, email, phone, NIK and card redact;
+ * IP, person and address log_only.
  * Matches PrivacyPolicy::recommended() on the server.
  */
 export function recommendedPrivacyPreset(
@@ -62,6 +65,8 @@ export function recommendedPrivacyPreset(
       nik: 'redact',
       card: 'redact',
       ip: 'log_only',
+      person: 'log_only',
+      address: 'log_only',
       credential: 'block',
       secret: 'redact'
     },
@@ -73,7 +78,7 @@ export function recommendedPrivacyPreset(
   };
 }
 
-/** Return a shallow copy of categories containing all seven keys. */
+/** Return a shallow copy of categories containing all nine keys. */
 export function clonePrivacyCategories(categories: PrivacyCategories): PrivacyCategories {
   return {
     email: categories.email,
@@ -81,6 +86,8 @@ export function clonePrivacyCategories(categories: PrivacyCategories): PrivacyCa
     nik: categories.nik,
     card: categories.card,
     ip: categories.ip,
+    person: categories.person,
+    address: categories.address,
     credential: categories.credential,
     secret: categories.secret
   };
@@ -171,7 +178,7 @@ export function cloneCustomRules(rules: readonly PrivacyCustomRule[]): PrivacyCu
   return rules.map((rule) => ({ ...rule, keywords: [...rule.keywords] }));
 }
 
-/** Build the PATCH /api/settings payload, always including all seven categories and the rules. */
+/** Build the PATCH /api/settings payload, always including all nine categories and the rules. */
 export function buildPrivacyFirewallPatch(
   config: PrivacyFirewallConfig
 ): { privacyFirewall: PrivacyFirewallConfig } {

@@ -34,13 +34,15 @@ describe('findings shaping', () => {
       { category: 'email', total: 10, redacted: 10 },
       { category: 'secret', total: 40, blocked: 40 }
     ]);
-    assert.equal(rows.length, 7);
+    assert.equal(rows.length, 9);
     assert.deepEqual(rows.slice(0, 2).map((r) => r.key), ['secret', 'email']);
     assert.equal(rows[0].widthPct, 100);
     assert.equal(rows[1].widthPct, 25);
-    assert.equal(rows[6].total, 0);
-    assert.ok(/0 findings/.test(rows[6].summary));
-    assert.equal(categoryRows(undefined).length, 7);
+    assert.equal(rows[8].total, 0);
+    assert.ok(/0 findings/.test(rows[8].summary));
+    assert.deepEqual(rows.slice(2).map((r) => r.key).sort(),
+      ['address', 'card', 'credential', 'ip', 'nik', 'person', 'phone'].sort());
+    assert.equal(categoryRows(undefined).length, 9);
   });
 
   it('keeps top 8 rules sorted and scaled to the max', () => {
