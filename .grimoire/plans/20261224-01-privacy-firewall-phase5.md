@@ -36,7 +36,7 @@ _Run or resume: read `references/plan-execute.md`._
 - NER sees prompt text in memory only; findings store ids, categories, ranges, never values (same as today).
 - Loose matching only restores ids already in the map, so a model cannot inject other values.
 **Created:** 2026-12-24 (WIB)
-**Updated:** 2026-12-24 (WIB), T1 done, upgrade design added, T2–T10 approved
+**Updated:** 2026-12-24 (WIB), T1–T10 done, upgrade design added
 
 ## Upgrade design (decided 2026-12-24)
 
@@ -121,11 +121,20 @@ _Run or resume: read `references/plan-execute.md`._
 - Behavior: per rule "Set to log only" or "Disable" adds a `ruleActions`/`disabledRules` entry through the normal save flow with confirm; credential rules show no action.
 - Verify: `npm run check`, unit -> pass
 
-### [ ] T10. Docs and close-out
+### [x] T10. Docs and close-out
 
 - Waits on: all · CODER: native
 - Files: docs/privacy-firewall.md (row 5 done, NER section, ops: RAM, disk, removing the model), .grimoire/progress.md, this plan Results
 - Verify: full `make test-rust`, `make test-e2e`, frontend check/unit/build, cargo deny -> pass
+- T10 notes: docs only. `docs/privacy-firewall.md` has the new sections "Loose placeholder matching" and "Names and addresses (optional NER)" (with the upgrade steps), the noisy-rule shortcut paragraph, roadmap row 5 done and the open items. `crates/ner-engine/README.md` points to them. README and CHANGELOG are untouched (no CHANGELOG exists, README has no privacy section).
+
+## Close-out (status: phase 5 done, T1-T10)
+
+Open items:
+1. The amd64 image size was not measured (aarch64: 46.1 MB to 56.2 MB).
+2. Reasoning items and top-level Responses fields are dropped on re-render (pre-existing, out of scope).
+3. No download resume for the NER model.
+4. The `\nRTX_..` bare placeholder edge case (a bare placeholder right after a JSON escape is not restored).
 
 ## T1 results
 

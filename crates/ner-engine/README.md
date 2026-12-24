@@ -4,6 +4,11 @@ The only crate that depends on `gline-rs` and `ort`. The server uses the `NerEng
 never names the library, so a move to a newer `ort`, `xberg-gliner` or a fork changes this crate
 and the download manifest (`apps/server/src/features/privacy/ner/manifest.rs`) only.
 
+## Upgrading
+
+Change this crate and the manifest, bump the manifest `VERSION`, then run the golden test below.
+Steps and platform facts are in `docs/privacy-firewall.md` (section "Names and addresses").
+
 ## Offline builds
 
 `gline-rs` depends on `ort` with its default features, and `ort-sys` then downloads an ONNX
