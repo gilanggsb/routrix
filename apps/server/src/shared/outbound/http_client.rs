@@ -141,6 +141,11 @@ impl OutboundClient {
             .url
             .join(&location)
             .map_err(|_| OutboundError::UnsafeUrl)?;
+        if let Some(allow) = &self.redirect_allow
+            && !allow.permits(&next_url)
+        {
+            return Err(OutboundError::UnsafeUrl);
+        }
         let next_target = self.validate_target(next_url.as_str()).await?;
         if next_target.origin_key != target.origin_key {
             strip_sensitive_headers(headers);

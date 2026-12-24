@@ -71,7 +71,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Behavior: new categories default `log_only`; placeholders `RTX_PERSON`, `RTX_ADDRESS`; per-key override accepts them; imports of older bundles still work; the category grid shows them with a "needs NER" note while NER is not installed.
 - Verify: `make test-rust`, `npm run check`, `npm run test:unit` -> pass
 
-### [ ] T4. Model manager: download, verify, status
+### [x] T4. Model manager: download, verify, status
 
 - Waits on: T1 · CODER: native
 - Files: features/privacy/ner/{mod,manifest,download,store}.rs (new; manifest is versioned per "Upgrade design" 2, store keeps the installed version for 3), a streaming HTTPS download helper (new, not in OutboundClient), state wiring for the data dir (small hook), api handlers `GET/POST/DELETE /api/privacy/ner` (new file), api tests (new)
@@ -83,6 +83,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 - Waits on: T2, T3, T4 · CODER: native
 - Files: crates/ner-engine (new workspace crate, the only one that depends on gline-rs/ort, per "Upgrade design" 1 and 5), privacy/ner/{detector,chunk,labels,address_cues}.rs (new), detector registration, privacy settings `ner: {enabled, threshold}` (policy parse + validate), cache key includes NER state
+- From T4: the extracted ORT library is not re-hashed after extraction; record its sha256 per platform in the manifest and check it before `init_from`, inside `catch_unwind`. Archive sha256 pins were verified independently against the official v1.20.1 assets (2026-12-24). No download resume/retry yet.
 - From T2: `Detector::scan` returns `Vec<TextHit>` with no error path; add a fallible route for NER (timeout/model error -> guard failure). `version_part` is folded once when the RuleSet is built, so rebuild the RuleSet when NER config or the installed model version changes.
 - Behavior: when enabled and ready, runs in `spawn_blocking` with a time budget; chunking with overlap and span dedupe; labels mapped to `person`/`address`; timeout/error -> guard failure path. Disabled or not ready -> no-op.
 - Test: with a stub detector (trait) for unit tests; one ignored test that runs the real model if present.

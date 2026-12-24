@@ -10,6 +10,8 @@ pub mod heuristic;
 mod heuristic_prefix;
 pub mod key_override;
 pub mod known;
+pub mod ner;
+pub(crate) mod ner_api;
 pub mod pii;
 mod pipeline;
 pub mod policy;

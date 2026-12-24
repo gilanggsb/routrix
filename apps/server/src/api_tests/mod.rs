@@ -32,6 +32,7 @@ mod privacy_controls_tests;
 mod privacy_findings_tests;
 mod privacy_gateway_tests;
 mod privacy_key_state_tests;
+mod privacy_ner_tests;
 mod privacy_policy_tests;
 mod privacy_scan_tests;
 mod provider_models_import_tests;

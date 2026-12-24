@@ -13,6 +13,7 @@ use crate::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
         monitoring::{HealthProbe, persistence::PersistenceCoordinator},
+        privacy::ner::NerManager,
         usage::PricingSyncCoordinator,
     },
     shared::{
@@ -101,6 +102,8 @@ pub(crate) struct ProductionState {
     pub(crate) trusted_proxies: Arc<TrustedProxies>,
     /// Cached global privacy policy and the invalidation generation it was loaded at.
     pub(crate) privacy_cache: Arc<PrivacyCache>,
+    /// Optional NER model files: download, verify, status.
+    pub(crate) ner: Arc<NerManager>,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -415,6 +418,10 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
     let default_password = config.as_ref().is_some_and(|cfg| {
         cfg.password_change_required() || cfg.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok()
     });
+    let ner = Arc::new(NerManager::new(
+        db.as_ref().map(|d| d.data_dir.as_path()),
+        (*outbound).clone(),
+    ));
     ProductionState {
         auth: Arc::new(RwLock::new(AuthRuntimeConfig {
             config: config.map(Arc::new),
@@ -446,5 +453,6 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),
         privacy_cache: Arc::new(PrivacyCache::default()),
+        ner,
     }
 }
