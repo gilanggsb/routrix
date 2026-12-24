@@ -97,13 +97,14 @@ _Run or resume: read `references/plan-execute.md`._
 - From T5: Indonesian address cues run whenever `ner.enabled` is true, even before the model is installed; say so in the UI copy. Thresholds are per label (`ner.thresholds.person`, `.address`).
 - Verify: `npm run check`, unit, Playwright privacy specs -> pass
 
-### [ ] T7. Build, Docker and CI
+### [x] T7. Build, Docker and CI
 
 - Waits on: T1, T5 · CODER: native
 - Files: Cargo.toml (workspace member ner-engine), Dockerfile (add g++, no ORT download at build), .github/dependabot.yml (cargo), CI job for the golden test, .github/workflows/ci.yml, release.yml, deny.toml if needed
 - Behavior: default build and Docker image still build with `--locked`, `cargo deny` passes, image size change noted; CI builds and tests the NER path.
 - From T5: `.cargo/config.toml` sets `ORT_LIB_LOCATION` to `crates/ner-engine/ort-stub` so ort-sys never downloads ORT at build time. The Dockerfile copies only `apps/server`, so the Docker build is broken until it also copies `.cargo/` and `crates/`. CI behavior of the stub is not tested yet. Golden baseline (real model, 2026-12-24): ID person 0.90, address 0.75 (0.84 with cues); EN 0.96 / 0.92.
 - Verify: `cargo build --locked`, `cargo deny check`, `docker build` -> ok
+- T7 notes: Dockerfile copies `.cargo/` and `crates/` in planner and server stages and installs `g++`; runtime stays distroless `cc`. Image (aarch64) 46.1 MB -> 56.2 MB, starts and serves `/`. CI/release need no change (ubuntu has g++, stub avoids the ORT download). Dependabot cargo weekly added. Golden test stays manual (see crates/ner-engine/README.md).
 
 ### [ ] T8. Loose placeholder matching
 

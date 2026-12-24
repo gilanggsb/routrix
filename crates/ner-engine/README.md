@@ -25,3 +25,11 @@ ROUTRIX_NER_DIR=<dir> cargo test -p server golden -- --ignored --nocapture
 
 It scores the T1 test sets (`.grimoire/spikes/phase5-t1/`) and fails when F1 per label drops
 below the T1 baseline minus 0.05. Run it before and after any `gline-rs`, `ort` or ONNX Runtime bump.
+
+## CI
+
+CI never downloads ONNX Runtime or the model. The stub in `.cargo/config.toml` is enough for
+`cargo build --locked` and `cargo test --workspace --locked` (the ubuntu runners have `g++`,
+needed by `esaxx-rs`). The golden test stays manual because it needs the ~200 MB model and
+the pinned ONNX Runtime library; run the command above on any Dependabot PR that bumps
+`gline-rs` or `ort`.
