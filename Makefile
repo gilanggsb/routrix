@@ -14,6 +14,9 @@ DEFAULT_DEV_PASSWORD ?= routrix-password
 # Dashboard origin baked into the auth config. Use https://<your-host> for a
 # server behind a TLS reverse proxy; http:// is accepted only for loopback.
 ORIGIN ?= http://127.0.0.1:20127
+# Port the Playwright e2e suites bind. Override when the dev server holds 20127.
+ROUTRIX_E2E_PORT ?= 20127
+export ROUTRIX_E2E_PORT
 
 DOCKER_SH := ./scripts/docker.sh
 
@@ -100,7 +103,7 @@ test-unit: ## Run frontend typecheck and Node unit tests
 	npm --prefix frontend/web run check
 	npm --prefix frontend/web run test:unit
 
-test-e2e: build-web ## Run all Playwright E2E suites sequentially on port 20127
+test-e2e: build-web ## Run all Playwright E2E suites sequentially on port $(ROUTRIX_E2E_PORT)
 	npm --prefix frontend/web run test:e2e
 	npm --prefix frontend/web run test:e2e:production-auth
 	npm --prefix frontend/web run test:e2e:dashboard

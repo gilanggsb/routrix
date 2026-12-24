@@ -8,19 +8,28 @@
     type ApiKeyLimitsDraft,
     type LimitFieldKey
   } from '../logic/limits-pure';
-  import type { ApiKeyLimitsPayload } from '../services/keys-api';
+  import {
+    buildPrivacyPolicyPayload,
+    privacyStateFromKey,
+    type PrivacyKeyState
+  } from '../logic/privacy-override';
+  import { defaultPrivacyFirewall, type PrivacyFirewallConfig } from '../../settings/logic/privacy-pure';
+  import type { ApiKeyUpdatePayload } from '../services/keys-api';
+  import PrivacyOverrideSection from './PrivacyOverrideSection.svelte';
   import './ApiKeyLimitsModal.css';
 
   interface Props {
     apiKey: ApiKeyMeta | null;
+    globalPrivacy: PrivacyFirewallConfig;
     busy: boolean;
-    onsave: (key: ApiKeyMeta, payload: ApiKeyLimitsPayload) => Promise<string | null>;
+    onsave: (key: ApiKeyMeta, payload: ApiKeyUpdatePayload) => Promise<string | null>;
     onclose: () => void;
   }
 
-  let { apiKey, busy, onsave, onclose }: Props = $props();
+  let { apiKey, globalPrivacy, busy, onsave, onclose }: Props = $props();
 
   let draft: ApiKeyLimitsDraft = $state(limitsDraftFromMeta(null));
+  let privacy: PrivacyKeyState = $state(privacyStateFromKey(null, defaultPrivacyFirewall()));
   let modalError = $state('');
   let initializedKeyId: string | null = $state(null);
 
@@ -29,6 +38,7 @@
     if (nextId !== initializedKeyId) {
       initializedKeyId = nextId;
       draft = limitsDraftFromMeta(apiKey);
+      privacy = privacyStateFromKey(apiKey?.privacyPolicy, globalPrivacy);
       modalError = '';
     }
   });
@@ -40,6 +50,10 @@
 
   function updateRawValue(key: LimitFieldKey, value: string) {
     draft[key] = { ...draft[key], rawValue: value };
+    if (modalError) modalError = '';
+  }
+
+  function clearModalError() {
     if (modalError) modalError = '';
   }
 
@@ -55,7 +69,14 @@
       return;
     }
     modalError = '';
-    const saveError = await onsave(apiKey, built.payload);
+    const privacyPolicy = buildPrivacyPolicyPayload(
+      privacy.choice,
+      privacy.draft,
+      apiKey.privacyPolicy
+    );
+    const payload: ApiKeyUpdatePayload =
+      privacyPolicy === undefined ? built.payload : { ...built.payload, privacyPolicy };
+    const saveError = await onsave(apiKey, payload);
     if (saveError) {
       modalError = saveError;
     }
@@ -155,6 +176,14 @@
         {/each}
       </div>
     </div>
+
+    <PrivacyOverrideSection
+      bind:choice={privacy.choice}
+      bind:draft={privacy.draft}
+      globalPolicy={globalPrivacy}
+      {busy}
+      onchange={clearModalError}
+    />
 
     <p class="key-limits-footnote">
       Tokens are counted after each reply finishes. Daily &amp; monthly resets follow UTC time;

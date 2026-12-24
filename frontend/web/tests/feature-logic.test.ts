@@ -316,8 +316,8 @@ describe('dashboard action runner and shell logic', () => {
   });
 
   it('exposes all dashboard nav items and maps health status copy & 204 probe', async () => {
-    assert.equal(DASHBOARD_NAV_ITEMS.length, 10);
-    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 10);
+    assert.equal(DASHBOARD_NAV_ITEMS.length, 11);
+    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 11);
     assert.equal(healthStatusText(null), 'Checking…');
     assert.equal(healthStatusText(true), 'API Healthy (204)');
     assert.equal(healthStatusText(false), 'Health Unreachable');

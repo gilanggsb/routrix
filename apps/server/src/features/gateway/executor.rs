@@ -57,6 +57,7 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) privacy: Option<PrivacyReport>,
     /// Original values of the placeholders in `normalized_request`. Empty unless redacted.
     pub(super) redaction_map: Arc<RedactionMap>,
+    pub(super) guard_failed_open: bool,
     /// Credentials known to Routrix, used to mask stored provider error previews.
     pub(super) known: KnownCredentials,
     /// The rule set of the policy that scanned this request, used to mask stored text.
@@ -97,6 +98,7 @@ impl<'a> ExecutionContext<'a> {
             redaction_map: scan.redaction_map,
             known: scan.known,
             rules: scan.rules,
+            guard_failed_open: scan.guard_failed_open,
         }
     }
 
@@ -206,7 +208,7 @@ async fn execute_monitored_chat(
         Ok(candidates) => candidates,
         Err(response) => return response,
     };
-    let scan = match scan_request_privacy(state, db, &mut normalized_request).await {
+    let scan = match scan_request_privacy(state, db, api_key, &mut normalized_request).await {
         Ok(scan) => scan,
         Err(response) => return response,
     };

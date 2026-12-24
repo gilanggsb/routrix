@@ -3,6 +3,19 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Privacy firewall phase 4 (per-key policy, findings, Privacy page) + leftovers
+
+**Completed:** 2026-12-24 | **Branch:** `feat/privacy-firewall-phase4` (from `development` fdac08e)
+**Plan:** .grimoire/plans/20261223-02-privacy-firewall-phase4.md
+**Evidence:**
+- T1–T17 done, all native. Fix rounds: T3 1 (credential lock, field inheritance, tests), T5 1, T9 1 (mockup items), T11 1, T15 2 (user chose option A), T16 1 (e2e port env). Main fixes: T12 ruleActions snapshot, T13 color tokens, T9 dead getter.
+- Suite after T15: Match 906/906, NoMatch 761/779 dropped (18 hits, 9 log_only rules).
+- Final: `make test-rust` twice 1675 passed / 0 failed; `ROUTRIX_E2E_PORT=20193 make test-e2e` ok (66 + production auth + 4); `test:unit` 219; `npm run check` 0 errors; build ok; `cargo deny check` ok; `cargo build --locked` ok; `cargo build` 0 warnings.
+
+**Open:**
+- Fixed after close-out: PUT-to-gateway API test added; keys/repo.rs back to 365 lines; checkpoint "database is locked" race fixed (5/60 -> 0/60 under load); catalog_100kb bench measures thread CPU time (5/6 -> 0/64); mockups deleted. `make test-rust` 1677/0.
+- monitoring_restart production_launcher_* not reproduced; left unchanged (see .grimoire/debug/2026-12-24-flaky-tests-under-load.md).
+
 ## Done: Privacy firewall phase 3b (Betterleaks catalog) + 3a leftovers
 
 **Completed:** 2026-12-23 | **Branch:** `feat/privacy-firewall-phase3b` (from `development` after PR #27 and #28)

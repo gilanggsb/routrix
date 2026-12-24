@@ -167,6 +167,8 @@ pub struct ApiKeyAccessRecord {
     pub lifetime_token_limit: Option<i64>,
     pub rpm_limit: Option<i64>,
     pub concurrent_limit: Option<i64>,
+    /// Raw JSON of the per-key privacy override. `None` means the global policy.
+    pub privacy_policy: Option<String>,
 }
 
 impl ApiKeyAccessRecord {

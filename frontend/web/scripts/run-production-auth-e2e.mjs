@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, '../../..');
 const web = resolve(import.meta.dirname, '..');
 const target = join(root, 'target', 'release');
 const host = '127.0.0.1';
-const port = 20127;
+const port = Number(process.env.ROUTRIX_E2E_PORT ?? 20127);
 const baseURL = `http://${host}:${port}`;
 
 const launcher = new ProductionAuthLauncher({
@@ -45,6 +45,7 @@ const launcher = new ProductionAuthLauncher({
     PWTEST_FORCE_EXIT_TIMEOUT: '1000',
     ROUTRIX_CONTROL_DIR: controlDirectory,
     ROUTRIX_CDP_ENDPOINT: cdpEndpoint,
+    ROUTRIX_E2E_PORT: String(port),
     ROUTRIX_TEST_CREDENTIAL_PATH: join(controlDirectory, 'credential.runtime'),
     ROUTRIX_PLAYWRIGHT_OUTPUT_DIR: join(controlDirectory, 'playwright-output')
   })

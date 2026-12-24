@@ -42,7 +42,7 @@ use crate::{
             history::{monitoring_history_delete_route, monitoring_history_get_route},
             monitoring_stream_route,
         },
-        privacy::handlers::privacy_scan_route,
+        privacy::{findings_api::privacy_findings_route, handlers::privacy_scan_route},
         providers::{
             provider_nodes_delete_id_route, provider_nodes_get_route, provider_nodes_post_route,
             provider_nodes_put_id_route, provider_nodes_validate_route, providers_delete_id_route,
@@ -127,6 +127,7 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::SETTINGS_DATABASE, get(database_export_route))
         .route(routes::SETTINGS_DATABASE, post(database_import_route))
         .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
+        .route(routes::PRIVACY_FINDINGS, get(privacy_findings_route))
 }
 
 fn provider_and_pool_routes() -> Router<ProductionState> {

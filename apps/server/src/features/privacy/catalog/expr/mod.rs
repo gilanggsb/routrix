@@ -15,10 +15,13 @@ mod parser;
 mod pattern;
 
 #[cfg(test)]
+mod slice_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// Compiled size limit per catalog regex, in bytes (same as the catalog tests).
 pub(crate) const REGEX_SIZE_LIMIT: usize = 10 * 1024 * 1024;
@@ -57,6 +60,14 @@ pub(crate) struct FindingCtx {
     pub line: String,
     /// `finding["captures"][name]`
     pub captures: HashMap<String, String>,
+    /// `finding["fragment_raw"]`: the scanned text around the match (a bounded window).
+    pub fragment_raw: Arc<str>,
+    /// `finding["match_start_idx"]` and `match_end_idx`, in characters of `fragment_raw`.
+    pub match_start: usize,
+    pub match_end: usize,
+    /// `finding["match_line_start_idx"]` and `match_line_end_idx`, same unit.
+    pub line_start: usize,
+    pub line_end: usize,
 }
 
 /// A parsed filter, ready to run many times.
@@ -73,6 +84,11 @@ impl Expr {
         Ok(Self {
             root: parser::parse(src)?,
         })
+    }
+
+    /// `true` when the filter reads `fragment_raw` or a match offset.
+    pub(crate) fn needs_fragment(&self) -> bool {
+        ast::reads_fragment(&self.root)
     }
 
     /// `true` means the filter drops the finding. Any runtime error gives `false`.

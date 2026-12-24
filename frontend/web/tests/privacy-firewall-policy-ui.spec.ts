@@ -1,0 +1,168 @@
+import { expect, test, type Page } from '@playwright/test';
+import { assertNoHorizontalOverflow, DEFAULT_CATEGORIES, mockApi, openTab } from './privacy-firewall-helpers';
+
+type Stored = { ruleActions: Record<string, string>; onGuardFailure: string };
+
+/** Stateful stub: PATCH stores ruleActions and onGuardFailure, GET returns them. */
+async function mockPolicyApi(page: Page, options: { rejectActions?: boolean; initial?: Partial<Stored> } = {}) {
+  await mockApi(page);
+  const state = {
+    ruleActions: options.initial?.ruleActions ?? ({} as Record<string, string>),
+    onGuardFailure: options.initial?.onGuardFailure ?? 'fail_closed',
+    patches: [] as Array<{ privacyFirewall: Stored & Record<string, unknown> }>
+  };
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/csrf') return route.fulfill({ json: { csrfToken: 'test-token' } });
+    if (path === '/api/settings' && request.method() === 'PATCH') {
+      const body = request.postDataJSON() as { privacyFirewall: Stored & Record<string, unknown> };
+      state.patches.push(body);
+      if (options.rejectActions) {
+        return route.fulfill({
+          status: 400,
+          json: { error: 'invalid privacy policy', ruleId: null, field: 'ruleActions', reason: 'unknown action' }
+        });
+      }
+      state.ruleActions = body.privacyFirewall.ruleActions;
+      state.onGuardFailure = body.privacyFirewall.onGuardFailure;
+      return route.fulfill({ json: {} });
+    }
+    if (path === '/api/settings' && request.method() === 'GET') {
+      return route.fulfill({
+        json: {
+          fallbackStrategy: 'fallback',
+          mitmSudoConfigured: false,
+          privacyFirewall: {
+            mode: 'log_only',
+            categories: DEFAULT_CATEGORIES,
+            ruleActions: state.ruleActions,
+            onGuardFailure: state.onGuardFailure
+          }
+        }
+      });
+    }
+    return route.fallback();
+  });
+  return state;
+}
+
+test('set a rule action and fail open, save, and reload shows them', async ({ page }) => {
+  const state = await mockPolicyApi(page);
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await expect(card.getByTestId('privacy-unsaved')).toContainText('No unsaved changes.');
+  await expect(card.getByTestId('privacy-fail-open-note')).toHaveCount(0);
+
+  await card.getByRole('button', { name: 'Add rule action' }).click();
+  await card.getByLabel('Rule id 1').fill('catalog-github-pat');
+  await card.getByLabel('Action for rule 1').selectOption('block');
+  await card.getByLabel('If a safety check fails').selectOption('fail_open');
+  await expect(card.getByTestId('privacy-fail-open-note')).toContainText('original text goes upstream unchanged');
+  await expect(card.getByTestId('privacy-unsaved')).toContainText('2 unsaved changes.');
+
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect.poll(() => state.patches.length).toBe(1);
+  expect(state.ruleActions).toEqual({ 'catalog-github-pat': 'block' });
+  expect(state.onGuardFailure).toBe('fail_open');
+
+  await page.reload();
+  await expect(card.getByLabel('Rule id 1')).toHaveValue('catalog-github-pat');
+  await expect(card.getByLabel('Action for rule 1')).toHaveValue('block');
+  await expect(card.getByLabel('If a safety check fails')).toHaveValue('fail_open');
+});
+
+test('saving another setting keeps stored ruleActions and onGuardFailure', async ({ page }) => {
+  const state = await mockPolicyApi(page, {
+    initial: { ruleActions: { 'custom-wz-key': 'log_only' }, onGuardFailure: 'fail_open' }
+  });
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await expect(card.getByLabel('If a safety check fails')).toHaveValue('fail_open');
+
+  await card.getByLabel('Disabled rules', { exact: true }).fill('aws-access-token');
+  await card.getByLabel('Disabled rules', { exact: true }).press('Enter');
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect.poll(() => state.patches.length).toBe(1);
+  expect(state.patches[0].privacyFirewall.ruleActions).toEqual({ 'custom-wz-key': 'log_only' });
+  expect(state.patches[0].privacyFirewall.onGuardFailure).toBe('fail_open');
+});
+
+test('remove a row and discard changes', async ({ page }) => {
+  const state = await mockPolicyApi(page, { initial: { ruleActions: { 'custom-wz-key': 'log_only' } } });
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await card.getByRole('button', { name: 'Remove rule action 1' }).click();
+  await expect(card.getByLabel('Rule id 1')).toHaveCount(0);
+  await expect(card.getByTestId('privacy-unsaved')).toContainText('1 unsaved change.');
+  await card.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(card.getByLabel('Rule id 1')).toHaveValue('custom-wz-key');
+  expect(state.patches).toHaveLength(0);
+});
+
+test('a blank rule id is blocked before saving', async ({ page }) => {
+  const state = await mockPolicyApi(page);
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await card.getByRole('button', { name: 'Add rule action' }).click();
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect(card.locator('#rule-actions-error-0')).toHaveText('Enter a rule id.');
+  expect(state.patches).toHaveLength(0);
+});
+
+test('a save error shows in the save bar, also from the Custom rules tab', async ({ page }) => {
+  await mockPolicyApi(page, { rejectActions: true });
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await card.getByRole('button', { name: 'Add rule action' }).click();
+  await card.getByLabel('Rule id 1').fill('catalog-github-pat');
+  await openTab(page, 'Custom rules');
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
+  const error = card.getByTestId('privacy-save-error');
+  await expect(error).toBeVisible();
+  await expect(error).toContainText('Field "ruleActions": unknown action');
+});
+
+test('policy tab has no horizontal overflow at 375 px', async ({ page }) => {
+  await mockPolicyApi(page, { initial: { ruleActions: { 'catalog-stripe-live-restricted-secret-key-with-extended-prefix': 'redact' } } });
+  await page.goto('/dashboard/privacy');
+  await page.getByLabel('If a safety check fails').selectOption('fail_open');
+  await assertNoHorizontalOverflow(page, 375);
+});
+
+test('mode preset cards ask for confirmation and keep the other settings', async ({ page }) => {
+  const state = await mockPolicyApi(page, {
+    initial: { ruleActions: { 'custom-wz-key': 'log_only' }, onGuardFailure: 'fail_open' }
+  });
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  const modes = card.getByRole('group', { name: 'Firewall mode' });
+  await expect(modes.getByRole('button', { name: /^Log only/ })).toHaveAttribute('aria-pressed', 'true');
+  await modes.getByRole('button', { name: /^Redact/ }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Enable Redact mode' }).click();
+  await expect.poll(() => state.patches.length).toBe(1);
+  expect(state.patches[0].privacyFirewall.mode).toBe('redact');
+  expect(state.patches[0].privacyFirewall.onGuardFailure).toBe('fail_open');
+  expect(state.patches[0].privacyFirewall.ruleActions).toEqual({ 'custom-wz-key': 'log_only' });
+});
+
+test('locked Routrix credentials row is shown and not editable', async ({ page }) => {
+  await mockPolicyApi(page);
+  await page.goto('/dashboard/privacy');
+  const locked = page.getByTestId('privacy-locked-credentials');
+  await expect(locked).toContainText('Block (locked)');
+  await expect(locked.locator('select, input')).toHaveCount(0);
+});
+
+test('save bar stays in view while there are unsaved changes, at 375 px', async ({ page }) => {
+  await mockPolicyApi(page);
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await card.getByLabel('Email', { exact: true }).selectOption('redact');
+  const bar = page.getByTestId('privacy-save-bar');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(bar).toBeInViewport();
+  await assertNoHorizontalOverflow(page, 375);
+});

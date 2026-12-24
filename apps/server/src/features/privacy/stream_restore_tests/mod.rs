@@ -274,6 +274,7 @@ fn push(buffer: &mut HoldBuffer, map: &RedactionMap, delta: &str) -> String {
 
 mod channel_tests;
 mod end_signal_tests;
+mod escape_boundary_tests;
 mod escape_tests;
 mod final_frame_tests;
 mod full_text_tests;

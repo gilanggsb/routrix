@@ -116,7 +116,7 @@ async fn export_api_keys(
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
-        "SELECT id, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY id",
+        "SELECT id, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys ORDER BY id",
         |row| {
             Ok(json!({
                 "id": row.get::<String, _>("id"),
@@ -132,7 +132,7 @@ async fn export_api_keys(
                 "lifetimeTokenLimit": row.get::<Option<i64>, _>("lifetimeTokenLimit"),
                 "rpmLimit": row.get::<Option<i64>, _>("rpmLimit"),
                 "concurrentLimit": row.get::<Option<i64>, _>("concurrentLimit"),
-
+                "privacyPolicy": super::key_policy_io::key_policy_value(row.get("privacyPolicy")),
             }))
         },
     )

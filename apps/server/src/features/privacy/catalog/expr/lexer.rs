@@ -1,6 +1,7 @@
 //! Splits filter source text into tokens.
 
 use super::Unsupported;
+use super::ast::BinOp;
 
 /// Most tokens one filter may have. The largest catalog filter is far below this.
 const MAX_TOKENS: usize = 4000;
@@ -60,6 +61,23 @@ pub(super) fn lex(src: &str) -> Result<Vec<Tok>, Unsupported> {
         }
     }
     Ok(out)
+}
+
+/// The binary operator a symbol token stands for at a precedence level (0 `||` ... 3 `+ -`).
+pub(super) fn symbol_op(tok: &Tok, level: u8) -> Option<BinOp> {
+    match (level, tok) {
+        (0, Tok::Or) => Some(BinOp::Or),
+        (1, Tok::And) => Some(BinOp::And),
+        (2, Tok::Eq) => Some(BinOp::Eq),
+        (2, Tok::Ne) => Some(BinOp::Ne),
+        (2, Tok::Lt) => Some(BinOp::Lt),
+        (2, Tok::Le) => Some(BinOp::Le),
+        (2, Tok::Gt) => Some(BinOp::Gt),
+        (2, Tok::Ge) => Some(BinOp::Ge),
+        (3, Tok::Plus) => Some(BinOp::Add),
+        (3, Tok::Minus) => Some(BinOp::Sub),
+        _ => None,
+    }
 }
 
 fn lex_ident(chars: &[char], i: &mut usize) -> String {

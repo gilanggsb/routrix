@@ -62,7 +62,7 @@ impl<'a> Evaluator<'a> {
             Node::Bool(b) => Ok(Value::Bool(*b)),
             Node::Nil => Ok(Value::Nil),
             Node::Array(items) => self.eval_all(items).map(Value::Arr),
-            Node::Field(field) => Ok(Value::Str(self.field(*field))),
+            Node::Field(field) => Ok(self.field(*field)),
             Node::Capture(name) => Ok(self
                 .ctx
                 .captures
@@ -83,6 +83,7 @@ impl<'a> Evaluator<'a> {
                 let idx = self.eval(idx)?;
                 index(&obj, &idx)
             }
+            Node::Slice(obj, from, to) => self.eval_slice(obj, from.as_deref(), to.as_deref()),
             Node::Matches(inner, re) => self.eval_matches(inner, re),
             Node::MatchesAny(inner, re) => self.eval_matches_any(inner, re.as_ref()),
             Node::FindMatch(inner, re) => self.eval_find_match(inner, re),
@@ -137,12 +138,25 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    fn field(&self, field: Field) -> String {
+    fn field(&self, field: Field) -> Value {
+        let ctx = self.ctx;
         match field {
-            Field::Secret => self.ctx.secret.clone(),
-            Field::Match => self.ctx.matched.clone(),
-            Field::Line => self.ctx.line.clone(),
+            Field::Secret => Value::Str(ctx.secret.clone()),
+            Field::Match => Value::Str(ctx.matched.clone()),
+            Field::Line => Value::Str(ctx.line.clone()),
+            Field::FragmentRaw => Value::Str(ctx.fragment_raw.to_string()),
+            Field::MatchStart => Value::Num(ctx.match_start as f64),
+            Field::MatchEnd => Value::Num(ctx.match_end as f64),
+            Field::LineStart => Value::Num(ctx.line_start as f64),
+            Field::LineEnd => Value::Num(ctx.line_end as f64),
         }
+    }
+
+    fn eval_slice(&mut self, obj: &'a Node, from: Option<&'a Node>, to: Option<&'a Node>) -> Res {
+        let obj = self.eval(obj)?;
+        let from = from.map(|n| self.eval(n)).transpose()?;
+        let to = to.map(|n| self.eval(n)).transpose()?;
+        slice(&obj, from.as_ref(), to.as_ref())
     }
 
     fn lookup(&self, name: &str) -> Res {
@@ -227,4 +241,44 @@ fn index(obj: &Value, idx: &Value) -> Res {
         return Err(EvalError);
     }
     items.get(pos as usize).cloned().ok_or(EvalError)
+}
+
+/// One slice end as a position in `0..=len`. A negative number counts from the end.
+/// Out of range ends are clamped, so a slice never panics. A missing end is `default`.
+fn slice_end(end: Option<&Value>, len: usize, default: usize) -> Result<usize, EvalError> {
+    let n = match end {
+        None => return Ok(default),
+        Some(Value::Num(n)) if n.is_finite() && n.fract() == 0.0 => *n,
+        Some(_) => return Err(EvalError),
+    };
+    let pos = if n < 0.0 { len as f64 + n } else { n };
+    Ok(pos.clamp(0.0, len as f64) as usize)
+}
+
+/// `obj[from:to]` on a string (by characters, like expr-lang) or a list.
+/// `from > to` gives an empty result.
+fn slice(obj: &Value, from: Option<&Value>, to: Option<&Value>) -> Res {
+    match obj {
+        Value::Str(s) => {
+            let chars: Vec<(usize, char)> = s.char_indices().collect();
+            let a = slice_end(from, chars.len(), 0)?;
+            let b = slice_end(to, chars.len(), chars.len())?;
+            if a >= b {
+                return Ok(Value::Str(String::new()));
+            }
+            let start = chars.get(a).map_or(s.len(), |(i, _)| *i);
+            let end = chars.get(b).map_or(s.len(), |(i, _)| *i);
+            Ok(Value::Str(
+                s.get(start..end).unwrap_or_default().to_string(),
+            ))
+        }
+        Value::Arr(items) => {
+            let a = slice_end(from, items.len(), 0)?;
+            let b = slice_end(to, items.len(), items.len())?;
+            Ok(Value::Arr(
+                items.get(a..b.max(a)).unwrap_or_default().to_vec(),
+            ))
+        }
+        _ => Err(EvalError),
+    }
 }

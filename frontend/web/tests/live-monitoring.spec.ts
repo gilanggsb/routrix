@@ -86,7 +86,7 @@ test('authenticated live monitoring matches mockup interactions and stays usable
   const externalRequests: string[] = [];
   page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  page.on('request', (request) => { if (new URL(request.url()).origin !== 'http://127.0.0.1:20127') externalRequests.push(request.url()); });
+  page.on('request', (request) => { if (new URL(request.url()).origin !== `http://127.0.0.1:${process.env.ROUTRIX_E2E_PORT ?? '20127'}`) externalRequests.push(request.url()); });
 
   await page.goto('/dashboard/live-monitoring');
   await expect(page).toHaveURL(/\/dashboard\/login$/);

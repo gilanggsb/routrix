@@ -14,7 +14,7 @@ const RESERVED_RULE_ID = 'routrix-known-credential';
 const CATALOG_PREFIX = 'catalog-';
 
 export type ControlKind = 'disabled' | 'literal' | 'regex';
-export type ControlField = 'disabledRules' | 'allowlist.literals' | 'allowlist.regex' | 'allowlist';
+export type ControlField = 'disabledRules' | 'allowlist.literals' | 'allowlist.regex' | 'allowlist' | 'ruleActions';
 
 /** The editable part of the policy: disabled rule ids and the allowlist. */
 export interface PrivacyControls {
@@ -121,6 +121,6 @@ export function removeControlEntry(
 export function controlErrorFromServer(
   message: string
 ): { field: ControlField; reason: string } | null {
-  const match = /field '(disabledRules|allowlist(?:\.literals|\.regex)?)':\s*(.+)$/.exec(message);
+  const match = /field '(disabledRules|ruleActions|allowlist(?:\.literals|\.regex)?)':\s*(.+)$/.exec(message);
   return match ? { field: match[1] as ControlField, reason: match[2] } : null;
 }

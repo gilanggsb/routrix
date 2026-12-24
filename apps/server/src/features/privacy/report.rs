@@ -18,6 +18,10 @@ pub struct PrivacyReport {
     pub mode: policy::Mode,
     /// `"<category>:<rule>"` to number of findings.
     pub findings: std::collections::BTreeMap<String, u32>,
+    /// Action taken per finding key (same keys as `findings`).
+    pub actions: std::collections::BTreeMap<String, &'static str>,
+    /// Safe leading parts of heuristic findings, never values.
+    pub heuristic_prefixes: Vec<String>,
     pub blocked: bool,
     /// Categories that caused the block, sorted and unique.
     pub blocked_types: Vec<&'static str>,
@@ -65,6 +69,15 @@ impl PrivacyReport {
             if self.redacted > 0 {
                 object.insert("redacted".to_owned(), self.redacted.into());
             }
+            if !self.actions.is_empty() {
+                object.insert("actions".to_owned(), serde_json::json!(self.actions));
+            }
+            if !self.heuristic_prefixes.is_empty() {
+                object.insert(
+                    "heuristicPrefixes".to_owned(),
+                    serde_json::json!(self.heuristic_prefixes),
+                );
+            }
             if let Some(error) = &self.guard_error {
                 object.insert("guardError".to_owned(), error.to_json());
             }
@@ -108,6 +121,8 @@ pub(super) fn failed_outcome(
         report: PrivacyReport {
             mode,
             findings: std::collections::BTreeMap::new(),
+            actions: std::collections::BTreeMap::new(),
+            heuristic_prefixes: Vec::new(),
             blocked: false,
             blocked_types: Vec::new(),
             scan_ms: elapsed_ms(started),
@@ -129,12 +144,18 @@ pub(super) fn build_report(
     started: std::time::Instant,
 ) -> PrivacyReport {
     let mut counts = std::collections::BTreeMap::new();
+    let mut actions = std::collections::BTreeMap::new();
     let mut blocked_types: Vec<&'static str> = Vec::new();
     for finding in findings {
         let key = format!("{}:{}", finding.category.as_str(), finding.rule_id);
+        let action = policy.action_for_finding(finding);
+        actions.insert(
+            key.clone(),
+            action.map_or(policy::Action::LogOnly.as_str(), policy::Action::as_str),
+        );
         *counts.entry(key).or_insert(0u32) += 1;
         // Only `Block` rejects.
-        if policy.action_for_finding(finding) == Some(policy::Action::Block)
+        if action == Some(policy::Action::Block)
             && !blocked_types.contains(&finding.category.as_str())
         {
             blocked_types.push(finding.category.as_str());
@@ -144,6 +165,8 @@ pub(super) fn build_report(
     PrivacyReport {
         mode: policy.mode,
         findings: counts,
+        actions,
+        heuristic_prefixes: Vec::new(),
         blocked: !blocked_types.is_empty(),
         blocked_types,
         scan_ms: elapsed_ms(started),

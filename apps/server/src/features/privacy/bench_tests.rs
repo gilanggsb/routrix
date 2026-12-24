@@ -4,7 +4,9 @@
 //! threshold. The `bench_*` tests are ignored and run in release:
 //! `cargo test --release -p server -- --ignored bench_ --nocapture`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(unix))]
+use std::time::Instant;
 
 use super::catalog;
 use super::rules::RuleSet;
@@ -45,10 +47,30 @@ fn prompt(len: usize, salt: u64) -> String {
     text
 }
 
+/// CPU time of the calling thread. Wall time grows when other tests share the CPU; CPU time
+/// does not, so the budget stays the same under a loaded test run.
+#[cfg(unix)]
+fn thread_cpu_now() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid out pointer for the whole call.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID) failed");
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn thread_cpu_now() -> Duration {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed()
+}
+
 fn timed<T>(run: impl FnOnce() -> T) -> (T, Duration) {
-    let started = Instant::now();
+    let started = thread_cpu_now();
     let out = run();
-    (out, started.elapsed())
+    (out, thread_cpu_now().saturating_sub(started))
 }
 
 /// Builds the detectors and runs one scan, so lazy init stays out of later timings.

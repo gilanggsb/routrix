@@ -24,8 +24,24 @@ fn api_key_metadata_from_row(row: &sqlx::sqlite::SqliteRow) -> Value {
         "lifetimeTokenLimit": row.get::<Option<i64>, _>("lifetimeTokenLimit"),
         "rpmLimit": row.get::<Option<i64>, _>("rpmLimit"),
         "concurrentLimit": row.get::<Option<i64>, _>("concurrentLimit"),
-
+        "privacyPolicy": super::privacy_repo::privacy_policy_json(row),
     })
+}
+
+fn access_record_from_row(r: &sqlx::sqlite::SqliteRow) -> ApiKeyAccessRecord {
+    ApiKeyAccessRecord {
+        id: r.get("id"),
+        name: r.get("name"),
+        is_active: r.get::<i64, _>("isActive") != 0,
+        access_restricted: r.get::<i64, _>("accessRestricted") != 0,
+        access_allow: r.get("accessAllow"),
+        daily_token_limit: r.get("dailyTokenLimit"),
+        monthly_token_limit: r.get("monthlyTokenLimit"),
+        lifetime_token_limit: r.get("lifetimeTokenLimit"),
+        rpm_limit: r.get("rpmLimit"),
+        concurrent_limit: r.get("concurrentLimit"),
+        privacy_policy: r.get("privacyPolicy"),
+    }
 }
 
 impl Database {
@@ -60,7 +76,7 @@ impl Database {
 
     pub async fn list_api_key_metadata(&self) -> Result<Vec<Value>, DbError> {
         let rows = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY createdAt, id",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys ORDER BY createdAt, id",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -107,7 +123,7 @@ impl Database {
             return Err(DbError::InvalidInput);
         }
         let row = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE id = ?",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -137,7 +153,7 @@ impl Database {
         }
         let mut tx = self.pool.begin().await?;
         let existing = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE id = ?",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -174,7 +190,7 @@ impl Database {
         .execute(&mut *tx)
         .await?;
         let updated = sqlx::query(
-            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE id = ?",
+            "SELECT id, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE id = ?",
         )
         .bind(id)
         .fetch_one(&mut *tx)
@@ -229,23 +245,12 @@ impl Database {
             return Ok(None);
         }
         let row = sqlx::query(
-            "SELECT id, name, isActive, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE id = ? AND isActive = 1",
+            "SELECT id, name, isActive, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE id = ? AND isActive = 1",
         )
         .bind(id.trim())
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|r| ApiKeyAccessRecord {
-            id: r.get("id"),
-            name: r.get("name"),
-            is_active: r.get::<i64, _>("isActive") != 0,
-            access_restricted: r.get::<i64, _>("accessRestricted") != 0,
-            access_allow: r.get("accessAllow"),
-            daily_token_limit: r.get("dailyTokenLimit"),
-            monthly_token_limit: r.get("monthlyTokenLimit"),
-            lifetime_token_limit: r.get("lifetimeTokenLimit"),
-            rpm_limit: r.get("rpmLimit"),
-            concurrent_limit: r.get("concurrentLimit"),
-        }))
+        Ok(row.as_ref().map(access_record_from_row))
     }
 
     /// True when an active gateway key has this SHA-256 hash (see `gateway_key_hash`).
@@ -266,7 +271,7 @@ impl Database {
         }
         let candidate = gateway_key_hash(raw_key);
         let row = sqlx::query(
-            "SELECT id, keyHash, name, isActive, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys WHERE keyHash = ? AND isActive = 1",
+            "SELECT id, keyHash, name, isActive, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys WHERE keyHash = ? AND isActive = 1",
         )
         .bind(&candidate)
         .fetch_optional(&self.pool)
@@ -278,18 +283,7 @@ impl Database {
         if !constant_time_eq(stored.as_bytes(), candidate.as_bytes()) {
             return Ok(None);
         }
-        Ok(Some(ApiKeyAccessRecord {
-            id: row.get("id"),
-            name: row.get("name"),
-            is_active: row.get::<i64, _>("isActive") != 0,
-            access_restricted: row.get::<i64, _>("accessRestricted") != 0,
-            access_allow: row.get("accessAllow"),
-            daily_token_limit: row.get("dailyTokenLimit"),
-            monthly_token_limit: row.get("monthlyTokenLimit"),
-            lifetime_token_limit: row.get("lifetimeTokenLimit"),
-            rpm_limit: row.get("rpmLimit"),
-            concurrent_limit: row.get("concurrentLimit"),
-        }))
+        Ok(Some(access_record_from_row(&row)))
     }
 }
 

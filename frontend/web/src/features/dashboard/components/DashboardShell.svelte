@@ -21,6 +21,7 @@
     MessageSquare,
     Network,
     Settings,
+    ShieldAlert,
     SquareTerminal,
     X
   } from '@lucide/svelte';
@@ -39,6 +40,7 @@
     models: Cpu,
     'proxy-pools': Network,
     usage: Activity,
+    privacy: ShieldAlert,
     'console-log': SquareTerminal,
     'live-monitoring': Radar,
     settings: Settings,

@@ -1,5 +1,7 @@
 export type PrivacyMode = 'off' | 'log_only' | 'redact' | 'block';
 export type PrivacyAction = 'log_only' | 'redact' | 'block';
+/** What the gateway does when a runtime safety check fails. */
+export type PrivacyGuardFailure = 'fail_closed' | 'fail_open';
 
 export const PRIVACY_CATEGORIES = [
   'email',
@@ -36,8 +38,9 @@ export interface PrivacyFirewallConfig {
   /** Catalog rule ids that are switched off. Credential rules cannot be disabled. */
   disabledRules: string[];
   allowlist: PrivacyAllowlist;
-  /** Per-rule action overrides. No UI edits them yet; they are kept as stored. */
+  /** Per-rule action overrides, keyed by rule id. */
   ruleActions: Record<string, PrivacyAction>;
+  onGuardFailure: PrivacyGuardFailure;
 }
 
 /** Limits mirror apps/server/src/features/privacy/custom_rules.rs. */
@@ -62,7 +65,7 @@ export const PRIVACY_CATEGORY_META: readonly PrivacyCategoryMeta[] = [
   { id: 'nik', label: 'NIK', description: 'Indonesian national ID numbers' },
   { id: 'card', label: 'Card', description: 'Payment card numbers' },
   { id: 'ip', label: 'IP address', description: 'IPv4 and IPv6 addresses' },
-  { id: 'credential', label: 'Credential', description: 'Provider and Routrix API keys' },
+  { id: 'credential', label: 'Credential', description: 'Provider API keys. Routrix credentials above are always blocked.' },
   { id: 'secret', label: 'Secret', description: 'Other keys and tokens found by shape or custom rules' }
 ];
 

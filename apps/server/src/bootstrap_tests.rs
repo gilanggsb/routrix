@@ -1,5 +1,5 @@
 use std::{
-    io::{BufRead, BufReader, Write as _},
+    io::{BufRead, BufReader},
     net::TcpListener,
     sync::atomic::{AtomicU64, Ordering},
 };
