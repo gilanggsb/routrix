@@ -48,6 +48,7 @@ export class SettingsState {
   exportSummary = $state<Record<string, unknown> | null>(null);
   loading = $state(true);
   ui = $state(createActionState());
+  backupUi = $state(createActionState());
 
   loadSettings = async (): Promise<void> => {
     this.loading = true;
@@ -90,7 +91,9 @@ export class SettingsState {
       }
     });
     if (!result.ok) {
-      this.privacyError = this.ui.errorMsg || 'Failed to save privacy firewall settings.';
+      this.privacyError = result.errorMsg || 'Failed to save privacy firewall settings.';
+      // PrivacyFirewallCard renders privacyError inline; avoid duplicating it in the page ErrorToast.
+      this.ui.errorMsg = '';
     }
     return result.ok;
   };
@@ -158,7 +161,7 @@ export class SettingsState {
   };
 
   exportDatabase = async (pwd: string, passphrase: string): Promise<boolean> => {
-    const exported = await exportDatabaseAction(this.ui, pwd, passphrase);
+    const exported = await exportDatabaseAction(this.backupUi, pwd, passphrase);
     if (!exported) return false;
     this.exportSummary = exported.summary;
     this.exportedJsonText = exported.jsonText;
@@ -170,11 +173,15 @@ export class SettingsState {
     jsonText: string,
     passphrase: string
   ): Promise<boolean> => {
-    return importDatabaseAction(this.ui, pwd, jsonText, passphrase, this.loadSettings);
+    const ok = await importDatabaseAction(this.backupUi, pwd, jsonText, passphrase, this.loadSettings);
+    if (ok && this.backupUi.notice) {
+      this.ui.notice = this.backupUi.notice;
+    }
+    return ok;
   };
 
   loadFile = async (file: File): Promise<boolean> => {
-    const loaded = await loadImportJsonFile(this.ui, file);
+    const loaded = await loadImportJsonFile(this.backupUi, file);
     if (loaded !== null) {
       this.importJsonText = loaded;
       return true;
@@ -185,6 +192,8 @@ export class SettingsState {
   clearFeedback = (): void => {
     this.ui.errorMsg = '';
     this.ui.notice = '';
+    this.backupUi.errorMsg = '';
+    this.backupUi.notice = '';
     this.privacyError = '';
   };
 }

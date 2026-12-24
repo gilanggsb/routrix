@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { Layers, Tag } from '@lucide/svelte';
   import { APP_ROUTES } from '../../../lib/routes';
+  import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { ModelsState } from '../state/models-state.svelte';
   import AliasFormModal from './AliasFormModal.svelte';
@@ -23,6 +24,13 @@
   let highlightTarget = $state('');
   let navigation = $state(0);
   let focusedNavigation = -1;
+  let toastError = $derived(modelsState.ui.errorMsg);
+
+  function dismissError() {
+    if (modelsState.ui.errorMsg === toastError) {
+      modelsState.ui.errorMsg = '';
+    }
+  }
 
   afterNavigate(() => {
     navigation += 1;
@@ -69,7 +77,8 @@
 </script>
 
 <div class="models-page">
-  <StatusBanner errorMsg={modelsState.ui.errorMsg} notice={modelsState.ui.notice} />
+  <StatusBanner notice={modelsState.ui.notice} />
+  <ErrorToast message={toastError} ondismiss={dismissError} />
 
   <div class="combos-tabs" role="tablist" aria-label="Combos and Model Alias sections">
     <button

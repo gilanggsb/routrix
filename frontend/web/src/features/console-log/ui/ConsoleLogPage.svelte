@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { ArrowDown, Check, Copy, Info, Pause, Play, Trash2, X } from '@lucide/svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
+  import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
     entryMetaChips,
@@ -134,9 +135,10 @@
 </script>
 
 <section class="cl-page" aria-label="Console log">
-  <StatusBanner
-    errorMsg={log.loadError || log.ui.errorMsg}
-    notice={log.ui.notice}
+  <StatusBanner notice={log.ui.notice} />
+  <ErrorToast
+    message={log.activeError?.message ?? ''}
+    ondismiss={() => log.dismissError(log.activeError)}
   />
 
   <div class="cl-toolbar" bind:this={toolbarEl} tabindex="-1">

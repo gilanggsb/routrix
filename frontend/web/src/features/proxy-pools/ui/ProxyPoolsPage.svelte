@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { ProxyPoolsState } from '../state/proxy-pools-state.svelte';
   import ProxyPoolForm from './ProxyPoolForm.svelte';
@@ -7,6 +8,13 @@
   import './ProxyPoolsPage.css';
 
   const state = new ProxyPoolsState();
+  let toastError = $derived(state.ui.errorMsg);
+
+  function dismissError() {
+    if (state.ui.errorMsg === toastError) {
+      state.ui.errorMsg = '';
+    }
+  }
 
   onMount(() => {
     void state.loadPools();
@@ -14,7 +22,8 @@
 </script>
 
 <div class="proxy-pools-page">
-  <StatusBanner errorMsg={state.ui.errorMsg} notice={state.ui.notice} />
+  <StatusBanner notice={state.ui.notice} />
+  <ErrorToast message={toastError} ondismiss={dismissError} />
   <ProxyPoolForm
     editing={state.editing}
     busy={state.ui.busy}

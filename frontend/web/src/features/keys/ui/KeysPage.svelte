@@ -4,6 +4,7 @@
   import { KeyRound, Plus } from '@lucide/svelte';
   import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
+  import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { parseAllowList } from '../logic/keys';
   import { KeysState } from '../state/keys-state.svelte';
@@ -18,6 +19,13 @@
   let highlightedTarget = $state(false);
   let navigationKey = $derived(`${page.url.pathname}?${page.url.searchParams.toString()}`);
   let focusedNavigationKey = $state('');
+  let toastError = $derived(keysState.ui.errorMsg);
+
+  function dismissError() {
+    if (keysState.ui.errorMsg === toastError) {
+      keysState.ui.errorMsg = '';
+    }
+  }
 
   $effect(() => {
     if (page.url.searchParams.get('target') !== 'list') return;
@@ -50,7 +58,8 @@
 </script>
 
 <div class="keys-page">
-  <StatusBanner errorMsg={keysState.ui.errorMsg} notice={keysState.ui.notice} />
+  <StatusBanner notice={keysState.ui.notice} />
+  <ErrorToast message={toastError} ondismiss={dismissError} />
 
   <ApiEndpointCard />
 

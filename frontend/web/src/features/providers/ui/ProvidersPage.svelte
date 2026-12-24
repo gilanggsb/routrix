@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { APP_ROUTES } from '../../../lib/routes';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { resolveProviderModelPrefix } from '../logic/providers';
   import { ProvidersState } from '../state/providers-state.svelte';
@@ -25,6 +26,13 @@
   let highlightedTarget = $state('');
   let navigationKey = $derived(`${page.url.pathname}?${page.url.searchParams.toString()}`);
   let focusedNavigationKey = $state('');
+  let toastError = $derived(providersState.formOpen ? '' : providersState.ui.errorMsg);
+
+  function dismissError() {
+    if (providersState.ui.errorMsg === toastError) {
+      providersState.ui.errorMsg = '';
+    }
+  }
 
   function focusTarget(id: string) {
     const element = document.getElementById(id);
@@ -87,10 +95,8 @@
 </script>
 
 <div class="providers-page">
-  <StatusBanner
-    errorMsg={providersState.formOpen ? '' : providersState.ui.errorMsg}
-    notice={providersState.ui.notice}
-  />
+  <StatusBanner notice={providersState.ui.notice} />
+  <ErrorToast message={toastError} ondismiss={dismissError} />
 
   {#if selectedProviderId}
     {#if providersState.loading && !selectedCard}
