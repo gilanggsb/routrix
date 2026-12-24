@@ -101,7 +101,8 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
       rules: draftRules,
       controls: draftControls,
       actionRows: draftActionRows,
-      guard: draftGuard
+      guard: draftGuard,
+      ner: deps.initialValues().ner
     });
   }
 

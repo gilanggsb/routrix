@@ -60,7 +60,8 @@ export const API_ROUTES = {
   settingsRequireLogin: '/api/settings/require-login',
   settingsDatabase: '/api/settings/database',
   privacyScan: '/api/privacy/scan',
-  privacyFindings: '/api/privacy/findings'
+  privacyFindings: '/api/privacy/findings',
+  privacyNer: '/api/privacy/ner'
 } as const;
 
 export const AUTH_HEADERS = {

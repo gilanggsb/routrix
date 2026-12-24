@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
   import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
+  import NerSection from '../../privacy/ui/NerSection.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
   import type { FindingsDays } from '../../privacy/logic/findings';
   import type { PrivacyFindings } from '../services/privacy-findings-api';
@@ -103,6 +104,8 @@
         </PrivacyRuleControls>
 
         <PrivacyGuardFailure value={card.draftGuard} {busy} onchange={card.setGuardFailure} />
+
+        <NerSection policy={initialValues} {busy} {onsave} />
       </div>
 
       <div

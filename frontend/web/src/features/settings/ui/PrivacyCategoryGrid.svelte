@@ -47,7 +47,9 @@
           </select>
           <span class="rx-field-hint">{item.description}</span>
           {#if item.id === 'person' || item.id === 'address'}
-            <span class="rx-field-hint">Needs the name and address model (Privacy, NER, coming later).</span>
+            <span class="rx-field-hint">
+              Needs <a class="privacy-ner-ref" href="#privacy-ner-heading">Name and address detection</a> enabled below.
+            </span>
           {/if}
         </div>
       {/each}
@@ -110,6 +112,12 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
+  }
+
+  .privacy-ner-ref {
+    color: var(--rx-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   @media (max-width: 640px) {

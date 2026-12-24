@@ -66,7 +66,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ### [x] T3. Categories `person` and `address`
 
-- Waits on: T2 · CODER: opencode
+- Waits on: T2 · CODER: native
 - Files: privacy/types.rs, policy/mod.rs (ALL_CATEGORIES, presets), policy/parse.rs, custom_rules/parse.rs, redact/builder.rs, frontend privacy-types.ts, privacy-config.ts, privacy-finding-label.ts, PrivacyCategoryGrid.svelte, tests
 - Behavior: new categories default `log_only`; placeholders `RTX_PERSON`, `RTX_ADDRESS`; per-key override accepts them; imports of older bundles still work; the category grid shows them with a "needs NER" note while NER is not installed.
 - Verify: `make test-rust`, `npm run check`, `npm run test:unit` -> pass
@@ -89,11 +89,11 @@ _Run or resume: read `references/plan-execute.md`._
 - Test: with a stub detector (trait) for unit tests; one ignored test that runs the real model if present.
 - Verify: `make test-rust` -> pass
 
-### [ ] T6. Privacy page: NER section and confirm dialog
+### [x] T6. Privacy page: NER section and confirm dialog
 
-- Waits on: T4, T5 · CODER: agy
+- Waits on: T4, T5 · CODER: native
 - Files: features/privacy/ui/NerSection.svelte (new), logic/ner-state.svelte.ts (new), services api, reuse ModalDialog pattern from PrivacyModeChangeDialog, Playwright test (new)
-- Behavior: status card; "Enable name and address detection" opens the confirm dialog (size, RAM, local only, license); progress bar with cancel; ready state with threshold and remove; errors shown in plain words.
+- Behavior: status card; "Enable name and address detection" opens the confirm dialog (size, RAM, local only, license); progress bar with cancel; ready state with per-label thresholds (0.10–0.95, matching the backend) and remove; errors shown in plain words.
 - From T5: Indonesian address cues run whenever `ner.enabled` is true, even before the model is installed; say so in the UI copy. Thresholds are per label (`ner.thresholds.person`, `.address`).
 - Verify: `npm run check`, unit, Playwright privacy specs -> pass
 
@@ -115,7 +115,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ### [ ] T9. Findings shortcut for noisy rules
 
-- Waits on: none · CODER: agy
+- Waits on: none · CODER: native
 - Files: features/privacy/ui findings top-rules table (action menu), logic helper (new), unit test
 - Behavior: per rule "Set to log only" or "Disable" adds a `ruleActions`/`disabledRules` entry through the normal save flow with confirm; credential rules show no action.
 - Verify: `npm run check`, unit -> pass

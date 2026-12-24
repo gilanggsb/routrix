@@ -33,6 +33,18 @@ export interface PrivacyAllowlist {
   regex: string[];
 }
 
+/** Per-label confidence thresholds for the optional local NER model. */
+export interface PrivacyNerThresholds {
+  person: number;
+  address: number;
+}
+
+/** Global NER settings stored in `privacyFirewall.ner`. */
+export interface PrivacyNerConfig {
+  enabled: boolean;
+  thresholds: PrivacyNerThresholds;
+}
+
 export interface PrivacyFirewallConfig {
   mode: PrivacyMode;
   categories: PrivacyCategories;
@@ -43,6 +55,7 @@ export interface PrivacyFirewallConfig {
   /** Per-rule action overrides, keyed by rule id. */
   ruleActions: Record<string, PrivacyAction>;
   onGuardFailure: PrivacyGuardFailure;
+  ner?: PrivacyNerConfig;
 }
 
 /** Limits mirror apps/server/src/features/privacy/custom_rules.rs. */

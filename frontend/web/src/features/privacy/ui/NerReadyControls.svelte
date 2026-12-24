@@ -1,0 +1,176 @@
+<script lang="ts">
+  import RuleSwitch from '../../settings/ui/RuleSwitch.svelte';
+  import {
+    NER_THRESHOLD_MAX,
+    NER_THRESHOLD_MIN,
+    type NerThresholdErrors
+  } from '../logic/ner-thresholds';
+
+  interface Props {
+    model: string;
+    license: string;
+    enabled: boolean;
+    busy: boolean;
+    personDraft: string;
+    addressDraft: string;
+    errors: NerThresholdErrors;
+    dirty: boolean;
+    ontoggle: (checked: boolean) => void;
+    onperson: (value: string) => void;
+    onaddress: (value: string) => void;
+    onsavethresholds: () => void;
+    onremove: () => void;
+  }
+
+  let {
+    model,
+    license,
+    enabled,
+    busy,
+    personDraft,
+    addressDraft,
+    errors,
+    dirty,
+    ontoggle,
+    onperson,
+    onaddress,
+    onsavethresholds,
+    onremove
+  }: Props = $props();
+</script>
+
+<div class="ner-ready">
+  <div class="ner-toggle-row">
+    <div class="ner-toggle-meta">
+      <strong>Enable name and address detection</strong>
+      <span class="rx-field-hint">
+        Model <span class="rx-mono">{model}</span> ({license}) is installed on this server.
+      </span>
+    </div>
+    <RuleSwitch
+      checked={enabled}
+      disabled={busy}
+      label="Enable name and address detection"
+      onchange={ontoggle}
+    />
+  </div>
+
+  <div class="ner-thresholds">
+    <div class="rx-field">
+      <label for="ner-threshold-person">Person threshold</label>
+      <input
+        id="ner-threshold-person"
+        type="text"
+        inputmode="decimal"
+        value={personDraft}
+        disabled={busy}
+        aria-invalid={errors.person ? 'true' : undefined}
+        aria-describedby="ner-threshold-person-hint"
+        oninput={(e) => onperson(e.currentTarget.value)}
+      />
+      <span id="ner-threshold-person-hint" class="rx-field-hint">
+        Valid range {NER_THRESHOLD_MIN.toFixed(2)} to {NER_THRESHOLD_MAX.toFixed(2)} (default 0.5).
+      </span>
+      {#if errors.person}
+        <span class="ner-field-error" role="alert">{errors.person}</span>
+      {/if}
+    </div>
+
+    <div class="rx-field">
+      <label for="ner-threshold-address">Address threshold</label>
+      <input
+        id="ner-threshold-address"
+        type="text"
+        inputmode="decimal"
+        value={addressDraft}
+        disabled={busy}
+        aria-invalid={errors.address ? 'true' : undefined}
+        aria-describedby="ner-threshold-address-hint"
+        oninput={(e) => onaddress(e.currentTarget.value)}
+      />
+      <span id="ner-threshold-address-hint" class="rx-field-hint">
+        Valid range {NER_THRESHOLD_MIN.toFixed(2)} to {NER_THRESHOLD_MAX.toFixed(2)} (default 0.3).
+      </span>
+      {#if errors.address}
+        <span class="ner-field-error" role="alert">{errors.address}</span>
+      {/if}
+    </div>
+  </div>
+
+  <div class="ner-ready-actions">
+    <button
+      class="rx-btn"
+      type="button"
+      disabled={busy || !dirty}
+      onclick={onsavethresholds}
+    >
+      Save thresholds
+    </button>
+    <button class="rx-btn danger" type="button" disabled={busy} onclick={onremove}>
+      Remove model
+    </button>
+  </div>
+</div>
+
+<style>
+  .ner-ready {
+    display: grid;
+    gap: 0.9rem;
+    min-width: 0;
+  }
+
+  .ner-toggle-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .ner-toggle-meta {
+    display: grid;
+    gap: 0.2rem;
+    flex: 1 1 16rem;
+    min-width: 0;
+  }
+
+  .ner-toggle-meta strong {
+    color: var(--rx-text);
+    font-size: 0.92rem;
+  }
+
+  .ner-thresholds {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+
+  .ner-thresholds .rx-field {
+    min-width: 0;
+  }
+
+  .ner-thresholds input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .ner-field-error {
+    color: var(--rx-danger);
+    font-size: 0.82rem;
+  }
+
+  .ner-ready-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  @media (max-width: 640px) {
+    .ner-thresholds {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
