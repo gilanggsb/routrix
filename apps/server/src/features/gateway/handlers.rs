@@ -188,10 +188,7 @@ pub(crate) async fn v1_messages_count_tokens_route(
     if !value.is_object() {
         return ApiError::InvalidInput.into_response();
     }
-    let char_count = std::str::from_utf8(&bytes)
-        .map(|s| s.chars().count())
-        .unwrap_or(bytes.len());
-    let input_tokens = char_count.div_ceil(4);
+    let input_tokens = super::token_estimate::estimate_input_tokens(&bytes, &value);
     (
         StatusCode::OK,
         Json(json!({ "input_tokens": input_tokens })),

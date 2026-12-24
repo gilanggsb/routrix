@@ -7,10 +7,11 @@ prune-to: summary
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
 **Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
-**Next:** T5
+**Next:** T6
 
 ### Decisions
 
+- Ruling: count_tokens = (raw body chars minus image payload)/4 + 1000 per image; Responses file_id images count 0 - keeps old text counts identical - cost if wrong: estimate tweak (2026-12-24)
 - Ruling: chat assistant tool_calls + images: moved images wait until the tool-message run ends - never split tool_calls from replies - cost if wrong: reorder in one renderer (2026-12-24)
 - Ruling: Claude moved images merge into the next user turn after its tool_result blocks - keeps strict alternation - cost if wrong: small renderer change (2026-12-24)
 - Ruling: image-only assistant renders "[image moved to next user turn]" - Claude rejects empty assistant text - cost if wrong: text tweak (2026-12-24)

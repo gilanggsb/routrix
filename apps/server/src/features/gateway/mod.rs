@@ -6,4 +6,5 @@ mod monitoring;
 mod response_meta;
 mod stream_peek;
 pub(crate) mod streaming;
+mod token_estimate;
 pub mod translate;

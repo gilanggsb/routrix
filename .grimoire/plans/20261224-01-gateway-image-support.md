@@ -69,7 +69,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Edge cases: several tool results with images in a row: one user message after the last tool message, in order. Data URI round trip keeps media type.
 - Verify: `cargo test image_matrix` -> pass; full translate tests pass.
 
-### [ ] T5. Privacy walk and token count ignore image data
+### [x] T5. Privacy walk and token count ignore image data
+
+- Loaded: references/code-rules.md (earlier, via coder); skills: none
 
 - Waits on: T1
 - Read first: references/code-rules.md
