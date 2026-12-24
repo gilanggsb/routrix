@@ -9,7 +9,7 @@ same flow serves `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, their
 flowchart TD
     A[Client request] --> B{API key valid?}
     B -- no --> X1[401]
-    B -- yes --> C{JSON body, at most 32 MiB?}
+    B -- yes --> C{JSON body, at most 128 MiB?}
     C -- no --> X2[400 or 413]
     C -- yes --> D{model allowed for this key,<br/>body valid for its format?}
     D -- no --> X3[403 or 400]
@@ -34,7 +34,7 @@ session instead and may pick one of your keys to act as.
 
 ## 2. Body
 
-The request needs `Content-Type: application/json` and a JSON body of at most 32 MiB,
+The request needs `Content-Type: application/json` and a JSON body of at most 128 MiB,
 read only after the key check. Larger bodies get `413`, anything else that is not JSON
 gets `400`.
 

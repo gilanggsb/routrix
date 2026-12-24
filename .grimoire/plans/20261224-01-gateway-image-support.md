@@ -81,7 +81,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Edge cases: image-only message under firewall: passes, no scan error.
 - Verify: `cargo test privacy` and `cargo test count_tokens` -> pass.
 
-### [ ] T6. Body limit 128 MiB
+### [x] T6. Body limit 128 MiB
+
+- Loaded: references/code-rules.md (earlier, via coder); skills: none
 
 - Waits on: none
 - Read first: references/code-rules.md

@@ -117,3 +117,25 @@ async fn image_only_message_passes_firewall() {
     assert!(!outcome.report.has_findings());
     assert_eq!(req.messages[0].content, vec![image()]);
 }
+
+#[tokio::test]
+async fn images_survive_the_blocking_scan_path() {
+    let policy = policy(json!({"mode": "redact"}));
+    let rules = Arc::new(RuleSet::from_policy(&policy));
+    // Text above the inline limit sends the request through spawn_blocking.
+    let filler = "word ".repeat(60 * 1024);
+    let mut req = request(vec![
+        ContentPart::Text(format!("{filler} mail {EMAIL}")),
+        image(),
+    ]);
+    req.model = "keep-me".into();
+    let outcome = evaluate_request(&policy, rules, KnownCredentials::default(), &mut req)
+        .await
+        .unwrap();
+    assert!(outcome.report.guard_error.is_none());
+    assert_eq!(outcome.report.redacted, 1);
+    assert_eq!(req.model, "keep-me");
+    let content = &req.messages[0].content;
+    assert!(matches!(&content[0], ContentPart::Text(t) if !t.contains(EMAIL)));
+    assert_eq!(content[1], image());
+}
