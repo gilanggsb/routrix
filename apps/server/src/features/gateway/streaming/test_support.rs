@@ -94,9 +94,11 @@ pub(super) fn email_map() -> Arc<RedactionMap> {
         field: FieldPath::new().key("messages").index(0).key("content"),
         range: 0..value.len(),
     }];
-    let mut policy = PrivacyPolicy::default();
-    policy.mode = Mode::Redact;
-    policy.categories.clear();
+    let policy = PrivacyPolicy {
+        mode: Mode::Redact,
+        categories: Default::default(),
+        ..Default::default()
+    };
     let map = redact_request(&mut req, &findings, &policy);
     assert_eq!(map.redacted_count(), 1, "test map must hold one value");
     Arc::new(map)

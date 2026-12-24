@@ -3,11 +3,11 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-## In progress: Gateway image support
+## Done: Gateway image support
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
 **Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
-**Next:** T11 (user added clippy cleanup to this branch, 2026-12-25)
+**Completed:** 2026-12-25 (WIB). T1-T11 done; live check passed on chat, messages, responses; clippy -D warnings clean; make test-rust exit 0.
 
 ### Decisions
 

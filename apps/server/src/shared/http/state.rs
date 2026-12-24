@@ -111,10 +111,9 @@ pub fn resolve_auth_config_path(path: PathBuf) -> PathBuf {
         && path
             .parent()
             .is_none_or(|parent| parent.as_os_str().is_empty())
+        && let Ok(cwd) = std::env::current_dir()
     {
-        if let Ok(cwd) = std::env::current_dir() {
-            return cwd.join(path);
-        }
+        return cwd.join(path);
     }
     path
 }
@@ -294,19 +293,19 @@ pub(crate) fn resolve_client_ip_with_proxies(
     peer: IpAddr,
     headers: &axum::http::HeaderMap,
 ) -> IpAddr {
-    if trust_cf_connecting_ip && peer.to_canonical().is_loopback() {
-        if let Some(client) = headers
+    if trust_cf_connecting_ip
+        && peer.to_canonical().is_loopback()
+        && let Some(client) = headers
             .get("cf-connecting-ip")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<IpAddr>().ok())
-        {
-            return client.to_canonical();
-        }
+    {
+        return client.to_canonical();
     }
-    if trusted_proxies.contains(peer) {
-        if let Some(client) = trusted_proxies.forwarded_client(headers) {
-            return client;
-        }
+    if trusted_proxies.contains(peer)
+        && let Some(client) = trusted_proxies.forwarded_client(headers)
+    {
+        return client;
     }
     peer
 }

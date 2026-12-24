@@ -78,9 +78,11 @@ fn test_map() -> RedactionMap {
             range: 0..value.len(),
         })
         .collect();
-    let mut policy = PrivacyPolicy::default();
-    policy.mode = Mode::Redact;
-    policy.categories.clear();
+    let policy = PrivacyPolicy {
+        mode: Mode::Redact,
+        categories: Default::default(),
+        ..Default::default()
+    };
     let map = redact_request(&mut req, &findings, &policy);
     assert_eq!(map.redacted_count(), 3, "test map must hold 3 values");
     map

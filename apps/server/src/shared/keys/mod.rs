@@ -179,9 +179,9 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>, KeyError> {
     }
     let bytes = hex.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
-        let high = hex_nibble(pair[0])?;
-        let low = hex_nibble(pair[1])?;
+    for &[high, low] in bytes.as_chunks::<2>().0 {
+        let high = hex_nibble(high)?;
+        let low = hex_nibble(low)?;
         out.push((high << 4) | low);
     }
     Ok(out)

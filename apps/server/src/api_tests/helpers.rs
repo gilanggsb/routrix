@@ -234,6 +234,7 @@ pub(super) async fn setup_outbound_db_router_with_barrier(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn setup_outbound_db_router_with_config(
     dir_prefix: &str,
     key_byte: u8,

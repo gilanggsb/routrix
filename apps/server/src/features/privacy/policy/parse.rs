@@ -23,6 +23,7 @@ fn shape(reason: &'static str) -> RuleError {
 
 impl PrivacyPolicy {
     /// Strict parse of the `privacyFirewall` value. `Err` means the shape is invalid.
+    #[allow(clippy::result_unit_err)]
     pub fn from_value(value: &Value) -> Result<Self, ()> {
         Self::parse(value, false)
             .map(|(policy, _)| policy)
@@ -37,6 +38,7 @@ impl PrivacyPolicy {
 
     /// Parse for stored settings: an invalid custom rule is skipped and returned in the
     /// second part, and the rest of the policy is kept. Other shape errors are still `Err`.
+    #[allow(clippy::result_unit_err)]
     pub fn from_value_lenient(value: &Value) -> Result<(Self, Vec<RuleError>), ()> {
         Self::parse(value, true).map_err(|_| ())
     }
@@ -95,6 +97,7 @@ impl PrivacyPolicy {
 
     /// Reads the policy from a settings object. A missing key gives the default.
     /// A present but invalid value returns `Err`.
+    #[allow(clippy::result_unit_err)]
     pub fn from_settings(settings: &Value) -> Result<Self, ()> {
         match settings.get(SETTINGS_KEY) {
             None => Ok(Self::default()),
@@ -103,6 +106,7 @@ impl PrivacyPolicy {
     }
 
     /// Like `from_settings`, but an invalid custom rule is skipped and returned.
+    #[allow(clippy::result_unit_err)]
     pub fn from_settings_lenient(settings: &Value) -> Result<(Self, Vec<RuleError>), ()> {
         match settings.get(SETTINGS_KEY) {
             None => Ok((Self::default(), Vec::new())),

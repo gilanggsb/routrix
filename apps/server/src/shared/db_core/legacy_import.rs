@@ -122,11 +122,14 @@ impl Database {
     }
 }
 
+/// Parsed legacy documents plus the raw file bytes kept for backup.
+type LegacyDocs = (Map<String, Value>, Vec<(&'static str, Vec<u8>)>);
+
 fn load_legacy_docs(
     present: Vec<(&'static str, PathBuf)>,
     key_provider: &dyn ExternalKeyProvider,
     active_key: &KeyMaterial,
-) -> Result<(Map<String, Value>, Vec<(&'static str, Vec<u8>)>), DbError> {
+) -> Result<LegacyDocs, DbError> {
     let mut parsed_docs = Map::new();
     let mut raw_backups = Vec::with_capacity(present.len());
     for (name, path) in present {

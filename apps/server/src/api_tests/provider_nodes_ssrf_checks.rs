@@ -71,6 +71,7 @@ pub(super) async fn spawn_ssrf_probe_servers() -> (
     (trap_port, trap_handle, ok_port, captured_auth, ok_handle)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn verify_wire_validation_and_redirect_traps(
     router: &Router,
     db: &Database,

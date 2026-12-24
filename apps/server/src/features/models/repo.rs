@@ -223,7 +223,7 @@ impl Database {
     }
 }
 
-fn non_empty_str<'a>(value: Option<&'a Value>) -> Option<&'a str> {
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .map(str::trim)

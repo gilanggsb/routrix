@@ -336,6 +336,13 @@ pub fn production_router_with_client_ip_policy(
     )
 }
 
+/// Tracker, health probe, and persistence coordinator that enable monitoring.
+pub type MonitoringParts = (
+    Arc<crate::shared::http::MonitoringTracker>,
+    Arc<crate::features::monitoring::HealthProbe>,
+    Arc<dyn crate::features::monitoring::persistence::PersistenceCoordinator>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub fn production_router_with_client_ip_policy_and_connections(
     config: Option<AuthConfig>,
@@ -346,11 +353,7 @@ pub fn production_router_with_client_ip_policy_and_connections(
     trust_cf_connecting_ip: bool,
     trusted_proxies: crate::shared::http::TrustedProxies,
     active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
-    monitoring: Option<(
-        Arc<crate::shared::http::MonitoringTracker>,
-        Arc<crate::features::monitoring::HealthProbe>,
-        Arc<dyn crate::features::monitoring::persistence::PersistenceCoordinator>,
-    )>,
+    monitoring: Option<MonitoringParts>,
     stream_limits: StreamLimits,
 ) -> Router {
     let mut state = match monitoring {

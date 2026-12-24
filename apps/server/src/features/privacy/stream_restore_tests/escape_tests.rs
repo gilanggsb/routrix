@@ -119,7 +119,7 @@ fn escaped_placeholder_split_in_three_and_one_byte_at_a_time() {
 #[test]
 fn escaped_backslash_before_u003c_stays_literal_whatever_the_chunking() {
     // `\\u003c` is an escaped backslash and the text `u003c`: not a `<`.
-    let literal = format!(r#"{{"k":"\\u003cRTX_EMAIL_1\u003e"}}"#);
+    let literal = r#"{"k":"\\u003cRTX_EMAIL_1\u003e"}"#.to_string();
     for format in FORMATS {
         for cut in boundaries(&literal) {
             let (head, tail) = literal.split_at(cut);
@@ -148,7 +148,7 @@ fn escaped_backslash_before_u003c_stays_literal_whatever_the_chunking() {
 #[test]
 fn three_backslashes_are_an_escaped_backslash_then_an_escape() {
     // `\\\u003c` is one escaped backslash, then the escape for `<`: a real placeholder.
-    let args = format!(r#"{{"k":"\\\u003cRTX_EMAIL_1\u003e"}}"#);
+    let args = r#"{"k":"\\\u003cRTX_EMAIL_1\u003e"}"#.to_string();
     for format in FORMATS {
         for cut in boundaries(&args) {
             let (head, tail) = args.split_at(cut);

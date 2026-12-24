@@ -192,12 +192,15 @@ fn validate_import_bundle<'a>(
     })
 }
 
+/// Validated import row: source object plus its re-sealed value.
+type ValidatedRow<'a, T> = (&'a Map<String, Value>, T);
+
 fn validate_json_secret_rows<'a>(
     items: &'a [Value],
     key_provider: &dyn ExternalKeyProvider,
     active_key: &KeyMaterial,
     allow_legacy_plaintext: bool,
-) -> Result<Vec<(&'a Map<String, Value>, Value)>, DbError> {
+) -> Result<Vec<ValidatedRow<'a, Value>>, DbError> {
     let mut validated = Vec::with_capacity(items.len());
     for item in items {
         let obj = item.as_object().ok_or(DbError::InvalidInput)?;
@@ -217,7 +220,7 @@ fn validate_api_key_rows<'a>(
     items: &'a [Value],
     key_provider: &dyn ExternalKeyProvider,
     allow_legacy_plaintext: bool,
-) -> Result<Vec<(&'a Map<String, Value>, String)>, DbError> {
+) -> Result<Vec<ValidatedRow<'a, String>>, DbError> {
     let mut validated = Vec::with_capacity(items.len());
     for item in items {
         let row = item.as_object().ok_or(DbError::InvalidInput)?;

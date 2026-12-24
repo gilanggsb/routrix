@@ -32,10 +32,11 @@ fn request(contents: &[&str]) -> NormalizedChatRequest {
 
 /// Every category is redacted: a category missing from the map follows the mode.
 fn redact_policy() -> PrivacyPolicy {
-    let mut policy = PrivacyPolicy::default();
-    policy.mode = Mode::Redact;
-    policy.categories.clear();
-    policy
+    PrivacyPolicy {
+        mode: Mode::Redact,
+        categories: Default::default(),
+        ..Default::default()
+    }
 }
 
 fn content_path(index: usize) -> FieldPath {

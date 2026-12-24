@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: gateway image support
@@ -133,7 +133,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Read first: none: verification only
 - Verify: full server `cargo test` and clippy -> pass. Live (user runs or approves, deployed build): "NOTA 7429" image on one model per format returns "7429", input tokens higher than text only; Gemini with https URL tested and result recorded; a DeepSeek model returns the placeholder answer, not an error.
 
-### [ ] T11. Clear pre-existing clippy errors
+### [x] T11. Clear pre-existing clippy errors
+
+- Loaded: references/code-rules.md (via coder); skills: none
 
 - Waits on: T10
 - Read first: references/code-rules.md

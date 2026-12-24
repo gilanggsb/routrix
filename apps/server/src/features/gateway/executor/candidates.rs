@@ -224,6 +224,7 @@ fn begin_attempt(ctx: &ExecutionContext<'_>, candidate: &ExecutionCandidate) -> 
 }
 
 /// Sends the request. A transport failure ends the guard and decides retry or response.
+#[allow(clippy::result_large_err)]
 async fn open_upstream(
     ctx: &ExecutionContext<'_>,
     pinned: PinnedTarget,
