@@ -13,10 +13,8 @@ prune-to: summary
 - Final: `make test-rust` twice 1675 passed / 0 failed; `ROUTRIX_E2E_PORT=20193 make test-e2e` ok (66 + production auth + 4); `test:unit` 219; `npm run check` 0 errors; build ok; `cargo deny check` ok; `cargo build --locked` ok; `cargo build` 0 warnings.
 
 **Open:**
-- No API-level test does PUT /api/keys/:id then a gateway call (T3 tests write the DB directly).
-- keys/repo.rs grew 371 -> 395 lines (T3/T4); named exception.
-- Timing-flaky tests under load (monitoring checkpoint_ordering, production_launcher_*, catalog_100kb_scan): not changed.
-- Mockup files in .grimoire/mockups/ (excluded from git): delete when no longer needed.
+- Fixed after close-out: PUT-to-gateway API test added; keys/repo.rs back to 365 lines; checkpoint "database is locked" race fixed (5/60 -> 0/60 under load); catalog_100kb bench measures thread CPU time (5/6 -> 0/64); mockups deleted. `make test-rust` 1677/0.
+- monitoring_restart production_launcher_* not reproduced; left unchanged (see .grimoire/debug/2026-12-24-flaky-tests-under-load.md).
 
 ## Done: Privacy firewall phase 3b (Betterleaks catalog) + 3a leftovers
 

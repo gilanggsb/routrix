@@ -1,11 +1,18 @@
 use super::*;
 use crate::{
     features::{
-        monitoring::checkpoint_repo::{delete_checkpoint, prune_checkpoint},
+        monitoring::checkpoint_repo::{delete_checkpoint, finish_tx, prune_checkpoint},
         settings::{import_repo::import_payload_in, repo::patch_settings_in},
     },
     shared::http::monitoring::checkpoint::MonitoringCheckpointV1,
 };
+
+type Staged = (
+    Value,
+    PersistencePolicy,
+    Option<MonitoringCheckpointV1>,
+    bool,
+);
 
 pub(super) struct Worker {
     db: Arc<Database>,
@@ -218,25 +225,34 @@ impl Worker {
     async fn reconfigure(&mut self, patch: Map<String, Value>) -> Result<Value, DbError> {
         self.db.enforce_sidecar_modes()?;
         let mut tx = self.db.pool.begin().await?;
-        let projected = patch_settings_in(&mut tx, &patch).await?;
-        let policy =
-            PersistencePolicy::from_settings(projected.as_object().ok_or(DbError::InvalidInput)?)?;
-        let mut last = self.last.clone();
-        let mut restore_pending = self.restore_pending;
-        if policy.interval.is_none() {
-            delete_checkpoint(&mut tx).await?;
-            last = None;
-            restore_pending = false;
-        } else if policy.ttl_ms < self.ttl() {
-            last = prune_checkpoint(&mut tx, (self.clock)(), policy.ttl_ms).await?;
-            restore_pending = false;
-        }
-        tx.commit().await?;
+        let staged = self.stage_reconfigure(&mut tx, &patch).await;
+        let (projected, policy, last, restore_pending) = finish_tx(tx, staged).await?;
         self.last = last;
         self.restore_pending = restore_pending;
         self.apply_policy(policy);
         self.tracker.notify();
         Ok(projected)
+    }
+
+    async fn stage_reconfigure(
+        &self,
+        tx: &mut sqlx::SqliteConnection,
+        patch: &Map<String, Value>,
+    ) -> Result<Staged, DbError> {
+        let projected = patch_settings_in(tx, patch).await?;
+        let policy =
+            PersistencePolicy::from_settings(projected.as_object().ok_or(DbError::InvalidInput)?)?;
+        let mut last = self.last.clone();
+        let mut restore_pending = self.restore_pending;
+        if policy.interval.is_none() {
+            delete_checkpoint(tx).await?;
+            last = None;
+            restore_pending = false;
+        } else if policy.ttl_ms < self.ttl() {
+            last = prune_checkpoint(tx, (self.clock)(), policy.ttl_ms).await?;
+            restore_pending = false;
+        }
+        Ok((projected, policy, last, restore_pending))
     }
 
     async fn clear(&mut self) -> Result<(), DbError> {
@@ -253,16 +269,20 @@ impl Worker {
     ) -> Result<(), DbError> {
         self.db.enforce_sidecar_modes()?;
         let mut tx = self.db.pool.begin().await?;
-        let policy = import_payload_in(
-            &mut tx,
-            keys,
-            payload,
-            portable,
-            PersistencePolicy::from_settings,
-        )
-        .await?;
-        delete_checkpoint(&mut tx).await?;
-        tx.commit().await?;
+        let staged = async {
+            let policy = import_payload_in(
+                &mut tx,
+                keys,
+                payload,
+                portable,
+                PersistencePolicy::from_settings,
+            )
+            .await?;
+            delete_checkpoint(&mut tx).await?;
+            Ok(policy)
+        }
+        .await;
+        let policy = finish_tx(tx, staged).await?;
         self.policy = None; // Schedule from import, not from the previous database contents.
         self.flush_at = None;
         self.apply_policy(policy);
