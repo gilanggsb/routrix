@@ -1,12 +1,12 @@
-import { apiRequest, formatApiError, type ApiCallResult } from '../../../lib/api-client';
-import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes';
+import { apiRequest, formatApiError, type ApiCallResult } from '../../../lib/api-client.ts';
+import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes.ts';
 import {
   buildPrivacyFirewallPatch,
   parseScanFindings,
   type PrivacyCustomRule,
   type PrivacyFirewallConfig,
   type PrivacyScanFinding
-} from '../logic/privacy-pure';
+} from '../logic/privacy-pure.ts';
 
 export async function fetchProjectedSettings(): Promise<{
   requireLogin: boolean;
