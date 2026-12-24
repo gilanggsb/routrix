@@ -1,3 +1,11 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/routrix-horizontal-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/routrix-horizontal-light.svg" />
+    <img alt="Routrix" src="docs/assets/brand/routrix-horizontal-light.svg" height="56" />
+  </picture>
+</p>
+
 # Routrix
 
 A self-hosted, local gateway for AI/LLM APIs. Point your tools at one endpoint and

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Routrix</title>
+  <rect width="256" height="256" rx="56" fill="#08111f"/>
+  <g transform="translate(26 26) scale(0.797)">
+    <path fill="#ffffff" d="M 30 20 H 78 V 236 H 30 Z"/>
+    <path fill="#ffffff" d="M 102 74 V 20 H 184 L 226 62 V 86 L 178 134 L 148 104 L 178 74 L 166 62 H 114 Z"/>
+    <path fill="#78d4ff" d="M 102 148 L 124 126 H 136 L 226 216 V 236 H 184 L 122 174 H 102 Z"/>
+  </g>
+</svg>

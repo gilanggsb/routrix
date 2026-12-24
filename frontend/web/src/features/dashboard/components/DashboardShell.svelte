@@ -9,6 +9,7 @@
     type NavIconKey
   } from '../logic/shell';
   import { dashboardSession } from '../state/dashboard-session.svelte';
+  import RoutrixMark from '../../../lib/components/RoutrixMark.svelte';
   import {
     Activity,
     Cpu,
@@ -121,6 +122,9 @@
 <div class="rx-shell rx-drawer-shell rx-dark-page">
   <header class="rx-mobile-bar">
     <div class="rx-mobile-brand">
+      <span class="rx-mobile-mark" aria-hidden="true">
+        <RoutrixMark size={18} />
+      </span>
       <span
         class="rx-dot"
         class:ok={dashboardSession.healthOk === true}
@@ -169,8 +173,15 @@
   >
     <div class="rx-sidebar-head">
       <div class="rx-brand">
-        <p class="rx-eyebrow">Routrix Gateway</p>
-        <strong>Core Control</strong>
+        <div class="rx-brand-head">
+          <span class="rx-brand-mark" aria-hidden="true">
+            <RoutrixMark size={22} />
+          </span>
+          <div class="rx-brand-copy">
+            <p class="rx-eyebrow">Routrix Gateway</p>
+            <strong>Core Control</strong>
+          </div>
+        </div>
         <div class="rx-health">
           <span
             class="rx-dot"
