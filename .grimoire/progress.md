@@ -7,10 +7,11 @@ prune-to: summary
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
 **Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
-**Next:** T8
+**Next:** T9
 
 ### Decisions
 
+- Ruling: vision table lives in shared/http/model_caps.rs; text-only list also has text-embedding and qwen*coder; placeholder text joins the neighbour text with no separator - matches existing text-join rule - cost if wrong: one-line tweak (2026-12-24)
 - Ruling: nginx serves import and gateway in one block, so nginx is 128m and the 32 MiB import cap is enforced only in the app - user kept import at 32 MiB - cost if wrong: none, app still returns 413 (2026-12-24)
 - Ruling: privacy blocking path moves the request into spawn_blocking (no clone) - avoids copying image data - cost if wrong: small revert (2026-12-24)
 - Ruling: count_tokens = (raw body chars minus image payload)/4 + 1000 per image; Responses file_id images count 0 - keeps old text counts identical - cost if wrong: estimate tweak (2026-12-24)

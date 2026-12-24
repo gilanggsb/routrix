@@ -102,7 +102,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 - Test: `image_base64_canary_never_logged`: request with a unique base64 canary through executor; canary absent from tracing output, usage rows, request details, monitoring snapshot, debug trace.
 - Verify: `cargo test image_base64_canary` -> pass.
 
-### [ ] T8. Vision flag per model
+### [x] T8. Vision flag per model
+
+- Loaded: references/code-rules.md (earlier, via coder); skills: none
 
 - Waits on: T4
 - Read first: references/code-rules.md

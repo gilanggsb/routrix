@@ -23,6 +23,7 @@ mod gateway_quota_tests;
 mod gateway_stream_limits;
 mod gateway_streaming_tests;
 mod gateway_tool_call_tests;
+mod gateway_vision_tests;
 mod import_9router_e2e_tests;
 mod keys_privacy_policy_tests;
 mod monitoring_settings_tests;

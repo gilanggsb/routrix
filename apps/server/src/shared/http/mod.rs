@@ -6,6 +6,7 @@ pub(crate) mod extractors;
 pub(crate) mod guards;
 pub(crate) mod legacy_fixture;
 pub(crate) mod live_usage;
+pub(crate) mod model_caps;
 pub(crate) mod monitoring;
 pub(crate) mod monitoring_loop;
 mod monitoring_metadata;
