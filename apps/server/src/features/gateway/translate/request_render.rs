@@ -53,7 +53,7 @@ fn render_openai_request(req: &NormalizedChatRequest) -> Value {
 fn render_openai_message(msg: &super::NormalizedMessage) -> Value {
     let mut m = Map::new();
     m.insert("role".to_owned(), Value::String(msg.role.clone()));
-    m.insert("content".to_owned(), Value::String(msg.content.clone()));
+    m.insert("content".to_owned(), Value::String(msg.text()));
     if let Some(tc_id) = &msg.tool_call_id {
         m.insert("tool_call_id".to_owned(), Value::String(tc_id.clone()));
     }
@@ -110,25 +110,26 @@ fn render_claude_request(req: &NormalizedChatRequest) -> Value {
 }
 
 fn render_claude_message(msg: &super::NormalizedMessage) -> Value {
+    let text = msg.text();
     if msg.role == "tool" {
         return json!({
             "role": "user",
             "content": [{
                 "type": "tool_result",
                 "tool_use_id": msg.tool_call_id.clone().unwrap_or_else(|| "call_0".to_owned()),
-                "content": msg.content,
+                "content": text,
             }]
         });
     }
     if msg.tool_calls.is_empty() {
         return json!({
             "role": if msg.role == "assistant" { "assistant" } else { "user" },
-            "content": msg.content,
+            "content": text,
         });
     }
     let mut blocks = Vec::new();
-    if !msg.content.is_empty() {
-        blocks.push(json!({ "type": "text", "text": msg.content }));
+    if !text.is_empty() {
+        blocks.push(json!({ "type": "text", "text": text }));
     }
     for tc in &msg.tool_calls {
         let parsed_input: Value = serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
@@ -145,15 +146,16 @@ fn render_claude_message(msg: &super::NormalizedMessage) -> Value {
 fn render_responses_request(req: &NormalizedChatRequest) -> Value {
     let mut input_items = Vec::new();
     for msg in &req.messages {
+        let text = msg.text();
         if msg.role == "tool" {
             input_items.push(json!({
                 "type": "function_call_output",
                 "call_id": msg.tool_call_id.clone().unwrap_or_else(|| "call_0".to_owned()),
-                "output": msg.content,
+                "output": text,
             }));
         } else {
-            if !msg.content.is_empty() || msg.tool_calls.is_empty() {
-                input_items.push(json!({ "role": msg.role, "content": msg.content }));
+            if !text.is_empty() || msg.tool_calls.is_empty() {
+                input_items.push(json!({ "role": msg.role, "content": text }));
             }
             for tc in &msg.tool_calls {
                 input_items.push(json!({

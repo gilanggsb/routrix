@@ -7,7 +7,7 @@ use super::known::KnownCredentials;
 use super::policy::{Action, Mode, PrivacyPolicy};
 use super::rules::RuleSet;
 use super::{Category, run_pipeline};
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 const TAIL: &str = "Zk3QpW9xLm2VbN7cTr5YhJ8d";
 
@@ -39,7 +39,7 @@ fn pipeline_report_holds_prefix_and_actions_but_not_the_value() {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content,
+            content: ContentPart::from_text(content),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,

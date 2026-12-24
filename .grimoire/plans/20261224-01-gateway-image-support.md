@@ -21,7 +21,9 @@ Paths below are under `apps/server/src/`; `tr/` = `features/gateway/translate/`.
 
 ## Tasks
 
-### [ ] T1. ContentPart model, text behavior unchanged
+### [x] T1. ContentPart model, text behavior unchanged
+
+- Loaded: references/code-rules.md (via task-runner coder); skills: none
 
 - Waits on: none
 - Read first: references/code-rules.md

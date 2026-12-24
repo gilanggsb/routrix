@@ -8,7 +8,7 @@ use super::policy::{Action, Mode, PrivacyPolicy};
 use super::rules::{RuleSet, dedupe_findings};
 use super::scan_all;
 use super::types::{Category, FieldPath, Finding};
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 fn rule(id: &str) -> Value {
     json!({
@@ -35,7 +35,7 @@ fn request(content: &str) -> NormalizedChatRequest {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: content.into(),
+            content: ContentPart::from_text(content.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,

@@ -70,7 +70,7 @@ pub(super) fn email_map() -> Arc<RedactionMap> {
             policy::{Mode, PrivacyPolicy},
             redact::redact_request,
         },
-        translate::{NormalizedChatRequest, NormalizedMessage},
+        translate::{ContentPart, NormalizedChatRequest, NormalizedMessage},
     };
     let value = "ann@corp.co.id";
     let mut req = NormalizedChatRequest {
@@ -78,7 +78,7 @@ pub(super) fn email_map() -> Arc<RedactionMap> {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: value.into(),
+            content: ContentPart::from_text(value.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,

@@ -15,7 +15,7 @@ use super::stream_restore::{HoldBuffer, MAX_HELD_BYTES, StreamRestorer};
 use super::{Category, FieldPath, Finding};
 use crate::features::gateway::translate::FormatLabel;
 use crate::shared::stream::SseFrame;
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 const EMAIL: &str = "ann@corp.co.id";
 /// A value with a quote, a backslash, and a newline: the worst case for JSON text.
@@ -57,7 +57,7 @@ fn test_map() -> RedactionMap {
             .iter()
             .map(|(_, value)| NormalizedMessage {
                 role: "user".into(),
-                content: (*value).into(),
+                content: ContentPart::from_text((*value).into()),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
                 tool_call_id: None,

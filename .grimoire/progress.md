@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
 **Plan:** `.grimoire/plans/20261224-01-gateway-image-support.md`
-**Next:** T1
+**Next:** T2
 
 ### Decisions
 

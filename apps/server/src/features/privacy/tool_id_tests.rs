@@ -7,7 +7,7 @@ use super::rules::RuleSet;
 use super::run_pipeline;
 use super::types::FieldPath;
 use super::walk::walk_request;
-use crate::translate::{NormalizedChatRequest, NormalizedMessage, NormalizedToolCall};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage, NormalizedToolCall};
 
 /// Same shape as a real Responses API call id: `call_` + 32 hex.
 const CALL_ID: &str = "call_761b56c49340490ebcd8bf622788df88";
@@ -15,7 +15,7 @@ const CALL_ID: &str = "call_761b56c49340490ebcd8bf622788df88";
 fn message(role: &str, content: &str) -> NormalizedMessage {
     NormalizedMessage {
         role: role.into(),
-        content: content.into(),
+        content: ContentPart::from_text(content.into()),
         reasoning_content: None,
         tool_calls: Vec::new(),
         tool_call_id: None,

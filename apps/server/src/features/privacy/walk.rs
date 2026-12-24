@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::types::FieldPath;
-use crate::translate::NormalizedChatRequest;
+use crate::translate::{ContentPart, NormalizedChatRequest};
 
 /// Calls `visit` for every text field of the request that can carry user data.
 /// Tool call ids are skipped: they are structure, and the matching `tool_call_id` on the
@@ -14,7 +14,11 @@ pub fn walk_request(req: &NormalizedChatRequest, visit: &mut dyn FnMut(&FieldPat
     }
     for (i, message) in req.messages.iter().enumerate() {
         let base = FieldPath::new().key("messages").index(i);
-        visit(&base.clone().key("content"), &message.content);
+        for (k, part) in message.content.iter().enumerate() {
+            if let ContentPart::Text(text) = part {
+                visit(&content_path(&base, message.content.len(), k), text);
+            }
+        }
         if let Some(reasoning) = &message.reasoning_content {
             visit(&base.clone().key("reasoning_content"), reasoning);
         }
@@ -35,6 +39,16 @@ pub fn walk_request(req: &NormalizedChatRequest, visit: &mut dyn FnMut(&FieldPat
             visit(&base.clone().key("description"), description);
         }
         walk_value(&tool.parameters, &mut base.key("parameters"), visit);
+    }
+}
+
+/// `messages[i].content` for a lone part, `messages[i].content[k]` when there are several.
+fn content_path(base: &FieldPath, part_count: usize, part: usize) -> FieldPath {
+    let path = base.clone().key("content");
+    if part_count > 1 {
+        path.index(part)
+    } else {
+        path
     }
 }
 
@@ -75,7 +89,12 @@ pub fn walk_request_mut(
     }
     for (i, message) in req.messages.iter_mut().enumerate() {
         let base = FieldPath::new().key("messages").index(i);
-        visit(&base.clone().key("content"), &mut message.content);
+        let part_count = message.content.len();
+        for (k, part) in message.content.iter_mut().enumerate() {
+            if let ContentPart::Text(text) = part {
+                visit(&content_path(&base, part_count, k), text);
+            }
+        }
         if let Some(reasoning) = &mut message.reasoning_content {
             visit(&base.clone().key("reasoning_content"), reasoning);
         }

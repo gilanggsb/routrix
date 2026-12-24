@@ -7,7 +7,7 @@ use super::policy::{Mode, PrivacyPolicy};
 use super::redact::redact_request;
 use super::{RedactionMap, RuleSet, scan_all};
 use crate::translate::{
-    NormalizedChatRequest, NormalizedMessage, NormalizedTool, NormalizedToolCall,
+    ContentPart, NormalizedChatRequest, NormalizedMessage, NormalizedTool, NormalizedToolCall,
 };
 
 const EMAIL: &str = "planted.person@corp-test.id";
@@ -37,7 +37,7 @@ fn request(content: &str, arguments: Option<&str>) -> NormalizedChatRequest {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: content.into(),
+            content: ContentPart::from_text(content.into()),
             reasoning_content: None,
             tool_calls,
             tool_call_id: None,
@@ -109,7 +109,10 @@ fn broken_tool_arguments_are_reported() {
 fn text_that_does_not_restore_is_a_roundtrip_mismatch() {
     let original = request(&format!("mail {EMAIL}"), None);
     let (mut red, map) = redacted(&original);
-    red.messages[0].content.push_str(" tampered");
+    let ContentPart::Text(text) = &mut red.messages[0].content[0] else {
+        panic!("expected a text part");
+    };
+    text.push_str(" tampered");
     let error = run(&original, &red, &map).unwrap_err();
     assert_eq!(error.reason, GuardReason::RoundtripMismatch);
     assert_eq!(error.field, "messages[0].content");

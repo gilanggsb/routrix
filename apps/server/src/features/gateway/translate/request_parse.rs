@@ -2,7 +2,8 @@ use serde_json::{Map, Value};
 
 pub(super) use super::request_parse_helpers::extract_text_field;
 use super::{
-    FormatLabel, NormalizedChatRequest, NormalizedMessage, NormalizedToolCall, TranslationError,
+    ContentPart, FormatLabel, NormalizedChatRequest, NormalizedMessage, NormalizedToolCall,
+    TranslationError,
     request_parse_helpers::{parse_openai_tool_calls, parse_responses_item, parse_tools},
 };
 
@@ -101,7 +102,7 @@ fn parse_openai_messages(
             .unwrap_or_default();
         messages.push(NormalizedMessage {
             role: role.to_owned(),
-            content,
+            content: ContentPart::from_text(content),
             reasoning_content: msg
                 .get("reasoning_content")
                 .and_then(Value::as_str)
@@ -142,7 +143,7 @@ fn parse_claude_messages(
             Some(Value::Array(blocks)) => parse_claude_blocks(role, blocks, messages),
             other => messages.push(NormalizedMessage {
                 role: role.to_owned(),
-                content: extract_text_field(other),
+                content: ContentPart::from_text(extract_text_field(other)),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
                 tool_call_id: None,
@@ -171,7 +172,7 @@ fn parse_claude_blocks(role: &str, blocks: &[Value], messages: &mut Vec<Normaliz
     if !text_acc.is_empty() || !calls.is_empty() || !reasoning_acc.is_empty() {
         messages.push(NormalizedMessage {
             role: role.to_owned(),
-            content: text_acc.join("\n"),
+            content: ContentPart::from_text(text_acc.join("\n")),
             reasoning_content: (!reasoning_acc.is_empty()).then(|| reasoning_acc.join("\n")),
             tool_calls: calls,
             tool_call_id: None,
@@ -180,7 +181,7 @@ fn parse_claude_blocks(role: &str, blocks: &[Value], messages: &mut Vec<Normaliz
     for (call_id, res_text) in tool_results {
         messages.push(NormalizedMessage {
             role: "tool".to_owned(),
-            content: res_text,
+            content: ContentPart::from_text(res_text),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: call_id,
@@ -247,7 +248,7 @@ fn parse_responses_input(
         Some(Value::String(prompt)) => {
             messages.push(NormalizedMessage {
                 role: "user".to_owned(),
-                content: prompt.clone(),
+                content: ContentPart::from_text(prompt.clone()),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
                 tool_call_id: None,

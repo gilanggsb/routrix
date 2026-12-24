@@ -7,7 +7,7 @@ use super::policy::{Mode, PrivacyPolicy};
 use super::redact::redact_request;
 use super::rules::{RuleSet, dedupe_findings};
 use super::{Category, FieldPath, Finding, scan_all};
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 const MARKER: &str = "zzsecretvalue";
 
@@ -27,7 +27,7 @@ fn request(content: &str) -> NormalizedChatRequest {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: content.into(),
+            content: ContentPart::from_text(content.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,

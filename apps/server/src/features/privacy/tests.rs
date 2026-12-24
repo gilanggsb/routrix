@@ -4,7 +4,7 @@ use serde_json::json;
 use super::walk::walk_request;
 use super::{Category, Detectors, FieldPath, scan_request};
 use crate::translate::{
-    NormalizedChatRequest, NormalizedMessage, NormalizedTool, NormalizedToolCall,
+    ContentPart, NormalizedChatRequest, NormalizedMessage, NormalizedTool, NormalizedToolCall,
 };
 
 fn request(content: &str) -> NormalizedChatRequest {
@@ -13,7 +13,7 @@ fn request(content: &str) -> NormalizedChatRequest {
         system: None,
         messages: vec![NormalizedMessage {
             role: "user".into(),
-            content: content.into(),
+            content: ContentPart::from_text(content.into()),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,

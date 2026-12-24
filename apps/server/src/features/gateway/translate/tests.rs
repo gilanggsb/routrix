@@ -6,6 +6,7 @@ use super::*;
 
 mod fallback_tests;
 mod render_matrix_tests;
+mod render_text_tests;
 mod stream_support;
 mod stream_to_claude_tests;
 mod stream_to_responses_tests;

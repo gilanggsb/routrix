@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use super::{FormatLabel, NormalizedMessage, NormalizedTool, NormalizedToolCall};
+use super::{ContentPart, FormatLabel, NormalizedMessage, NormalizedTool, NormalizedToolCall};
 
 pub(super) fn parse_responses_item(
     entry: &Map<String, Value>,
@@ -11,7 +11,7 @@ pub(super) fn parse_responses_item(
         Some("function_call") => messages.push(parse_responses_function_call(entry)),
         Some("function_call_output") => messages.push(NormalizedMessage {
             role: "tool".to_owned(),
-            content: extract_text_field(entry.get("output")),
+            content: ContentPart::from_text(extract_text_field(entry.get("output"))),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: entry
@@ -29,7 +29,7 @@ pub(super) fn parse_responses_item(
             } else {
                 messages.push(NormalizedMessage {
                     role: role.to_owned(),
-                    content,
+                    content: ContentPart::from_text(content),
                     reasoning_content: None,
                     tool_calls: Vec::new(),
                     tool_call_id: None,
@@ -58,7 +58,7 @@ fn parse_responses_function_call(entry: &Map<String, Value>) -> NormalizedMessag
         .to_owned();
     NormalizedMessage {
         role: "assistant".to_owned(),
-        content: String::new(),
+        content: Vec::new(),
         reasoning_content: None,
         tool_calls: vec![NormalizedToolCall {
             id,

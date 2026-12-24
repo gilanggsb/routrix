@@ -5,13 +5,13 @@ use super::policy::{Mode, PrivacyPolicy};
 use super::redact::{SYSTEM_HINT, redact_request};
 use super::{Category, Detectors, FieldPath, Finding, scan_request};
 use crate::translate::{
-    NormalizedChatRequest, NormalizedMessage, NormalizedTool, NormalizedToolCall,
+    ContentPart, NormalizedChatRequest, NormalizedMessage, NormalizedTool, NormalizedToolCall,
 };
 
 fn message(content: &str) -> NormalizedMessage {
     NormalizedMessage {
         role: "user".into(),
-        content: content.into(),
+        content: ContentPart::from_text(content.into()),
         reasoning_content: None,
         tool_calls: Vec::new(),
         tool_call_id: None,
@@ -58,7 +58,11 @@ fn finding_at(field: FieldPath, range: std::ops::Range<usize>, category: Categor
 }
 
 fn content(req: &NormalizedChatRequest, index: usize) -> &str {
-    &req.messages[index].content
+    match req.messages[index].content.as_slice() {
+        [] => "",
+        [ContentPart::Text(text)] => text,
+        other => panic!("expected one text part, got {other:?}"),
+    }
 }
 
 mod basic_tests;

@@ -7,7 +7,7 @@ use super::known::{KnownCredentials, RULE_ID};
 use crate::db::{Database, ProviderConnectionInput};
 use crate::features::models::candidate_repo::DecryptedConnection;
 use crate::keys::InMemoryKeyProvider;
-use crate::translate::{NormalizedChatRequest, NormalizedMessage};
+use crate::translate::{ContentPart, NormalizedChatRequest, NormalizedMessage};
 
 const PROVIDER_SECRET: &str = "prov-secret-0123456789abcdef";
 const GATEWAY_KEY: &str = "sk-0123456789ab-cdef01234567-89abcdef0123";
@@ -27,7 +27,7 @@ fn tool_result_request(text: &str) -> NormalizedChatRequest {
         system: None,
         messages: vec![NormalizedMessage {
             role: "tool".into(),
-            content: format!("output follows {text} end"),
+            content: ContentPart::from_text(format!("output follows {text} end")),
             reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: Some("t1".into()),
