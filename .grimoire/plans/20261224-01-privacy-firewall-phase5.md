@@ -36,7 +36,16 @@ _Run or resume: read `references/plan-execute.md`._
 - NER sees prompt text in memory only; findings store ids, categories, ranges, never values (same as today).
 - Loose matching only restores ids already in the map, so a model cannot inject other values.
 **Created:** 2026-12-24 (WIB)
-**Updated:** 2026-12-24 (WIB), T1 done, waiting for approval to continue
+**Updated:** 2026-12-24 (WIB), T1 done, upgrade design added, T2–T10 approved
+
+## Upgrade design (decided 2026-12-24)
+
+`gline-rs` pins `ort = "=2.0.0-rc.9"`; newer paths (gline-rs PR to rc.12/13, `xberg-gliner` on rc.15, own fork) are not ready. Keep the pin, but make the upgrade cheap:
+1. **One crate owns the library:** `crates/ner-engine` (workspace member) with our own trait `NerEngine` (`load(&EnginePaths) -> Result<Self>`, `infer(&[&str], &LabelSet) -> Result<Vec<Vec<Span>>>`). Only this crate depends on `gline-rs`/`ort`. Chunking, per-label thresholds, address cues, the detector, cache and UI live in the server and never name the library. Swapping to rc.15, `xberg-gliner` or a fork changes only this crate.
+2. **Versioned manifest:** one file lists model, tokenizer and the ONNX Runtime library per platform (URL, revision, size, sha256) plus `engine_api` (the ORT API version the crate needs). With `load-dynamic`, ORT is not compiled in, so an ORT upgrade = crate bump + manifest entries.
+3. **Update flow:** the server stores the installed manifest version. A mismatch after an upgrade shows "Update available" in the UI with the same confirm dialog; until then NER is a no-op (never a crash).
+4. **Golden test:** the T1 test sets become a regression test with the real model (ignored by default, run in a CI job when the model cache is present). An upgrade must keep F1 per label at or above the recorded baseline. All other tests use a stub engine.
+5. **Guards:** check files before load, `catch_unwind` around load and inference, a time budget, and Dependabot (cargo) to flag new `gline-rs`/`ort` releases.
 
 ## Tasks
 
@@ -65,7 +74,7 @@ _Run or resume: read `references/plan-execute.md`._
 ### [ ] T4. Model manager: download, verify, status
 
 - Waits on: T1 · CODER: native
-- Files: features/privacy/ner/{mod,manifest,download,store}.rs (new), a streaming HTTPS download helper (new, not in OutboundClient), state wiring for the data dir (small hook), api handlers `GET/POST/DELETE /api/privacy/ner` (new file), api tests (new)
+- Files: features/privacy/ner/{mod,manifest,download,store}.rs (new; manifest is versioned per "Upgrade design" 2, store keeps the installed version for 3), a streaming HTTPS download helper (new, not in OutboundClient), state wiring for the data dir (small hook), api handlers `GET/POST/DELETE /api/privacy/ner` (new file), api tests (new)
 - Behavior: states `not_installed | downloading{bytes,total} | verifying | ready | failed{reason}`; POST needs `{"confirm": true}`; cancel; delete; restart resumes as `not_installed` if files are partial; hash mismatch -> failed and file removed.
 - Test: local test server serves a fake model: ok path, wrong hash, too large, cancel, redirect to another host refused.
 - Verify: `cargo test -p server ner` -> pass
@@ -73,7 +82,7 @@ _Run or resume: read `references/plan-execute.md`._
 ### [ ] T5. NER detector in the scan
 
 - Waits on: T2, T3, T4 · CODER: native
-- Files: privacy/ner/{detector,chunk,labels}.rs (new), detector registration, privacy settings `ner: {enabled, threshold}` (policy parse + validate), cache key includes NER state
+- Files: crates/ner-engine (new workspace crate, the only one that depends on gline-rs/ort, per "Upgrade design" 1 and 5), privacy/ner/{detector,chunk,labels,address_cues}.rs (new), detector registration, privacy settings `ner: {enabled, threshold}` (policy parse + validate), cache key includes NER state
 - Behavior: when enabled and ready, runs in `spawn_blocking` with a time budget; chunking with overlap and span dedupe; labels mapped to `person`/`address`; timeout/error -> guard failure path. Disabled or not ready -> no-op.
 - Test: with a stub detector (trait) for unit tests; one ignored test that runs the real model if present.
 - Verify: `make test-rust` -> pass
@@ -88,7 +97,7 @@ _Run or resume: read `references/plan-execute.md`._
 ### [ ] T7. Build, Docker and CI
 
 - Waits on: T1, T5 · CODER: native
-- Files: Cargo.toml (deps or `ner` feature per T1), Dockerfile (glibc builder if T1 says so), .github/workflows/ci.yml, release.yml, deny.toml if needed
+- Files: Cargo.toml (workspace member ner-engine), Dockerfile (add g++, no ORT download at build), .github/dependabot.yml (cargo), CI job for the golden test, .github/workflows/ci.yml, release.yml, deny.toml if needed
 - Behavior: default build and Docker image still build with `--locked`, `cargo deny` passes, image size change noted; CI builds and tests the NER path.
 - Verify: `cargo build --locked`, `cargo deny check`, `docker build` -> ok
 
