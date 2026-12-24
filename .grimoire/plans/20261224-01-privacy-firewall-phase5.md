@@ -1,0 +1,118 @@
+<!-- plan
+status: approved
+phase: 1 of 1
+-->
+# Plan: Privacy firewall phase 5: optional NER (names, addresses), loose placeholder matching, noisy-rule shortcut
+
+_Run or resume: read `references/plan-execute.md`._
+
+**Goal:** Roadmap row 5 of `docs/privacy-firewall.md` (:558). Add an optional NER detector (GLiNER through `gline-rs` + ONNX Runtime) that finds person names and addresses. The model is not bundled: the admin turns NER on in the Privacy page, sees a confirm dialog with the download size, and Routrix downloads it once (progress, SHA-256 check). Also: loose placeholder matching on restore, and a shortcut from Findings to quiet a noisy rule.
+**Branch:** feat/privacy-firewall-phase5, from an up-to-date `development` (after PR #34)
+**Commits:** one per task (`T<n>: <summary>`), no push
+**Approach:** Spike first (T1). It proves the stack builds and runs on our targets and picks the model with an Indonesian test set. **Stop after T1 and show the results before T2.** Then a behavior-preserving `Detector` refactor, categories, the model manager, the NER detector, UI, build/CI, loose matching, shortcut, docs. Grimoire code-rules: files ≤ ~300 lines, functions ≤ ~50, UI logic outside components. Do not grow files already over ~300 (main.rs, shared/http/state.rs, usage/*, bootstrap.rs, keys/repo.rs); add new modules instead.
+
+**Findings from research (2026-12-24):**
+- `gline-rs` 1.1.0 (Apache-2.0): sync API, needs `tokenizer.json` + `model.onnx`, max 384 tokens per pass. Pins `ort = "=2.0.0-rc.9"` exactly.
+- `ort` default `download-binaries` links a prebuilt ONNX Runtime at build time; no prebuilt for musl. `load-dynamic` loads the library at runtime instead.
+- Our Docker builder targets musl (static); the runtime image (distroless `cc`) is glibc. Release Docker is amd64 only.
+- Candidate models (Apache-2.0, ONNX int8): `knowledgator/gliner-pii-small-v1.0` ~83 MB, `-base-v1.0` ~197 MB, `onnx-community/gliner_multi_pii-v1` ~349 MB ("6 languages"). None states Indonesian support: must be tested.
+- No download code in the server; `OutboundClient` buffers whole bodies. `ring` SHA-256 is already a dependency. Data dir lives on `Database.data_dir` only.
+- No `Detector` trait in code; sources are summed in `RuleSet::scan_text_uncached` (rules.rs:106). Scan runs inline ≤256 KB, else `spawn_blocking`.
+
+**Assumptions (change at approval if needed):**
+- NER is off by default and global only (no per-key NER toggle in this phase; the per-key category actions for `person`/`address` still apply).
+- New categories `person` and `address`, default action `log_only` in every preset, including Recommended. Placeholders `<RTX_PERSON_1>`, `<RTX_ADDRESS_1>`. They never fire unless NER is installed and on.
+- The model is downloaded from Hugging Face at a pinned revision with a pinned SHA-256 per file in the source. A wrong hash deletes the file and marks the install failed. No other URL is accepted (no user-supplied URL in this phase).
+- The confirm dialog shows: model name, download size, disk size, expected RAM (from T1), that text stays local, and the license. Download runs in the background; the page shows progress and can cancel. A remove button deletes the files.
+- ONNX Runtime is linked with `load-dynamic` if T1 proves it works with `gline-rs`, so the default binary stays small and the runtime library is downloaded with the model (pinned hash, per platform). If not, NER ships behind a Cargo feature `ner` in a separate build (decided after T1).
+- NER runs in `spawn_blocking` with a per-request time budget. A timeout or model error is a guard failure and follows `onGuardFailure`. Long text is chunked (384 tokens, 64 overlap).
+- NER findings take part in the existing merge: priority below catalog/custom, above PII regex; a score threshold (default 0.5) is a global setting.
+- Loose matching restores `<rtx_email_1>`, `RTX_EMAIL_1` (no brackets) and `< RTX_EMAIL_1 >` only when the exact id exists in this request's map. Non-stream and stream.
+- "Noisy-rule tuning" = a Findings shortcut (set a rule to log only, or disable it) plus doc guidance; no automatic tuning (no real usage data yet).
+**Out of scope:** Presidio sidecar adapter, a user-supplied model URL, GPU, per-key NER toggle, arm64 Docker, translated placeholders.
+**Security:**
+- Model and runtime downloads: HTTPS only, pinned URL + revision + SHA-256, written to a temp file in the data dir and renamed after the hash matches; size cap per file; no redirects to other hosts.
+- Loading a native library is code execution: only the pinned, hash-checked file is loaded, from the data dir, never from a user path.
+- NER sees prompt text in memory only; findings store ids, categories, ranges, never values (same as today).
+- Loose matching only restores ids already in the map, so a model cannot inject other values.
+**Created:** 2026-12-24 (WIB)
+**Updated:** 2026-12-24 (WIB), approved: run T1, then stop
+
+## Tasks
+
+### [ ] T1. Spike: build, run and pick the model (no production code)
+
+- Waits on: none · CODER: native
+- Files: a throwaway crate under the scratchpad (not committed); results written into this plan under "T1 results"
+- Do: build `gline-rs` with `ort` `load-dynamic` and with `download-binaries` on macOS arm64 and in a glibc Linux container; check if a musl static binary can load the runtime. Run the 3 candidate models on an Indonesian test set (about 40 sentences: names, addresses, plus negatives like product names and code) and an English set. Measure precision/recall per label, peak RAM, and latency per 384-token chunk.
+- Result: a table, the chosen model, the link mode, and whether the Docker builder must move to glibc (`x86_64-unknown-linux-gnu`). **Stop and ask before T2.**
+
+### [ ] T2. `Detector` trait (behavior-preserving)
+
+- Waits on: T1 · CODER: native
+- Files: features/privacy/detector.rs (new), rules.rs (scan_text_uncached iterates detectors), pii.rs, heuristic, catalog, custom_rules adapters
+- Behavior: no change in findings, order, or merge. Each source reports its priority and a cache-version part.
+- Test: existing privacy tests unchanged and green; a test that the detector list matches the old sources.
+- Verify: `make test-rust` -> pass
+
+### [ ] T3. Categories `person` and `address`
+
+- Waits on: T2 · CODER: opencode
+- Files: privacy/types.rs, policy/mod.rs (ALL_CATEGORIES, presets), policy/parse.rs, custom_rules/parse.rs, redact/builder.rs, frontend privacy-types.ts, privacy-config.ts, privacy-finding-label.ts, PrivacyCategoryGrid.svelte, tests
+- Behavior: new categories default `log_only`; placeholders `RTX_PERSON`, `RTX_ADDRESS`; per-key override accepts them; imports of older bundles still work; the category grid shows them with a "needs NER" note while NER is not installed.
+- Verify: `make test-rust`, `npm run check`, `npm run test:unit` -> pass
+
+### [ ] T4. Model manager: download, verify, status
+
+- Waits on: T1 · CODER: native
+- Files: features/privacy/ner/{mod,manifest,download,store}.rs (new), a streaming HTTPS download helper (new, not in OutboundClient), state wiring for the data dir (small hook), api handlers `GET/POST/DELETE /api/privacy/ner` (new file), api tests (new)
+- Behavior: states `not_installed | downloading{bytes,total} | verifying | ready | failed{reason}`; POST needs `{"confirm": true}`; cancel; delete; restart resumes as `not_installed` if files are partial; hash mismatch -> failed and file removed.
+- Test: local test server serves a fake model: ok path, wrong hash, too large, cancel, redirect to another host refused.
+- Verify: `cargo test -p server ner` -> pass
+
+### [ ] T5. NER detector in the scan
+
+- Waits on: T2, T3, T4 · CODER: native
+- Files: privacy/ner/{detector,chunk,labels}.rs (new), detector registration, privacy settings `ner: {enabled, threshold}` (policy parse + validate), cache key includes NER state
+- Behavior: when enabled and ready, runs in `spawn_blocking` with a time budget; chunking with overlap and span dedupe; labels mapped to `person`/`address`; timeout/error -> guard failure path. Disabled or not ready -> no-op.
+- Test: with a stub detector (trait) for unit tests; one ignored test that runs the real model if present.
+- Verify: `make test-rust` -> pass
+
+### [ ] T6. Privacy page: NER section and confirm dialog
+
+- Waits on: T4, T5 · CODER: agy
+- Files: features/privacy/ui/NerSection.svelte (new), logic/ner-state.svelte.ts (new), services api, reuse ModalDialog pattern from PrivacyModeChangeDialog, Playwright test (new)
+- Behavior: status card; "Enable name and address detection" opens the confirm dialog (size, RAM, local only, license); progress bar with cancel; ready state with threshold and remove; errors shown in plain words.
+- Verify: `npm run check`, unit, Playwright privacy specs -> pass
+
+### [ ] T7. Build, Docker and CI
+
+- Waits on: T1, T5 · CODER: native
+- Files: Cargo.toml (deps or `ner` feature per T1), Dockerfile (glibc builder if T1 says so), .github/workflows/ci.yml, release.yml, deny.toml if needed
+- Behavior: default build and Docker image still build with `--locked`, `cargo deny` passes, image size change noted; CI builds and tests the NER path.
+- Verify: `cargo build --locked`, `cargo deny check`, `docker build` -> ok
+
+### [ ] T8. Loose placeholder matching
+
+- Waits on: T3 · CODER: native
+- Files: redact/map.rs (regex + lookup), stream_restore/hold.rs (hold trigger without `<`), restore.rs, tests (new file)
+- Behavior: restores lowercase, bracket-less and spaced variants only for ids in the map; stream hold works when the placeholder starts without `<`; hold limit kept bounded.
+- Test: round trips in stream and non-stream for each variant; a near-miss id not in the map stays as is.
+- Verify: `make test-rust` -> pass
+
+### [ ] T9. Findings shortcut for noisy rules
+
+- Waits on: none · CODER: agy
+- Files: features/privacy/ui findings top-rules table (action menu), logic helper (new), unit test
+- Behavior: per rule "Set to log only" or "Disable" adds a `ruleActions`/`disabledRules` entry through the normal save flow with confirm; credential rules show no action.
+- Verify: `npm run check`, unit -> pass
+
+### [ ] T10. Docs and close-out
+
+- Waits on: all · CODER: native
+- Files: docs/privacy-firewall.md (row 5 done, NER section, ops: RAM, disk, removing the model), .grimoire/progress.md, this plan Results
+- Verify: full `make test-rust`, `make test-e2e`, frontend check/unit/build, cargo deny -> pass
+
+## T1 results
+
+_(filled after the spike)_
