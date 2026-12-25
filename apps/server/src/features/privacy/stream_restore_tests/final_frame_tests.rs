@@ -101,9 +101,15 @@ fn trailing_backslashes_are_held_in_json_text_only() {
         String::new(),
         "held",
     );
+    // A complete `\uXXXX` is held one more push: a bare placeholder may follow it.
     same(
         buffer.push("41", &map, true, &mut stats),
-        r"\u0041".into(),
+        String::new(),
+        "letter escape held",
+    );
+    same(
+        buffer.push(" x", &map, true, &mut stats),
+        r"\u0041 x".into(),
         "not a placeholder",
     );
     // In plain text a backslash is just text.

@@ -197,6 +197,43 @@ fn bare_may_become_placeholder(tail: &[u8]) -> bool {
         && parts.next().is_none()
 }
 
+/// In JSON text a bare placeholder may follow a letter escape (`\n`, `\t`, `\r`, `\b`, `\f`) or
+/// a `\uXXXX` escape. The escape is held with it, so both are restored in one piece.
+/// `None` when `tail` is not such an escape (the `\u003c` marker logic then decides).
+fn escape_then_bare(tail: &[u8]) -> Option<bool> {
+    let run = tail.iter().take_while(|byte| **byte == b'\\').count();
+    if run % 2 == 0 {
+        return None;
+    }
+    let rest = &tail[run..];
+    let after_bare = |after: &[u8]| {
+        after.is_empty() || (matches!(after[0], b'R' | b'r') && bare_may_become_placeholder(after))
+    };
+    match rest.first()? {
+        b'n' | b't' | b'r' | b'b' | b'f' => Some(after_bare(&rest[1..])),
+        b'u' => {
+            let digits = &rest[1..];
+            let hex = digits
+                .iter()
+                .take(4)
+                .take_while(|byte| byte.is_ascii_hexdigit())
+                .count();
+            if hex < 4 {
+                // Still inside the digits (or not an escape at all).
+                return (hex == digits.len()).then_some(true);
+            }
+            // `\u003c` / `\u003e` are the bracket markers, not letter escapes.
+            if digits[..4].eq_ignore_ascii_case(b"003c")
+                || digits[..4].eq_ignore_ascii_case(b"003e")
+            {
+                return None;
+            }
+            Some(after_bare(&digits[4..]))
+        }
+        _ => None,
+    }
+}
+
 /// True when `tail` (starting with `<` or, in JSON text, `\u003c`, or a bare `R`/`r`) is the
 /// start of `<RTX_<TYPE>_<n>[_dddd]>` and the closing `>` is not there yet. Up to two blanks
 /// may sit inside the brackets. Case does not matter: look-alikes are held too.
@@ -206,6 +243,9 @@ fn may_become_placeholder(tail: &[u8], json_text: bool) -> bool {
     }
     if matches!(tail.first(), Some(b'R' | b'r')) {
         return bare_may_become_placeholder(tail);
+    }
+    if json_text && let Some(held) = escape_then_bare(tail) {
+        return held;
     }
     let after_open = match take_marker(tail, b'<', b'c', json_text) {
         Marker::Full(rest) => rest,

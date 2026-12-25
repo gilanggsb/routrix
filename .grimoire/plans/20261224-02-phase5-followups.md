@@ -36,7 +36,7 @@ the gateway always rebuilds the upstream body from `NormalizedChatRequest`, with
 
 ## Part A: phase 5 follow-ups
 
-### [ ] A1. Loose restore after a JSON escape · CODER: native
+### [x] A1. Loose restore after a JSON escape · CODER: native
 - Goal: `\nRTX_EMAIL_1` in JSON text (and `\t`, `\r`, `\"`, `\\`, `\/`, `\b`, `\f`, `\uXXXX`) restores like a bare placeholder after whitespace.
 - Files: `privacy/redact/map.rs`, `privacy/stream_restore/hold.rs`, `stream_restore_tests/loose_tests.rs`.
 - How: Rust regex has no lookbehind, so drop the leading `\b` in the JSON regex and check the boundary by hand:

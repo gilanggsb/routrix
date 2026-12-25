@@ -75,9 +75,21 @@ impl RedactionMap {
         after_word: bool,
     ) -> Restored {
         if json_text {
-            self.restore_with(text, json_placeholder_regex(), json_escape, after_word)
+            self.restore_with(
+                text,
+                json_placeholder_regex(),
+                json_escape,
+                after_word,
+                true,
+            )
         } else {
-            self.restore_with(text, loose_placeholder_regex(), str::to_owned, after_word)
+            self.restore_with(
+                text,
+                loose_placeholder_regex(),
+                str::to_owned,
+                after_word,
+                false,
+            )
         }
     }
 
@@ -87,6 +99,7 @@ impl RedactionMap {
         regex: &Regex,
         render: impl Fn(&str) -> String,
         after_word: bool,
+        json_text: bool,
     ) -> Restored {
         let mut out = String::with_capacity(text.len());
         let (mut restored, mut unresolved) = (0u32, 0u32);
@@ -96,8 +109,10 @@ impl RedactionMap {
             out.push_str(&text[cursor..found.start()]);
             cursor = found.end();
             let matched = found.as_str();
+            let bare = is_bare(matched);
             let literal = starts_with_escaped_backslash(text, found.start())
-                || (after_word && found.start() == 0 && is_bare(matched));
+                || (after_word && found.start() == 0 && bare)
+                || (json_text && bare && glued_to_word(text, found.start()));
             if literal {
                 // `\\u003c...`: the backslash is itself escaped, so this is literal text.
                 // Or a bare placeholder glued to the word before it.
@@ -151,8 +166,10 @@ fn json_placeholder_regex() -> &'static Regex {
     RE.get_or_init(|| {
         let open = r"(?:<|\\u003[cC])";
         let close = r"(?:>|\\u003[eE])";
+        // No `\b` before the bare form: the regex crate has no lookbehind, and a JSON escape
+        // letter (`\n`) is a word char. `glued_to_word` checks the left side by hand.
         Regex::new(&format!(
-            r"{open}[ \t]{{0,2}}{LOOSE_BODY}[ \t]{{0,2}}{close}|\b{LOOSE_BODY}\b"
+            r"{open}[ \t]{{0,2}}{LOOSE_BODY}[ \t]{{0,2}}{close}|{LOOSE_BODY}\b"
         ))
         .expect("static json placeholder pattern must compile")
     })
@@ -195,6 +212,48 @@ fn starts_with_escaped_backslash(text: &str, start: usize) -> bool {
         .take_while(|byte| **byte == b'\\')
         .count();
     before % 2 == 1
+}
+
+/// True when a bare placeholder at `at` follows a word char that is not the end of a JSON
+/// escape (`\n` `\t` `\r` `\b` `\f`, or `\uXXXX`, with an odd run of backslashes).
+fn glued_to_word(text: &str, at: usize) -> bool {
+    let Some(prev) = text[..at].chars().next_back() else {
+        return false;
+    };
+    if !(prev.is_alphanumeric() || prev == '_') {
+        return false;
+    }
+    let bytes = &text.as_bytes()[..at];
+    // True when a backslash at `index` ends an odd run of backslashes.
+    let odd_run_ends_at = |index: usize| {
+        bytes[..=index]
+            .iter()
+            .rev()
+            .take_while(|byte| **byte == b'\\')
+            .count()
+            % 2
+            == 1
+    };
+    if at >= 2
+        && matches!(bytes[at - 1], b'n' | b't' | b'r' | b'b' | b'f')
+        && bytes[at - 2] == b'\\'
+        && odd_run_ends_at(at - 2)
+    {
+        return false;
+    }
+    let digits = if at >= 6 { &bytes[at - 4..] } else { &[][..] };
+    // `\u003c` / `\u003e` are the bracket markers, not letter escapes.
+    if at >= 6
+        && bytes[at - 5] == b'u'
+        && bytes[at - 6] == b'\\'
+        && digits.iter().all(u8::is_ascii_hexdigit)
+        && !digits.eq_ignore_ascii_case(b"003c")
+        && !digits.eq_ignore_ascii_case(b"003e")
+        && odd_run_ends_at(at - 6)
+    {
+        return false;
+    }
+    true
 }
 
 fn json_escape(value: &str) -> String {

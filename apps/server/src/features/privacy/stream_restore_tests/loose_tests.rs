@@ -120,7 +120,7 @@ fn loose_forms_in_json_text_are_escaped() {
     }
 }
 
-fn json_escape_for_test(value: &str) -> String {
+pub(super) fn json_escape_for_test(value: &str) -> String {
     let quoted = serde_json::to_string(value).unwrap();
     quoted[1..quoted.len() - 1].to_owned()
 }
@@ -142,7 +142,11 @@ fn full_response_counts_loose_restores_as_restored() {
 }
 
 /// Streams `parts` as delta frames of one channel and returns what the client got.
-fn stream_parts(format: FormatLabel, kind: Kind, parts: &[&str]) -> (String, RestoreStats) {
+pub(super) fn stream_parts(
+    format: FormatLabel,
+    kind: Kind,
+    parts: &[&str],
+) -> (String, RestoreStats) {
     let mut restorer = restorer(format);
     let mut frames: Vec<SseFrame> = parts.iter().map(|p| delta(format, kind, 0, p)).collect();
     frames.push(stream_end(format));
