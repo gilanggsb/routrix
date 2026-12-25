@@ -251,3 +251,22 @@ floor after a burst, about 100 MB after idle unload, 30 KB+ messages no longer 5
   - 10 parallel × 5 KB: peak 1183 MB, wall 12.0 s (before: 2.6 GB, debug build).
   - 20 parallel × 3 KB: peak 1186 MB, wall 13.6 s (before: 2.5 GB).
   - RSS 30 s after: 617 MB; 60 s after: 570 MB (before: 1.37 GB at 30 s).
+
+## Follow-up experiments (2026-12-25, not adopted)
+
+Release bench, 1 scan of 5 KB, balanced profile. Instrumentation was temporary and reverted.
+
+| Variant | p50 c1 | Footprint after load / after warm-up | Peak c1 / c2 | ID address F1 |
+|---|---|---|---|---|
+| current (embedded weights, opt Level3) | 1290 ms | 424 / 608 MB | 815 / 1230–1354 MB | 0.75 |
+| external weights, Level3 | 1318 ms | 243 / 593 MB | 791 / 1051–1139 MB | 0.75 (golden identical) |
+| external weights, Level1 | 1382 ms | 243 / 579 MB | 810 / 1010 MB | 0.72 |
+| external weights, opt off | 1501 ms | 222 / 484 MB | 625 / 839–949 MB | 0.67 (golden FAIL; ID person 0.86) |
+
+- Graph optimization level: keep Level3. Lower levels cost 7–16% latency and lose accuracy (the model baseline was
+  measured at Level3; fusions change int8 numerics).
+- External weights: saves ~180 MB right after load, but after the first scan the gap is ~12 MB, because inference
+  reuses memory freed by the load. c2 peak may drop 100–200 MB (noisy). Cost: convert the model (ONNX protobuf in
+  Rust, or a self-hosted mirror with a new hash in the manifest). Revisit only if a small VPS still runs out of RAM.
+- Remaining RAM is ORT holding about 2x the weights (364 MB live for 197 MB of weights) plus DeBERTa attention
+  activations; idle unload and the limit of 2 cover it.
