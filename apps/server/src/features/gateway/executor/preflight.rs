@@ -13,7 +13,10 @@ use crate::{
     db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
     features::keys::check_key_token_quota,
     keys::ExternalKeyProvider,
-    shared::http::{ApiError, map_db_error},
+    shared::{
+        console_log::{LogEntry, console_log},
+        http::{ApiError, map_db_error},
+    },
 };
 
 use super::{
@@ -96,7 +99,27 @@ pub(super) async fn admit_request(
     let Some(key) = api_key else {
         return Ok(None);
     };
-    check_key_token_quota(ctx.db, key, ctx.now_secs, &ctx.date_key).await?;
-    let permit = admission::admit(ctx.state, key).await?;
-    Ok(Some(admission::ownership(permit)))
+    let admitted = match check_key_token_quota(ctx.db, key, ctx.now_secs, &ctx.date_key).await {
+        Ok(()) => admission::admit(ctx.state, key).await,
+        Err(response) => Err(response),
+    };
+    match admitted {
+        Ok(permit) => Ok(Some(admission::ownership(permit))),
+        Err(response) => {
+            log_local_rejection(ctx, &key.name, &response);
+            Err(response)
+        }
+    }
+}
+
+/// Local limit/quota rejections never reach the candidate loop, so log them here
+/// or they stay invisible in the console.
+fn log_local_rejection(ctx: &ExecutionContext<'_>, key_name: &str, response: &Response) {
+    let status = response.status().as_u16();
+    console_log().push(
+        LogEntry::warn("gateway", format!("ditolak limit lokal ({status})"))
+            .request_id(ctx.request_id.clone())
+            .status(status)
+            .api_key_name(key_name),
+    );
 }
