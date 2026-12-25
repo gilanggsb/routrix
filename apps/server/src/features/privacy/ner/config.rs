@@ -14,6 +14,17 @@ const MAX_MILLI: u16 = 1000;
 const DEFAULT_PERSON_MILLI: u16 = 500;
 const DEFAULT_ADDRESS_MILLI: u16 = 300;
 
+/// Inference runs allowed at once. Shared with the request limiter (O4); intra-op threads of
+/// one run are the cores divided by this.
+pub const NER_CONCURRENCY_LIMIT: usize = 2;
+const MAX_INTRA_THREADS: usize = 4;
+
+/// Intra-op threads of one run: cores / concurrency limit, from 1 to 4.
+pub fn intra_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    (cores / NER_CONCURRENCY_LIMIT).clamp(1, MAX_INTRA_THREADS)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NerThresholds {
     pub person_milli: u16,
@@ -112,6 +123,11 @@ impl NerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intra_threads_stay_in_range() {
+        assert!((1..=MAX_INTRA_THREADS).contains(&intra_threads()));
+    }
 
     #[test]
     fn missing_ner_is_off_with_default_thresholds() {

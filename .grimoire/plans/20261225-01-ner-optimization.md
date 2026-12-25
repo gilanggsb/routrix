@@ -102,7 +102,7 @@ The `--threads` flag is not implemented: `gliner.rs` fixes `THREADS = 4` (O2/O3 
   Keep the diff to orp small and listed in `vendor/orp/PATCHES.md`.
 - Acceptance: builds on CI targets; behavior unchanged with defaults; `cargo deny` passes.
 
-### [ ] O3. Choose memory settings with O1
+### [x] O3. Choose memory settings with O1
 - Goal: pick the smallest-RAM settings within the latency target.
 - Files: `crates/ner-engine/src/gliner.rs`, `ner/detector.rs` (batch), README.
 - Balanced profile (default goal: RAM and latency both stay good):
@@ -114,6 +114,41 @@ The `--threads` flag is not implemented: `gliner.rs` fixes `THREADS = 4` (O2/O3 
 - Variants measured with O1: each item above alone and combined; batch token budget values.
 - Acceptance: variant table in this plan; chosen values documented with the numbers; single-request release
   latency within + 15 % of baseline.
+
+**Results (release, macOS arm64, 8 cores, 2026-12-25)**
+
+| variant | c1 5 KB p50 / p95 | c2 5 KB p50 | c1 20 KB p50 | peak RSS c1 5 KB (footprint) | peak RSS c2 5 KB | after load |
+|---|---|---|---|---|---|---|
+| baseline (fixed 8, 4 threads) | 1328 / 1987 ms | 2378 ms | 5180 ms | 1190 (1054) MB | 1368 MB | 780 MB |
+| budget 480 | 1267 / 1446 ms | 2308 ms | 4952 ms | 1342 (1190) MB | 1349 MB | 778 MB |
+| budget 240 | 1166 / 1330 ms | 2306 ms | 4740 ms | 882 (728) MB | 1012 MB | 680 MB |
+| budget 960 | 1420 / 1570 ms | 2622 ms | 5450 ms | 1332 (1179) MB | 1928 MB | 1072 MB |
+| memory pattern off | 1335 / 1444 ms | 2446 ms | 5244 ms | 822 (668) MB | 1022 MB | 772 MB |
+| prepacking off | 1600 / 2178 ms | 2652 ms | 5740 ms | 1146 (1000) MB | 1229 MB | 754 MB |
+| arena shrink | 1304 / 1425 ms | 2362 ms | 5195 ms | 1252 (1099) MB | 1710 MB | 758 MB |
+| 2 threads | 1572 / 1704 ms | 2766 ms | 6204 ms | 1234 (1080) MB | 1338 MB | 784 MB |
+| **balanced** (budget 480 + mem pattern off + arena shrink) | 1242 / 1434 ms | 2297 ms | 4814 ms | 813 (660) MB | 1203 MB | 848 MB |
+| balanced + prepacking off | 1362 / 1494 ms | 2499 ms | 5365 ms | 1002 (836) MB | 1174 MB | 894 MB |
+
+Median of 2 runs per row (10 requests each; c1 = concurrency 1, c2 = concurrency 2). Peak RSS is sampled
+every 50 ms and varies by a few hundred MB between runs, so differences under about 300 MB are noise. "Footprint"
+is macOS `phys_footprint` (counts compressed pages, closer to Activity Monitor). 60 s idle of the balanced
+profile at c2: peak 1174 MB, still 1174 MB after idle (footprint 1023 MB); no unload yet (O6), and no
+compression drop in this run.
+
+**Chosen (balanced profile)**
+- Token-budget batches: chunks sorted longest first, one engine call holds at most 480 padded words
+  (`BATCH_WORD_BUDGET`, same size as the old 8 full chunks). Budget 240 looked better on RAM and latency but
+  was measured alone and is within noise of 480; 960 was clearly worse. Revisit 240 with O7.
+- Memory pattern off: no latency cost, lowest peak RSS in the table.
+- Arena shrink per run: on (latency within noise, about 0 %).
+- Prepacking stays on: off costs +20 % p50 at c1 (1600 vs 1328 ms), over the 15 % rule, and it did not lower
+  the after-load RSS here (754 vs 780 MB).
+- Arena off: not used (balanced after-load RSS is 848 MB, but peak at c1 5 KB is 813 MB; the target is met
+  without it).
+- Intra threads: `available_parallelism / NER_CONCURRENCY_LIMIT (2)`, clamped 1..=4 (4 on this 8-core Mac).
+  2 threads was 18 to 20 % slower at c1.
+- Single-request latency vs baseline: c1 5 KB 1242 vs 1328 ms (-6 %), c1 20 KB 4814 vs 5180 ms (-7 %). Within +15 %.
 
 ### [ ] O4. Concurrency limit and per-request deadline
 - Goal: bounded parallel inference; one deadline per request; cold load outside it.

@@ -7,6 +7,7 @@
 //!     --concurrency 4 --sizes 5 --requests 20
 //! ```
 
+mod batch;
 mod chunk;
 mod rss;
 mod textgen;
@@ -23,6 +24,8 @@ use ner_engine::{EnginePaths, GlinerConfig, GlinerEngine, LabelSet, NerEngine};
 struct Args {
     data_dir: PathBuf,
     batch: usize,
+    /// Padded words per call; 0 keeps fixed batches of `batch` chunks.
+    word_budget: usize,
     concurrency: usize,
     sizes_kb: Vec<usize>,
     requests: usize,
@@ -31,7 +34,7 @@ struct Args {
 }
 
 const USAGE: &str = "flags: --data-dir DIR (model.onnx, tokenizer.json, libonnxruntime*) \
---batch N (chunks per engine call, default 8) --concurrency N (default 1) \
+--batch N (chunks per engine call, default 8) --word-budget N (token-budget batches, 0 = off) --concurrency N (default 1) \
 --sizes KB,KB (default 1,5,20,100) --requests N (default 20) --idle-secs N (default 60) \
 --threads N (default 4) --no-prepack --no-mem-pattern --arena-shrink";
 
@@ -39,6 +42,7 @@ fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         data_dir: PathBuf::from(".routrix/data/ner/files"),
         batch: 8,
+        word_budget: 0,
         concurrency: 1,
         sizes_kb: vec![1, 5, 20, 100],
         requests: 20,
@@ -70,6 +74,7 @@ fn parse_valued(
         let bad = |_| format!("bad value for {flag}: {value}");
         match flag {
             "--data-dir" => args.data_dir = PathBuf::from(&value),
+            "--word-budget" => args.word_budget = value.parse().map_err(bad)?,
             "--batch" => args.batch = value.parse().map_err(bad)?,
             "--concurrency" => args.concurrency = value.parse().map_err(bad)?,
             "--requests" => args.requests = value.parse().map_err(bad)?,
@@ -99,10 +104,16 @@ fn find_ort_lib(dir: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// One request as the server does it: chunk, then engine calls of `batch` chunks.
-fn one_request(engine: &GlinerEngine, labels: &LabelSet, text: &str, batch: usize) {
+fn one_request(engine: &GlinerEngine, labels: &LabelSet, text: &str, args: &Args) {
     let ranges = chunk::chunks(text, chunk::MAX_WORDS, chunk::OVERLAP_WORDS);
-    for group in ranges.chunks(batch) {
-        let pieces: Vec<&str> = group.iter().map(|r| &text[r.clone()]).collect();
+    let groups: Vec<Vec<usize>> = if args.word_budget > 0 {
+        batch::plan(text, &ranges, args.word_budget)
+    } else {
+        let all: Vec<usize> = (0..ranges.len()).collect();
+        all.chunks(args.batch).map(<[usize]>::to_vec).collect()
+    };
+    for group in groups {
+        let pieces: Vec<&str> = group.iter().map(|i| &text[ranges[*i].clone()]).collect();
         engine.infer(&pieces, labels).expect("inference failed");
     }
 }
@@ -129,7 +140,7 @@ fn run_row(engine: &GlinerEngine, args: &Args, size_kb: usize, idle: bool) {
                         let seed = (size_kb * 1_000_003 + i) as u64;
                         let text = textgen::generate(seed, size_kb * 1024);
                         let started = Instant::now();
-                        one_request(engine, &labels, &text, args.batch);
+                        one_request(engine, &labels, &text, args);
                         own.push(started.elapsed().as_secs_f64() * 1000.0);
                     }
                 })
@@ -140,22 +151,27 @@ fn run_row(engine: &GlinerEngine, args: &Args, size_kb: usize, idle: bool) {
             .flat_map(|w| w.join().unwrap())
             .collect()
     });
-    let peak = sampler.finish();
+    let (peak, peak_footprint) = sampler.finish();
     latencies.sort_by(f64::total_cmp);
     let after_idle = if idle {
         thread::sleep(Duration::from_secs(args.idle_secs));
-        format!("{:.0} MB", rss::current_mb())
+        format!(
+            "{:.0} MB (footprint {:.0} MB)",
+            rss::current_mb(),
+            rss::footprint_mb()
+        )
     } else {
         "-".to_owned()
     };
     println!(
-        "| {} | {} KB | {} | {:.0} ms | {:.0} ms | {:.0} MB | {} |",
+        "| {} | {} KB | {} | {:.0} ms | {:.0} ms | {:.0} MB (footprint {:.0} MB) | {} |",
         args.concurrency,
         size_kb,
         args.requests,
         percentile(&latencies, 0.50),
         percentile(&latencies, 0.95),
         peak,
+        peak_footprint,
         after_idle
     );
 }
@@ -175,16 +191,13 @@ fn main() {
     let engine = GlinerEngine::load_with(&paths, &args.engine).expect("load failed");
     let labels = LabelSet::new(["person name", "full address"]);
     // Warm-up, not measured: first runs allocate the arenas.
-    one_request(
-        &engine,
-        &labels,
-        &textgen::generate(1, 5 * 1024),
-        args.batch,
-    );
+    one_request(&engine, &labels, &textgen::generate(1, 5 * 1024), &args);
     println!(
-        "RSS before load {before:.0} MB, after load and warm-up {:.0} MB (batch {}, idle {} s, {:?})",
+        "RSS before load {before:.0} MB, after load and warm-up {:.0} MB, footprint {:.0} MB (batch {}, word budget {}, idle {} s, {:?})",
         rss::current_mb(),
+        rss::footprint_mb(),
         args.batch,
+        args.word_budget,
         args.idle_secs,
         args.engine
     );

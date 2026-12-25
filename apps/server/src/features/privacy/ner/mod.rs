@@ -9,6 +9,7 @@
 
 pub mod address_cues;
 mod archive;
+mod batch;
 mod chunk;
 pub mod config;
 pub mod detector;

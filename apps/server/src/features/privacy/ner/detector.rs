@@ -14,6 +14,7 @@ use std::{
 use ner_engine::{NerEngine, Span};
 
 use super::{
+    batch::{self, BATCH_WORD_BUDGET},
     chunk::{self, MAX_WORDS, OVERLAP_WORDS},
     config::NerThresholds,
     labels::{self, classify},
@@ -24,8 +25,6 @@ use crate::features::privacy::{
     types::Category,
 };
 
-/// Chunks per engine call. Keeps one call to a few hundred milliseconds.
-const BATCH_CHUNKS: usize = 8;
 /// Time one text may take, model load included.
 pub const DEFAULT_BUDGET: Duration = Duration::from_secs(10);
 /// Text this short has no name or address worth a model run.
@@ -91,15 +90,16 @@ impl NerDetector {
         })?;
         let labels = labels::label_set();
         let mut found: Vec<Candidate> = Vec::new();
-        for batch in chunks.chunks(BATCH_CHUNKS) {
+        for group in batch::plan(text, &chunks, BATCH_WORD_BUDGET) {
             if Instant::now() >= deadline {
                 return Err(fail("timeout"));
             }
-            let pieces: Vec<&str> = batch.iter().map(|r| &text[r.clone()]).collect();
+            let ranges: Vec<&Range<usize>> = group.iter().map(|i| &chunks[*i]).collect();
+            let pieces: Vec<&str> = ranges.iter().map(|r| &text[(*r).clone()]).collect();
             let spans = engine
                 .infer(&pieces, &labels)
                 .map_err(|_| fail("engine_error"))?;
-            for (range, spans) in batch.iter().zip(&spans) {
+            for (range, spans) in ranges.into_iter().zip(&spans) {
                 self.collect(text, range, spans, &mut found);
             }
         }

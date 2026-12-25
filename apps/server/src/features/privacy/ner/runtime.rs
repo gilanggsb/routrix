@@ -13,11 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ner_engine::{EngineError, EnginePaths, GlinerEngine, NerEngine};
+use ner_engine::{EngineError, EnginePaths, GlinerConfig, GlinerEngine, NerEngine};
 
 use super::{
     NerManager, Status,
-    config::NerConfig,
+    config::{NerConfig, intra_threads},
     detector::{DEFAULT_BUDGET, EngineSource, NerDetector, SourceError},
     lock,
     manifest::{Asset, Manifest},
@@ -32,8 +32,19 @@ type Checks<'a> = Vec<(std::path::PathBuf, &'a Asset)>;
 
 pub type LoadFn = fn(&EnginePaths) -> Result<Arc<dyn NerEngine>, EngineError>;
 
+/// The balanced profile (O3): threads share the cores between concurrent runs, memory pattern
+/// off, arena shrunk after each run. Prepacking stays on: off cost 20 % latency at one request.
+fn engine_config() -> GlinerConfig {
+    GlinerConfig {
+        threads: intra_threads(),
+        prepacking: None,
+        memory_pattern: Some(false),
+        arena_shrink: true,
+    }
+}
+
 pub(super) fn load_gliner(paths: &EnginePaths) -> Result<Arc<dyn NerEngine>, EngineError> {
-    Ok(Arc::new(GlinerEngine::load(paths)?))
+    Ok(Arc::new(GlinerEngine::load_with(paths, &engine_config())?))
 }
 
 /// The engine of one install key, or the failure and when it happened.
