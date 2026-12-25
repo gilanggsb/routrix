@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: in-progress
 phase: 1 of 1
 -->
 # Plan: NER idle memory
