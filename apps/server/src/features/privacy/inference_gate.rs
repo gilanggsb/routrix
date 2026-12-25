@@ -47,6 +47,11 @@ impl InferenceGate {
         }
     }
 
+    /// A permit now, or `None` when all are taken. Never waits (the dashboard preview).
+    pub fn try_acquire(&self) -> Option<OwnedSemaphorePermit> {
+        self.permits.clone().try_acquire_owned().ok()
+    }
+
     #[cfg(test)]
     pub fn available(&self) -> usize {
         self.permits.available_permits()

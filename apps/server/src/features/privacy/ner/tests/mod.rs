@@ -8,6 +8,7 @@ mod fallback_tests;
 mod golden_tests;
 mod idle_tests;
 mod limit_tests;
+mod preview_tests;
 mod ruleset_tests;
 mod runtime_tests;
 mod server;

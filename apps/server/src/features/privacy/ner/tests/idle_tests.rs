@@ -131,7 +131,7 @@ fn load_stub(_: &EnginePaths) -> Result<Arc<dyn NerEngine>, EngineError> {
     Ok(StubEngine::new(vec![]) as Arc<dyn NerEngine>)
 }
 
-fn ready_manifest() -> Manifest {
+pub(super) fn ready_manifest() -> Manifest {
     let mut lib = asset(1, "libort.so.1", "/ort.tgz", b"archive");
     lib.extract = Some(Extract {
         member: "pkg/lib/libort.so.1".into(),
@@ -148,7 +148,7 @@ fn ready_manifest() -> Manifest {
     )
 }
 
-fn install(dir: &std::path::Path) {
+pub(super) fn install(dir: &std::path::Path) {
     let files = dir.join("ner/files");
     std::fs::create_dir_all(&files).unwrap();
     let list: [(&str, &[u8]); 3] = [

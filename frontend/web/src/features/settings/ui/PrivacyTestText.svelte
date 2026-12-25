@@ -71,12 +71,18 @@
   <div class="rx-actions">
     <button class="rx-btn secondary" type="button" disabled={scanning} onclick={() => void runScan()}>
       <ScanSearch size={15} />
-      <span>Scan text</span>
+      <span>{scanning ? 'Scanning...' : 'Scan text'}</span>
     </button>
   </div>
 
+  {#if scanning}
+    <p class="rx-muted test-text-count" role="status" data-testid="privacy-test-scanning">
+      Scanning. The model can take a few seconds.
+    </p>
+  {/if}
+
   {#if error}
-    <div class="rx-banner error" role="alert">{error}</div>
+    <div class="rx-banner error" role="alert" data-testid="privacy-test-error">{error}</div>
   {/if}
 
   {#if hasResult}
