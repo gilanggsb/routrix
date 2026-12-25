@@ -24,7 +24,24 @@ VPS today: ~600 MB loaded idle, 1,018 MB peak (20 parallel), 658 MB 20 s after.
 
 ## Tasks
 
-### [ ] T1. Baseline numbers
+### [x] T1. Baseline numbers
+
+- Loaded: none; skills: none
+
+Result (Docker linux/glibc, 4 cores, MALLOC_ARENA_MAX=2, development cc69ce8; scan = blocked dashboard
+chat with a fake name and address, ~2 KB):
+
+| State | RSS |
+|---|---|
+| Boot | 14 MB |
+| Loaded, idle 10 s | 443 MB |
+| 10-parallel burst peak (max 7.2 s) | 795 MB |
+| 20 s after the burst | 489 MB |
+| After the 15 min unload (1000 s idle) | 245 MB |
+| After one cold scan | 667 MB |
+
+Warm scan 711 ms; first scan after unload 1,772 ms, so a cold load (hash + session) costs ~1.06 s. The unload
+frees the session but glibc keeps ~230 MB of heap: the trim in T2 targets that.
 
 - Waits on: none
 - Read first: none: measurement only, no code change
