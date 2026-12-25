@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Shows new gline-rs, ort and other crate releases. The NER stack is pinned
+  # for a reason: run the golden test (crates/ner-engine/README.md) on those PRs.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly

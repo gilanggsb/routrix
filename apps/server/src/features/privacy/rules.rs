@@ -5,37 +5,30 @@
 //! rules that found the values. It is kept out of `PrivacyPolicy` so the policy stays a plain
 //! value that can be compared.
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::time::Instant;
 
 use super::cache::{self, CacheKey};
-use super::catalog;
-use super::custom_rules::{CompiledRules, RULE_ID_PREFIX};
-use super::heuristic;
-use super::pii::{Detectors, TextHit};
-use super::policy::{Action, PrivacyPolicy};
+use super::custom_rules::CompiledRules;
+pub use super::dedupe::dedupe_findings;
+use super::detector::{self, Detector, DetectorFailure, INFERENCE_BUDGET, ScanOpts};
+use super::ner::address_cues::AddressCueDetector;
+use super::pii::TextHit;
+use super::policy::PrivacyPolicy;
 use super::rule_controls::CompiledControls;
-use super::types::{Category, FieldPath, Finding};
-use super::walk;
-use crate::translate::NormalizedChatRequest;
+use super::types::Finding;
 
-fn shared_pii() -> &'static Detectors {
-    static PII: OnceLock<Detectors> = OnceLock::new();
-    PII.get_or_init(Detectors::new)
-}
-
-/// Built-in personal-data detectors, the key-shape heuristic, and the custom rules of the
-/// policy.
+/// Built-in personal-data detectors, the key-shape heuristic, the catalog, and the custom
+/// rules of the policy, as one detector list.
 pub struct RuleSet {
-    pii: &'static Detectors,
-    custom: CompiledRules,
+    detectors: Vec<Box<dyn Detector>>,
     controls: CompiledControls,
     /// The policy the set was built from. It decides which action wins when findings overlap.
     policy: PrivacyPolicy,
-    /// Scan-cache version of `policy`. A different policy never reuses cached hits.
+    /// Scan-cache version of `policy` and the detectors. A different policy never reuses cached
+    /// hits.
     version: [u8; 32],
-    #[cfg(test)]
-    test_detectors: Vec<fn(&str) -> Vec<TextHit>>,
+    /// A detector runs a model (NER): scanning is slow and can fail, see `try_scan_text`.
+    fallible: bool,
 }
 
 impl Default for RuleSet {
@@ -47,42 +40,73 @@ impl Default for RuleSet {
 impl RuleSet {
     /// Only the built-in detectors.
     pub fn built_in() -> Self {
+        Self::build(
+            CompiledRules::default(),
+            CompiledControls::default(),
+            PrivacyPolicy::default(),
+        )
+    }
+
+    fn build(custom: CompiledRules, controls: CompiledControls, policy: PrivacyPolicy) -> Self {
+        let version = cache::policy_version(&policy);
         Self {
-            pii: shared_pii(),
-            custom: CompiledRules::default(),
-            controls: CompiledControls::default(),
-            policy: PrivacyPolicy::default(),
-            version: cache::policy_version(&PrivacyPolicy::default()),
-            #[cfg(test)]
-            test_detectors: Vec::new(),
+            detectors: detector::built_in_detectors(custom),
+            controls,
+            policy,
+            version,
+            fallible: false,
         }
     }
 
-    /// Built-in detectors plus one extra detector, to prove which rule set a stage used.
+    /// Mixes the detector version parts into the cache version (none: unchanged).
+    fn fold_detector_versions(&mut self) {
+        for part in self.detectors.iter().map(|d| d.version_part()) {
+            if part.is_empty() {
+                continue;
+            }
+            let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+            ctx.update(&self.version);
+            ctx.update(&part);
+            self.version.copy_from_slice(ctx.finish().as_ref());
+        }
+    }
+
+    /// Built-ins plus one extra detector, to prove which rule set a stage used.
     #[cfg(test)]
     pub(super) fn with_test_detector(detector: fn(&str) -> Vec<TextHit>) -> Self {
         let mut rules = Self::built_in();
-        rules.test_detectors.push(detector);
-        // A test detector changes what a scan finds, so it must not share cached hits.
-        for (byte, salt) in rules
-            .version
-            .iter_mut()
-            .zip((detector as usize).to_le_bytes())
-        {
-            *byte ^= salt;
-        }
+        rules
+            .detectors
+            .push(Box::new(detector::FnDetector(detector)));
+        rules.fold_detector_versions(); // it must not share cached hits
         rules
     }
 
-    /// Builds the rule set for a policy, compiling its enabled custom rules.
+    /// Builds the rule set for a policy, compiling its enabled custom rules. When the policy
+    /// turns NER on, the address cues join the detectors (they need no model).
     pub fn from_policy(policy: &PrivacyPolicy) -> Self {
-        Self {
-            custom: CompiledRules::build(&policy.custom_rules),
-            controls: CompiledControls::build(&policy.controls),
-            policy: policy.clone(),
-            version: cache::policy_version(policy),
-            ..Self::built_in()
+        Self::from_policy_with_ner(policy, None)
+    }
+
+    /// Like `from_policy`, plus the model detector (rebuild when the model changes).
+    pub fn from_policy_with_ner(policy: &PrivacyPolicy, ner: Option<Box<dyn Detector>>) -> Self {
+        let mut rules = Self::build(
+            CompiledRules::build(&policy.custom_rules),
+            CompiledControls::build(&policy.controls),
+            policy.clone(),
+        );
+        if policy.ner.enabled {
+            rules.detectors.push(Box::new(AddressCueDetector));
+            rules.detectors.extend(ner);
         }
+        rules.fallible = rules.detectors.iter().any(|d| d.is_fallible());
+        rules.fold_detector_versions();
+        rules
+    }
+
+    /// True when a scan runs a model, so callers must not run it on an async worker.
+    pub fn runs_inference(&self) -> bool {
+        self.fallible
     }
 
     /// Merges overlapping findings, using the policy this set was built from.
@@ -91,158 +115,80 @@ impl RuleSet {
     }
 
     /// Hits in one string, sorted by start position. Not deduplicated against known
-    /// credentials. Results are cached per text and policy version (positions only).
+    /// credentials. Results are cached per text and policy version (positions only). Never
+    /// runs the model: use `try_scan_text` for that.
     pub fn scan_text(&self, text: &str) -> Vec<TextHit> {
+        if self.fallible {
+            // The cache holds results with model hits, so this partial result stays out of it.
+            return self.scan_text_uncached(text);
+        }
+        self.try_scan_text(text).unwrap_or_default()
+    }
+
+    /// Like `scan_text`, with the model detector. `Err` when the model could not scan.
+    pub fn try_scan_text(&self, text: &str) -> Result<Vec<TextHit>, DetectorFailure> {
+        self.try_scan_text_with(text, ScanOpts::default())
+    }
+
+    /// Loads the model so the request deadline starts after it. The deadline is `None` when no
+    /// detector runs a model.
+    pub fn begin_inference(&self) -> Result<Option<Instant>, DetectorFailure> {
+        if !self.fallible {
+            return Ok(None);
+        }
+        for detector in self.detectors.iter().filter(|d| d.is_fallible()) {
+            detector.warm()?;
+        }
+        Ok(Some(Instant::now() + INFERENCE_BUDGET))
+    }
+
+    /// `try_scan_text` with a request deadline, or without the model (`regex_only`).
+    pub fn try_scan_text_with(
+        &self,
+        text: &str,
+        opts: ScanOpts,
+    ) -> Result<Vec<TextHit>, DetectorFailure> {
+        if opts.regex_only && self.fallible {
+            return Ok(self.scan_text_uncached(text));
+        }
+        #[cfg(test)]
+        if !opts.regex_only && text.contains("__force_privacy_ner_failure__") {
+            return Err(DetectorFailure {
+                detector: "ner",
+                reason: "timeout",
+            });
+        }
         let key = CacheKey::new(self.version, text);
         if let Some(hits) = cache::global().get(&key) {
-            return hits;
+            return Ok(hits);
         }
-        let hits = self.scan_text_uncached(text);
+        let hits = self.collect(text, true, opts.deadline)?;
         cache::global().put(key, &hits);
-        hits
+        Ok(hits)
     }
 
     pub(super) fn scan_text_uncached(&self, text: &str) -> Vec<TextHit> {
-        let mut hits = self.pii.scan_text(text);
-        hits.extend(heuristic::scan_text(text));
-        hits.extend(self.custom.scan_text(text));
-        hits.extend(catalog::scan_text(text));
-        #[cfg(test)]
-        for detector in &self.test_detectors {
-            hits.extend(detector(text));
+        self.collect(text, false, None).unwrap_or_default()
+    }
+
+    /// Sorted hits after the rule controls. A fallible detector takes part only with
+    /// `with_model`.
+    fn collect(
+        &self,
+        text: &str,
+        with_model: bool,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<TextHit>, DetectorFailure> {
+        let mut hits = Vec::new();
+        for detector in &self.detectors {
+            if !detector.is_fallible() {
+                hits.extend(detector.scan(text));
+            } else if with_model {
+                hits.extend(detector.try_scan_until(text, deadline)?);
+            }
         }
         self.controls.retain(text, &mut hits);
         hits.sort_by_key(|hit| (hit.range.start, hit.range.end));
-        hits
+        Ok(hits)
     }
-
-    /// Findings of every text field of a request, in request order.
-    pub fn scan_request(&self, req: &NormalizedChatRequest) -> Vec<Finding> {
-        let mut findings = Vec::new();
-        walk::walk_request(req, &mut |field, text| {
-            for hit in self.scan_text(text) {
-                findings.push(Finding {
-                    category: hit.category,
-                    rule_id: hit.rule_id,
-                    field: field.clone(),
-                    range: hit.range,
-                });
-            }
-        });
-        findings
-    }
-}
-
-/// Higher wins when two findings overlap: credential > custom = catalog > heuristic > personal
-/// data.
-fn priority(category: Category, rule_id: &str) -> u8 {
-    if rule_id.starts_with(RULE_ID_PREFIX) || rule_id.starts_with(catalog::RULE_ID_PREFIX) {
-        return 2;
-    }
-    match category {
-        Category::Credential => 3,
-        Category::Secret if rule_id.starts_with("heuristic-") => 1,
-        Category::Secret => 2,
-        _ => 0,
-    }
-}
-
-/// Block > redact > log only. Off (no action) ranks lowest.
-fn strictness(policy: &PrivacyPolicy, finding: &Finding) -> u8 {
-    match policy.action_for_finding(finding) {
-        Some(Action::Block) => 2,
-        Some(Action::Redact) => 1,
-        Some(Action::LogOnly) | None => 0,
-    }
-}
-
-/// Picks the winner of one overlapping cluster, drops the rest and grows the winner's range.
-fn resolve_cluster(
-    findings: &[Finding],
-    policy: &PrivacyPolicy,
-    cluster: &mut Vec<usize>,
-    span_end: usize,
-    dropped: &mut [bool],
-    ranges: &mut [Option<std::ops::Range<usize>>],
-) {
-    if cluster.len() > 1 {
-        let winner = *cluster
-            .iter()
-            .max_by_key(|&&i| {
-                let f = &findings[i];
-                (
-                    strictness(policy, f),
-                    priority(f.category, &f.rule_id),
-                    f.range.end - f.range.start,
-                    std::cmp::Reverse(i),
-                )
-            })
-            .expect("cluster is not empty");
-        let start = findings[cluster[0]].range.start;
-        ranges[winner] = Some(start..span_end);
-        for &i in cluster.iter() {
-            dropped[i] = i != winner;
-        }
-    }
-    cluster.clear();
-}
-
-/// Groups the findings of one field into overlapping clusters and resolves each.
-fn merge_field_clusters(
-    findings: &[Finding],
-    policy: &PrivacyPolicy,
-    indexes: &mut [usize],
-    dropped: &mut [bool],
-    ranges: &mut [Option<std::ops::Range<usize>>],
-) {
-    indexes.sort_by_key(|&i| {
-        (
-            findings[i].range.start,
-            std::cmp::Reverse(findings[i].range.end),
-        )
-    });
-    let mut cluster: Vec<usize> = Vec::new();
-    let mut span_end = 0usize;
-    for &i in indexes.iter() {
-        let range = &findings[i].range;
-        if !cluster.is_empty() && range.start >= span_end {
-            resolve_cluster(findings, policy, &mut cluster, span_end, dropped, ranges);
-        }
-        if cluster.is_empty() {
-            span_end = range.end;
-        } else {
-            span_end = span_end.max(range.end);
-        }
-        cluster.push(i);
-    }
-    resolve_cluster(findings, policy, &mut cluster, span_end, dropped, ranges);
-}
-
-/// Merges overlapping findings of the same field into one finding per merged span. The
-/// winner has the strictest action under `policy` (so a weak rule can never downgrade a
-/// block), then the highest priority, then the longest. Its range grows to the whole span so no
-/// fragment of a loser stays. Surviving findings keep their order.
-pub fn dedupe_findings(findings: Vec<Finding>, policy: &PrivacyPolicy) -> Vec<Finding> {
-    let mut by_field: HashMap<&FieldPath, Vec<usize>> = HashMap::new();
-    for (index, finding) in findings.iter().enumerate() {
-        by_field.entry(&finding.field).or_default().push(index);
-    }
-    let mut dropped = vec![false; findings.len()];
-    let mut ranges: Vec<Option<std::ops::Range<usize>>> = vec![None; findings.len()];
-    for indexes in by_field.values_mut() {
-        merge_field_clusters(&findings, policy, indexes, &mut dropped, &mut ranges);
-    }
-    findings
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, mut finding)| {
-            if dropped[i] {
-                return None;
-            }
-            if let Some(range) = ranges[i].take() {
-                finding.range = range;
-            }
-            Some(finding)
-        })
-        .collect()
 }

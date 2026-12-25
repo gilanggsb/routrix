@@ -144,16 +144,16 @@ fn invented_placeholder_left_as_is() {
 }
 
 #[test]
-fn lowercase_placeholder_counts_near_miss() {
+fn lowercase_placeholder_counts_near_miss_and_is_restored() {
     let map = map_with("ann@corp.co.id");
     let mut body =
         json!({"content":[{"type":"text","text":"<rtx_email_1> <Rtx_Email_1> <RTX_EMAIL_1>"}]});
     let stats = restore(&mut body, &map);
     assert_eq!(stats.near_miss, 2);
-    assert_eq!(stats.restored, 1);
+    assert_eq!(stats.restored, 3);
     assert_eq!(
         body["content"][0]["text"],
-        "<rtx_email_1> <Rtx_Email_1> ann@corp.co.id"
+        "ann@corp.co.id ann@corp.co.id ann@corp.co.id"
     );
 }
 

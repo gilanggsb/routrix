@@ -63,6 +63,14 @@
                   {privacyChip.label}
                 </span>
               {/if}
+              {#if privacyInfo?.nerPartial}
+                <span
+                  class="rx-badge privacy-badge privacy-badge-info"
+                  title="The NER model could not scan this request. Only the regex detectors ran."
+                >
+                  NER partial
+                </span>
+              {/if}
               {#if found && found.shown.length > 0}
                 <div class="finding-labels" data-testid="privacy-finding-labels">
                   {#each found.shown as item (item.key)}

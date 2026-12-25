@@ -25,6 +25,8 @@ fn category_from(text: &str) -> Option<Category> {
         Category::Nik,
         Category::Card,
         Category::Ip,
+        Category::Person,
+        Category::Address,
         Category::Credential,
         Category::Secret,
     ]

@@ -24,6 +24,7 @@ pub(crate) const DELETE_ALL_TABLES: &[&str] = &[
     "DELETE FROM usageDaily",
     "DELETE FROM apiKeyUsage",
     "DELETE FROM privacyFindingsDaily",
+    "DELETE FROM privacyNerPartialDaily",
     "DELETE FROM privacyHeuristicPrefixes",
     "DELETE FROM requestDetails",
     "DELETE FROM settings",

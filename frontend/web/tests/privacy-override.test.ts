@@ -61,7 +61,9 @@ describe('key privacy override payload', () => {
       'mode',
       'onGuardFailure'
     ]);
-    assert.equal(Object.keys(payload.categories ?? {}).length, 7);
+    assert.equal(Object.keys(payload.categories ?? {}).length, 9);
+    assert.equal(payload.categories?.person, 'log_only');
+    assert.equal(payload.categories?.address, 'log_only');
   });
 
   it('keeps ruleActions only when the key already overrides them', () => {

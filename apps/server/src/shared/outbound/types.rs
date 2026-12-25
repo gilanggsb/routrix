@@ -56,6 +56,26 @@ impl Default for OutboundClientConfig {
     }
 }
 
+/// Limits where a redirect may lead: only to these hosts (an exact name or a subdomain of
+/// it), and only over https unless `allow_http` is set (tests).
+#[derive(Debug, Clone, Default)]
+pub struct RedirectAllow {
+    pub hosts: Vec<String>,
+    pub allow_http: bool,
+}
+
+impl RedirectAllow {
+    pub fn permits(&self, url: &url::Url) -> bool {
+        let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
+        let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+        scheme_ok
+            && self
+                .hosts
+                .iter()
+                .any(|h| host == *h || host.ends_with(&format!(".{h}")))
+    }
+}
+
 #[derive(Clone)]
 pub struct OutboundProxyConfig {
     pub target: PinnedTarget,

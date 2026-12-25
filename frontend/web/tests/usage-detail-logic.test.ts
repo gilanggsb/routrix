@@ -72,9 +72,16 @@ describe('privacy badge extraction', () => {
       redacted: 0,
       restore: null,
       shadow: null,
-      guardError: null
+      guardError: null,
+      nerPartial: false
     });
     assert.ok(badge && formatPrivacyBadgeTitle(badge).includes('Findings: 3'));
+  });
+
+  it('flags a request the NER model could not scan', () => {
+    const badge = extractPrivacyBadgeInfo({ privacy: { mode: 'redact', findings: {}, nerPartial: true } });
+    assert.equal(badge?.nerPartial, true);
+    assert.ok(badge && formatPrivacyBadgeTitle(badge).includes('NER partial'));
   });
 
   it('extracts redact, restore, shadow and guard error fields', () => {

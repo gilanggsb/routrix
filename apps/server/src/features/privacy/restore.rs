@@ -26,7 +26,8 @@ pub struct RestoreStats {
     pub restored: u32,
     /// Placeholder-shaped text that is not in this request's map. Left as is.
     pub unresolved: u32,
-    /// Lowercase or mixed-case look-alikes (`<rtx_email_1>`). Never restored.
+    /// Lowercase or mixed-case look-alikes (`<rtx_email_1>`). Counted for information. They
+    /// are restored too (and counted in `restored`) when the id is in this request's map.
     pub near_miss: u32,
     /// Tool arguments that would have become invalid JSON. That field keeps its placeholders.
     pub restore_invalid: u32,
@@ -138,7 +139,7 @@ fn forced_invalid(_text: &str) -> bool {
 }
 
 /// Counts `<rtx_email_1>` style text: it matches the placeholder shape without case, but is
-/// not an exact placeholder. A real placeholder is all uppercase.
+/// not an exact placeholder. A real placeholder is all uppercase. Stats only.
 pub(super) fn count_near_misses(text: &str) -> u32 {
     use std::sync::OnceLock;
     static RE: OnceLock<regex::Regex> = OnceLock::new();

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::custom_rules::CustomRuleSpec;
+use super::ner::config::NerConfig;
 use super::rule_controls::RuleControls;
 use super::types::Category;
 
@@ -14,12 +15,14 @@ pub use validate::{validate_settings_patch, validate_settings_patch_detail};
 /// Settings JSON key that holds the global policy.
 pub const SETTINGS_KEY: &str = "privacyFirewall";
 
-const ALL_CATEGORIES: [Category; 7] = [
+const ALL_CATEGORIES: [Category; 9] = [
     Category::Email,
     Category::Phone,
     Category::Nik,
     Category::Card,
     Category::Ip,
+    Category::Person,
+    Category::Address,
     Category::Credential,
     Category::Secret,
 ];
@@ -121,6 +124,8 @@ pub struct PrivacyPolicy {
     pub custom_rules: Vec<CustomRuleSpec>,
     pub controls: RuleControls,
     pub on_guard_failure: GuardFailure,
+    /// Optional name and address detection. Global only: a key override cannot change it.
+    pub ner: NerConfig,
 }
 
 impl Default for PrivacyPolicy {
@@ -134,6 +139,7 @@ impl Default for PrivacyPolicy {
             custom_rules: Vec::new(),
             controls: RuleControls::default(),
             on_guard_failure: GuardFailure::default(),
+            ner: NerConfig::default(),
         }
     }
 }

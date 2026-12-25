@@ -1,5 +1,7 @@
 <script lang="ts">
   import { formatCount, type BarRow } from '../logic/findings';
+  import RuleActionMenu from './RuleActionMenu.svelte';
+  import type { RuleShortcutKind, RuleShortcutState } from '../logic/rule-shortcut';
 
   interface Props {
     rows: BarRow[];
@@ -7,9 +9,21 @@
     /** Stacked layout: name and value on one line, bar below. Used for long names. */
     stacked?: boolean;
     mono?: boolean;
+    /** Rule rows only: state of the row's rule when it can have a shortcut, else null. */
+    shortcutState?: (row: BarRow) => RuleShortcutState | null;
+    menuDisabled?: boolean;
+    onshortcut?: (ruleId: string, kind: RuleShortcutKind) => void;
   }
 
-  let { rows, label, stacked = false, mono = false }: Props = $props();
+  let {
+    rows,
+    label,
+    stacked = false,
+    mono = false,
+    shortcutState,
+    menuDisabled = false,
+    onshortcut = () => {}
+  }: Props = $props();
 </script>
 
 <ul class="bars" aria-label={label}>
@@ -17,6 +31,12 @@
     <li class="bar-row" class:stacked>
       <span class="name" class:rx-mono={mono}>
         {row.label}
+        {#if shortcutState}
+          {@const menu = shortcutState(row)}
+          {#if menu}
+            <RuleActionMenu ruleId={row.key} status={menu} disabled={menuDisabled} onpick={onshortcut} />
+          {/if}
+        {/if}
       </span>
       <div class="track" role="img" aria-label={row.summary}>
         <div class="fill" style:width="{row.widthPct}%">

@@ -83,6 +83,25 @@ fn card_and_nik_keep_last_four() {
 }
 
 #[test]
+fn person_and_address_placeholders_round_trip_without_last_four() {
+    let text = "Name Example 1234 at Sample Street 5678";
+    let mut req = request(&[text]);
+    let findings = vec![
+        finding(content_path(0), text, "Name Example 1234", Category::Person),
+        finding(
+            content_path(0),
+            text,
+            "Sample Street 5678",
+            Category::Address,
+        ),
+    ];
+    let map = redact_request(&mut req, &findings, &redact_policy());
+    assert_eq!(content(&req, 0), "<RTX_PERSON_1> at <RTX_ADDRESS_1>");
+    assert_eq!(map.restore_text(content(&req, 0)).text, text);
+    assert_eq!(map.restore_json_text(content(&req, 0)).text, text);
+}
+
+#[test]
 fn tool_arguments_stay_valid_json() {
     // A value with a quote, a backslash and a newline, found in the decoded argument.
     let secret = "pa\"ss\\word\nline2";

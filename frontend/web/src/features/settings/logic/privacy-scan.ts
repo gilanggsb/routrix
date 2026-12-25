@@ -55,3 +55,15 @@ export function buildHighlightSegments(
   if (cursor < source.length) segments.push({ text: source.slice(cursor), finding: null });
   return segments;
 }
+
+export const SCAN_BUSY_MESSAGE =
+  'The name and address model is busy. Wait a moment and scan again. Nothing was checked.';
+export const SCAN_FAILED_MESSAGE =
+  'The model could not scan this text. Nothing was checked. Try again.';
+
+/** Error text for a failed scan. Busy and model failure are never shown as "no findings". */
+export function scanErrorMessage(status: number, error: string): string {
+  if (status === 429) return SCAN_BUSY_MESSAGE;
+  if (status === 502) return SCAN_FAILED_MESSAGE;
+  return error;
+}

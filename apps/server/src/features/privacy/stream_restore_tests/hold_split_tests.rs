@@ -54,7 +54,7 @@ fn hold_buffer_holds_only_the_possible_placeholder_tail() {
         "first bracket released",
     );
     same(
-        buffer.take_held(),
+        buffer.take_held(&map, false, &mut RestoreStats::default()),
         "<RTX_".into(),
         "second candidate still held",
     );
@@ -71,10 +71,10 @@ fn tail_released_at_limit() {
         String::new(),
         "limit is still held",
     );
-    // One more byte: past the limit, everything is released as is.
+    // Two more bytes: past the limit, everything is released as is.
     same(
-        push(&mut buffer, &map, "A"),
-        format!("{at_limit}A"),
+        push(&mut buffer, &map, "AA"),
+        format!("{at_limit}AA"),
         "released past limit",
     );
     assert!(buffer.is_empty(), "nothing may stay held");
@@ -85,19 +85,19 @@ fn tail_released_at_limit() {
         &mut restorer,
         vec![
             delta(FormatLabel::OpenAi, Kind::Text, 0, &at_limit),
-            delta(FormatLabel::OpenAi, Kind::Text, 0, "A"),
+            delta(FormatLabel::OpenAi, Kind::Text, 0, "AA"),
             stream_end(FormatLabel::OpenAi),
         ],
     );
     same(
         only_channel(FormatLabel::OpenAi, &out),
-        format!("{at_limit}A"),
+        format!("{at_limit}AA"),
         "long tail released",
     );
 }
 
 #[test]
-fn lowercase_lookalike_split_is_counted_as_near_miss_and_not_restored() {
+fn lowercase_lookalike_split_is_counted_as_near_miss_and_restored() {
     for format in FORMATS {
         let mut restorer = restorer(format);
         let out = run(
@@ -110,10 +110,10 @@ fn lowercase_lookalike_split_is_counted_as_near_miss_and_not_restored() {
         );
         same(
             only_channel(format, &out),
-            "x <rtx_email_1> y".into(),
-            "text unchanged",
+            format!("x {EMAIL} y"),
+            "text restored",
         );
-        same(restorer.stats(), stats_of(0, 0, 1), "one near miss");
+        same(restorer.stats(), stats_of(1, 0, 1), "one near miss");
     }
 }
 

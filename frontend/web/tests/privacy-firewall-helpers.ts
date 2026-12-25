@@ -27,6 +27,8 @@ export const DEFAULT_CATEGORIES = {
   nik: 'log_only',
   card: 'log_only',
   ip: 'log_only',
+  person: 'log_only',
+  address: 'log_only',
   credential: 'log_only',
   secret: 'log_only'
 };
@@ -91,11 +93,21 @@ export async function stubEventSource(page: Page) {
   });
 }
 
+export const DEFAULT_NER_STATUS = {
+  state: 'not_installed',
+  model: 'knowledgator/gliner-pii-base-v1.0 (int8)',
+  license: 'Apache-2.0',
+  installedVersion: null,
+  version: '1',
+  downloadBytes: 213284648
+};
+
 export async function mockApi(
   page: Page,
   options: {
     privacyMode?: PrivacyMode;
     details?: FixtureDetail[];
+    nerStatus?: Record<string, unknown>;
   } = {}
 ) {
   const mode = options.privacyMode ?? 'log_only';
@@ -120,6 +132,7 @@ export async function mockApi(
         }
       },
       '/api/privacy/findings': { days: 7, ruleCounts: {} },
+      '/api/privacy/ner': options.nerStatus ?? DEFAULT_NER_STATUS,
       '/api/monitoring/history': MONITORING_HISTORY,
       '/api/pricing/sync': PRICING_SYNC,
       '/api/pricing': { rates: {}, overrides: {} },

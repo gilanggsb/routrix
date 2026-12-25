@@ -1,0 +1,13 @@
+[package]
+name = "ner-engine"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.94"
+description = "Named-entity engine behind one trait. The only crate that depends on gline-rs and ort."
+
+[dependencies]
+gline-rs = { version = "1.1.0", features = ["load-dynamic"] }
+orp = "1.0.0"
+# gline-rs pins this exact release candidate. `load-dynamic`: the runtime is loaded from a file.
+ort = { version = "=2.0.0-rc.9", features = ["load-dynamic"] }

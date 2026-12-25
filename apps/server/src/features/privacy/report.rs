@@ -1,4 +1,4 @@
-use super::guard::GuardError;
+use super::guard::{GuardError, GuardReason};
 use super::policy;
 use super::redact::RedactionMap;
 use super::restore::RestoreStats;
@@ -32,9 +32,21 @@ pub struct PrivacyReport {
     pub guard_error: Option<GuardError>,
     /// Only in `log_only` mode, when there was something to redact.
     pub shadow: Option<Shadow>,
+    /// The model could not scan: the result holds the regex detectors only. Never cached.
+    pub ner_partial: bool,
 }
 
 impl PrivacyReport {
+    /// A NER failure under a strict policy (a NER rule redacts or blocks). The request body is
+    /// already protected by the regex detectors, so `fail_open` may send it, never the original.
+    pub fn is_strict_ner_failure(&self) -> bool {
+        self.ner_partial
+            && self
+                .guard_error
+                .as_ref()
+                .is_some_and(|e| e.stage == "scan" && e.reason == GuardReason::DetectorFailed)
+    }
+
     pub fn has_findings(&self) -> bool {
         !self.findings.is_empty()
     }
@@ -77,6 +89,9 @@ impl PrivacyReport {
                     "heuristicPrefixes".to_owned(),
                     serde_json::json!(self.heuristic_prefixes),
                 );
+            }
+            if self.ner_partial {
+                object.insert("nerPartial".to_owned(), true.into());
             }
             if let Some(error) = &self.guard_error {
                 object.insert("guardError".to_owned(), error.to_json());
@@ -129,6 +144,7 @@ pub(super) fn failed_outcome(
             redacted: 0,
             guard_error: Some(error),
             shadow: None,
+            ner_partial: false,
         },
         map: RedactionMap::default(),
     }
@@ -173,5 +189,6 @@ pub(super) fn build_report(
         redacted: 0,
         guard_error: None,
         shadow: None,
+        ner_partial: false,
     }
 }

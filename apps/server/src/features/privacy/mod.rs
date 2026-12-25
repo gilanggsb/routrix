@@ -1,16 +1,23 @@
 mod cache;
 pub(crate) mod catalog;
 pub mod custom_rules;
+mod dedupe;
+pub(crate) mod detector;
 pub(crate) mod findings_api;
 mod findings_repo;
 pub mod guard;
 pub(crate) mod handlers;
 pub mod heuristic;
 mod heuristic_prefix;
+mod inference_gate;
 pub mod key_override;
 pub mod known;
+pub mod ner;
+pub(crate) mod ner_api;
+mod ner_fallback;
 pub mod pii;
 mod pipeline;
+mod pipeline_shadow;
 pub mod policy;
 pub mod redact;
 mod report;
@@ -71,6 +78,6 @@ pub use types::{Category, FieldPath, Finding};
 
 #[cfg(test)]
 use pipeline::run_pipeline;
+use scan::try_scan_findings;
 #[cfg(test)]
-use scan::scan_all;
-use scan::scan_findings;
+use scan::{scan_all, scan_findings};

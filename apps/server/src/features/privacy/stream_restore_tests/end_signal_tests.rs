@@ -194,7 +194,7 @@ fn frame_that_only_held_text_is_still_sent_with_its_other_fields() {
 fn usage_only_frame_and_finish_pass_through_with_held_text() {
     let format = FormatLabel::OpenAi;
     let mut restorer = restorer(format);
-    let mut out = restorer.on_frame(delta(format, Kind::Text, 0, "a <RTX_EMAIL_1"));
+    let mut out = restorer.on_frame(delta(format, Kind::Text, 0, "a <RTX_EMA"));
     let finish = group_end(format, 0);
     let usage = sse(
         None,
@@ -207,7 +207,7 @@ fn usage_only_frame_and_finish_pass_through_with_held_text() {
     assert!(out.contains(&usage), "usage frame unchanged");
     same(
         only_channel(format, &out),
-        "a <RTX_EMAIL_1".into(),
+        "a <RTX_EMA".into(),
         "cut placeholder kept",
     );
 }

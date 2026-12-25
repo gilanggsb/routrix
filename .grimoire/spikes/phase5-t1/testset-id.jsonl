@@ -1,0 +1,40 @@
+{"text": "Tolong buatkan surat undangan rapat untuk Budi Santoso, kepala divisi keuangan.", "entities": [{"text": "Budi Santoso", "label": "person"}]}
+{"text": "Kirim paket ke Siti Nurhaliza, Jl. Melati No. 5, RT 03/RW 07, Kel. Jatiwaringin, Kec. Pondok Gede, Kota Bekasi, Jawa Barat 17111.", "entities": [{"text": "Siti Nurhaliza", "label": "person"}, {"text": "Jl. Melati No. 5, RT 03/RW 07, Kel. Jatiwaringin, Kec. Pondok Gede, Kota Bekasi, Jawa Barat 17111", "label": "address"}]}
+{"text": "Pak Agus minta laporan penjualan bulan ini dikirim sebelum Jumat.", "entities": [{"text": "Agus", "label": "person"}]}
+{"text": "Ibu Ratna Dewi tinggal di Jalan Sudirman Kav. 52-53, Jakarta Selatan.", "entities": [{"text": "Ratna Dewi", "label": "person"}, {"text": "Jalan Sudirman Kav. 52-53, Jakarta Selatan", "label": "address"}]}
+{"text": "Saya Made Wirawan dari Denpasar, mau tanya soal tagihan listrik.", "entities": [{"text": "Made Wirawan", "label": "person"}]}
+{"text": "Buatkan biodata singkat untuk I Gusti Ngurah Putra yang akan jadi pembicara seminar.", "entities": [{"text": "I Gusti Ngurah Putra", "label": "person"}]}
+{"text": "Alamat pengiriman: Jl. Kenanga Raya No. 12A, Kel. Sukamaju, Kec. Cilodong, Kota Depok 16415.", "entities": [{"text": "Jl. Kenanga Raya No. 12A, Kel. Sukamaju, Kec. Cilodong, Kota Depok 16415", "label": "address"}]}
+{"text": "Tolong koreksi email ini: 'Dengan hormat, Bapak Hendra Gunawan, kami ingin mengonfirmasi jadwal wawancara.'", "entities": [{"text": "Hendra Gunawan", "label": "person"}]}
+{"text": "Pelanggan atas nama Dewi Lestari komplain karena pesanannya belum sampai ke Perumahan Griya Asri Blok C2 No. 8, Sidoarjo.", "entities": [{"text": "Dewi Lestari", "label": "person"}, {"text": "Perumahan Griya Asri Blok C2 No. 8, Sidoarjo", "label": "address"}]}
+{"text": "Ringkas percakapan antara Andi dan Rina tentang rencana liburan ke Yogyakarta.", "entities": [{"text": "Andi", "label": "person"}, {"text": "Rina", "label": "person"}]}
+{"text": "Data karyawan: nama Joko Susilo, alamat Jl. Merdeka Barat No. 17, Bandung, Jawa Barat 40117.", "entities": [{"text": "Joko Susilo", "label": "person"}, {"text": "Jl. Merdeka Barat No. 17, Bandung, Jawa Barat 40117", "label": "address"}]}
+{"text": "Bu Sri sudah transfer uang sewa kos untuk bulan Desember.", "entities": [{"text": "Sri", "label": "person"}]}
+{"text": "Tolong terjemahkan ke bahasa Inggris: Saya tinggal di Jalan Gajah Mada No. 101, Semarang.", "entities": [{"text": "Jalan Gajah Mada No. 101, Semarang", "label": "address"}]}
+{"text": "Dr. Bambang Wijaya akan memimpin operasi besok pagi di ruang 3.", "entities": [{"text": "Bambang Wijaya", "label": "person"}]}
+{"text": "Kontrak sewa ruko di Jl. Pemuda No. 45, RT 01/RW 02, Kec. Genteng, Surabaya ditandatangani oleh Teguh Prasetyo.", "entities": [{"text": "Jl. Pemuda No. 45, RT 01/RW 02, Kec. Genteng, Surabaya", "label": "address"}, {"text": "Teguh Prasetyo", "label": "person"}]}
+{"text": "Mas Rizky, tolong cek lagi kode di branch feature-login ya.", "entities": [{"text": "Rizky", "label": "person"}]}
+{"text": "Nyoman Sudarsana dan Ketut Arini akan hadir di pernikahan kami.", "entities": [{"text": "Nyoman Sudarsana", "label": "person"}, {"text": "Ketut Arini", "label": "person"}]}
+{"text": "Kirim undangan ke Komplek Taman Harapan Indah Blok F/23, Kel. Pejuang, Kec. Medan Satria, Bekasi.", "entities": [{"text": "Komplek Taman Harapan Indah Blok F/23, Kel. Pejuang, Kec. Medan Satria, Bekasi", "label": "address"}]}
+{"text": "Tolong buat CV untuk Putri Ayu Lestari, lulusan teknik informatika.", "entities": [{"text": "Putri Ayu Lestari", "label": "person"}]}
+{"text": "Rumah orang tua saya di Dusun Krajan RT 02/RW 01, Desa Sumbersari, Kec. Kencong, Kab. Jember.", "entities": [{"text": "Dusun Krajan RT 02/RW 01, Desa Sumbersari, Kec. Kencong, Kab. Jember", "label": "address"}]}
+{"text": "Saudara Fajar Nugroho dipanggil ke ruang HRD jam 10.", "entities": [{"text": "Fajar Nugroho", "label": "person"}]}
+{"text": "Kurir tidak menemukan alamat Jl. Anggrek III Gg. Mawar No. 7, Medan.", "entities": [{"text": "Jl. Anggrek III Gg. Mawar No. 7, Medan", "label": "address"}]}
+{"text": "Halo, nama saya Yohanes Simanjuntak, saya mau reset password akun saya.", "entities": [{"text": "Yohanes Simanjuntak", "label": "person"}]}
+{"text": "Tolong tulis ucapan ulang tahun untuk Nenek Suminah yang ke-80.", "entities": [{"text": "Suminah", "label": "person"}]}
+{"text": "Kantor cabang baru kami di Gedung Graha Niaga Lt. 5, Jl. Jend. Sudirman Kav. 58, Jakarta 12190.", "entities": [{"text": "Gedung Graha Niaga Lt. 5, Jl. Jend. Sudirman Kav. 58, Jakarta 12190", "label": "address"}]}
+{"text": "Ahmad Fauzi dan Nur Aisyah akan menikah di Masjid Al-Ikhlas bulan depan.", "entities": [{"text": "Ahmad Fauzi", "label": "person"}, {"text": "Nur Aisyah", "label": "person"}]}
+{"text": "Bagaimana cara membuka rekening di Bank Mandiri secara online?", "entities": []}
+{"text": "Bandingkan tarif Gojek dan Grab untuk perjalanan 10 km.", "entities": []}
+{"text": "Kenapa fungsi ini error? `const userName = req.body.userName; if (!userName) throw new Error('missing');`", "entities": []}
+{"text": "Tolong jelaskan isi file /home/deploy/app/config/database.yml dan cara mengubah port.", "entities": []}
+{"text": "Cuaca di Bandung minggu ini katanya hujan terus, cocok untuk ngopi.", "entities": []}
+{"text": "Buat ringkasan laporan keuangan Telkom Indonesia kuartal ketiga.", "entities": []}
+{"text": "Apa perbedaan Tokopedia dan Shopee untuk penjual UMKM?", "entities": []}
+{"text": "Refactor kode Python ini: def get_address(user): return user.address.street", "entities": []}
+{"text": "Harga saham BBCA naik 2% setelah pengumuman dividen.", "entities": []}
+{"text": "Jakarta dan Surabaya adalah kota terbesar di Indonesia.", "entities": []}
+{"text": "Rekomendasikan resep rendang yang tidak terlalu pedas.", "entities": []}
+{"text": "Jalankan perintah git checkout -b fix/alamat-validation lalu push ke origin.", "entities": []}
+{"text": "Apa arti pesan error 'Connection refused' di PostgreSQL port 5432?", "entities": []}
+{"text": "Tulis puisi pendek tentang hujan di bulan Desember.", "entities": []}

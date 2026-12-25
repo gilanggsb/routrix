@@ -1,3 +1,4 @@
+use super::detector::{DetectorFailure, ScanOpts};
 use super::known;
 use super::pii::Detectors;
 use super::rules::RuleSet;
@@ -21,11 +22,38 @@ pub fn scan_request(req: &NormalizedChatRequest, detectors: &Detectors) -> Vec<F
     findings
 }
 
-pub(super) fn scan_all(
+/// Findings of every text field of a request, in request order. `Err` when the model
+/// detector failed on a field.
+fn rule_findings(
+    req: &NormalizedChatRequest,
+    rules: &RuleSet,
+    opts: ScanOpts,
+) -> Result<Vec<Finding>, DetectorFailure> {
+    let mut findings = Vec::new();
+    let mut failure = None;
+    walk::walk_request(req, &mut |field, text| {
+        if failure.is_some() {
+            return;
+        }
+        match rules.try_scan_text_with(text, opts) {
+            Ok(hits) => findings.extend(hits.into_iter().map(|hit| Finding {
+                category: hit.category,
+                rule_id: hit.rule_id,
+                field: field.clone(),
+                range: hit.range,
+            })),
+            Err(error) => failure = Some(error),
+        }
+    });
+    failure.map_or(Ok(findings), Err)
+}
+
+pub(super) fn try_scan_all(
     req: &NormalizedChatRequest,
     rules: &RuleSet,
     known: &known::KnownCredentials,
-) -> Vec<Finding> {
+    opts: ScanOpts,
+) -> Result<Vec<Finding>, DetectorFailure> {
     #[cfg(test)]
     {
         let mut forced = false;
@@ -34,19 +62,38 @@ pub(super) fn scan_all(
         });
         assert!(!forced, "forced privacy scan panic");
     }
-    scan_findings(req, rules, known)
+    try_scan_findings(req, rules, known, opts)
 }
 
 /// Rule set and known credentials together, overlapping hits merged. The guard rescan uses
 /// this too, so it sees the same findings the scan saw.
+pub(super) fn try_scan_findings(
+    req: &NormalizedChatRequest,
+    rules: &RuleSet,
+    known: &known::KnownCredentials,
+    opts: ScanOpts,
+) -> Result<Vec<Finding>, DetectorFailure> {
+    let mut findings = rule_findings(req, rules, opts)?;
+    findings.extend(known.scan_request(req));
+    Ok(rules.dedupe(findings))
+}
+
+#[cfg(test)]
+pub(super) fn scan_all(
+    req: &NormalizedChatRequest,
+    rules: &RuleSet,
+    known: &known::KnownCredentials,
+) -> Vec<Finding> {
+    try_scan_all(req, rules, known, ScanOpts::default()).expect("detector failed")
+}
+
+#[cfg(test)]
 pub(super) fn scan_findings(
     req: &NormalizedChatRequest,
     rules: &RuleSet,
     known: &known::KnownCredentials,
 ) -> Vec<Finding> {
-    let mut findings = rules.scan_request(req);
-    findings.extend(known.scan_request(req));
-    rules.dedupe(findings)
+    try_scan_findings(req, rules, known, ScanOpts::default()).expect("detector failed")
 }
 
 /// Replaces every finding in `text` with `[REDACTED:<category>]`. Covers the personal-data

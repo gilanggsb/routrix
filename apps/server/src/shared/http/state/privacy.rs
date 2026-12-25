@@ -15,6 +15,9 @@ use super::ProductionState;
 pub(crate) struct ActivePrivacy {
     pub(crate) policy: Arc<PrivacyPolicy>,
     pub(crate) rules: Arc<RuleSet>,
+    /// Model key the rule set was built with (`None`: NER off or not ready). A different key
+    /// means the rules are stale.
+    pub(crate) ner_key: Option<String>,
 }
 
 #[derive(Default)]
@@ -40,21 +43,37 @@ impl ProductionState {
     pub(crate) async fn privacy_active(&self) -> Result<Arc<ActivePrivacy>, DbError> {
         let cache = &self.privacy_cache;
         if let Some(active) = cache.active.read().ok().and_then(|g| g.clone()) {
-            return Ok(active);
+            if active.ner_key == self.ner_key(active.policy.ner.enabled) {
+                return Ok(active);
+            }
+            // The model was installed, updated or removed: rebuild with the right detectors.
+            self.invalidate_privacy_policy();
         }
         let generation = cache.generation.load(Ordering::SeqCst);
         let policy = self.load_privacy_policy().await?;
-        let rules = Arc::new(RuleSet::from_policy(&policy));
-        let active = Arc::new(ActivePrivacy {
-            policy: Arc::new(policy),
-            rules,
-        });
+        let active = Arc::new(self.build_active(policy));
         if let Ok(mut guard) = cache.active.write()
             && cache.generation.load(Ordering::SeqCst) == generation
         {
             *guard = Some(active.clone());
         }
         Ok(active)
+    }
+
+    /// Model key a rule set of this policy depends on. `None` while NER is off or not ready.
+    pub(super) fn ner_key(&self, enabled: bool) -> Option<String> {
+        enabled.then(|| self.ner.ready_key()).flatten()
+    }
+
+    /// The policy with a rule set that has the model detector when NER is on and ready.
+    pub(super) fn build_active(&self, policy: PrivacyPolicy) -> ActivePrivacy {
+        let ner_key = self.ner_key(policy.ner.enabled);
+        let detector = self.ner.detector(&policy.ner);
+        ActivePrivacy {
+            rules: Arc::new(RuleSet::from_policy_with_ner(&policy, detector)),
+            policy: Arc::new(policy),
+            ner_key,
+        }
     }
 
     /// Drops the cached policy. Call after a settings patch or restore/import.

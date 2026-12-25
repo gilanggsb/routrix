@@ -37,6 +37,10 @@ pub async fn run_retention(db: &Database, now_secs: u64) -> Result<(u64, u64), s
         .execute(&db.pool)
         .await?
         .rows_affected();
+    sqlx::query("DELETE FROM privacyNerPartialDaily WHERE day < ?")
+        .bind(&cutoff)
+        .execute(&db.pool)
+        .await?;
     let prefixes = sqlx::query("DELETE FROM privacyHeuristicPrefixes WHERE date(lastSeenAt) < ?")
         .bind(&cutoff)
         .execute(&db.pool)

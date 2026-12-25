@@ -43,16 +43,28 @@ RUN set -eu; \
 
 FROM chef AS planner
 COPY Cargo.toml Cargo.lock ./
+COPY .cargo .cargo
 COPY apps/server apps/server
+COPY crates crates
+COPY vendor vendor
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS server
+# tokenizers (via gline-rs) builds esaxx-rs, which needs a C++ compiler.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ \
+ && rm -rf /var/lib/apt/lists/*
+# .cargo/config.toml points ORT_LIB_LOCATION at the stub so ort-sys never downloads ORT.
+COPY .cargo .cargo
+COPY crates/ner-engine/ort-stub crates/ner-engine/ort-stub
+COPY vendor vendor
 COPY --from=planner /src/recipe.json recipe.json
 # Keep /src/target in the image layer so BuildKit type=gha,mode=max exports it.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo chef cook --release --locked -p server --bins --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY apps/server apps/server
+COPY crates crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p server --bins \
  && mkdir -p /out/data \
