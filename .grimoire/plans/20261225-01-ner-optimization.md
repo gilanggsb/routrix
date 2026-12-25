@@ -1,6 +1,6 @@
 # NER RAM and latency optimization
 
-Status: approved 2026-12-25 (decisions: vendor orp, limit 2, fail_open forwards regex-protected body, idle unload 15 min, balanced profile)
+Status: done 2026-12-25 (Ardia stress rerun pending: needs dev server restart on this branch); approved 2026-12-25 (decisions: vendor orp, limit 2, fail_open forwards regex-protected body, idle unload 15 min, balanced profile)
 Date: 2026-12-25
 Branch: `feat/privacy-firewall-phase5` (PR #39, NER is not released yet)
 
@@ -234,3 +234,12 @@ Ardia stress test again.
 
 Floor about 800 MB (450–600 MB only if prepacking off passes), 20-parallel peak about 0.7–1 GB, back near the
 floor after a burst, about 100 MB after idle unload, 30 KB+ messages no longer 500.
+
+## Verify results (2026-12-25)
+
+- `make test-rust` 2027 passed, 0 failed; clippy `-D warnings`, fmt, `cargo deny` clean.
+- Frontend check 0 errors, unit pass, build ok; Playwright 77/77 (port 20193, release server).
+- Bench, release, balanced profile, 20 requests of 5 KB through the limit of 2 (models a 20-request burst):
+  peak RSS 1294 MB (footprint 1140 MB), p50 3381 ms; RSS 60 s after 1051 MB (arena shrink did not lower RSS on
+  macOS; idle unload frees it after 15 min). Baseline at 20 parallel: peak 3745 MB, p50 28407 ms.
+- Not run: Docker image build (CI covers it), Ardia stress on the dev server (needs `make dev` restart).
