@@ -74,10 +74,7 @@ fn overlap(a: (usize, usize), b: (usize, usize)) -> usize {
 
 /// Same rule as the spike's score.py: a prediction is right when it overlaps a gold span of the
 /// same category by half of either span; a gold span is found when predictions cover half of it.
-fn score(
-    rows: &[(String, Vec<(Category, usize, usize)>)],
-    preds: &[Vec<(Category, usize, usize)>],
-) -> [Tally; 2] {
+fn score(rows: &[(String, Spans)], preds: &[Spans]) -> [Tally; 2] {
     let mut tallies = [Tally::default(); 2];
     for ((_, gold), pred) in rows.iter().zip(preds) {
         for (slot, category) in [Category::Person, Category::Address]
@@ -111,7 +108,8 @@ fn score(
     tallies
 }
 
-type Rows = Vec<(String, Vec<(Category, usize, usize)>)>;
+type Spans = Vec<(Category, usize, usize)>;
+type Rows = Vec<(String, Spans)>;
 
 fn read_set(path: &Path) -> Rows {
     let data = std::fs::read_to_string(path).expect("test set readable");
@@ -147,7 +145,7 @@ fn find_lib(dir: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn run(detector: &NerDetector, rows: &Rows, with_cues: bool) -> Vec<Vec<(Category, usize, usize)>> {
+fn run(detector: &NerDetector, rows: &Rows, with_cues: bool) -> Vec<Spans> {
     rows.iter()
         .map(|(text, _)| {
             let mut hits = detector.try_scan(text).expect("scan");

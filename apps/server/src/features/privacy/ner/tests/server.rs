@@ -95,7 +95,7 @@ async fn serve(
     mut socket: tokio::net::TcpStream,
     port: u16,
     routes: Arc<HashMap<String, Route>>,
-    seen: (Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<String>>>),
+    seen: (Log, Log),
 ) {
     let mut buf = [0u8; 4096];
     let n = socket.read(&mut buf).await.unwrap_or(0);
@@ -288,3 +288,6 @@ pub(super) async fn wait_for(manager: &NerManager, want: impl Fn(&Status) -> boo
     }
     panic!("timed out, status {:?}", manager.status());
 }
+
+/// Shared request log the test server appends to.
+type Log = Arc<Mutex<Vec<String>>>;
