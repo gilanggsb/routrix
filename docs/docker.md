@@ -332,6 +332,41 @@ docker restart routrix
 The tool prints a new random password, which has to be changed at the next login. Add
 `--default` before the path to set `routrix-password` instead.
 
+### Memory
+
+The image sets `MALLOC_ARENA_MAX=2`. It limits how many memory pools ("arenas") glibc
+malloc keeps. By default glibc makes up to 8 per CPU core and gives busy threads their
+own. After a burst of large requests each pool keeps its freed memory instead of giving it
+back to the system, so the server looks bigger than it is. With 2 pools the freed memory is
+reused.
+
+Measured on the same image, 4 cores, 3 bursts of 50 parallel requests of 100 KB to 1 MB:
+
+| Setting | RSS at start | RSS after the bursts |
+|---|---|---|
+| glibc default (no limit) | 45–65 MB | 100–107 MB, still growing when idle |
+| `MALLOC_ARENA_MAX=2` (image default) | 45–65 MB | 51–53 MB |
+
+Routrix spends most of its time waiting on the network, so the extra lock contention is
+not visible in latency.
+
+To change it, set the variable in Compose (`environment:`) or with `docker run -e`:
+
+- Back to the glibc default: set a value of 8 per core (`MALLOC_ARENA_MAX=32` on 4 cores),
+  or unset it in a derived image (`ENV MALLOC_ARENA_MAX=`).
+- Fewer pools for the smallest footprint: `MALLOC_ARENA_MAX=1` (more contention under load).
+- More pools for very high concurrency on many cores: `MALLOC_ARENA_MAX=4` or more.
+
+```yaml
+services:
+  routrix:
+    environment:
+      - MALLOC_ARENA_MAX=4
+```
+
+The variable only affects glibc. It does not change the optional NER model, which needs
+about 0.8 to 1.2 GB while loaded; see [NER performance](ner.md#performance-and-ram).
+
 ### Things to know
 
 - The first build compiles the Rust server and takes a few minutes; later builds reuse

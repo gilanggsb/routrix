@@ -113,6 +113,7 @@ Started with none of them, it runs but warns that login and every API route answ
 | | `ROUTRIX_STREAM_IDLE_TIMEOUT_SECS` | `120` | Longest silence from a provider during a response. |
 | | `ROUTRIX_STREAM_MAX_EVENT_BYTES` | `16777216` (16 MiB) | Largest single server-sent event from a provider. |
 | | `ROUTRIX_STREAM_MAX_TOTAL_BYTES` | unlimited | Total size of a response streamed to the client. Non-streaming requests keep their built-in limits. |
+| | `MALLOC_ARENA_MAX` | glibc default (8 per core) | Read by glibc, not by Routrix. `2` is recommended on Linux; see [Memory](#memory). |
 
 The four `ROUTRIX_STREAM_*` values are whole numbers above zero; an empty value means
 the default.
@@ -240,6 +241,22 @@ falls back to the peer. `/0` ranges are refused; keep the list to your own proxi
 `GET /health` answers `200 ok` only when the auth config is loaded and the database
 answers a query; otherwise `503 unavailable`. `GET /api/health` only shows that the
 process is up: it always answers `204`.
+
+### Memory
+
+On Linux, set `MALLOC_ARENA_MAX=2` in the server's environment (the Docker image already
+does). glibc otherwise keeps up to 8 memory pools per CPU core, and each pool holds on to
+memory freed after a burst of large requests. In a test with 50 parallel requests of up to
+1 MB, idle RSS stayed at 100–107 MB with the default and returned to 51–53 MB with `2`. The
+reasons, the numbers and how to choose another value are in
+[Running with Docker: Memory](docker.md#memory). With systemd:
+
+```ini
+[Service]
+Environment=MALLOC_ARENA_MAX=2
+```
+
+macOS does not use glibc, so the variable has no effect there.
 
 ### Request size limits
 
