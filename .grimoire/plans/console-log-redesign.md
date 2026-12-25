@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Console Log redesign (request table + side sheet)
@@ -17,7 +17,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 
 ## Tasks
 
-### [ ] T1. Logic: request grouping, query parsing, histogram (CODER: native)
+### [x] T1. Logic: request grouping, query parsing, histogram (CODER: native)
 
 - Waits on: none
 - Read first: references/code-rules.md
@@ -27,7 +27,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: entries without request_id → system list only; unknown query key → treated as free text; empty buffer → [] and zero buckets.
 - Verify: `cd frontend/web && npm run test:unit` -> pass
 
-### [ ] T2. Page: toolbar, histogram, request table, System tab (CODER: native)
+### [x] T2. Page: toolbar, histogram, request table, System tab (CODER: native)
 
 - Waits on: T1
 - Read first: references/code-rules.md, references/ui-design-rules.md
@@ -37,7 +37,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: Clear opens confirm dialog (ModalDialog) before DELETE, busy lock; row keyboard-focusable, Enter selects; no hard-coded hex (replace `#f5c76b` etc. with `--rx-*`); Indonesian strings removed.
 - Verify: `cd frontend/web && npm run check && npm run test:unit` -> 0 errors, pass
 
-### [ ] T3. Side sheet replaces detail modal (CODER: native)
+### [x] T3. Side sheet replaces detail modal (CODER: native)
 
 - Waits on: T2
 - Read first: references/ui-design-rules.md
@@ -46,7 +46,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: selected request evicted from buffer → sheet closes; focus returns to row on close.
 - Verify: `cd frontend/web && npm run check && npm run test:unit` -> pass; manual check at 375 px and 1440 px
 
-### [ ] T4. Update DESIGN.md + delete mockups (CODER: native)
+### [x] T4. Update DESIGN.md + delete mockups (CODER: native)
 
 - Waits on: T3
 - Files: DESIGN.md (edit: Console Log pattern line), .grimoire/mockups/ (delete)
