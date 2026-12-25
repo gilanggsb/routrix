@@ -70,6 +70,24 @@ Accept: builds on macOS and Linux; clippy clean.
 - Update `docs/docker.md#memory` with the pricing sync note and the new numbers.
 Accept: numbers in this file, docs updated.
 
+## P0 results (2026-12-26, before)
+
+Docker image from development @3c3303a (glibc, `MALLOC_ARENA_MAX=2`), 4 cores, fresh DB, network on, RSS of
+the server process sampled every 0.5 s:
+
+| Phase | RSS |
+|---|---|
+| boot, 0-55 s | 13 MB |
+| sync window, 55-110 s | 13 -> peak 103 MB |
+| after sync, 100-110 s | 100 MB |
+
+- Stored blobs after sync: kv `rates` 929,182 bytes, `context_windows` 81,730 bytes, `meta` 121 bytes. The
+  `rates` blob (~0.9 MB) is parsed into a `Value` on every successful request today.
+- The request phase could not be measured end to end: the outbound guard rejects private upstream addresses
+  (`host.docker.internal`), so a local mock upstream is refused ("invalid request"). P2 is verified by tests
+  and by the absence of per-request parses, not by RSS.
+- Harness (not committed): scratchpad `p0/run.sh IMAGE LABEL`.
+
 ## Risks
 
 - Typed parse rejects an entry the `Value` path accepted: mitigated by the golden fixture with odd entries
