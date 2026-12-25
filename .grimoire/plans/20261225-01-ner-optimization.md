@@ -1,0 +1,161 @@
+# NER RAM and latency optimization
+
+Status: approved 2026-12-25 (decisions: vendor orp, limit 2, fail_open forwards regex-protected body, idle unload 15 min, balanced profile)
+Date: 2026-12-25
+Branch: `feat/privacy-firewall-phase5` (PR #39, NER is not released yet)
+
+## Why
+
+Stress test on the dev server (debug build, macOS arm64, model ready, person/address set to block for the test):
+
+| Case | RSS |
+|---|---|
+| Idle, model not loaded | 32 MB |
+| Model loaded | 760–820 MB |
+| 10 parallel requests (5 KB) | peak 2.6 GB |
+| 20 parallel requests (3 KB) | peak 2.5 GB |
+| 30 s after the burst | 1.37 GB |
+
+Latency about 350 ms per KB (debug). A message of 30 KB or more fails with `500 privacy_internal_error`
+after about 10 s. The Test text tab never runs NER. gila-vps has 2.8 GB free.
+
+## Causes (Explore + swarm, 2026-12-25)
+
+Memory:
+- No concurrency limit: one `spawn_blocking` per request (`privacy/pipeline.rs:50`); every request runs
+  `session.run` at once on one shared session (`run(&self)` is `Sync` for CPU), so all activations live together.
+- The ORT CPU arena is on (orp registers no EP, `orp model.rs:19-24`) and never shrinks in normal use; peak stays
+  until the session is dropped. ORT's only release path is the run option `memory.enable_memory_arena_shrinkage`.
+- Memory pattern is on; gline pads each batch to its longest prompt (`gline encoded.rs:64,70-77`), so shapes vary
+  per call and each shape adds a plan.
+- Prepacking keeps a second copy of quantized weights; other projects cut 0.9–1.1 GB at load by disabling it
+  (memcan #44, sherpa-onnx #4557). Likely part of our 800 MB floor.
+- orp builds the session itself (only threads, EPs, Level3) and calls `run` without `RunOptions`; gline-rs pins
+  `orp 1.0.0` and `ort =2.0.0-rc.9`. Prepacking, memory pattern and arena shrink need a patched orp.
+  Env-level knobs without a patch: `ort::init().with_execution_providers(..)` and `with_global_thread_pool(..)`.
+
+Correctness and safety:
+- Budget 10 s per text field, not per request; it starts before `engine()`, so a cold load counts
+  (`ner/detector.rs:30,83,88,95`). A failed load is cached for 30 s (`ner/runtime.rs:27,59`).
+- A NER failure makes the whole scan return zero findings (`pipeline.rs:95-101`, `report.rs:115-135`); with
+  `fail_open` the original body, credentials included, can go out unchecked.
+- Per-key overrides and `ruleActions` (`ner-person`, `ner-address`, `ner-address-cue`) can raise NER actions above
+  the global category (`key_override.rs:78-103`, `rule_controls.rs:109-130`, `policy/mod.rs:187-200`).
+- Guard rescan reruns NER on redacted fields (`guard.rs:233-245`); it is the only check for name leftovers when a
+  NER rule redacts (`guard.rs:8`). Unchanged fields already hit the cache.
+- `Finding` needs a category (`types.rs:106-112`); rollup drops keys without `:` (`rollup.rs:67-71`).
+- Preview uses sync `scan_text` (skips NER) and the unsaved-rules branch has no detector (`handlers.rs:61,150-153`).
+- NER on without an installed model silently gives address cues only (`rules.rs:98-101`).
+
+## Targets
+
+- 20 parallel requests: peak RSS ≤ about 1.2 GB.
+- 60 s after a burst: RSS ≤ model floor + about 150 MB.
+- Model floor: lower than 800 MB if prepacking off proves safe for latency.
+- Release build: a 100 KB message with NER rules on `log_only` never returns 500.
+- Single-request latency in release not worse than + 15 %.
+- No case where a NER failure lets regex-detected data (credentials, email, card...) through unchecked.
+
+## Tasks (all CODER: native)
+
+### [ ] O1. Benchmark harness and baseline
+- Goal: repeatable RAM and latency numbers in release, to choose O3 settings and verify everything.
+- Files: `crates/ner-engine/examples/ner_bench.rs`, `crates/ner-engine/README.md`.
+- How: loads the installed model from a data dir; sizes 1/5/20/100 KB, concurrency 1/2/4/10/20 (bench-side
+  semaphore option), same text generator as the stress test; prints p50/p95 latency, peak RSS, RSS after 60 s.
+  Not part of `make test-rust`.
+- Acceptance: baseline table in this plan before O2/O3.
+
+### [ ] O2. Patched orp session options
+- Goal: control ORT memory options that orp hides.
+- Files: `vendor/orp/` (copy of orp 1.0.0 with its license), root `Cargo.toml` `[patch.crates-io] orp`,
+  `crates/ner-engine/src/gliner.rs`, `deny.toml` if needed, `docs/privacy-firewall.md` (upgrade notes).
+- How: add optional fields to orp `RuntimeParameters` (prepacking, memory pattern, arena shrink per run via
+  `RunOptions`), applied in `Model::new` / `Model::run`. gline passes `RuntimeParameters` through unchanged.
+  Keep the diff to orp small and listed in `vendor/orp/PATCHES.md`.
+- Acceptance: builds on CI targets; behavior unchanged with defaults; `cargo deny` passes.
+
+### [ ] O3. Choose memory settings with O1
+- Goal: pick the smallest-RAM settings within the latency target.
+- Files: `crates/ner-engine/src/gliner.rs`, `ner/detector.rs` (batch), README.
+- Balanced profile (default goal: RAM and latency both stay good):
+  - Wins on both sides: token-budget batches with chunks sorted by length (less padding); memory pattern off;
+    intra threads = available cores / concurrency limit (min 1, max 4).
+  - Small latency cost, always on if O1 agrees: arena shrink per run (about 3 %).
+  - Only if O1 shows < 15 % latency loss: prepacking off.
+  - Arena off: not used unless all of the above miss the RAM target.
+- Variants measured with O1: each item above alone and combined; batch token budget values.
+- Acceptance: variant table in this plan; chosen values documented with the numbers; single-request release
+  latency within + 15 % of baseline.
+
+### [ ] O4. Concurrency limit and per-request deadline
+- Goal: bounded parallel inference; one deadline per request; cold load outside it.
+- Files: `privacy/pipeline.rs`, `privacy/scan.rs`, `privacy/detector.rs` (deadline param), `ner/detector.rs`,
+  `ner/runtime.rs`, `privacy/guard.rs`, tests.
+- How: global `tokio::sync::Semaphore` (2 permits, constant). `acquire_owned` once per request in
+  `evaluate_request` before `spawn_blocking`, only when `runs_inference()`; the permit moves into the closure
+  (guard and shadow passes inside never acquire again). Permit wait has its own cap (30 s; hitting it is a guard
+  failure). One inference deadline per request (10 s), threaded through all fields and the rescan. Model load runs
+  before the deadline starts. Guard rescan runs NER only when a NER rule resolves to `redact` for this request;
+  otherwise regex only. Unchanged fields keep using the cache.
+- Acceptance: stub-engine tests: never more than N concurrent infers; deadline shared across fields; load not
+  counted; wait cap; rescan calls the engine only in the redact case; no permit leak on panic.
+
+### [ ] O5. Safe failure: regex fallback and best effort
+- Goal: a NER failure never removes regex protection, and never breaks log-only users.
+- Files: `privacy/pipeline.rs`, `privacy/scan.rs`, `privacy/rules.rs`, `privacy/report.rs`, request detail types,
+  frontend request detail (small badge), tests, docs.
+- How:
+  - On NER timeout or error, rescan the same text without the model (regex detectors and address cues) and use
+    that result. Never cache a partial or fallback result.
+  - Best effort: when every NER rule id resolves (effective per-request policy: key override + `ruleActions` +
+    category) to `log_only` or off, keep fallback findings plus NER hits found so far and continue. Mark the
+    request `nerPartial: true` (report field, not a Finding) and count it daily.
+  - Strict: when a NER rule resolves to `redact` or `block`, follow `onGuardFailure` as today, but with
+    `fail_open` forward the regex-protected body, not the original.
+- Acceptance: tests for best effort (per-key override and ruleActions cases), strict fail_closed, strict fail_open
+  forwards the regex-protected body, partial never cached, credentials still blocked when NER fails; docs updated.
+
+### [ ] O6. Idle unload
+- Goal: free model RAM when NER is idle.
+- Files: `privacy/ner/runtime.rs`, tests.
+- How: drop the engine after 15 minutes without an infer and with no in-flight `Arc`. Check on a background tick;
+  never take the slot lock on an async worker. Drop the old engine before loading a new version (no two models).
+  A load failure after an unload does not reject requests: O4 keeps load outside the deadline and O5 falls back.
+- Acceptance: fake-clock tests (unload, in-flight keeps it, version swap keeps one model); O1 shows RSS near idle.
+
+### [ ] O7. Test text runs NER
+- Goal: the preview matches the gateway.
+- Files: `privacy/handlers.rs`, a helper next to `scan_preview`, api tests, Test text UI (busy/error state).
+- How: when the rule set runs inference, `try_acquire` the shared semaphore (busy → "NER busy, try again"),
+  scan in `spawn_blocking` via `try_scan_text`; the unsaved-rules branch attaches the detector. A detector
+  failure shows an error, never "no findings".
+- Acceptance: api tests with the stub engine: person finding in preview, busy reply, failure message.
+
+### [ ] O8. Dev speed, status and copy
+- Goal: usable dev build and honest UI numbers.
+- Files: root `Cargo.toml` (`[profile.dev.package.*]` opt-level 3 for `tokenizers`, `gline-rs`, `orp`, `ndarray`),
+  `ner-format.ts`, `NerConfirmDialog.svelte`, NER section status line, `docs/privacy-firewall.md`.
+- How: dialog shows measured numbers from O1 ("while loaded", peak under load, unloads when idle) and notes that
+  Recommended keeps person/address on log only. Show "model not installed" next to the toggle when NER is on
+  without a model.
+- Acceptance: debug-build latency improves (record); frontend check/unit pass.
+
+## Verify (after O8)
+
+`make test-rust`, clippy `-D warnings`, `cargo fmt --check`, `cargo deny check`, frontend check/unit/build,
+Playwright privacy specs (port 20193), O1 bench in release (before/after table), Docker image build, and the
+Ardia stress test again.
+
+## Decisions (owner, 2026-12-25)
+
+1. Vendor a patched orp in `vendor/orp`.
+2. Concurrency limit 2.
+3. Strict `fail_open` forwards the regex-protected body, not the original.
+4. Idle unload after 15 minutes.
+5. Balanced profile (O3) as the default.
+
+## Estimates before O1 (not measured)
+
+Floor about 800 MB (450–600 MB only if prepacking off passes), 20-parallel peak about 0.7–1 GB, back near the
+floor after a burst, about 100 MB after idle unload, 30 KB+ messages no longer 500.
