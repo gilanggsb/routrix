@@ -28,7 +28,6 @@ import {
   buildTimeline,
   displayRequestedModel,
   pickFocusTarget,
-  formatDetailText,
   formatOffset,
   entryMetaChips,
   formatDuration,
@@ -203,26 +202,6 @@ describe('detail modal logic', () => {
     assert.equal(items[0].selected, true);
   });
 
-  it('copy text includes detail only when present', () => {
-    const e = row(1, {
-      level: 'error',
-      request_id: 'r1',
-      provider: 'openai-0b7e1f2a-1111-2222-3333-444444444444',
-      provider_name: 'Main',
-      status: 502,
-      duration_ms: 949,
-      detail: 'connect refused'
-    });
-    const text = formatDetailText(e);
-    assert.ok(/^ERROR gateway /.test(text));
-    assert.ok(/request_id: r1/.test(text));
-    assert.ok(/node: Main/.test(text));
-    assert.ok(/status: 502/.test(text));
-    assert.ok(/duration: 949ms/.test(text));
-    assert.ok(/detail:\nconnect refused$/.test(text));
-    assert.ok(!/detail:/.test(formatDetailText(row(2))));
-    assert.ok(!/request_id/.test(formatDetailText(row(2))));
-  });
 });
 
 describe('requested model and focus target', () => {
@@ -406,8 +385,8 @@ describe('API key filter, parsing, context, and HTML safety', () => {
       new URL('../src/features/console-log/ui/ConsoleLogPage.svelte', import.meta.url),
       'utf8'
     );
-    const modalSrc = await fs.readFile(
-      new URL('../src/features/console-log/ui/LogDetailModal.svelte', import.meta.url),
+    const sheetSrc = await fs.readFile(
+      new URL('../src/features/console-log/ui/RequestSheet.svelte', import.meta.url),
       'utf8'
     );
     const tableSrc = await fs.readFile(
@@ -416,9 +395,9 @@ describe('API key filter, parsing, context, and HTML safety', () => {
     );
     assert.equal(pageSrc.includes('{@html'), false);
     assert.equal(tableSrc.includes('{@html'), false);
-    assert.equal(modalSrc.includes('{@html'), false);
+    assert.equal(sheetSrc.includes('{@html'), false);
     assert.ok(tableSrc.includes('{group.apiKey ||'));
-    assert.ok(modalSrc.includes('{entry.api_key_name}'));
+    assert.ok(sheetSrc.includes('{detail.value}'));
   });
 });
 
@@ -596,5 +575,73 @@ describe('console log page logic', () => {
     assert.equal(requestStatusTone(200), 'ok');
     assert.equal(requestStatusTone(429), 'warn');
     assert.equal(requestStatusTone(502), 'error');
+  });
+});
+
+import { requestSheet, systemSheet } from '../src/features/console-log/logic/console-log-sheet.ts';
+
+describe('side sheet model', () => {
+  const lines = [
+    row(1, { request_id: 'c40e7aa1-0000', ts: '2026-01-01T00:00:00.000Z', message: 'received', api_key_name: 'prod-web', requested_model: 'auto:vision', category: 'image' }),
+    row(2, {
+      request_id: 'c40e7aa1-0000',
+      ts: '2026-01-01T00:00:01.240Z',
+      level: 'error',
+      message: 'bad payload',
+      status: 502,
+      duration_ms: 1240,
+      model: 'gemini',
+      provider: 'node-a91f',
+      provider_name: 'pool-b'
+    })
+  ];
+  const [group] = groupRequests(lines);
+
+  it('builds a request sheet with stats, details, timeline and raw JSON', () => {
+    const sheet = requestSheet(group);
+    assert.equal(sheet.tone, 'error');
+    assert.equal(sheet.statusLabel, '502');
+    assert.equal(sheet.title, 'bad payload');
+    assert.ok(sheet.meta.endsWith('#c40e7aa1'));
+    assert.deepEqual(sheet.stats, [
+      { label: 'Latency', value: '1.2s' },
+      { label: 'Model', value: 'gemini' },
+      { label: 'Node', value: 'pool-b' }
+    ]);
+    assert.deepEqual(
+      sheet.details.map((d) => [d.label, d.value]),
+      [
+        ['API key', 'prod-web'],
+        ['Requested model', 'auto:vision'],
+        ['Category', 'image'],
+        ['Node ID', 'node-a91f']
+      ]
+    );
+    assert.deepEqual(sheet.timeline.map((t) => t.offset), ['+0ms', '+1.2s']);
+    assert.equal(JSON.parse(sheet.rawJson).length, 2);
+    assert.equal(sheet.filterKey, 'prod-web');
+  });
+
+  it('shows pending and dashes for a request with no status or latency', () => {
+    const [pending] = groupRequests([row(9, { request_id: 'p1' })]);
+    const sheet = requestSheet(pending);
+    assert.equal(sheet.tone, 'pending');
+    assert.equal(sheet.statusLabel, 'pending');
+    assert.equal(sheet.stats[0].value, '-');
+    assert.equal(sheet.filterKey, null);
+  });
+
+  it('builds a single-line sheet for a system entry', () => {
+    const sheet = systemSheet(row(5, { level: 'warn', message: 'boot' }));
+    assert.equal(sheet.tone, 'warn');
+    assert.equal(sheet.statusLabel, 'warn');
+    assert.equal(sheet.timeline.length, 1);
+    assert.equal(JSON.parse(sheet.rawJson).length, 1);
+    assert.ok(!sheet.meta.includes('#'));
+  });
+
+  it('does not offer a key filter for names with whitespace', () => {
+    const [spaced] = groupRequests([row(1, { request_id: 'r', api_key_name: 'my key' })]);
+    assert.equal(requestSheet(spaced).filterKey, null);
   });
 });

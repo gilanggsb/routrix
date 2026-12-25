@@ -20,6 +20,7 @@ import {
   type QueryToken,
   type RequestGroup
 } from '../logic/console-log-view';
+import { requestSheet, systemSheet, type SheetModel } from '../logic/console-log-sheet';
 import {
   buildQuery,
   commitQueryInput,
@@ -39,6 +40,7 @@ export class ConsoleLogState {
   /** Text still being typed in the search bar. */
   input = $state('');
   selectedRequestId = $state<string | null>(null);
+  selectedSystemSeq = $state<number | null>(null);
   confirmingClear = $state(false);
   paused = $state(false);
   connection = $state<'connecting' | 'connected' | 'reconnecting'>('connecting');
@@ -69,10 +71,8 @@ export class ConsoleLogState {
       ? this.requests.flatMap((group) => group.lines).sort((a, b) => a.seq - b.seq)
       : [...this.systemLines].sort((a, b) => a.seq - b.seq)
   );
-  /** Newest line of the selected request, or null when none or evicted from the buffer. */
-  selectedEntry = $derived<LogEntry | null>(
-    this.groups.find((group) => group.id === this.selectedRequestId)?.lines.at(-1) ?? null
-  );
+  /** Sheet of the selected request or system line; null when none or evicted from the buffer. */
+  sheet = $derived<SheetModel | null>(this.buildSheet());
 
   mount = (): (() => void) => {
     void this.refresh();
@@ -128,8 +128,32 @@ export class ConsoleLogState {
     this.chips = this.chips.filter((_, i) => i !== index);
   };
 
+  private buildSheet(): SheetModel | null {
+    const group = this.groups.find((g) => g.id === this.selectedRequestId);
+    if (group) return requestSheet(group);
+    const line = this.buffer.entries.find((e) => e.seq === this.selectedSystemSeq);
+    return line && !line.request_id ? systemSheet(line) : null;
+  }
+
   selectRequest = (id: string | null): void => {
     this.selectedRequestId = id;
+    this.selectedSystemSeq = null;
+  };
+
+  selectSystem = (seq: number): void => {
+    this.selectedSystemSeq = seq;
+    this.selectedRequestId = null;
+  };
+
+  showTab = (tab: ConsoleLogTab): void => {
+    this.tab = tab;
+    this.selectRequest(null);
+  };
+
+  /** Add a `key:` chip for the API key unless it is already filtered. */
+  filterByKey = (name: string): void => {
+    if (this.chips.some((c) => c.key === 'key' && c.value === name)) return;
+    this.chips = [...this.chips, { key: 'key', value: name }];
   };
 
   requestClear = (): void => {
@@ -145,7 +169,7 @@ export class ConsoleLogState {
       successNotice: 'Console log cleared.',
       onSuccess: () => {
         this.buffer = emptyLogBuffer();
-        this.selectedRequestId = null;
+        this.selectRequest(null);
       }
     });
     this.confirmingClear = false;

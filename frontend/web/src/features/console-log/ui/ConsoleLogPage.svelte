@@ -7,9 +7,9 @@
   import { formatEntriesText } from '../logic/console-log-view';
   import { CONSOLE_LOG_CLIENT_CAP } from '../logic/console-log.ts';
   import { ConsoleLogState } from '../state/console-log-state.svelte';
-  import LogDetailModal from './LogDetailModal.svelte';
   import LogHistogram from './LogHistogram.svelte';
   import QueryBar from './QueryBar.svelte';
+  import RequestSheet from './RequestSheet.svelte';
   import RequestTable from './RequestTable.svelte';
   import SystemTable from './SystemTable.svelte';
   import './ConsoleLogPage.css';
@@ -53,12 +53,19 @@
     }, 1500);
   }
 
-  /** Close the detail modal and return focus to the row that opened it. */
-  async function closeDetail() {
-    const id = log.selectedRequestId;
+  /** Close the sheet and return focus to the row that opened it. */
+  async function closeSheet() {
+    const selector =
+      log.selectedRequestId !== null
+        ? `[data-request-id="${CSS.escape(log.selectedRequestId)}"]`
+        : `[data-system-seq="${log.selectedSystemSeq}"]`;
     log.selectRequest(null);
     await tick();
-    pageEl?.querySelector<HTMLElement>(`[data-request-id="${CSS.escape(id ?? '')}"]`)?.focus();
+    pageEl?.querySelector<HTMLElement>(selector)?.focus();
+  }
+
+  function onBodyKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && log.sheet) closeSheet();
   }
 </script>
 
@@ -123,7 +130,7 @@
           class="cl-tab"
           role="tab"
           aria-selected={log.tab === 'requests'}
-          onclick={() => (log.tab = 'requests')}
+          onclick={() => log.showTab('requests')}
         >
           Requests <small>{log.requests.length}</small>
         </button>
@@ -132,7 +139,7 @@
           class="cl-tab"
           role="tab"
           aria-selected={log.tab === 'system'}
-          onclick={() => (log.tab = 'system')}
+          onclick={() => log.showTab('system')}
         >
           System <small>{log.systemLines.length}</small>
         </button>
@@ -165,32 +172,43 @@
       </div>
     {/if}
 
-    <div class="cl-scroll" role="tabpanel" aria-label={log.tab === 'requests' ? 'Requests' : 'System'}>
-      {#if log.tab === 'requests'}
-        {#if log.requests.length === 0}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="cl-body" class:open={log.sheet !== null} onkeydown={onBodyKeydown}>
+      <div class="cl-scroll" role="tabpanel" aria-label={log.tab === 'requests' ? 'Requests' : 'System'}>
+        {#if log.tab === 'requests'}
+          {#if log.requests.length === 0}
+            <div class="cl-empty">
+              {#if hasFilters}
+                <p class="cl-empty-title">No requests match</p>
+                <p>Remove a filter or wait for traffic.</p>
+              {:else}
+                <p class="cl-empty-title">No requests yet</p>
+                <p>Requests appear here live when Routrix handles traffic.</p>
+              {/if}
+            </div>
+          {:else}
+            <RequestTable
+              groups={log.requests}
+              selectedId={log.selectedRequestId}
+              onselect={log.selectRequest}
+            />
+          {/if}
+        {:else if log.systemLines.length === 0}
           <div class="cl-empty">
-            {#if hasFilters}
-              <p class="cl-empty-title">No requests match</p>
-              <p>Remove a filter or wait for traffic.</p>
-            {:else}
-              <p class="cl-empty-title">No requests yet</p>
-              <p>Requests appear here live when Routrix handles traffic.</p>
-            {/if}
+            <p class="cl-empty-title">No system lines</p>
+            <p>Lines that do not belong to a request, such as startup and health events, show here.</p>
           </div>
         {:else}
-          <RequestTable
-            groups={log.requests}
-            selectedId={log.selectedRequestId}
-            onselect={log.selectRequest}
+          <SystemTable
+            entries={log.systemLines}
+            selectedSeq={log.selectedSystemSeq}
+            onselect={log.selectSystem}
           />
         {/if}
-      {:else if log.systemLines.length === 0}
-        <div class="cl-empty">
-          <p class="cl-empty-title">No system lines</p>
-          <p>Lines that do not belong to a request, such as startup and health events, show here.</p>
-        </div>
-      {:else}
-        <SystemTable entries={log.systemLines} />
+      </div>
+
+      {#if log.sheet}
+        <RequestSheet sheet={log.sheet} onclose={closeSheet} onfilter={log.filterByKey} />
       {/if}
     </div>
 
@@ -204,13 +222,6 @@
     </div>
   </div>
 </section>
-
-<LogDetailModal
-  entry={log.selectedEntry}
-  entries={log.entries}
-  onclose={closeDetail}
-  onfilter={closeDetail}
-/>
 
 <ModalDialog
   open={log.confirmingClear}

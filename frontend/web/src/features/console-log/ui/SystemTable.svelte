@@ -4,9 +4,18 @@
 
   interface Props {
     entries: ReadonlyArray<LogEntry>;
+    selectedSeq: number | null;
+    onselect: (seq: number) => void;
   }
 
-  let { entries }: Props = $props();
+  let { entries, selectedSeq, onselect }: Props = $props();
+
+  function onKeydown(event: KeyboardEvent, seq: number) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onselect(seq);
+    }
+  }
 </script>
 
 <div class="cl-table cl-system" role="table" aria-label="System lines">
@@ -19,7 +28,17 @@
   </div>
   <div role="rowgroup">
     {#each entries as entry (entry.seq)}
-      <div class="cl-tr cl-row-static" role="row">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="cl-tr cl-row-static"
+        class:selected={entry.seq === selectedSeq}
+        role="row"
+        tabindex="0"
+        data-system-seq={entry.seq}
+        aria-current={entry.seq === selectedSeq ? 'true' : undefined}
+        onclick={() => onselect(entry.seq)}
+        onkeydown={(event) => onKeydown(event, entry.seq)}
+      >
         <span class="cl-time" role="cell">
           <time datetime={entry.ts}>{formatLogTime(entry.ts)}</time>
         </span>

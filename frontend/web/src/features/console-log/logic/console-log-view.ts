@@ -167,28 +167,6 @@ export function pickFocusTarget(
   return hasChip ? 'chip' : 'toolbar';
 }
 
-/** Concise plain text of one entry for the Copy detail action. */
-export function formatDetailText(entry: LogEntry): string {
-  const lines = [
-    `${entry.level.toUpperCase()} ${entry.source} ${entry.ts}`.trim(),
-    entry.message
-  ];
-  const fields: Array<[string, string | number | null | undefined]> = [
-    ['request_id', entry.request_id],
-    ['node', nodeLabel(entry)],
-    ['provider', entry.provider],
-    ['model', entry.model],
-    ['requested_model', displayRequestedModel(entry)],
-    ['status', entry.status],
-    ['duration', typeof entry.duration_ms === 'number' ? formatDuration(entry.duration_ms) : null]
-  ];
-  for (const [key, value] of fields) {
-    if (value !== null && value !== undefined && value !== '') lines.push(`${key}: ${value}`);
-  }
-  if (entry.detail) lines.push('', 'detail:', entry.detail);
-  return lines.join('\n');
-}
-
 export type ConsoleErrorSource = 'load' | 'action';
 
 export interface ActiveConsoleError {
@@ -236,9 +214,10 @@ export interface RequestGroup {
 
 const LEVEL_RANK: Record<LogEntry['level'], number> = { info: 0, warn: 1, error: 2 };
 
-function lastWhere<T>(lines: ReadonlyArray<LogEntry>, pick: (e: LogEntry) => T | null | undefined): T | null {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const value = pick(lines[i]);
+/** Last non-empty value picked from the items, scanning from the end. */
+export function lastWhere<I, T>(items: ReadonlyArray<I>, pick: (item: I) => T | null | undefined): T | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const value = pick(items[i]);
     if (value !== null && value !== undefined && value !== '') return value;
   }
   return null;
