@@ -449,3 +449,91 @@ describe('console log error priority and targeted dismiss', () => {
     assert.deepEqual(afterActionDismiss, { loadError: '', actionError: '' });
   });
 });
+
+import {
+  buildHistogram,
+  filterGroups,
+  groupRequests,
+  parseQuery,
+  systemEntries
+} from '../src/features/console-log/logic/console-log-view.ts';
+
+describe('request grouping, query, and histogram', () => {
+  const entries = [
+    row(1, { request_id: 'a', ts: '2026-01-01T00:00:00Z', message: 'start', model: 'gpt', api_key_name: 'k1' }),
+    row(2, { request_id: 'b', ts: '2026-01-01T00:00:01Z', message: 'start b' }),
+    row(3, { request_id: 'a', ts: '2026-01-01T00:00:02Z', message: 'done', status: 200, duration_ms: 949, level: 'warn', provider_name: 'node-1' }),
+    row(4, { request_id: 'b', ts: '2026-01-01T00:00:03Z', message: 'bad gateway', status: 502, detail: 'upstream timeout', level: 'error' }),
+    row(5, { message: 'boot' })
+  ];
+
+  it('merges lines by request_id, newest first, and sets summary fields', () => {
+    const groups = groupRequests(entries);
+    assert.deepEqual(groups.map((g) => g.id), ['b', 'a']);
+    const a = groups[1];
+    assert.deepEqual(a.lines.map((l) => l.seq), [1, 3]);
+    assert.equal(a.status, 200);
+    assert.equal(a.model, 'gpt');
+    assert.equal(a.apiKey, 'k1');
+    assert.equal(a.node, 'node-1');
+    assert.equal(a.latencyMs, 949);
+    assert.equal(a.title, 'done');
+    assert.equal(a.worstLevel, 'warn');
+    assert.equal(a.startedAt, '2026-01-01T00:00:00Z');
+  });
+
+  it('marks a request pending when no line has a status', () => {
+    const [g] = groupRequests([row(1, { request_id: 'x' })]);
+    assert.equal(g.status, null);
+  });
+
+  it('keeps lines without request_id in the system list only', () => {
+    assert.equal(groupRequests(entries).some((g) => g.lines.some((l) => l.seq === 5)), false);
+    assert.deepEqual(systemEntries(entries).map((e) => e.seq), [5]);
+  });
+
+  it('returns empty results for an empty buffer', () => {
+    assert.deepEqual(groupRequests([]), []);
+    assert.deepEqual(systemEntries([]), []);
+    assert.deepEqual(buildHistogram([]), Array.from({ length: 20 }, () => ({ ok: 0, warn: 0, error: 0 })));
+  });
+
+  it('parses tokens and treats unknown keys as free text', () => {
+    assert.deepEqual(parseQuery('status:5xx model:gpt hello foo:bar'), {
+      tokens: [
+        { key: 'status', value: '5xx' },
+        { key: 'model', value: 'gpt' }
+      ],
+      free: 'hello foo:bar'
+    });
+    assert.deepEqual(parseQuery('  '), { tokens: [], free: '' });
+  });
+
+  it('filters by status class, exact status, key, level, and pending', () => {
+    const groups = groupRequests([...entries, row(6, { request_id: 'p' })]);
+    const ids = (q: string) => filterGroups(groups, parseQuery(q)).map((g) => g.id);
+    assert.deepEqual(ids('status:5xx'), ['b']);
+    assert.deepEqual(ids('status:200'), ['a']);
+    assert.deepEqual(ids('status:pending'), ['p']);
+    assert.deepEqual(ids('key:K1'), ['a']);
+    assert.deepEqual(ids('level:error'), ['b']);
+    assert.deepEqual(ids('status:2xx model:gpt'), ['a']);
+  });
+
+  it('matches free text against detail and status', () => {
+    const groups = groupRequests(entries);
+    assert.deepEqual(filterGroups(groups, parseQuery('upstream')).map((g) => g.id), ['b']);
+    assert.deepEqual(filterGroups(groups, parseQuery('502')).map((g) => g.id), ['b']);
+    assert.deepEqual(filterGroups(groups, parseQuery('nomatch')), []);
+  });
+
+  it('counts lines per level in time buckets', () => {
+    const h = buildHistogram(entries, 4);
+    assert.equal(h.length, 4);
+    assert.deepEqual(h[0], { ok: 2, warn: 0, error: 0 });
+    assert.deepEqual(h[3], { ok: 0, warn: 0, error: 1 });
+    const total = h.reduce((n, b) => n + b.ok + b.warn + b.error, 0);
+    assert.equal(total, 5);
+    assert.equal(h.reduce((n, b) => n + b.warn, 0), 1);
+  });
+});

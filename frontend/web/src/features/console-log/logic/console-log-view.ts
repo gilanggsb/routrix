@@ -217,3 +217,168 @@ export function dismissConsoleError(
   }
   return current;
 }
+
+export interface RequestGroup {
+  id: string;
+  startedAt: string;
+  /** Last status seen on any line, or null while the request is pending. */
+  status: number | null;
+  model: string;
+  apiKey: string;
+  node: string;
+  latencyMs: number | null;
+  /** Message of the newest line. */
+  title: string;
+  worstLevel: LogEntry['level'];
+  /** Lines of the request, oldest first. */
+  lines: LogEntry[];
+}
+
+const LEVEL_RANK: Record<LogEntry['level'], number> = { info: 0, warn: 1, error: 2 };
+
+function lastWhere<T>(lines: ReadonlyArray<LogEntry>, pick: (e: LogEntry) => T | null | undefined): T | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const value = pick(lines[i]);
+    if (value !== null && value !== undefined && value !== '') return value;
+  }
+  return null;
+}
+
+function buildGroup(id: string, lines: LogEntry[]): RequestGroup {
+  lines.sort((a, b) => a.seq - b.seq);
+  const worst = lines.reduce<LogEntry['level']>(
+    (acc, e) => (LEVEL_RANK[e.level] > LEVEL_RANK[acc] ? e.level : acc),
+    'info'
+  );
+  return {
+    id,
+    startedAt: lines[0].ts,
+    status: lastWhere(lines, (e) => e.status),
+    model: lastWhere(lines, (e) => e.model) ?? '',
+    apiKey: lastWhere(lines, (e) => e.api_key_name) ?? '',
+    node: lastWhere(lines, nodeLabel) ?? '',
+    latencyMs: lastWhere(lines, (e) => e.duration_ms),
+    title: lines[lines.length - 1].message,
+    worstLevel: worst,
+    lines
+  };
+}
+
+/** Group entries that carry a request_id into requests, newest first. */
+export function groupRequests(entries: ReadonlyArray<LogEntry>): RequestGroup[] {
+  const byId = new Map<string, LogEntry[]>();
+  for (const entry of entries) {
+    if (!entry.request_id) continue;
+    const list = byId.get(entry.request_id);
+    if (list) list.push(entry);
+    else byId.set(entry.request_id, [entry]);
+  }
+  const groups = [...byId].map(([id, lines]) => buildGroup(id, lines));
+  const newestSeq = (g: RequestGroup) => g.lines[g.lines.length - 1].seq;
+  return groups.sort((a, b) => newestSeq(b) - newestSeq(a));
+}
+
+/** Entries without a request_id, newest first. */
+export function systemEntries(entries: ReadonlyArray<LogEntry>): LogEntry[] {
+  return entries.filter((e) => !e.request_id).sort((a, b) => b.seq - a.seq);
+}
+
+export type QueryKey = 'status' | 'model' | 'key' | 'level';
+
+export interface QueryToken {
+  key: QueryKey;
+  value: string;
+}
+
+export interface ParsedQuery {
+  tokens: QueryToken[];
+  free: string;
+}
+
+const QUERY_KEYS: ReadonlySet<string> = new Set<QueryKey>(['status', 'model', 'key', 'level']);
+
+/** Split search text into `key:value` tokens and free text. Unknown keys stay free text. */
+export function parseQuery(text: string): ParsedQuery {
+  const tokens: QueryToken[] = [];
+  const free: string[] = [];
+  for (const word of text.trim().split(/\s+/)) {
+    if (!word) continue;
+    const colon = word.indexOf(':');
+    const key = word.slice(0, colon).toLowerCase();
+    const value = word.slice(colon + 1);
+    if (colon > 0 && value && QUERY_KEYS.has(key)) tokens.push({ key: key as QueryKey, value });
+    else free.push(word);
+  }
+  return { tokens, free: free.join(' ') };
+}
+
+function matchesStatus(status: number | null, value: string): boolean {
+  if (status === null) return value.toLowerCase() === 'pending';
+  const v = value.toLowerCase();
+  return /^[1-5]xx$/.test(v) ? String(status)[0] === v[0] : String(status) === v;
+}
+
+function matchesToken(group: RequestGroup, { key, value }: QueryToken): boolean {
+  const needle = value.toLowerCase();
+  switch (key) {
+    case 'status':
+      return matchesStatus(group.status, value);
+    case 'model':
+      return group.model.toLowerCase().includes(needle);
+    case 'key':
+      return group.apiKey.toLowerCase().includes(needle);
+    case 'level':
+      return group.lines.some((e) => e.level === needle);
+  }
+}
+
+function lineHaystack(entry: LogEntry): string {
+  return [entry.message, entry.operation, entry.category, entry.status, entry.detail]
+    .filter((part) => part !== null && part !== undefined)
+    .join(' ')
+    .toLowerCase();
+}
+
+/** Keep groups that match every token and the free text (message, operation, category, status, detail). */
+export function filterGroups(groups: ReadonlyArray<RequestGroup>, query: ParsedQuery): RequestGroup[] {
+  const free = query.free.trim().toLowerCase();
+  return groups.filter(
+    (g) =>
+      query.tokens.every((t) => matchesToken(g, t)) &&
+      (!free || g.lines.some((e) => lineHaystack(e).includes(free)))
+  );
+}
+
+export interface HistogramBucket {
+  ok: number;
+  warn: number;
+  error: number;
+}
+
+export const HISTOGRAM_BUCKETS = 20;
+
+const LEVEL_BUCKET_KEY: Record<LogEntry['level'], keyof HistogramBucket> = {
+  info: 'ok',
+  warn: 'warn',
+  error: 'error'
+};
+
+/** Count lines per level in equal time slices between the oldest and newest line. */
+export function buildHistogram(
+  entries: ReadonlyArray<LogEntry>,
+  buckets: number = HISTOGRAM_BUCKETS
+): HistogramBucket[] {
+  const result = Array.from({ length: buckets }, () => ({ ok: 0, warn: 0, error: 0 }));
+  const timed = entries
+    .map((entry) => ({ entry, at: Date.parse(entry.ts) }))
+    .filter((item) => !Number.isNaN(item.at));
+  if (timed.length === 0) return result;
+  const times = timed.map((item) => item.at);
+  const min = Math.min(...times);
+  const span = Math.max(...times) - min;
+  for (const { entry, at } of timed) {
+    const index = span === 0 ? buckets - 1 : Math.min(buckets - 1, Math.floor(((at - min) / span) * buckets));
+    result[index][LEVEL_BUCKET_KEY[entry.level]] += 1;
+  }
+  return result;
+}
