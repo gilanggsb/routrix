@@ -97,6 +97,7 @@ fn policy(person: Action, credential: Action) -> PrivacyPolicy {
         ner: NerConfig {
             enabled: true,
             thresholds: NerThresholds::default(),
+            ..NerConfig::default()
         },
         ..PrivacyPolicy::default()
     }

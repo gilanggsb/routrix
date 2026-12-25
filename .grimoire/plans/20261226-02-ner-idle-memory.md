@@ -10,7 +10,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Branch:** perf/ner-idle-memory (from development)
 **Commits:** one per task on this branch (`T<n>: <summary>`), no push
 **Approach:** idle timeout as a policy setting (list of values, live at next tick) plus `malloc_trim` after unload and after a burst - admins pick their RAM/latency trade-off without a restart. Rejected: only lower the const (no choice for busy installs); env var (needs restart, not visible in the UI).
-**Assumptions:** default 5 min, options 1, 3, 5, 15, 30, 60 (missing field = 5); idle tick 60 s -> 30 s; cold-load hash stays (integrity over speed); all CODER native (agy/opencode often fail here); measurements in Docker linux/glibc, 4 cores, MALLOC_ARENA_MAX=2.
+**Assumptions:** Ruling: T2 reads the idle timeout from the stored policy every 30 s tick (None on read failure keeps the model); null idleUnloadMinutes rejected per spec - cheap read, cost if wrong: one DB read per tick (2026-12-26); default 5 min, options 1, 3, 5, 15, 30, 60 (missing field = 5); idle tick 60 s -> 30 s; cold-load hash stays (integrity over speed); all CODER native (agy/opencode often fail here); measurements in Docker linux/glibc, 4 cores, MALLOC_ARENA_MAX=2.
 **Out of scope:** concurrency limit 2 -> 1; vocab-trimmed model; skipping the SHA-256 pass on reload.
 **Security:** none: no auth, token, or trust-boundary path changes; the new field goes through the existing admin-only PATCH /api/settings validation (bad values rejected in T2).
 **Created:** 2026-12-26 06:26 (WIB)
@@ -34,7 +34,9 @@ VPS today: ~600 MB loaded idle, 1,018 MB peak (20 parallel), 658 MB 20 s after.
 - Edge cases: macOS RSS compresses idle pages: measure in Docker only
 - Verify: table in this file with RSS loaded+idle, after a 10-parallel burst (+20 s), after the 15 min unload, and cold-load ms of the first scan after unload -> all four filled
 
-### [ ] T2. Idle timeout setting and trim after unload (server)
+### [x] T2. Idle timeout setting and trim after unload (server)
+
+- Loaded: references/code-rules.md (coder); skills: none
 
 - Waits on: T1
 - Read first: references/code-rules.md

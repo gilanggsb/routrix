@@ -25,8 +25,6 @@ use super::{
 use crate::features::privacy::detector::Detector;
 
 const RETRY_AFTER: Duration = Duration::from_secs(30);
-/// An engine unused for this long, with no run in flight, is dropped (see `idle`).
-pub(super) const NER_IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
 const MODEL_FILE: &str = "model.onnx";
 const TOKENIZER_FILE: &str = "tokenizer.json";
 
@@ -83,12 +81,13 @@ impl Slot {
         *self.last_use.lock().unwrap_or_else(|e| e.into_inner()) = (self.clock)();
     }
 
-    /// Drops the engine when it has been idle for `NER_IDLE_UNLOAD` and nothing else holds it.
-    /// Takes the slot lock, so call it off the async workers. Returns true when it unloaded.
-    pub(super) fn unload_idle(&self) -> bool {
+    /// Drops the engine when it has been idle for `timeout` (the policy value, see `idle`) and
+    /// nothing else holds it. Takes the slot lock, so call it off the async workers.
+    /// Returns true when it unloaded.
+    pub(super) fn unload_idle(&self, timeout: Duration) -> bool {
         let mut slot = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let last = *self.last_use.lock().unwrap_or_else(|e| e.into_inner());
-        let idle = (self.clock)().saturating_duration_since(last) >= NER_IDLE_UNLOAD;
+        let idle = (self.clock)().saturating_duration_since(last) >= timeout;
         match &*slot {
             Some((_, Loaded::Engine(engine))) if idle && Arc::strong_count(engine) == 1 => {
                 *slot = None;

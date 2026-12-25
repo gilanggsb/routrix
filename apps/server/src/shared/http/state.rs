@@ -422,7 +422,7 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         db.as_ref().map(|d| d.data_dir.as_path()),
         (*outbound).clone(),
     ));
-    ner.spawn_idle_unload();
+    ner.spawn_idle_unload(privacy::ner_idle_timeout_source(db.clone()));
     ProductionState {
         auth: Arc::new(RwLock::new(AuthRuntimeConfig {
             config: config.map(Arc::new),

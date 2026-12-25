@@ -18,9 +18,9 @@ use super::{
 use crate::features::privacy::ner::{
     NerManager,
     detector::{EngineSource, SourceError},
-    idle::unload_tick,
+    idle::{TimeoutSource, tick, unload_tick},
     manifest::{Extract, Manifest},
-    runtime::{NER_IDLE_UNLOAD, Slot},
+    runtime::Slot,
     store::{Installed, InstalledFile},
 };
 
@@ -68,7 +68,11 @@ impl NerEngine for Counted {
     }
 }
 
-const IDLE: u64 = NER_IDLE_UNLOAD.as_secs();
+const IDLE: u64 = 15 * 60;
+
+fn timeout(secs: u64) -> Duration {
+    Duration::from_secs(secs)
+}
 
 #[test]
 fn unloads_after_fifteen_minutes_and_not_before() {
@@ -76,10 +80,23 @@ fn unloads_after_fifteen_minutes_and_not_before() {
     let slot = Slot::with_clock(fake_now);
     drop(slot.get("a", || Counted::make(&live)).unwrap());
     advance(IDLE - 1);
-    assert!(!slot.unload_idle());
+    assert!(!slot.unload_idle(timeout(IDLE)));
     assert_eq!(live.load(Ordering::SeqCst), 1);
     advance(1);
-    assert!(slot.unload_idle());
+    assert!(slot.unload_idle(timeout(IDLE)));
+    assert_eq!(live.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn unloads_after_configured_minutes() {
+    let live = Arc::new(AtomicUsize::new(0));
+    let slot = Slot::with_clock(fake_now);
+    drop(slot.get("a", || Counted::make(&live)).unwrap());
+    advance(2 * 60 + 59);
+    assert!(!slot.unload_idle(timeout(3 * 60)), "loaded at 2:59");
+    assert_eq!(live.load(Ordering::SeqCst), 1);
+    advance(1);
+    assert!(slot.unload_idle(timeout(3 * 60)), "unloaded at 3:00");
     assert_eq!(live.load(Ordering::SeqCst), 0);
 }
 
@@ -91,7 +108,7 @@ fn a_use_restarts_the_idle_time() {
     advance(IDLE - 1);
     drop(slot.get("a", || Counted::make(&live)).unwrap());
     advance(IDLE - 1);
-    assert!(!slot.unload_idle());
+    assert!(!slot.unload_idle(timeout(IDLE)));
 }
 
 #[test]
@@ -100,9 +117,12 @@ fn an_in_flight_run_keeps_the_engine_and_the_next_get_reloads() {
     let slot = Slot::with_clock(fake_now);
     let held = slot.get("a", || Counted::make(&live)).unwrap();
     advance(IDLE * 2);
-    assert!(!slot.unload_idle(), "a run still holds the engine");
+    assert!(
+        !slot.unload_idle(timeout(IDLE)),
+        "a run still holds the engine"
+    );
     drop(held);
-    assert!(slot.unload_idle());
+    assert!(slot.unload_idle(timeout(IDLE)));
     assert_eq!(live.load(Ordering::SeqCst), 0);
     drop(slot.get("a", || Counted::make(&live)).unwrap());
     assert_eq!(live.load(Ordering::SeqCst), 1, "reloaded on demand");
@@ -125,6 +145,19 @@ static TICK_CLOCK: AtomicUsize = AtomicUsize::new(0);
 
 fn tick_now() -> Instant {
     base() + Duration::from_secs(TICK_CLOCK.load(Ordering::SeqCst) as u64)
+}
+
+// Tests run in parallel, so each tick test owns its clock.
+static POLICY_CLOCK: AtomicUsize = AtomicUsize::new(0);
+
+fn policy_now() -> Instant {
+    base() + Duration::from_secs(POLICY_CLOCK.load(Ordering::SeqCst) as u64)
+}
+
+static FAIL_CLOCK: AtomicUsize = AtomicUsize::new(0);
+
+fn fail_now() -> Instant {
+    base() + Duration::from_secs(FAIL_CLOCK.load(Ordering::SeqCst) as u64)
 }
 
 fn load_stub(_: &EnginePaths) -> Result<Arc<dyn NerEngine>, EngineError> {
@@ -184,8 +217,59 @@ async fn the_tick_unloads_through_the_manager_and_the_engine_comes_back() {
     let ner = Arc::new(ner);
     let first = ner.engine().expect("loads");
     TICK_CLOCK.store(IDLE as usize + 1, Ordering::SeqCst);
-    assert!(!unload_tick(ner.clone()).await, "first is in flight");
+    assert!(
+        !unload_tick(ner.clone(), timeout(IDLE)).await,
+        "first is in flight"
+    );
     drop(first);
-    assert!(unload_tick(ner.clone()).await);
+    assert!(unload_tick(ner.clone(), timeout(IDLE)).await);
     assert!(ner.engine().is_ok(), "reloaded");
+}
+
+/// A policy source whose timeout the test changes between ticks. `None` is a failed read.
+fn source(minutes: &Arc<AtomicUsize>) -> TimeoutSource {
+    let minutes = minutes.clone();
+    Arc::new(move || {
+        let value = minutes.load(Ordering::SeqCst) as u64;
+        Box::pin(async move { (value > 0).then(|| timeout(value * 60)) })
+    })
+}
+
+#[tokio::test]
+async fn policy_change_applies_next_tick() {
+    let dir = temp_dir("idle-policy");
+    install(&dir);
+    let ner: NerManager = manager(&dir, 1, ready_manifest())
+        .with_loader(load_stub)
+        .with_clock(policy_now);
+    let ner = Arc::new(ner);
+    drop(ner.engine().expect("loads"));
+    POLICY_CLOCK.store(2 * 60, Ordering::SeqCst);
+    let minutes = Arc::new(AtomicUsize::new(15));
+    let source = source(&minutes);
+    assert!(!tick(ner.clone(), &source).await, "15 min: still loaded");
+    minutes.store(1, Ordering::SeqCst);
+    assert!(
+        tick(ner.clone(), &source).await,
+        "1 min: unloaded next tick"
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_policy_keeps_the_model() {
+    let dir = temp_dir("idle-policy-fail");
+    install(&dir);
+    let ner: NerManager = manager(&dir, 1, ready_manifest())
+        .with_loader(load_stub)
+        .with_clock(fail_now);
+    let ner = Arc::new(ner);
+    drop(ner.engine().expect("loads"));
+    FAIL_CLOCK.store(24 * 60 * 60, Ordering::SeqCst);
+    let minutes = Arc::new(AtomicUsize::new(0));
+    assert!(!tick(ner.clone(), &source(&minutes)).await, "read failed");
+    minutes.store(1, Ordering::SeqCst);
+    assert!(
+        tick(ner, &source(&minutes)).await,
+        "retry next tick unloads"
+    );
 }

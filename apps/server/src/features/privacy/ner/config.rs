@@ -50,10 +50,38 @@ impl NerThresholds {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+/// Minutes of no scan before the model is dropped from RAM. Only these values are accepted.
+pub const IDLE_UNLOAD_OPTIONS: [u32; 6] = [1, 3, 5, 15, 30, 60];
+const DEFAULT_IDLE_UNLOAD_MINUTES: u32 = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NerConfig {
     pub enabled: bool,
     pub thresholds: NerThresholds,
+    pub idle_unload_minutes: u32,
+}
+
+impl Default for NerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            thresholds: NerThresholds::default(),
+            idle_unload_minutes: DEFAULT_IDLE_UNLOAD_MINUTES,
+        }
+    }
+}
+
+fn idle_minutes(value: &Value) -> Result<u32, RuleError> {
+    value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| IDLE_UNLOAD_OPTIONS.contains(n))
+        .ok_or_else(|| {
+            RuleError::field(
+                "ner.idleUnloadMinutes",
+                "must be one of 1, 3, 5, 15, 30, 60",
+            )
+        })
 }
 
 fn milli(value: &Value, field: &'static str) -> Result<u16, RuleError> {
@@ -91,7 +119,10 @@ impl NerConfig {
             Some(Value::Object(object)) => object,
             Some(_) => return Err(RuleError::field("ner", "must be an object")),
         };
-        if object.keys().any(|k| k != "enabled" && k != "thresholds") {
+        if object
+            .keys()
+            .any(|k| !["enabled", "thresholds", "idleUnloadMinutes"].contains(&k.as_str()))
+        {
             return Err(RuleError::field("ner", "unknown field"));
         }
         let enabled = match object.get("enabled") {
@@ -103,9 +134,14 @@ impl NerConfig {
             None | Some(Value::Null) => NerThresholds::default(),
             Some(value) => parse_thresholds(value)?,
         };
+        let idle_unload_minutes = match object.get("idleUnloadMinutes") {
+            None => DEFAULT_IDLE_UNLOAD_MINUTES,
+            Some(value) => idle_minutes(value)?,
+        };
         Ok(Self {
             enabled,
             thresholds,
+            idle_unload_minutes,
         })
     }
 
@@ -116,6 +152,7 @@ impl NerConfig {
                 "person": self.thresholds.person(),
                 "address": self.thresholds.address(),
             },
+            "idleUnloadMinutes": self.idle_unload_minutes,
         })
     }
 }
@@ -144,6 +181,38 @@ mod tests {
         assert!(config.enabled);
         assert_eq!(config.thresholds.person_milli, 450);
         assert_eq!(NerConfig::parse(Some(&config.to_value())), Ok(config));
+    }
+
+    #[test]
+    fn idle_minutes_default_is_five() {
+        let config = NerConfig::parse(Some(&json!({"enabled": true}))).unwrap();
+        assert_eq!(config.idle_unload_minutes, 5);
+        assert_eq!(NerConfig::parse(None).unwrap().idle_unload_minutes, 5);
+        assert_eq!(config.to_value()["idleUnloadMinutes"], 5);
+    }
+
+    #[test]
+    fn idle_minutes_accepts_each_listed_value() {
+        for minutes in IDLE_UNLOAD_OPTIONS {
+            let value = json!({"idleUnloadMinutes": minutes});
+            let config = NerConfig::parse(Some(&value)).unwrap();
+            assert_eq!(config.idle_unload_minutes, minutes);
+        }
+    }
+
+    #[test]
+    fn idle_minutes_rejects_unlisted() {
+        for bad in [
+            json!(2),
+            json!(0),
+            json!(61),
+            json!("5"),
+            json!(null),
+            json!(5.5),
+        ] {
+            let value = json!({"idleUnloadMinutes": bad});
+            assert!(NerConfig::parse(Some(&value)).is_err(), "{bad}");
+        }
     }
 
     #[test]
