@@ -3,6 +3,7 @@
 
 mod archive_tests;
 mod detector_tests;
+mod download_tests;
 mod golden_tests;
 mod ruleset_tests;
 mod runtime_tests;
@@ -137,11 +138,12 @@ async fn short_body_fails_as_incomplete() {
     let server =
         TestServer::start(routes(vec![("/model", Route::Body(MODEL[..5].to_vec()))])).await;
     let dir = temp_dir("short");
-    let ner = manager(
+    let mut ner = manager(
         &dir,
         server.port,
         manifest("1", vec![asset(server.port, "model.onnx", "/model", MODEL)]),
     );
+    ner.backoff = vec![std::time::Duration::from_millis(10); 3];
     ner.start().unwrap();
     let reason = failed_reason(wait_for(&ner, |s| matches!(s, Status::Failed(_))).await);
     assert!(reason.contains("ended early"), "{reason}");

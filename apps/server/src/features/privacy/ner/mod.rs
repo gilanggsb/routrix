@@ -16,6 +16,7 @@ mod download;
 mod job;
 mod labels;
 pub mod manifest;
+mod retry;
 mod runtime;
 pub mod store;
 
@@ -28,6 +29,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -69,6 +71,8 @@ pub struct NerManager {
     /// The loaded engine, shared by every request (see `runtime`).
     engine: runtime::Slot,
     loader: runtime::LoadFn,
+    /// Pauses between download tries.
+    backoff: Vec<Duration>,
 }
 
 pub(super) fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -112,6 +116,7 @@ impl NerManager {
             allow_http,
             engine: runtime::Slot::default(),
             loader: runtime::load_gliner,
+            backoff: retry::BACKOFF.to_vec(),
             shared: Arc::new(Mutex::new(Shared {
                 status,
                 installed,
@@ -196,6 +201,7 @@ impl NerManager {
             allow_http: self.allow_http,
             shared: self.shared.clone(),
             cancel,
+            backoff: self.backoff.clone(),
         }));
         Ok(())
     }

@@ -45,7 +45,7 @@ the gateway always rebuilds the upstream body from `NormalizedChatRequest`, with
 - Acceptance: tests for each escape, non-stream and stream (split at every byte); `XRTX_EMAIL_1` and
   a literal `\\nRTX…`-style even-backslash case keep current behavior; exact matching unchanged.
 
-### [ ] A2. NER download retry and resume · CODER: native
+### [x] A2. NER download retry and resume · CODER: native
 - Goal: a dropped connection does not restart a 200 MB download from zero.
 - Files: `privacy/ner/download.rs`, `job.rs`, `store.rs`, `ner/tests/*` (new test file if needed).
 - How: per asset, up to 3 attempts with backoff (1 s, 4 s, 10 s) for network errors and 5xx only.

@@ -8,10 +8,11 @@ use std::sync::{
 use super::{
     Shared,
     archive::{ExtractError, extract_member},
-    download::{DownloadError, fetch},
+    download::DownloadError,
     lock,
     manifest::{Asset, Manifest},
     resting,
+    retry::fetch,
     store::{InstalledFile, Store},
 };
 use crate::shared::outbound::OutboundClient;
@@ -23,6 +24,8 @@ pub(super) struct Job {
     pub allow_http: bool,
     pub shared: Arc<Mutex<Shared>>,
     pub cancel: Arc<AtomicBool>,
+    /// Pauses between download tries (tests make them short).
+    pub backoff: Vec<std::time::Duration>,
 }
 
 const FAIL_ARCHIVE: &str = "The runtime archive did not contain the expected library.";
@@ -82,6 +85,7 @@ async fn install(job: &Job) -> Result<super::store::Installed, Failure> {
             job.allow_http,
             &part,
             &job.cancel,
+            &job.backoff,
             move |b| {
                 set_progress(&shared, base + b, total);
             },
