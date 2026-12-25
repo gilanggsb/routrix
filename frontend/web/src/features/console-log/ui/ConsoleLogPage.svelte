@@ -122,7 +122,7 @@
 
   <p class="cl-sr-only" aria-live="polite" aria-atomic="true">{statusAnnouncement}</p>
 
-  <div class="rx-card cl-card">
+  <div class="cl-card">
     <div class="cl-bar">
       <div class="cl-tabs" role="tablist" aria-label="Log view">
         <button

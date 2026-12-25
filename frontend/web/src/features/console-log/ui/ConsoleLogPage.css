@@ -118,8 +118,7 @@
   flex-wrap: wrap;
   gap: 0.6rem;
   align-items: center;
-  padding: 0.8rem 1rem;
-  border-bottom: 1px solid var(--rx-border);
+  padding: 0 0 0.75rem;
 }
 
 .cl-tabs {
@@ -204,8 +203,7 @@
 }
 
 .cl-hist {
-  padding: 0.7rem 1rem 0.5rem;
-  border-bottom: 1px solid var(--rx-border);
+  padding: 0.25rem 0 1rem;
 }
 
 .cl-hist-top {
@@ -331,7 +329,7 @@
   z-index: 1;
   padding-block: 0.55rem;
   color: var(--rx-text-muted);
-  background: var(--rx-surface-solid);
+  background: var(--rx-bg);
   font-size: 0.7rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -439,8 +437,7 @@
   flex-wrap: wrap;
   gap: 0.25rem 1rem;
   justify-content: space-between;
-  padding: 0.55rem 1rem;
-  border-top: 1px solid var(--rx-border);
+  padding: 0.75rem 0 0;
   font-size: 0.75rem;
   color: var(--rx-text-muted);
 }
@@ -547,13 +544,12 @@
   flex-direction: column;
   min-width: 0;
   max-height: 34rem;
+  padding-left: 1.5rem;
   border-left: 1px solid var(--rx-border);
-  background: var(--rx-surface-solid);
 }
 
 .cl-sh-head {
-  padding: 1rem;
-  border-bottom: 1px solid var(--rx-border);
+  padding: 0 0 1rem;
 }
 
 .cl-sh-top {
@@ -581,18 +577,12 @@
 .cl-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
-  border-bottom: 1px solid var(--rx-border);
+  gap: 1rem;
+  margin: 0 0 1rem;
 }
 
 .cl-stats > div {
   min-width: 0;
-  padding: 0.65rem 1rem;
-  border-right: 1px solid var(--rx-border);
-}
-
-.cl-stats > div:last-child {
-  border-right: 0;
 }
 
 .cl-stats dt {
@@ -614,14 +604,13 @@
 .cl-sh-tabs {
   display: flex;
   gap: 0.25rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--rx-border);
+  padding: 0 0 0.5rem;
 }
 
 .cl-sh-body {
   flex: 1;
   min-height: 0;
-  padding: 0.9rem 1rem;
+  padding: 0.25rem 0;
   overflow: auto;
 }
 
@@ -678,9 +667,7 @@
   display: grid;
   grid-template-columns: 7rem minmax(0, 1fr);
   gap: 0.4rem 0.75rem;
-  margin: 1rem 0 0;
-  padding-top: 0.9rem;
-  border-top: 1px solid var(--rx-border);
+  margin: 1.25rem 0 0;
   font-size: 0.78rem;
 }
 
@@ -710,8 +697,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-  padding: 0.75rem 1rem;
-  border-top: 1px solid var(--rx-border);
+  padding: 0.75rem 0 0;
 }
 
 @media (max-width: 1000px) {
@@ -720,6 +706,8 @@
   }
 
   .cl-sheet {
+    margin-top: 1.25rem;
+    padding: 1.25rem 0 0;
     border-top: 1px solid var(--rx-border);
     border-left: 0;
   }
@@ -731,7 +719,10 @@
     inset: 0;
     z-index: 45;
     max-height: none;
+    margin: 0;
+    padding: 1rem;
     border-top: 0;
+    background: var(--rx-surface-solid);
     padding-bottom: env(safe-area-inset-bottom);
   }
 
