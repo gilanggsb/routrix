@@ -233,3 +233,30 @@ async fn privacy_rollup_rolls_back_with_usage() {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+#[tokio::test]
+async fn privacy_rollup_counts_ner_partial_requests_per_day() {
+    let db = open("rollup-ner-partial").await;
+    let partial = json!({ "findings": {}, "nerPartial": true });
+    record(
+        &db,
+        "a",
+        "2026-12-10T01:00:00Z",
+        Some("k1"),
+        Some(partial.clone()),
+    )
+    .await;
+    record(&db, "b", "2026-12-10T05:00:00Z", Some("k1"), Some(partial)).await;
+    let plain = json!({ "findings": {}, "nerPartial": false });
+    record(&db, "c", "2026-12-10T06:00:00Z", Some("k1"), Some(plain)).await;
+    let rows: Vec<(String, String, i64)> =
+        sqlx::query("SELECT day, apiKeyId, count FROM privacyNerPartialDaily")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect();
+    assert_eq!(rows, vec![("2026-12-10".into(), "k1".into(), 2)]);
+    assert!(finding_rows(&db).await.is_empty());
+}

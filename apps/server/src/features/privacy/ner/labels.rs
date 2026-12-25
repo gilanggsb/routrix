@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ner_engine::LabelSet;
 
+use super::address_cues::RULE_CUE;
 use super::config::NerThresholds;
 use crate::features::privacy::{
     policy::{Action, PrivacyPolicy},
@@ -21,22 +22,45 @@ pub fn label_set() -> LabelSet {
     LabelSet::new([LABEL_PERSON, LABEL_ADDRESS])
 }
 
+/// Every rule id NER can produce, with its category. The address cues need no model, but
+/// they are NER rules to the admin, so they count here.
+const NER_RULES: [(Category, &str); 3] = [
+    (Category::Person, RULE_PERSON),
+    (Category::Address, RULE_ADDRESS),
+    (Category::Address, RULE_CUE),
+];
+
+/// What `policy` does with a hit of this rule. `None` for a disabled rule (it never reports).
+fn resolved_action(policy: &PrivacyPolicy, category: Category, rule: &str) -> Option<Action> {
+    if policy.controls.disabled_rules.contains(rule) {
+        return None;
+    }
+    let finding = Finding {
+        category,
+        rule_id: Arc::from(rule),
+        field: FieldPath::new(),
+        range: 0..0,
+    };
+    policy.action_for_finding(&finding)
+}
+
 /// True when a rule the model produces resolves to `redact` under `policy`. The guard rescan
 /// runs the model only then; the address cues need no model.
 pub fn model_redacts(policy: &PrivacyPolicy) -> bool {
-    [
-        (Category::Person, RULE_PERSON),
-        (Category::Address, RULE_ADDRESS),
-    ]
-    .into_iter()
-    .any(|(category, rule)| {
-        let finding = Finding {
-            category,
-            rule_id: Arc::from(rule),
-            field: FieldPath::new(),
-            range: 0..0,
-        };
-        policy.action_for_finding(&finding) == Some(Action::Redact)
+    NER_RULES[..2]
+        .iter()
+        .any(|(category, rule)| resolved_action(policy, *category, rule) == Some(Action::Redact))
+}
+
+/// True when every NER rule resolves to `log_only` or off under this request's effective
+/// policy (key override, `ruleActions` and category). A NER failure then never lowers the
+/// protection of the request, so it continues with the regex result.
+pub fn ner_best_effort(policy: &PrivacyPolicy) -> bool {
+    NER_RULES.iter().all(|(category, rule)| {
+        !matches!(
+            resolved_action(policy, *category, rule),
+            Some(Action::Redact | Action::Block)
+        )
     })
 }
 

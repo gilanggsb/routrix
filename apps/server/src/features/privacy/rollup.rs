@@ -10,6 +10,7 @@ use crate::shared::db_core::DbError;
 /// unique (SQLite treats NULLs as distinct).
 const NO_KEY: &str = "";
 const UPSERT_FINDING: &str = "INSERT INTO privacyFindingsDaily (day, apiKeyId, ruleId, category, action, count) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(day, apiKeyId, ruleId, category, action) DO UPDATE SET count = count + excluded.count";
+const UPSERT_NER_PARTIAL: &str = "INSERT INTO privacyNerPartialDaily (day, apiKeyId, count) VALUES (?, ?, 1) ON CONFLICT(day, apiKeyId) DO UPDATE SET count = count + 1";
 const UPSERT_PREFIX: &str = "INSERT INTO privacyHeuristicPrefixes (prefix, count, lastSeenAt) VALUES (?, 1, ?) ON CONFLICT(prefix) DO UPDATE SET count = count + 1, lastSeenAt = excluded.lastSeenAt";
 
 /// Records the `privacy` object of a request detail. A failure rolls back only the
@@ -44,7 +45,11 @@ fn has_work(privacy: &Value) -> bool {
                 || v.as_array().is_some_and(|a| !a.is_empty())
         })
     };
-    non_empty("findings") || non_empty("heuristicPrefixes")
+    non_empty("findings") || non_empty("heuristicPrefixes") || ner_partial(privacy)
+}
+
+fn ner_partial(privacy: &Value) -> bool {
+    privacy.get("nerPartial").and_then(Value::as_bool) == Some(true)
 }
 
 async fn write(
@@ -62,6 +67,13 @@ async fn write(
         .map(str::trim)
         .filter(|k| !k.is_empty())
         .unwrap_or(NO_KEY);
+    if ner_partial(privacy) {
+        sqlx::query(UPSERT_NER_PARTIAL)
+            .bind(&day)
+            .bind(key)
+            .execute(&mut **tx)
+            .await?;
+    }
     if let Some(findings) = privacy.get("findings").and_then(Value::as_object) {
         for (name, count) in findings {
             let (Some((category, rule)), Some(count)) = (name.split_once(':'), count.as_i64())

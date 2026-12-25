@@ -94,10 +94,13 @@ async fn scan_privacy(
         return Err(map_db_error(error).into_response());
     }
     // A failed guard can leave the request half redacted. `fail_open` sends the original.
+    // A NER failure leaves the regex-protected body, which `fail_open` sends instead.
     let original = (policy.on_guard_failure == GuardFailure::FailOpen).then(|| normalized.clone());
     let outcome = privacy::evaluate_request(policy, active.rules.clone(), known, normalized).await;
     Ok(match (outcome, original) {
-        (Some(outcome), Some(original)) if outcome.report.guard_error.is_some() => {
+        (Some(outcome), Some(original))
+            if outcome.report.guard_error.is_some() && !outcome.report.is_strict_ner_failure() =>
+        {
             *normalized = original;
             Some(RedactionOutcome {
                 report: outcome.report,
@@ -140,6 +143,10 @@ fn log_privacy_findings(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
 /// the request id, stage, reason, field path, and category. Never a value.
 fn log_privacy_warning(ctx: &ExecutionContext<'_>, report: &PrivacyReport) {
     let (label, error) = match (&report.guard_error, &report.shadow) {
+        (Some(error), _) if ctx.guard_failed_open && report.is_strict_ner_failure() => (
+            "name and address detection failed, regex-protected request sent (fail_open)",
+            error,
+        ),
         (Some(error), _) if ctx.guard_failed_open => {
             ("privacy check failed, original sent (fail_open)", error)
         }

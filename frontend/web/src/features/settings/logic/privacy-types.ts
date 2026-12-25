@@ -127,5 +127,7 @@ export interface PrivacyBadgeInfo {
   restore: PrivacyRestoreInfo | null;
   shadow: PrivacyShadowInfo | null;
   guardError: PrivacyGuardErrorInfo | null;
+  /** The NER model could not scan this request: only the regex detectors ran. */
+  nerPartial: boolean;
 }
 

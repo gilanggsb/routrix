@@ -6,6 +6,7 @@ use super::DbError;
 const PRIVACY_AGGREGATE_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS privacyFindingsDaily (day TEXT NOT NULL, apiKeyId TEXT NOT NULL, ruleId TEXT NOT NULL, category TEXT NOT NULL, action TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0 CHECK (typeof(count) = 'integer'), PRIMARY KEY (day, apiKeyId, ruleId, category, action))",
     "CREATE INDEX IF NOT EXISTS idx_privacy_findings_daily_day ON privacyFindingsDaily(day)",
+    "CREATE TABLE IF NOT EXISTS privacyNerPartialDaily (day TEXT NOT NULL, apiKeyId TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0 CHECK (typeof(count) = 'integer'), PRIMARY KEY (day, apiKeyId))",
     "CREATE TABLE IF NOT EXISTS privacyHeuristicPrefixes (prefix TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0 CHECK (typeof(count) = 'integer'), lastSeenAt TEXT NOT NULL)",
 ];
 

@@ -217,10 +217,11 @@ fn model_load_time_is_not_counted() {
 }
 
 #[tokio::test]
-async fn a_permit_wait_over_the_cap_is_a_guard_failure() {
+async fn a_permit_wait_over_the_cap_is_a_strict_ner_failure() {
     let engine = engine(0);
     let source = source(&engine, 0);
-    let policy = policy(Mode::LogOnly, Action::LogOnly);
+    // Person redacts, so the missing permit is a strict NER failure.
+    let policy = policy(Mode::Redact, Action::Redact);
     let rules = Arc::new(rules(&policy, &source, Duration::from_secs(10), "cap"));
     let gate = InferenceGate::new(1, Duration::from_millis(50));
     let held = gate.acquire().await.unwrap();
@@ -230,7 +231,7 @@ async fn a_permit_wait_over_the_cap_is_a_guard_failure() {
     let error = out.unwrap().report.guard_error.expect("guard failure");
     assert_eq!(error.reason, GuardReason::DetectorFailed);
     assert_eq!(engine.calls.load(SeqCst), 0);
-    assert_eq!(req.messages.len(), 1, "the request is untouched");
+    assert_eq!(req.messages.len(), 1);
     drop(held);
     assert_eq!(gate.available(), 1);
 }

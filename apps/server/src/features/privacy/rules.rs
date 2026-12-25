@@ -152,7 +152,7 @@ impl RuleSet {
             return Ok(self.scan_text_uncached(text));
         }
         #[cfg(test)]
-        if text.contains("__force_privacy_ner_failure__") {
+        if !opts.regex_only && text.contains("__force_privacy_ner_failure__") {
             return Err(DetectorFailure {
                 detector: "ner",
                 reason: "timeout",

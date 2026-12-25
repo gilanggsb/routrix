@@ -12,7 +12,6 @@
 //! a value, so it can go to logs and request details as is.
 
 use std::fmt::Write as _;
-use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -167,10 +166,19 @@ pub fn check(
     rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<(), GuardError> {
-    check_until(original, redacted, map, policy, rules, known, None)
+    check_until(
+        original,
+        redacted,
+        map,
+        policy,
+        rules,
+        known,
+        ScanOpts::default(),
+    )
 }
 
-/// `check` with the request deadline for the model rescan.
+/// `check` with the scan options of the request: the deadline for the model rescan, and
+/// `regex_only` after a NER failure (the model is not asked again).
 pub fn check_until(
     original: &NormalizedChatRequest,
     redacted: &NormalizedChatRequest,
@@ -178,13 +186,13 @@ pub fn check_until(
     policy: &PrivacyPolicy,
     rules: &RuleSet,
     known: &KnownCredentials,
-    deadline: Option<Instant>,
+    opts: ScanOpts,
 ) -> Result<(), GuardError> {
     #[cfg(test)]
     forced_failure(redacted)?;
     check_render(redacted)?;
     check_tool_arguments(original, redacted)?;
-    check_rescan(redacted, policy, rules, known, deadline)?;
+    check_rescan(redacted, policy, rules, known, opts)?;
     check_roundtrip(original, redacted, map)
 }
 
@@ -252,11 +260,11 @@ fn check_rescan(
     policy: &PrivacyPolicy,
     rules: &RuleSet,
     known: &KnownCredentials,
-    deadline: Option<Instant>,
+    opts: ScanOpts,
 ) -> Result<(), GuardError> {
     let opts = ScanOpts {
-        deadline,
-        regex_only: !model_redacts(policy),
+        regex_only: opts.regex_only || !model_redacts(policy),
+        ..opts
     };
     let findings = try_scan_findings(redacted, rules, known, opts)
         .map_err(|_| GuardError::new("guard", GuardReason::DetectorFailed))?;

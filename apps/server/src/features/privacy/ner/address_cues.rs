@@ -16,7 +16,7 @@ use crate::features::privacy::{detector::Detector, pii::TextHit, types::Category
 /// Cue spans closer than this (in bytes, on one line) join into one address.
 const MAX_GAP_BYTES: usize = 24;
 const MAX_GAP_WORDS: usize = 3;
-const RULE_CUE: &str = "ner-address-cue";
+pub(super) const RULE_CUE: &str = "ner-address-cue";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
