@@ -110,7 +110,6 @@
 
 .cl-card {
   padding: 0;
-  overflow: hidden;
 }
 
 .cl-bar {
@@ -323,8 +322,7 @@
 }
 
 .cl-scroll {
-  max-height: 34rem;
-  overflow: auto;
+  min-width: 0;
 }
 
 .cl-tr {
@@ -518,10 +516,6 @@
     font-size: 1rem;
   }
 
-  .cl-scroll {
-    max-height: none;
-  }
-
   .cl-th {
     display: none;
   }
@@ -567,8 +561,10 @@
 .cl-sheet {
   display: flex;
   flex-direction: column;
+  position: sticky;
+  top: 1rem;
+  align-self: start;
   min-width: 0;
-  max-height: 34rem;
   padding-left: 1.5rem;
   border-left: 1px solid var(--rx-border);
 }
@@ -731,6 +727,7 @@
   }
 
   .cl-sheet {
+    position: static;
     margin-top: 1.25rem;
     padding: 1.25rem 0 0;
     border-top: 1px solid var(--rx-border);
