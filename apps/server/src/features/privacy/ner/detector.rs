@@ -2,7 +2,8 @@
 //!
 //! `scan` finds nothing (the infallible path never runs a model). `try_scan` runs the engine
 //! and fails with a `DetectorFailure` on a timeout or an engine error, which the pipeline turns
-//! into a guard failure that follows `onGuardFailure`. The time budget is checked between
+//! into a guard failure that follows `onGuardFailure`. The time budget (the request deadline,
+//! or the own budget without one) starts after the model is loaded and is checked between
 //! batches, so one scan overruns it by at most one batch.
 
 use std::{
@@ -20,13 +21,13 @@ use super::{
     labels::{self, classify},
 };
 use crate::features::privacy::{
-    detector::{Detector, DetectorFailure},
+    detector::{Detector, DetectorFailure, INFERENCE_BUDGET},
     pii::TextHit,
     types::Category,
 };
 
-/// Time one text may take, model load included.
-pub const DEFAULT_BUDGET: Duration = Duration::from_secs(10);
+/// Time one text may take when no request deadline is given. Model load is not counted.
+pub const DEFAULT_BUDGET: Duration = INFERENCE_BUDGET;
 /// Text this short has no name or address worth a model run.
 const MIN_TEXT_CHARS: usize = 4;
 
@@ -78,16 +79,21 @@ impl NerDetector {
         }
     }
 
-    fn run(&self, text: &str) -> Result<Vec<TextHit>, DetectorFailure> {
-        let deadline = Instant::now() + self.budget;
+    fn engine(&self) -> Result<Arc<dyn NerEngine>, DetectorFailure> {
+        self.source.engine().map_err(|e| match e {
+            SourceError::Unavailable => fail("model_unavailable"),
+            SourceError::LoadFailed => fail("model_load_failed"),
+        })
+    }
+
+    fn run(&self, text: &str, deadline: Option<Instant>) -> Result<Vec<TextHit>, DetectorFailure> {
         let chunks = chunk::chunks(text, MAX_WORDS, OVERLAP_WORDS);
         if chunks.is_empty() {
             return Ok(Vec::new());
         }
-        let engine = self.source.engine().map_err(|e| match e {
-            SourceError::Unavailable => fail("model_unavailable"),
-            SourceError::LoadFailed => fail("model_load_failed"),
-        })?;
+        // The clock starts after the load: a cold load never eats the inference budget.
+        let engine = self.engine()?;
+        let deadline = deadline.unwrap_or_else(|| Instant::now() + self.budget);
         let labels = labels::label_set();
         let mut found: Vec<Candidate> = Vec::new();
         for group in batch::plan(text, &chunks, BATCH_WORD_BUDGET) {
@@ -172,9 +178,19 @@ impl Detector for NerDetector {
         true
     }
     fn try_scan(&self, text: &str) -> Result<Vec<TextHit>, DetectorFailure> {
+        self.try_scan_until(text, None)
+    }
+    fn try_scan_until(
+        &self,
+        text: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<TextHit>, DetectorFailure> {
         if text.trim().chars().count() < MIN_TEXT_CHARS {
             return Ok(Vec::new());
         }
-        self.run(text)
+        self.run(text, deadline)
+    }
+    fn warm(&self) -> Result<(), DetectorFailure> {
+        self.engine().map(|_| ())
     }
 }

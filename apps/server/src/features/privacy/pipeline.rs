@@ -1,4 +1,6 @@
+use super::detector::ScanOpts;
 use super::guard::{self, GuardError, GuardReason};
+use super::inference_gate::InferenceGate;
 use super::known::{self, KnownCredentials};
 use super::policy::{self, PrivacyPolicy};
 use super::redact::{self, RedactionMap};
@@ -25,7 +27,21 @@ const INLINE_SCAN_MAX_BYTES: usize = 256 * 1024;
 /// - `LogOnly` findings stay untouched.
 /// - The shadow check runs only when nothing was redacted for real and at least one finding
 ///   is `LogOnly`. It redacts every finding on a copy and never changes the request.
+///
+/// A scan that runs the model first takes a permit from the shared inference gate, so only a
+/// few requests run the model at once. One 10 s deadline covers all its fields, the shadow
+/// pass and the guard rescan, and it starts after the model is loaded.
 pub async fn evaluate_request(
+    policy: &policy::PrivacyPolicy,
+    rules: std::sync::Arc<RuleSet>,
+    known: known::KnownCredentials,
+    req: &mut NormalizedChatRequest,
+) -> Option<RedactionOutcome> {
+    evaluate_with_gate(InferenceGate::global(), policy, rules, known, req).await
+}
+
+pub(super) async fn evaluate_with_gate(
+    gate: &InferenceGate,
     policy: &policy::PrivacyPolicy,
     rules: std::sync::Arc<RuleSet>,
     known: known::KnownCredentials,
@@ -41,6 +57,17 @@ pub async fn evaluate_request(
     if text_bytes <= INLINE_SCAN_MAX_BYTES && !rules.runs_inference() {
         return Some(run_pipeline(policy, &rules, &known, req, started));
     }
+    let permit = if rules.runs_inference() {
+        match gate.acquire().await {
+            Ok(permit) => Some(permit),
+            Err(_) => {
+                let error = GuardError::new("scan", GuardReason::DetectorFailed);
+                return Some(failed_outcome(policy.mode, error, started));
+            }
+        }
+    } else {
+        None
+    };
     // Move the request into the blocking task instead of cloning it, so image data
     // (up to the body limit) is not copied. `req` stays an empty shell until the
     // task returns; a join error leaves it empty, and its guard error makes the
@@ -48,7 +75,11 @@ pub async fn evaluate_request(
     let mut owned = std::mem::replace(req, empty_request());
     let owned_policy = policy.clone();
     let joined = tokio::task::spawn_blocking(move || {
-        let outcome = run_pipeline(&owned_policy, &rules, &known, &mut owned, started);
+        // The permit drops when the closure ends, also on a panic.
+        let _permit = permit;
+        #[cfg(test)]
+        force_blocking_panic(&owned);
+        let outcome = run_inferring(&owned_policy, &rules, &known, &mut owned, started);
         (owned, outcome)
     })
     .await;
@@ -63,6 +94,16 @@ pub async fn evaluate_request(
             started,
         ),
     })
+}
+
+/// Test hook: a request that contains the marker panics outside the guarded stages.
+#[cfg(test)]
+fn force_blocking_panic(req: &NormalizedChatRequest) {
+    let mut forced = false;
+    walk::walk_request(req, &mut |_, text| {
+        forced |= text.contains("__force_privacy_blocking_panic__");
+    });
+    assert!(!forced, "forced blocking panic");
 }
 
 fn empty_request() -> NormalizedChatRequest {
@@ -84,7 +125,26 @@ fn guarded<T>(stage: &'static str, work: impl FnOnce() -> T) -> Result<T, GuardE
         .map_err(|_| GuardError::new(stage, GuardReason::ScanPanic))
 }
 
-/// Scan, then block / redact / shadow-check. Never panics.
+/// Loads the model first, then starts the request deadline and runs the pipeline.
+fn run_inferring(
+    policy: &PrivacyPolicy,
+    rules: &RuleSet,
+    known: &KnownCredentials,
+    req: &mut NormalizedChatRequest,
+    started: std::time::Instant,
+) -> RedactionOutcome {
+    let deadline = match guarded("scan", || rules.begin_inference()) {
+        Ok(Ok(deadline)) => deadline,
+        Ok(Err(_)) => {
+            let error = GuardError::new("scan", GuardReason::DetectorFailed);
+            return failed_outcome(policy.mode, error, started);
+        }
+        Err(error) => return failed_outcome(policy.mode, error, started),
+    };
+    run_pipeline_until(policy, rules, known, req, started, deadline)
+}
+
+/// Scan, then block / redact / shadow-check, with no request deadline. Never panics.
 pub(super) fn run_pipeline(
     policy: &PrivacyPolicy,
     rules: &RuleSet,
@@ -92,7 +152,23 @@ pub(super) fn run_pipeline(
     req: &mut NormalizedChatRequest,
     started: std::time::Instant,
 ) -> RedactionOutcome {
-    let findings = match guarded("scan", || try_scan_all(req, rules, known)) {
+    run_pipeline_until(policy, rules, known, req, started, None)
+}
+
+/// `run_pipeline` where every model run stops at `deadline`.
+fn run_pipeline_until(
+    policy: &PrivacyPolicy,
+    rules: &RuleSet,
+    known: &KnownCredentials,
+    req: &mut NormalizedChatRequest,
+    started: std::time::Instant,
+    deadline: Option<std::time::Instant>,
+) -> RedactionOutcome {
+    let opts = ScanOpts {
+        deadline,
+        regex_only: false,
+    };
+    let findings = match guarded("scan", || try_scan_all(req, rules, known, opts)) {
         Ok(Ok(findings)) => findings,
         Ok(Err(_)) => {
             let error = GuardError::new("scan", GuardReason::DetectorFailed);
@@ -106,7 +182,7 @@ pub(super) fn run_pipeline(
     if report.blocked {
         return RedactionOutcome { report, map };
     }
-    match redact_and_check(req, &findings, policy, rules, known) {
+    match redact_and_check(req, &findings, policy, rules, known, deadline) {
         Ok(redacted_map) => {
             report.redacted = redacted_map.redacted_count();
             map = redacted_map;
@@ -117,7 +193,7 @@ pub(super) fn run_pipeline(
         }
     }
     if report.redacted == 0 && has_log_only(policy, &findings) {
-        report.shadow = Some(shadow_check(req, &findings, rules, known));
+        report.shadow = Some(shadow_check(req, &findings, rules, known, deadline));
     }
     RedactionOutcome { report, map }
 }
@@ -135,6 +211,7 @@ fn shadow_check(
     findings: &[Finding],
     rules: &RuleSet,
     known: &KnownCredentials,
+    deadline: Option<std::time::Instant>,
 ) -> Shadow {
     let shadow_policy = PrivacyPolicy {
         mode: policy::Mode::Redact,
@@ -145,7 +222,7 @@ fn shadow_check(
         ner: Default::default(),
     };
     let mut copy = req.clone();
-    match redact_and_check(&mut copy, findings, &shadow_policy, rules, known) {
+    match redact_and_check(&mut copy, findings, &shadow_policy, rules, known, deadline) {
         Ok(_) => Shadow {
             ok: true,
             error: None,
@@ -165,6 +242,7 @@ fn redact_and_check(
     policy: &policy::PrivacyPolicy,
     rules: &RuleSet,
     known: &known::KnownCredentials,
+    deadline: Option<std::time::Instant>,
 ) -> Result<RedactionMap, GuardError> {
     let wanted = findings
         .iter()
@@ -178,7 +256,7 @@ fn redact_and_check(
         return Ok(map);
     }
     guarded("guard", || {
-        guard::check(&original, req, &map, policy, rules, known)
+        guard::check_until(&original, req, &map, policy, rules, known, deadline)
     })??;
     Ok(map)
 }

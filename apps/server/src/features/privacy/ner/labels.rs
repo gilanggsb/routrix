@@ -5,7 +5,10 @@ use std::sync::Arc;
 use ner_engine::LabelSet;
 
 use super::config::NerThresholds;
-use crate::features::privacy::types::Category;
+use crate::features::privacy::{
+    policy::{Action, PrivacyPolicy},
+    types::{Category, FieldPath, Finding},
+};
 
 /// Words the model was trained on (chosen in the T1 spike).
 pub const LABEL_PERSON: &str = "person name";
@@ -16,6 +19,25 @@ pub const RULE_ADDRESS: &str = "ner-address";
 
 pub fn label_set() -> LabelSet {
     LabelSet::new([LABEL_PERSON, LABEL_ADDRESS])
+}
+
+/// True when a rule the model produces resolves to `redact` under `policy`. The guard rescan
+/// runs the model only then; the address cues need no model.
+pub fn model_redacts(policy: &PrivacyPolicy) -> bool {
+    [
+        (Category::Person, RULE_PERSON),
+        (Category::Address, RULE_ADDRESS),
+    ]
+    .into_iter()
+    .any(|(category, rule)| {
+        let finding = Finding {
+            category,
+            rule_id: Arc::from(rule),
+            field: FieldPath::new(),
+            range: 0..0,
+        };
+        policy.action_for_finding(&finding) == Some(Action::Redact)
+    })
 }
 
 /// Category and rule id of a model label whose score reaches the threshold of that label.

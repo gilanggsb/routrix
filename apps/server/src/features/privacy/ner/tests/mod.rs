@@ -5,6 +5,7 @@ mod archive_tests;
 mod detector_tests;
 mod download_tests;
 mod golden_tests;
+mod limit_tests;
 mod ruleset_tests;
 mod runtime_tests;
 mod server;

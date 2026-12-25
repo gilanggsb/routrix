@@ -12,10 +12,13 @@
 //! a value, so it can go to logs and request details as is.
 
 use std::fmt::Write as _;
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
+use super::detector::ScanOpts;
 use super::known::KnownCredentials;
+use super::ner::labels::model_redacts;
 use super::policy::{Action, PrivacyPolicy};
 use super::redact::{RedactionMap, add_system_hint};
 use super::types::{Category, FieldPath, Segment};
@@ -164,11 +167,24 @@ pub fn check(
     rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<(), GuardError> {
+    check_until(original, redacted, map, policy, rules, known, None)
+}
+
+/// `check` with the request deadline for the model rescan.
+pub fn check_until(
+    original: &NormalizedChatRequest,
+    redacted: &NormalizedChatRequest,
+    map: &RedactionMap,
+    policy: &PrivacyPolicy,
+    rules: &RuleSet,
+    known: &KnownCredentials,
+    deadline: Option<Instant>,
+) -> Result<(), GuardError> {
     #[cfg(test)]
     forced_failure(redacted)?;
     check_render(redacted)?;
     check_tool_arguments(original, redacted)?;
-    check_rescan(redacted, policy, rules, known)?;
+    check_rescan(redacted, policy, rules, known, deadline)?;
     check_roundtrip(original, redacted, map)
 }
 
@@ -229,14 +245,20 @@ fn check_tool_arguments(
     Ok(())
 }
 
-/// No finding of a redacted category may remain.
+/// No finding of a redacted category may remain. The model runs again only when a model rule
+/// resolves to `redact` for this policy; otherwise the rescan uses the regex detectors.
 fn check_rescan(
     redacted: &NormalizedChatRequest,
     policy: &PrivacyPolicy,
     rules: &RuleSet,
     known: &KnownCredentials,
+    deadline: Option<Instant>,
 ) -> Result<(), GuardError> {
-    let findings = try_scan_findings(redacted, rules, known)
+    let opts = ScanOpts {
+        deadline,
+        regex_only: !model_redacts(policy),
+    };
+    let findings = try_scan_findings(redacted, rules, known, opts)
         .map_err(|_| GuardError::new("guard", GuardReason::DetectorFailed))?;
     match findings
         .iter()

@@ -1,6 +1,7 @@
 mod cache;
 pub(crate) mod catalog;
 pub mod custom_rules;
+mod dedupe;
 pub(crate) mod detector;
 pub(crate) mod findings_api;
 mod findings_repo;
@@ -8,6 +9,7 @@ pub mod guard;
 pub(crate) mod handlers;
 pub mod heuristic;
 mod heuristic_prefix;
+mod inference_gate;
 pub mod key_override;
 pub mod known;
 pub mod ner;

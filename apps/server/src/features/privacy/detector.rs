@@ -13,11 +13,24 @@
 //! `onGuardFailure`.
 
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use super::catalog;
 use super::custom_rules::CompiledRules;
 use super::heuristic;
 use super::pii::{Detectors, TextHit};
+
+/// Time one request may spend in model inference, after the model is loaded.
+pub const INFERENCE_BUDGET: Duration = Duration::from_secs(10);
+
+/// How one scan runs. The default scans with every detector and no request deadline.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScanOpts {
+    /// The request deadline for model inference. `None`: a detector uses its own budget.
+    pub deadline: Option<Instant>,
+    /// Skip the fallible detectors (the model): regex detectors only, nothing cached.
+    pub regex_only: bool,
+}
 
 /// Why a fallible detector could not scan. Names only, never a value from the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +66,20 @@ pub trait Detector: Send + Sync {
     /// Hits in one string, or why the detector could not scan.
     fn try_scan(&self, text: &str) -> Result<Vec<TextHit>, DetectorFailure> {
         Ok(self.scan(text))
+    }
+
+    /// Like `try_scan`, but a model run stops at `deadline` when one is given.
+    fn try_scan_until(
+        &self,
+        text: &str,
+        _deadline: Option<Instant>,
+    ) -> Result<Vec<TextHit>, DetectorFailure> {
+        self.try_scan(text)
+    }
+
+    /// Loads what the detector needs (the model), so the request deadline starts after it.
+    fn warm(&self) -> Result<(), DetectorFailure> {
+        Ok(())
     }
 }
 

@@ -15,7 +15,7 @@ pub mod config;
 pub mod detector;
 mod download;
 mod job;
-mod labels;
+pub(crate) mod labels;
 pub mod manifest;
 mod retry;
 mod runtime;
