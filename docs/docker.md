@@ -366,7 +366,9 @@ services:
 
 The server also returns freed memory to the system (`malloc_trim`) after the daily pricing
 catalog sync, which parses a large file from models.dev. Without that, the sync alone left
-about 100 MB in RSS; now the server idles at about 25-30 MB after it.
+about 100 MB in RSS; now the server idles at about 25-30 MB after it. It does the same after
+each dashboard password check (login, password change, re-auth), because an Argon2id hash
+uses about 19 MiB. Without that, each login added about 38 MB that stayed in RSS.
 
 The variable only affects glibc. It does not change the optional NER model, which needs
 about 0.8 to 1.2 GB while loaded; see [NER performance](ner.md#performance-and-ram).
