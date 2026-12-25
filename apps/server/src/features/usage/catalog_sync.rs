@@ -223,6 +223,8 @@ impl PricingSyncCoordinator {
                 db.save_pricing_catalog_meta(&meta).await?;
             }
         }
+        // A full catalog body and its parse leave a large freed peak behind.
+        crate::shared::alloc::release_free_memory().await;
 
         Ok(PricingSyncStatus {
             enabled: config.enabled,
