@@ -2,6 +2,10 @@
 members = ["apps/server", "crates/ner-engine"]
 resolver = "3"
 
+# orp 1.0.0 with session options (prepacking, memory pattern, arena shrink). See vendor/orp/PATCHES.md.
+[patch.crates-io]
+orp = { path = "vendor/orp" }
+
 # Argon2id is slow without optimization; keep it fast in debug and test builds.
 [profile.dev.package.argon2]
 opt-level = 3

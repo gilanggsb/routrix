@@ -46,6 +46,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
 COPY apps/server apps/server
 COPY crates crates
+COPY vendor vendor
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS server
@@ -56,6 +57,7 @@ RUN apt-get update \
 # .cargo/config.toml points ORT_LIB_LOCATION at the stub so ort-sys never downloads ORT.
 COPY .cargo .cargo
 COPY crates/ner-engine/ort-stub crates/ner-engine/ort-stub
+COPY vendor vendor
 COPY --from=planner /src/recipe.json recipe.json
 # Keep /src/target in the image layer so BuildKit type=gha,mode=max exports it.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

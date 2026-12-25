@@ -406,6 +406,8 @@ Only `crates/ner-engine` depends on `gline-rs` and `ort` (pinned `ort = "=2.0.0-
 2. Bump `VERSION` in the manifest. A server with an older installed copy shows "Update available" and NER does nothing until the admin accepts the same confirm dialog.
 3. Run the golden test with the real files (see `crates/ner-engine/README.md`): `ROUTRIX_NER_DIR=<dir> cargo test -p server golden -- --ignored --nocapture`. It must keep F1 per label within 0.05 of the T1 baseline. Dependabot (cargo, weekly) flags new `gline-rs` and `ort` releases.
 
+`orp` is vendored in `vendor/orp/` (orp 1.0.0 plus session options for prepacking, memory pattern and arena shrink) and used through `[patch.crates-io]` in the root `Cargo.toml`, so Dependabot does not track it. When you upgrade `gline-rs`, check whether it needs a newer `orp`, then follow `vendor/orp/PATCHES.md` to port or drop the patch. The `Dockerfile` copies `vendor/` for this reason.
+
 ### False positives in code
 
 Long hashes (git SHAs, lockfile checksums), UUIDs, and base64 data often look like secrets. Mitigations: the `tokenRatio` filter, known noisy rules (for example `generic-api-key`) set to `log_only` by default, the allowlist of literals or regexes (always global, a key cannot override it), and `disabledRules` or `ruleActions` for one catalog rule.

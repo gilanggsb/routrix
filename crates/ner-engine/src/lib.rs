@@ -11,7 +11,7 @@ mod gliner;
 
 use std::{fmt, path::PathBuf};
 
-pub use gliner::GlinerEngine;
+pub use gliner::{GlinerConfig, GlinerEngine};
 
 /// Lowest score the engine reports. A caller applies its own, higher thresholds per label.
 pub const SCORE_FLOOR: f32 = 0.1;

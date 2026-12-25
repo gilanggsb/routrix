@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ner_engine::{EnginePaths, GlinerEngine, LabelSet, NerEngine};
+use ner_engine::{EnginePaths, GlinerConfig, GlinerEngine, LabelSet, NerEngine};
 
 struct Args {
     data_dir: PathBuf,
@@ -27,11 +27,13 @@ struct Args {
     sizes_kb: Vec<usize>,
     requests: usize,
     idle_secs: u64,
+    engine: GlinerConfig,
 }
 
 const USAGE: &str = "flags: --data-dir DIR (model.onnx, tokenizer.json, libonnxruntime*) \
 --batch N (chunks per engine call, default 8) --concurrency N (default 1) \
---sizes KB,KB (default 1,5,20,100) --requests N (default 20) --idle-secs N (default 60)";
+--sizes KB,KB (default 1,5,20,100) --requests N (default 20) --idle-secs N (default 60) \
+--threads N (default 4) --no-prepack --no-mem-pattern --arena-shrink";
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
@@ -41,17 +43,38 @@ fn parse_args() -> Result<Args, String> {
         sizes_kb: vec![1, 5, 20, 100],
         requests: 20,
         idle_secs: 60,
+        engine: GlinerConfig::default(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--no-prepack" => args.engine.prepacking = Some(false),
+            "--no-mem-pattern" => args.engine.memory_pattern = Some(false),
+            "--arena-shrink" => args.engine.arena_shrink = true,
+            _ => parse_valued(&mut args, &flag, &mut it)?,
+        }
+    }
+    if args.batch == 0 || args.concurrency == 0 || args.requests == 0 || args.engine.threads == 0 {
+        return Err("batch, concurrency, requests and threads must be at least 1".into());
+    }
+    Ok(args)
+}
+
+fn parse_valued(
+    args: &mut Args,
+    flag: &str,
+    it: &mut impl Iterator<Item = String>,
+) -> Result<(), String> {
+    {
         let value = it.next().ok_or(format!("{flag} needs a value\n{USAGE}"))?;
         let bad = |_| format!("bad value for {flag}: {value}");
-        match flag.as_str() {
+        match flag {
             "--data-dir" => args.data_dir = PathBuf::from(&value),
             "--batch" => args.batch = value.parse().map_err(bad)?,
             "--concurrency" => args.concurrency = value.parse().map_err(bad)?,
             "--requests" => args.requests = value.parse().map_err(bad)?,
             "--idle-secs" => args.idle_secs = value.parse().map_err(bad)?,
+            "--threads" => args.engine.threads = value.parse().map_err(bad)?,
             "--sizes" => {
                 args.sizes_kb = value
                     .split(',')
@@ -61,10 +84,7 @@ fn parse_args() -> Result<Args, String> {
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
         }
     }
-    if args.batch == 0 || args.concurrency == 0 || args.requests == 0 {
-        return Err("batch, concurrency and requests must be at least 1".into());
-    }
-    Ok(args)
+    Ok(())
 }
 
 fn find_ort_lib(dir: &std::path::Path) -> Option<PathBuf> {
@@ -152,7 +172,7 @@ fn main() {
         tokenizer: args.data_dir.join("tokenizer.json"),
     };
     let before = rss::current_mb();
-    let engine = GlinerEngine::load(&paths).expect("load failed");
+    let engine = GlinerEngine::load_with(&paths, &args.engine).expect("load failed");
     let labels = LabelSet::new(["person name", "full address"]);
     // Warm-up, not measured: first runs allocate the arenas.
     one_request(
@@ -162,10 +182,11 @@ fn main() {
         args.batch,
     );
     println!(
-        "RSS before load {before:.0} MB, after load and warm-up {:.0} MB (batch {}, idle {} s)",
+        "RSS before load {before:.0} MB, after load and warm-up {:.0} MB (batch {}, idle {} s, {:?})",
         rss::current_mb(),
         args.batch,
-        args.idle_secs
+        args.idle_secs,
+        args.engine
     );
     println!("| concurrency | size | requests | p50 | p95 | peak RSS | RSS after idle |");
     println!("|---|---|---|---|---|---|---|");
