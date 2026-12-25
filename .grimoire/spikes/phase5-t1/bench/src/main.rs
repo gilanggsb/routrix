@@ -93,7 +93,7 @@ fn peak_rss_mb() -> f64 {
 }
 
 fn chunk_text(words: usize) -> String {
-    let base = "Tolong rangkum email dari Pak Budi Santoso yang tinggal di Jl. Melati No. 5, RT 03/RW 07, Kota Bekasi tentang rapat proyek minggu depan dan siapkan daftar tugas untuk tim. ";
+    let base = "Tolong rangkum email dari Pak Budi Santoso yang tinggal di Jl. Melati No. 5, RT 03/RW 07, Kota Mekarjaya tentang rapat proyek minggu depan dan siapkan daftar tugas untuk tim. ";
     let mut s = String::new();
     while s.split_whitespace().count() < words {
         s.push_str(base);
@@ -130,7 +130,7 @@ fn long(dir: &str) {
     for max_len in [Some(512), None] {
         let (m, _) = load(dir, 4, max_len);
         let filler = "Ini adalah kalimat pengisi untuk menguji panjang teks. ".repeat(120);
-        let text = format!("Nama saya Budi Santoso. {filler} Kirim paket ke Siti Nurhaliza di Jl. Melati No. 5, Kota Bekasi.");
+        let text = format!("Nama saya Budi Santoso. {filler} Kirim paket ke Siti Nurhaliza di Jl. Melati No. 5, Kota Mekarjaya.");
         let t = Instant::now();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| spans_json(&m, &[&text], &["person", "address"])));
         let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -152,7 +152,7 @@ fn mt(dir: &str, n: usize) {
             let m = m.clone();
             s.spawn(move || {
                 for j in 0..10 {
-                    let txt = format!("Halo, saya Budi Santoso nomor {k}-{j}, alamat Jl. Melati No. 5, Kota Bekasi.");
+                    let txt = format!("Halo, saya Budi Santoso nomor {k}-{j}, alamat Jl. Melati No. 5, Kota Mekarjaya.");
                     let r = spans_json(&m, &[&txt], &["person", "address"]);
                     assert!(!r[0].is_empty());
                 }

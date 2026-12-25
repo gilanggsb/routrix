@@ -4,7 +4,7 @@ out = sys.argv[1]
 P, A = "person", "address"
 ID = [
  ("Tolong buatkan surat undangan rapat untuk Budi Santoso, kepala divisi keuangan.", [("Budi Santoso", P)]),
- ("Kirim paket ke Siti Nurhaliza, Jl. Melati No. 5, RT 03/RW 07, Kel. Jatiwaringin, Kec. Pondok Gede, Kota Bekasi, Jawa Barat 17111.", [("Siti Nurhaliza", P), ("Jl. Melati No. 5, RT 03/RW 07, Kel. Jatiwaringin, Kec. Pondok Gede, Kota Bekasi, Jawa Barat 17111", A)]),
+ ("Kirim paket ke Siti Nurhaliza, Jl. Melati No. 5, RT 03/RW 07, Kel. Sukamaju, Kec. Cempaka Indah, Kota Mekarjaya, Jawa Barat 40999.", [("Siti Nurhaliza", P), ("Jl. Melati No. 5, RT 03/RW 07, Kel. Sukamaju, Kec. Cempaka Indah, Kota Mekarjaya, Jawa Barat 40999", A)]),
  ("Pak Agus minta laporan penjualan bulan ini dikirim sebelum Jumat.", [("Agus", P)]),
  ("Ibu Ratna Dewi tinggal di Jalan Sudirman Kav. 52-53, Jakarta Selatan.", [("Ratna Dewi", P), ("Jalan Sudirman Kav. 52-53, Jakarta Selatan", A)]),
  ("Saya Made Wirawan dari Denpasar, mau tanya soal tagihan listrik.", [("Made Wirawan", P)]),
@@ -20,7 +20,7 @@ ID = [
  ("Kontrak sewa ruko di Jl. Pemuda No. 45, RT 01/RW 02, Kec. Genteng, Surabaya ditandatangani oleh Teguh Prasetyo.", [("Jl. Pemuda No. 45, RT 01/RW 02, Kec. Genteng, Surabaya", A), ("Teguh Prasetyo", P)]),
  ("Mas Rizky, tolong cek lagi kode di branch feature-login ya.", [("Rizky", P)]),
  ("Nyoman Sudarsana dan Ketut Arini akan hadir di pernikahan kami.", [("Nyoman Sudarsana", P), ("Ketut Arini", P)]),
- ("Kirim undangan ke Komplek Taman Harapan Indah Blok F/23, Kel. Pejuang, Kec. Medan Satria, Bekasi.", [("Komplek Taman Harapan Indah Blok F/23, Kel. Pejuang, Kec. Medan Satria, Bekasi", A)]),
+ ("Kirim undangan ke Komplek Taman Asri Blok F/23, Kel. Tunas Baru, Kec. Sumber Rejeki, Mekarjaya.", [("Komplek Taman Asri Blok F/23, Kel. Tunas Baru, Kec. Sumber Rejeki, Mekarjaya", A)]),
  ("Tolong buat CV untuk Putri Ayu Lestari, lulusan teknik informatika.", [("Putri Ayu Lestari", P)]),
  ("Rumah orang tua saya di Dusun Krajan RT 02/RW 01, Desa Sumbersari, Kec. Kencong, Kab. Jember.", [("Dusun Krajan RT 02/RW 01, Desa Sumbersari, Kec. Kencong, Kab. Jember", A)]),
  ("Saudara Fajar Nugroho dipanggil ke ruang HRD jam 10.", [("Fajar Nugroho", P)]),
