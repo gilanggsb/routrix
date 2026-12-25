@@ -25,6 +25,8 @@ use super::{
 use crate::features::privacy::detector::Detector;
 
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// An engine unused for this long, with no run in flight, is dropped (see `idle`).
+pub(super) const NER_IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
 const MODEL_FILE: &str = "model.onnx";
 const TOKENIZER_FILE: &str = "tokenizer.json";
 
@@ -53,10 +55,49 @@ pub(super) enum Loaded {
     Failed(Instant),
 }
 
-#[derive(Default)]
-pub(super) struct Slot(Mutex<Option<(String, Loaded)>>);
+/// The time source of the slot. A test swaps it for a fake clock.
+pub(super) type Clock = fn() -> Instant;
+
+pub(super) struct Slot {
+    state: Mutex<Option<(String, Loaded)>>,
+    last_use: Mutex<Instant>,
+    clock: Clock,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self::with_clock(Instant::now)
+    }
+}
 
 impl Slot {
+    pub(super) fn with_clock(clock: Clock) -> Self {
+        Self {
+            state: Mutex::new(None),
+            last_use: Mutex::new(clock()),
+            clock,
+        }
+    }
+
+    fn touch(&self) {
+        *self.last_use.lock().unwrap_or_else(|e| e.into_inner()) = (self.clock)();
+    }
+
+    /// Drops the engine when it has been idle for `NER_IDLE_UNLOAD` and nothing else holds it.
+    /// Takes the slot lock, so call it off the async workers. Returns true when it unloaded.
+    pub(super) fn unload_idle(&self) -> bool {
+        let mut slot = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let last = *self.last_use.lock().unwrap_or_else(|e| e.into_inner());
+        let idle = (self.clock)().saturating_duration_since(last) >= NER_IDLE_UNLOAD;
+        match &*slot {
+            Some((_, Loaded::Engine(engine))) if idle && Arc::strong_count(engine) == 1 => {
+                *slot = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The engine for `key`, loading it with `load` when the slot holds another key, nothing,
     /// or an old failure. The lock is held during the load, so one load runs at a time.
     pub(super) fn get(
@@ -64,7 +105,8 @@ impl Slot {
         key: &str,
         load: impl FnOnce() -> Result<Arc<dyn NerEngine>, SourceError>,
     ) -> Result<Arc<dyn NerEngine>, SourceError> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.touch();
         match &*slot {
             Some((k, Loaded::Engine(engine))) if k == key => return Ok(engine.clone()),
             Some((k, Loaded::Failed(at))) if k == key && at.elapsed() < RETRY_AFTER => {
@@ -72,6 +114,8 @@ impl Slot {
             }
             _ => {}
         }
+        // A new version never sits next to the old model: free it before the load.
+        *slot = None;
         match load() {
             Ok(engine) => {
                 *slot = Some((key.to_owned(), Loaded::Engine(engine.clone())));
@@ -85,7 +129,7 @@ impl Slot {
     }
 
     pub(super) fn clear(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -177,6 +221,12 @@ impl NerManager {
     /// Replaces the engine loader, so a test never loads the real model.
     pub(super) fn with_loader(mut self, loader: LoadFn) -> Self {
         self.loader = loader;
+        self
+    }
+
+    /// Replaces the slot clock, so a test moves time by hand.
+    pub(super) fn with_clock(mut self, clock: Clock) -> Self {
+        self.engine = Slot::with_clock(clock);
         self
     }
 }

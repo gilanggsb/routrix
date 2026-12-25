@@ -14,6 +14,7 @@ mod chunk;
 pub mod config;
 pub mod detector;
 mod download;
+mod idle;
 mod job;
 pub(crate) mod labels;
 pub mod manifest;
@@ -138,6 +139,11 @@ impl NerManager {
 
     pub fn status(&self) -> Status {
         lock(&self.shared).status.clone()
+    }
+
+    /// Starts the background check that unloads an idle engine. Needs a tokio runtime.
+    pub fn spawn_idle_unload(self: &Arc<Self>) {
+        idle::spawn(self);
     }
 
     /// Path of an installed file, only when the install is ready (for the T5 engine).
