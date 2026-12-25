@@ -373,20 +373,15 @@ NPWP can be added with its format pattern. Bank account numbers have no reliable
 
 ### Names and addresses (optional NER)
 
-Status: shipped in phase 5. Off by default. It adds the categories `person` and `address` (placeholders `<RTX_PERSON_n>` and `<RTX_ADDRESS_n>`), default action `log_only` in every preset, including Recommended. NER is a global setting only: there is no per-key switch, but the per-key category actions for `person` and `address` still apply. Code: `apps/server/src/features/privacy/ner/` and `crates/ner-engine/`.
+Status: shipped in phase 5. Off by default. It adds the categories `person` and `address` (placeholders `<RTX_PERSON_n>` and `<RTX_ADDRESS_n>`), default action `log_only` in every preset, including Recommended. NER is a global setting only: there is no per-key switch, but the per-key category actions for `person` and `address` still apply. Full guide: [ner.md](ner.md).
 
-- **Model:** `knowledgator/gliner-pii-base-v1.0` (int8, Apache-2.0) through `gline-rs` and ONNX Runtime 1.20.1. It is not bundled. The admin turns NER on in the Privacy page, reads the confirm dialog, and Routrix downloads it once. Prompt text stays on the server.
-- **Download:** model, tokenizer and the ONNX Runtime library for this platform, about 222 MB in the dialog fallback (the dialog shows the exact size from the manifest) and about 240 MB on disk. Every file has a pinned HTTPS URL, size and SHA-256. A wrong hash removes the file and marks the install failed. A network error, a 5xx reply or a connection that ends early is retried up to 3 times (after 1 s, 4 s and 10 s). A retry resumes with an HTTP `Range` request after re-hashing the part already on disk; a server that does not answer `206` with a matching `Content-Range` gets a fresh download. A 4xx reply, a wrong hash or a file over the pinned size is not retried. A server restart drops the partial file.
-- **Platforms:** macOS arm64, Linux x86_64, Linux aarch64. There is no musl build (the Docker runtime image is glibc). Elsewhere NER shows as unavailable.
-- **Cost:** about 0.8 GB RAM while the model is loaded and up to about 1.2 GB under load (2 scans at a time), measured on macOS arm64 in a release build (see Performance, NER). Load time is under 1 s. A scan takes about 1 to 1.5 s per 5 KB of text. Text is split by sentence into chunks of at most about 60 words. A request has one 10 s inference budget (model load not counted). A timeout, a load failure, or a model error never removes the regex protection, see NER failure below.
-- **Idle unload:** the model is dropped after 15 minutes without a scan and with no run in flight (a check runs every 60 s). The next scan loads it again (under 1 s, outside the request deadline). A new model version frees the old one before it loads.
-- **NER failure:** on a timeout, a model load failure, a model error, or a permit wait over the cap, Routrix rescans the same text without the model (regex detectors and address cues) and uses that result. The result is never cached, the request detail gets `nerPartial: true`, and a daily counter in `privacyNerPartialDaily` (`day`, `apiKeyId`, `count`) counts it. The Usage table shows a "NER partial" badge. What happens next depends on the effective policy of the request (key override, `ruleActions`, category):
-  - **Best effort:** every NER rule id (`ner-person`, `ner-address`, `ner-address-cue`) resolves to `log_only` or off. The request continues with the regex result.
-  - **Strict:** a NER rule resolves to `redact` or `block`. `onGuardFailure` decides: `fail_closed` rejects the request (`privacy_internal_error`, `guardError` `scan/detector_failed`); `fail_open` sends the body already protected by the regex detectors, never the original. A regex `block` finding (for example a credential) still blocks in both cases.
-- **Thresholds:** one per label, `ner.thresholds.person` (default 0.5) and `ner.thresholds.address` (default 0.3). The server accepts 0.1 to 1.0 and the Privacy page limits the sliders to 0.10 to 0.95. Addresses need the lower default because Indonesian addresses score low.
-- **Address cues:** Indonesian address patterns (Jl., Jalan, Gg., RT/RW, Kel., Kec., Kab., Kota, 5-digit postal code) work as soon as `ner.enabled` is true, even before the model is downloaded. A span needs a strong cue, so "Kota Bekasi" alone is not an address.
-- **Quality (T1 spike, 60-line set written for the spike, may be overfit):** F1 Indonesian 0.90 person and 0.75 address (0.84 with cues), English 0.96 and 0.92.
+- **Model:** `knowledgator/gliner-pii-base-v1.0` (int8, Apache-2.0) through `gline-rs` and ONNX Runtime 1.20.1. It is not bundled. The admin turns NER on in the Privacy page, reads the confirm dialog, and Routrix downloads it once (pinned URLs, sizes and SHA-256). Prompt text stays on the server.
+- **Platforms:** macOS arm64, Linux x86_64, Linux aarch64 (glibc, no musl). Elsewhere the state is `unavailable`.
+- **Failure:** on a timeout, a load failure, a model error, or a permit wait over the cap, Routrix rescans without the model (regex detectors and address cues). The result is never cached and the request gets `nerPartial: true`. Best effort continues with the regex result. Strict policies follow `onGuardFailure`: `fail_closed` rejects, `fail_open` sends the regex-protected body, never the original. A regex `block` finding still blocks. Details: [ner.md](ner.md#when-ner-fails).
+- **Thresholds:** `ner.thresholds.person` (default 0.5) and `ner.thresholds.address` (default 0.3).
 - **Merge:** NER findings rank below catalog and custom rules, equal to the heuristic, and above the PII patterns.
+- **API:** `GET`, `POST` (202, or 409) and `DELETE` on `/api/privacy/ner`. States: `not_installed`, `downloading`, `verifying`, `ready`, `update_available`, `failed`, `unavailable`.
+- **Cost:** about 0.8 GB RAM per loaded scan and about 1.2 GB under load (macOS arm64 only). See [Performance, NER](#ner).
 
 Settings (inside `privacyFirewall`):
 
@@ -394,23 +389,7 @@ Settings (inside `privacyFirewall`):
 {"ner": {"enabled": true, "thresholds": {"person": 0.5, "address": 0.3}}}
 ```
 
-API (dashboard session, mutations need CSRF):
-
-- `GET /api/privacy/ner`: status, one of `not_installed`, `downloading` (bytes and total), `verifying`, `ready`, `failed` (reason).
-- `POST /api/privacy/ner` with `{"confirm": true}`: starts the download (202). It returns 409 if a download runs, the model is installed, or the platform is unsupported.
-- `DELETE /api/privacy/ner`: cancels a running download, or removes the installed files.
-
-Remove the model with the Remove button on the Privacy page or `DELETE /api/privacy/ner`. Files live under `<data dir>/ner/files/`.
-
-#### Upgrading `gline-rs`, `ort` or the model
-
-Only `crates/ner-engine` depends on `gline-rs` and `ort` (pinned `ort = "=2.0.0-rc.9"` by `gline-rs` 1.1.0), so an upgrade touches that crate and the manifest in `apps/server/src/features/privacy/ner/manifest.rs`:
-
-1. Change the crate version, or the manifest entries (URL, revision, size, SHA-256; for ONNX Runtime also the SHA-256 of the extracted library per platform, and `ENGINE_API`).
-2. Bump `VERSION` in the manifest. A server with an older installed copy shows "Update available" and NER does nothing until the admin accepts the same confirm dialog.
-3. Run the golden test with the real files (see `crates/ner-engine/README.md`): `ROUTRIX_NER_DIR=<dir> cargo test -p server golden -- --ignored --nocapture`. It must keep F1 per label within 0.05 of the T1 baseline. Dependabot (cargo, weekly) flags new `gline-rs` and `ort` releases.
-
-`orp` is vendored in `vendor/orp/` (orp 1.0.0 plus session options for prepacking, memory pattern and arena shrink) and used through `[patch.crates-io]` in the root `Cargo.toml`, so Dependabot does not track it. When you upgrade `gline-rs`, check whether it needs a newer `orp`, then follow `vendor/orp/PATCHES.md` to port or drop the patch. The `Dockerfile` copies `vendor/` for this reason.
+Download hosts and timeouts, RAM numbers, address cues, quality, troubleshooting, and the upgrade steps for `gline-rs`, `ort` and the model are in [ner.md](ner.md).
 
 ### False positives in code
 
@@ -488,7 +467,7 @@ If the stored policy cannot be read or is invalid, Routrix rejects gateway reque
 
 | Side | Check | On failure |
 | --- | --- | --- |
-| Request | The rendered request parses; a rescan finds zero findings | `fail_closed` (default): reject with `privacy_internal_error`. `fail_open`: send the original, only if the policy allows it. A NER failure is the exception: `fail_open` sends the regex-protected body, never the original (see NER failure) |
+| Request | The rendered request parses; a rescan finds zero findings | `fail_closed` (default): reject with `privacy_internal_error`. `fail_open`: send the original, only if the policy allows it. A NER failure is the exception: `fail_open` sends the regex-protected body, never the original (see [NER failure](ner.md#when-ner-fails)) |
 | Request | Round-trip identity: `restore(redact(x)) == x` | Same as above |
 | Response | The client JSON stays valid after restore | Send the placeholder version, record the error |
 | Response | Tool arguments that were valid before restore stay valid after it | Send the arguments with placeholders, record the error |
@@ -570,13 +549,11 @@ More on CPU and latency:
 
 ### NER
 
-Optional NER (see Names and addresses) has its own limits:
+Optional NER has its own limits. Full table and measurements: [ner.md](ner.md#performance-and-ram).
 
-- **Concurrency:** at most 2 model runs at the same time. Other scans wait for a permit.
-- **Deadline:** one 10 s budget per request, shared by all its chunks and by the permit wait.
-- **Best effort:** if the budget runs out, Routrix keeps the regex result and marks the request `nerPartial` (see NER failure).
-- **RAM:** about 0.8 GB while the model is loaded, up to about 1.2 GB with 2 scans at a time.
-- **Latency:** about 1 to 1.5 s per 5 KB of text, longer for larger text (roughly linear).
+- **Concurrency:** at most 2 model runs at the same time, shared by gateway requests and Test text. Other scans wait up to 30 s for a permit.
+- **Deadline:** one 10 s budget per request, shared by all its chunks. If it runs out, Routrix keeps the regex result and marks the request `nerPartial` (see Names and addresses).
+- **RAM and latency:** about 0.8 GB per loaded scan, up to about 1.2 GB under load. About 1.3 s for 5 KB, about 7 s for 30 KB, and 50 KB or more falls back to regex. Measured on macOS arm64 in a release build only.
 - **Idle unload:** the model is freed after 15 minutes without a scan, and the next scan loads it again.
 
 ### Logs
@@ -623,7 +600,7 @@ Detection ships first, so false-positive data comes from real traffic before any
 | 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and Test text. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
 | 3b. Secret catalog (done) | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken, `FilterExpr` evaluator (Rust subset), per-message cache, rule controls (`disabledRules`, `allowlist`, `ruleActions`), Make custom rule on catalog findings. Plan: `.grimoire/plans/20261222-04-privacy-firewall-phase3b.md` | 1,766-case suite in CI (all Matches found, 24 NoMatch hits left in 10 log-only rules), 100 KB debug budget test, release benchmark |
 | 4. Per-key policy and Privacy page (done) | Schema v9 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job, `onGuardFailure` (`fail_open`) for guard failures, `GET /api/privacy/findings`. Plan: `.grimoire/plans/20261223-02-privacy-firewall-phase4.md` | Migration and import tests, Findings tab reads only aggregate tables |
-| 5. Optional NER and tuning (done) | `Detector` trait, categories `person` and `address`, optional GLiNER NER through `crates/ner-engine` (downloaded model, manifest, thresholds, Indonesian address cues), Privacy page NER section, loose placeholder matching, noisy-rule shortcut in Findings. Plan: `.grimoire/plans/20261224-01-privacy-firewall-phase5.md` | Golden test with the real model (F1 Indonesian 0.90 person, 0.84 address with cues), RAM and latency measured on macOS arm64 and Linux aarch64 |
+| 5. Optional NER and tuning (done) | `Detector` trait, categories `person` and `address`, optional GLiNER NER through `crates/ner-engine` (downloaded model, manifest, thresholds, Indonesian address cues), Privacy page NER section, loose placeholder matching, noisy-rule shortcut in Findings. Plan: `.grimoire/plans/20261224-01-privacy-firewall-phase5.md` | Golden test with the real model (F1 Indonesian 0.90 person, 0.84 address with cues), RAM and latency measured on macOS arm64 only (Linux not measured) |
 
 Phase 4 closed these leftovers:
 
