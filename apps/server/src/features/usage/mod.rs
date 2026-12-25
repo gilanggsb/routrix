@@ -1,10 +1,13 @@
 pub(crate) mod breakdown_repo;
+pub(crate) mod catalog_parse;
 pub(crate) mod catalog_sync;
 pub(crate) mod context_windows;
 pub(crate) mod handlers;
 pub(crate) mod key_usage;
 pub(crate) mod pricing;
+pub(crate) mod pricing_cache;
 pub(crate) mod pricing_catalog;
+pub(crate) mod pricing_resolve;
 pub(crate) mod repo;
 pub(crate) mod stream;
 

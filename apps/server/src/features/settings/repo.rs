@@ -1,4 +1,9 @@
-use std::{fs, path::Path, sync::atomic::Ordering, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use serde_json::{Map, Value};
 use sqlx::{
@@ -160,6 +165,7 @@ impl Database {
             db_path: source.to_path_buf(),
             backups_dir: self.backups_dir.clone(),
             pool: snapshot_pool,
+            pricing_cache: Arc::default(),
         };
         let exported = async {
             if snapshot_db.schema_version().await? != SCHEMA_VERSION {

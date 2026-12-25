@@ -1,3 +1,4 @@
+pub mod alloc;
 pub mod console_log;
 pub mod db_core;
 pub mod http;

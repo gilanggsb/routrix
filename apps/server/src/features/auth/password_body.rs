@@ -4,6 +4,7 @@ use axum::{body::to_bytes, extract::Request};
 use ring::rand::SystemRandom;
 use serde_json::{Map, Value};
 
+use crate::shared::alloc::release_free_memory_blocking;
 use crate::shared::http::{ApiError, MAX_LOGIN_BODY_BYTES, ProductionState, require_json};
 
 use super::{AuthConfig, AuthError, MAX_SECRET_BYTES, config_codec::validate_new_password};
@@ -146,7 +147,9 @@ pub(super) async fn verify_password_bounded(
     let config = state.config()?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        config.verify_password(&candidate)
+        let verified = config.verify_password(&candidate);
+        release_free_memory_blocking();
+        verified
     })
     .await
     .map_err(|_| ApiError::Unavailable)?
@@ -166,7 +169,9 @@ pub(super) async fn change_password_bounded(
     let live = state.config()?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        AuthConfig::change_password(&auth_path, &new_password, &SystemRandom::new())
+        let changed = AuthConfig::change_password(&auth_path, &new_password, &SystemRandom::new());
+        release_free_memory_blocking();
+        changed
     })
     .await
     .map_err(|_| ApiError::Unavailable)?
@@ -192,7 +197,10 @@ pub(super) async fn upgrade_password_hash_best_effort(state: &ProductionState, p
     };
     let upgraded = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        AuthConfig::upgrade_password_hash(&auth_path, &password, &SystemRandom::new())
+        let upgraded =
+            AuthConfig::upgrade_password_hash(&auth_path, &password, &SystemRandom::new());
+        release_free_memory_blocking();
+        upgraded
     })
     .await;
     if let Ok(Ok(config)) = upgraded {

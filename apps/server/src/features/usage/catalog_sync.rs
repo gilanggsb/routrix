@@ -19,9 +19,8 @@ use crate::shared::{
 };
 
 use super::{
-    context_windows::parse_context_windows,
+    catalog_parse::parse_catalog,
     pricing::{PRICING_CATALOG_KV_SCOPE, PRICING_CATALOG_RATES_KEY},
-    pricing_catalog::strip_vendor_prefix,
 };
 
 pub(crate) const PRICING_CATALOG_META_KEY: &str = "meta";
@@ -190,33 +189,31 @@ impl PricingSyncCoordinator {
                 db.save_pricing_catalog_meta(&meta).await?;
                 backfilled_rows = db.backfill_zero_usage_costs().await.unwrap_or(0);
             }
-            Ok(resp) if resp.status == StatusCode::OK => {
-                match parse_models_dev_catalog(&resp.body) {
-                    Ok(rates) => {
-                        let next_etag = resp
-                            .headers
-                            .get("etag")
-                            .and_then(|v| v.to_str().ok())
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned);
-                        meta = PricingCatalogMeta {
-                            etag: next_etag.or(meta.etag),
-                            last_synced_at: Some(now_iso),
-                            model_count: rates.len(),
-                            last_error: None,
-                        };
-                        db.save_context_windows(&parse_context_windows(&resp.body))
-                            .await?;
-                        db.save_pricing_catalog(&rates, &meta).await?;
-                        backfilled_rows = db.backfill_zero_usage_costs().await.unwrap_or(0);
-                    }
-                    Err(err) => {
-                        meta.last_error = Some(err);
-                        db.save_pricing_catalog_meta(&meta).await?;
-                    }
+            Ok(resp) if resp.status == StatusCode::OK => match parse_catalog(&resp.body) {
+                Ok(catalog) => {
+                    let rates = catalog.rates;
+                    let next_etag = resp
+                        .headers
+                        .get("etag")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    meta = PricingCatalogMeta {
+                        etag: next_etag.or(meta.etag),
+                        last_synced_at: Some(now_iso),
+                        model_count: rates.len(),
+                        last_error: None,
+                    };
+                    db.save_context_windows(&catalog.context_windows).await?;
+                    db.save_pricing_catalog(&rates, &meta).await?;
+                    backfilled_rows = db.backfill_zero_usage_costs().await.unwrap_or(0);
                 }
-            }
+                Err(err) => {
+                    meta.last_error = Some(err);
+                    db.save_pricing_catalog_meta(&meta).await?;
+                }
+            },
             Ok(resp) => {
                 meta.last_error = Some(format!("upstream returned HTTP {}", resp.status.as_u16()));
                 db.save_pricing_catalog_meta(&meta).await?;
@@ -226,6 +223,8 @@ impl PricingSyncCoordinator {
                 db.save_pricing_catalog_meta(&meta).await?;
             }
         }
+        // A full catalog body and its parse leave a large freed peak behind.
+        crate::shared::alloc::release_free_memory().await;
 
         Ok(PricingSyncStatus {
             enabled: config.enabled,
@@ -290,62 +289,12 @@ pub(crate) struct PricingCatalogMeta {
     pub last_error: Option<String>,
 }
 
-/// Parses a `models.dev/api.json` payload into a slim `{key -> PricingRate}` map.
-/// Invalid or negative entries are skipped; a non-object root returns an error.
+/// Slim `{key -> PricingRate}` map of a `models.dev/api.json` payload.
+#[cfg(test)]
 pub(crate) fn parse_models_dev_catalog(
     raw: &[u8],
 ) -> Result<BTreeMap<String, PricingRate>, String> {
-    let parsed: Value =
-        serde_json::from_slice(raw).map_err(|_| "catalog response is not valid JSON".to_owned())?;
-    let Some(root) = parsed.as_object() else {
-        return Err("catalog root must be a JSON object".to_owned());
-    };
-    let mut rates = BTreeMap::new();
-    for (provider_id, provider_val) in root {
-        let Some(models) = provider_val.get("models").and_then(Value::as_object) else {
-            continue;
-        };
-        let prov_lower = provider_id.trim().to_ascii_lowercase();
-        if prov_lower.is_empty() {
-            continue;
-        }
-        for (model_id, model_val) in models {
-            let Some(rate) = parse_models_dev_cost(model_val.get("cost")) else {
-                continue;
-            };
-            let model_lower = model_id.trim().to_ascii_lowercase();
-            if model_lower.is_empty() {
-                continue;
-            }
-            rates.insert(format!("{prov_lower}/{model_lower}"), rate);
-            let base_lower = strip_vendor_prefix(&model_lower).to_owned();
-            if !base_lower.is_empty() {
-                rates.entry(base_lower).or_insert(rate);
-            }
-        }
-    }
-    Ok(rates)
-}
-
-fn parse_models_dev_cost(cost: Option<&Value>) -> Option<PricingRate> {
-    let obj = cost?.as_object()?;
-    let input = obj
-        .get("input")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)?;
-    let output = obj
-        .get("output")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)?;
-    let cached = obj
-        .get("cache_read")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0);
-    Some(PricingRate {
-        input,
-        output,
-        cached,
-    })
+    parse_catalog(raw).map(|catalog| catalog.rates)
 }
 
 fn encode_slim_rates(rates: &BTreeMap<String, PricingRate>) -> Result<String, DbError> {
@@ -384,6 +333,7 @@ impl Database {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        self.pricing_cache.invalidate();
         self.enforce_sidecar_modes()?;
         Ok(())
     }
