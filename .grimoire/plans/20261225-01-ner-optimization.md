@@ -58,7 +58,7 @@ Correctness and safety:
 
 ## Tasks (all CODER: native)
 
-### [ ] O1. Benchmark harness and baseline
+### [x] O1. Benchmark harness and baseline
 - Goal: repeatable RAM and latency numbers in release, to choose O3 settings and verify everything.
 - Files: `crates/ner-engine/examples/ner_bench.rs`, `crates/ner-engine/README.md`.
 - How: loads the installed model from a data dir; sizes 1/5/20/100 KB, concurrency 1/2/4/10/20 (bench-side
@@ -93,7 +93,7 @@ Notes: peak RSS is sampled every 50 ms with `ps`, so it varies by a few hundred 
 while the model is still loaded. Use the 789 MB "after load" figure as the floor on this machine.
 The `--threads` flag is not implemented: `gliner.rs` fixes `THREADS = 4` (O2/O3 will expose it).
 
-### [ ] O2. Patched orp session options
+### [x] O2. Patched orp session options
 - Goal: control ORT memory options that orp hides.
 - Files: `vendor/orp/` (copy of orp 1.0.0 with its license), root `Cargo.toml` `[patch.crates-io] orp`,
   `crates/ner-engine/src/gliner.rs`, `deny.toml` if needed, `docs/privacy-firewall.md` (upgrade notes).
@@ -150,7 +150,7 @@ compression drop in this run.
   2 threads was 18 to 20 % slower at c1.
 - Single-request latency vs baseline: c1 5 KB 1242 vs 1328 ms (-6 %), c1 20 KB 4814 vs 5180 ms (-7 %). Within +15 %.
 
-### [ ] O4. Concurrency limit and per-request deadline
+### [x] O4. Concurrency limit and per-request deadline
 - Goal: bounded parallel inference; one deadline per request; cold load outside it.
 - Files: `privacy/pipeline.rs`, `privacy/scan.rs`, `privacy/detector.rs` (deadline param), `ner/detector.rs`,
   `ner/runtime.rs`, `privacy/guard.rs`, tests.
@@ -163,7 +163,7 @@ compression drop in this run.
 - Acceptance: stub-engine tests: never more than N concurrent infers; deadline shared across fields; load not
   counted; wait cap; rescan calls the engine only in the redact case; no permit leak on panic.
 
-### [ ] O5. Safe failure: regex fallback and best effort
+### [x] O5. Safe failure: regex fallback and best effort
 - Goal: a NER failure never removes regex protection, and never breaks log-only users.
 - Files: `privacy/pipeline.rs`, `privacy/scan.rs`, `privacy/rules.rs`, `privacy/report.rs`, request detail types,
   frontend request detail (small badge), tests, docs.
@@ -178,7 +178,7 @@ compression drop in this run.
 - Acceptance: tests for best effort (per-key override and ruleActions cases), strict fail_closed, strict fail_open
   forwards the regex-protected body, partial never cached, credentials still blocked when NER fails; docs updated.
 
-### [ ] O6. Idle unload
+### [x] O6. Idle unload
 - Goal: free model RAM when NER is idle.
 - Files: `privacy/ner/runtime.rs`, tests.
 - How: drop the engine after 15 minutes without an infer and with no in-flight `Arc`. Check on a background tick;
@@ -186,7 +186,7 @@ compression drop in this run.
   A load failure after an unload does not reject requests: O4 keeps load outside the deadline and O5 falls back.
 - Acceptance: fake-clock tests (unload, in-flight keeps it, version swap keeps one model); O1 shows RSS near idle.
 
-### [ ] O7. Test text runs NER
+### [x] O7. Test text runs NER
 - Goal: the preview matches the gateway.
 - Files: `privacy/handlers.rs`, a helper next to `scan_preview`, api tests, Test text UI (busy/error state).
 - How: when the rule set runs inference, `try_acquire` the shared semaphore (busy → "NER busy, try again"),

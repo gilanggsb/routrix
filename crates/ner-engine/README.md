@@ -7,7 +7,7 @@ and the download manifest (`apps/server/src/features/privacy/ner/manifest.rs`) o
 ## Upgrading
 
 Change this crate and the manifest, bump the manifest `VERSION`, then run the golden test below.
-Steps and platform facts are in `docs/privacy-firewall.md` (section "Names and addresses").
+Steps and platform facts are in [docs/ner.md](../../docs/ner.md#upgrading-gline-rs-ort-or-the-model).
 
 ## Offline builds
 
@@ -58,30 +58,52 @@ Flags: `--data-dir` (model.onnx, tokenizer.json, libonnxruntime*), `--batch` (ch
 (wait after the last size, then print the RSS; 60, use 0 to skip). The bench prints RSS and macOS
 `phys_footprint`. Run one invocation per table row and never run two at once.
 
-## Memory settings (O3, balanced profile)
+## Engine config
 
-The server uses: intra threads = cores / 2 (clamped 1 to 4), memory pattern off, arena shrink per run,
-prepacking on, token-budget batches of 480 padded words. Median of 2 runs, release, 8-core arm64 Mac
-(c1 = concurrency 1, 10 requests each, peak RSS varies by a few hundred MB):
+The server loads the engine with the balanced profile (`engine_config()` in
+`apps/server/src/features/privacy/ner/runtime.rs`): memory pattern off, arena shrink after every
+run, prepacking on (ONNX Runtime default), intra-op threads = cores / 2 clamped to 1..4
+(`intra_threads()` in `ner/config.rs`; 2 is `NER_CONCURRENCY_LIMIT`). Chunks go to the engine in
+token-budget batches of 480 padded words, longest first. User-facing behavior (limits, states,
+failures, troubleshooting) lives in [`docs/ner.md`](../../docs/ner.md); this README does not repeat it.
 
-| variant | c1 5 KB p50 / p95 | c2 5 KB p50 | c1 20 KB p50 | peak RSS c1 5 KB (footprint) | peak RSS c2 5 KB | after load |
-|---|---|---|---|---|---|---|
-| baseline (fixed 8, 4 threads) | 1328 / 1987 ms | 2378 ms | 5180 ms | 1190 (1054) MB | 1368 MB | 780 MB |
-| budget 480 | 1267 / 1446 ms | 2308 ms | 4952 ms | 1342 (1190) MB | 1349 MB | 778 MB |
-| budget 240 | 1166 / 1330 ms | 2306 ms | 4740 ms | 882 (728) MB | 1012 MB | 680 MB |
-| budget 960 | 1420 / 1570 ms | 2622 ms | 5450 ms | 1332 (1179) MB | 1928 MB | 1072 MB |
-| memory pattern off | 1335 / 1444 ms | 2446 ms | 5244 ms | 822 (668) MB | 1022 MB | 772 MB |
-| prepacking off | 1600 / 2178 ms | 2652 ms | 5740 ms | 1146 (1000) MB | 1229 MB | 754 MB |
-| arena shrink | 1304 / 1425 ms | 2362 ms | 5195 ms | 1252 (1099) MB | 1710 MB | 758 MB |
-| 2 threads | 1572 / 1704 ms | 2766 ms | 6204 ms | 1234 (1080) MB | 1338 MB | 784 MB |
-| **balanced** (budget 480 + mem pattern off + arena shrink) | 1242 / 1434 ms | 2297 ms | 4814 ms | 813 (660) MB | 1203 MB | 848 MB |
-| balanced + prepacking off | 1362 / 1494 ms | 2499 ms | 5365 ms | 1002 (836) MB | 1174 MB | 894 MB |
+## Memory and latency
 
-Median of 2 runs per row (10 requests each; c1 = concurrency 1, c2 = concurrency 2). Peak RSS is sampled
-every 50 ms and varies by a few hundred MB between runs, so differences under about 300 MB are noise. "Footprint"
-is macOS `phys_footprint` (counts compressed pages, closer to Activity Monitor). 60 s idle of the balanced
-profile at c2: peak 1174 MB, still 1174 MB after idle (footprint 1023 MB); no unload yet (O6), and no
-compression drop in this run.
+Measured on macOS arm64 (8 cores), release build, only. Other platforms are not measured. Numbers
+come from `.grimoire/plans/20261225-01-ner-optimization.md` (sections "Verify results" and
+"Follow-up experiments"). Peak RSS is sampled every 50 ms and varies by a few hundred MB between
+runs. "Footprint" is macOS `phys_footprint`.
 
-Prepacking off was rejected (+20 % latency at c1, limit 15 %). Arena off is not used. The full write-up
-is in `.grimoire/plans/20261225-01-ner-optimization.md` under O3.
+| case (balanced profile) | before | after |
+|---|---|---|
+| model loaded, after warm-up | 789 MB | about 0.8 GB (footprint 424 MB after load, 608 MB after warm-up) |
+| single request, 5 KB, p50 | 1328 ms | 1242 ms |
+| single request, 20 KB, p50 | 5180 ms | 4814 ms |
+| burst of 20 x 5 KB through the limit of 2, peak RSS | 3745 MB | 1294 MB (footprint 1140 MB), p50 3381 ms |
+| server, 20 parallel x 3 KB, peak RSS (debug build before) | 2.5 GB | 1186 MB |
+| RSS 60 s after the burst (bench) | 12 MB (macOS compression, not a real floor) | 1051 MB; the model stays loaded |
+| server RSS 60 s after the burst | 1.37 GB (30 s) | 570 MB (617 MB at 30 s) |
+
+Idle unload (15 min without a run, `NER_IDLE_UNLOAD`) frees the model; arena shrink alone did not
+lower RSS on macOS. The per-variant table (batch budgets, memory pattern, prepacking, arena, threads)
+is in the plan under O3. Prepacking off was rejected (+20 % latency at one request, limit 15 %).
+Arena off is not used.
+
+## Golden thresholds
+
+The golden test scores with its own T1 thresholds, person 0.45 and address 0.15
+(`apps/server/src/features/privacy/ner/tests/golden_tests.rs`). The product defaults are person 0.5
+and address 0.3 (`ner/config.rs`). The code does not say why they differ. The F1 baselines and the
+failure margin (baseline minus 0.05):
+
+| set | person F1 | address F1 |
+|---|---|---|
+| ID | 0.90 | 0.75 |
+| EN | 0.96 | 0.92 |
+
+## Not adopted
+
+External weights (about 180 MB less right after load, about 12 MB less after the first scan) and lower
+graph optimization levels (7 to 16 % slower, lower accuracy; opt off fails the golden test) were
+measured and not adopted. Details and the revisit condition are in the plan under "Follow-up
+experiments".
