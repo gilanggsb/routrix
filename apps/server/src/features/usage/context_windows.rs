@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 use serde_json::Value;
 
 use crate::shared::db_core::{Database, DbError};
@@ -10,34 +11,15 @@ use super::{pricing::PRICING_CATALOG_KV_SCOPE, pricing_catalog::strip_vendor_pre
 
 const CONTEXT_WINDOWS_KEY: &str = "context_windows";
 
-/// Maps a bare model name to its context window. Resellers sometimes list a
-/// smaller cap for the same model, so the most common value wins.
+/// Context windows of a catalog body; empty when it is not a JSON object.
+#[cfg(test)]
 pub(crate) fn parse_context_windows(raw: &[u8]) -> BTreeMap<String, u64> {
-    let Ok(Value::Object(root)) = serde_json::from_slice(raw) else {
-        return BTreeMap::new();
-    };
-    let models = root
-        .values()
-        .filter_map(|provider| provider.get("models")?.as_object())
-        .flatten();
-    let mut votes: BTreeMap<String, BTreeMap<u64, usize>> = BTreeMap::new();
-    for (id, model) in models {
-        let name = bare_name(id);
-        let window = model.pointer("/limit/context").and_then(Value::as_u64);
-        if let Some(window) = window.filter(|&tokens| tokens > 0 && !name.is_empty()) {
-            *votes.entry(name).or_default().entry(window).or_default() += 1;
-        }
-    }
-    votes
-        .into_iter()
-        .filter_map(|(name, sizes)| {
-            let (window, _) = sizes.into_iter().max_by_key(|&(_, count)| count)?;
-            Some((name, window))
-        })
-        .collect()
+    super::catalog_parse::parse_catalog(raw)
+        .map(|catalog| catalog.context_windows)
+        .unwrap_or_default()
 }
 
-fn bare_name(model: &str) -> String {
+pub(super) fn bare_name(model: &str) -> String {
     strip_vendor_prefix(model).to_ascii_lowercase()
 }
 
