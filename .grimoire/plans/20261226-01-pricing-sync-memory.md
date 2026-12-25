@@ -1,6 +1,6 @@
 # Pricing catalog sync memory
 
-Status: approved (2026-12-26). Branch after approval: perf/pricing-sync-memory (from development).
+Status: done (2026-12-26). Branch after approval: perf/pricing-sync-memory (from development).
 
 ## Why
 
@@ -87,6 +87,23 @@ the server process sampled every 0.5 s:
   (`host.docker.internal`), so a local mock upstream is refused ("invalid request"). P2 is verified by tests
   and by the absence of per-request parses, not by RSS.
 - Harness (not committed): scratchpad `p0/run.sh IMAGE LABEL`.
+
+## P4 results (2026-12-26, after P1-P3)
+
+Same harness, image from this branch @ccabe9d:
+
+| Phase | Before | After |
+|---|---|---|
+| boot, 0-55 s | 13 MB | 13 MB |
+| sync peak | 103 MB | 29 MB |
+| after sync | 100 MB | 24-29 MB |
+
+- Target met: idle after sync <= 50 MB, sync peak <= 60 MB.
+- P1 output checked byte for byte against the old parsers on the full models.dev catalog (7.5 MB, 10,822
+  models). Parse time in a debug test: 1.0 s -> 0.28 s.
+- `make test-rust` 2041 passed, 0 failed; clippy `-D warnings`, fmt, `cargo deny` clean; Docker build ok.
+- Found while measuring, not fixed here: each dashboard login (argon2 password hash) leaves ~20 MB in RSS
+  (24 -> 44 -> 44 -> 63 MB over 3 logins). Follow-up: trim after password hashing.
 
 ## Risks
 
