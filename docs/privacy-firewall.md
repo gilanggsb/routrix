@@ -148,7 +148,7 @@ Models sometimes change the look of a placeholder. Phase 5 restores these varian
 
 A loose form is restored only when its exact id is in this request's map, so the model cannot make Routrix insert any other value. A look-alike with an unknown id stays as text and is not counted as `unresolved`. The streaming hold also starts on `R` or `r` (for the bracket-less form) and stays bounded at the same maximum tail.
 
-Known gap: a bare placeholder right after a JSON escape such as `\nRTX_EMAIL_1` in tool-call arguments is not restored, because `\n` joins the word.
+In JSON text a bare placeholder right after an escape sequence (`\n`, `\t`, `\r`, `\b`, `\f`, `\"`, `\\`, `\/`, `\uXXXX`) is restored, for example `\nRTX_EMAIL_1`. An even run of backslashes (`\\n`) is a literal backslash and a letter, not an escape, so the word rule applies.
 
 ### Non-streaming
 
@@ -376,7 +376,7 @@ NPWP can be added with its format pattern. Bank account numbers have no reliable
 Status: shipped in phase 5. Off by default. It adds the categories `person` and `address` (placeholders `<RTX_PERSON_n>` and `<RTX_ADDRESS_n>`), default action `log_only` in every preset, including Recommended. NER is a global setting only: there is no per-key switch, but the per-key category actions for `person` and `address` still apply. Code: `apps/server/src/features/privacy/ner/` and `crates/ner-engine/`.
 
 - **Model:** `knowledgator/gliner-pii-base-v1.0` (int8, Apache-2.0) through `gline-rs` and ONNX Runtime 1.20.1. It is not bundled. The admin turns NER on in the Privacy page, reads the confirm dialog, and Routrix downloads it once. Prompt text stays on the server.
-- **Download:** model, tokenizer and the ONNX Runtime library for this platform, about 222 MB in the dialog fallback (the dialog shows the exact size from the manifest) and about 240 MB on disk. Every file has a pinned HTTPS URL, size and SHA-256. A wrong hash removes the file and marks the install failed. No download resume: a partial download starts again.
+- **Download:** model, tokenizer and the ONNX Runtime library for this platform, about 222 MB in the dialog fallback (the dialog shows the exact size from the manifest) and about 240 MB on disk. Every file has a pinned HTTPS URL, size and SHA-256. A wrong hash removes the file and marks the install failed. A network error, a 5xx reply or a connection that ends early is retried up to 3 times (after 1 s, 4 s and 10 s). A retry resumes with an HTTP `Range` request after re-hashing the part already on disk; a server that does not answer `206` with a matching `Content-Range` gets a fresh download. A 4xx reply, a wrong hash or a file over the pinned size is not retried. A server restart drops the partial file.
 - **Platforms:** macOS arm64, Linux x86_64, Linux aarch64. There is no musl build (the Docker runtime image is glibc). Elsewhere NER shows as unavailable.
 - **Cost:** about 0.6 to 0.9 GB RAM while the model is loaded (measured 0.4 to 0.6 GB on Linux, 0.7 to 0.9 GB on macOS), load time under 1 s, about 63 ms per 74-word chunk. Text is split by sentence into chunks of at most about 60 words. A scan has a 10 s budget; a timeout or model error is a guard failure and follows `onGuardFailure`.
 - **Thresholds:** one per label, `ner.thresholds.person` (default 0.5) and `ner.thresholds.address` (default 0.3). The server accepts 0.1 to 1.0 and the Privacy page limits the sliders to 0.10 to 0.95. Addresses need the lower default because Indonesian addresses score low.
@@ -671,10 +671,8 @@ Still open:
 
 Open items after phase 5:
 
-- The amd64 Docker image size was not measured (the aarch64 image grew from 46.1 MB to 56.2 MB).
-- Reasoning items and top-level Responses fields are dropped when a request is rendered again (existing behavior, out of scope).
-- No download resume for the NER model.
-- The `\nRTX_..` bare placeholder case (see Loose placeholder matching).
+- The aarch64 image grew from 46.1 MB to 56.2 MB. The CI `docker-smoke` job writes the amd64 image size to its job summary on every PR.
+- Reasoning items and top-level request fields are dropped when the gateway renders a request again. This is a gateway issue, not a privacy one; it is fixed on branch `fix/gateway-request-passthrough`.
 
 ## References
 

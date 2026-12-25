@@ -118,6 +118,14 @@ jobs:
           tags: routrix:smoke
           cache-from: type=gha,scope=routrix-image
           cache-to: type=gha,scope=routrix-image,mode=max
+      # Reports the uncompressed image size (runner arch, linux/amd64) in the
+      # job summary so size changes show up per PR. Never fails the job.
+      - name: Report image size
+        continue-on-error: true
+        run: |
+          size=$(docker image inspect routrix:smoke --format '{{.Size}}')
+          arch=$(docker image inspect routrix:smoke --format '{{.Os}}/{{.Architecture}}')
+          echo "Image routrix:smoke ($arch): $((size / 1024 / 1024)) MiB ($size bytes)" >> "$GITHUB_STEP_SUMMARY"
       # Runs the deploy/ bundle against the image: first start, generated
       # password, forced change, backup, reset-password and restore.
       - run: scripts/ci/docker-smoke.sh routrix:smoke

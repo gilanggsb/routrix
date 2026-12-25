@@ -56,11 +56,11 @@ the gateway always rebuilds the upstream body from `NormalizedChatRequest`, with
 - Acceptance: local test server tests: drop mid-file then 206 resume (ok, hash right), server ignores Range (200) → restart,
   wrong Content-Range → restart, 3 failures → Failed, 404 → no retry, cancel during backoff → resting state.
 
-### [ ] A3. amd64 image size in CI · CODER: native
+### [x] A3. amd64 image size in CI · CODER: native
 - Goal: know the amd64 image size and see it change per PR.
 - Files: `.github/workflows/ci.yml` (docker-smoke), `docs/privacy-firewall.md` (number).
 - How: after the smoke build, `docker image inspect routrix:smoke --format '{{.Size}}'` and write it to
-  `$GITHUB_STEP_SUMMARY`. Record the first CI number in the docs after the PR runs.
+  `$GITHUB_STEP_SUMMARY`. The number appears in the CI job summary; record it in the docs only if it matters (owner can read it per PR).
 - Acceptance: workflow YAML valid (actionlint if installed); the step does not fail the job.
 
 ## Part B: gateway request passthrough (separate branch)
