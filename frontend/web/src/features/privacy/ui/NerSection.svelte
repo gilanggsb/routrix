@@ -3,7 +3,7 @@
   import PrivacySection from '../../settings/ui/PrivacySection.svelte';
   import RuleSwitch from '../../settings/ui/RuleSwitch.svelte';
   import type { PrivacyFirewallConfig } from '../../settings/logic/privacy-pure';
-  import { NER_ADDRESS_CUES_NOTE, nerFailureMessage } from '../logic/ner-format';
+  import { NER_ADDRESS_CUES_NOTE, NER_MODEL_MISSING_STATUS, nerFailureMessage } from '../logic/ner-format';
   import { createNerState } from '../state/ner-state.svelte';
   import NerConfirmDialog from './NerConfirmDialog.svelte';
   import NerReadyControls from './NerReadyControls.svelte';
@@ -70,7 +70,7 @@
             <div class="ner-toggle-row">
               <div class="ner-toggle-meta">
                 <strong>Address pattern detection</strong>
-                <span class="rx-field-hint">Detection is on while the model is not installed.</span>
+                <span class="rx-field-hint" data-testid="ner-model-missing">{NER_MODEL_MISSING_STATUS}</span>
               </div>
               <RuleSwitch
                 checked={ner.savedNer.enabled}

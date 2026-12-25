@@ -194,7 +194,7 @@ compression drop in this run.
   failure shows an error, never "no findings".
 - Acceptance: api tests with the stub engine: person finding in preview, busy reply, failure message.
 
-### [ ] O8. Dev speed, status and copy
+### [x] O8. Dev speed, status and copy
 - Goal: usable dev build and honest UI numbers.
 - Files: root `Cargo.toml` (`[profile.dev.package.*]` opt-level 3 for `tokenizers`, `gline-rs`, `orp`, `ndarray`),
   `ner-format.ts`, `NerConfirmDialog.svelte`, NER section status line, `docs/privacy-firewall.md`.
@@ -202,6 +202,19 @@ compression drop in this run.
   Recommended keeps person/address on log only. Show "model not installed" next to the toggle when NER is on
   without a model.
 - Acceptance: debug-build latency improves (record); frontend check/unit pass.
+
+**Result (debug, macOS arm64, 2026-12-25)** — `cargo run -p ner-engine --example ner_bench -- --data-dir
+.routrix/data/ner/files --concurrency 1 --sizes 5 --requests 4 --idle-secs 0`:
+
+| profile | p50 | p95 | peak RSS |
+|---|---|---|---|
+| before (no package opt-level) | 1276 ms | 1413 ms | 1177 MB |
+| after (`opt-level = 3` for tokenizers, gline-rs, orp, ndarray) | 1312 ms | 1507 ms | 1246 MB |
+
+No measurable gain: inference runs in the native ONNX Runtime, which is already optimized. The profile cost a
+one-time rebuild of about 45 s, so it was **not kept** (Cargo.toml unchanged). Dialog copy, the "Model not
+installed — only address cues run" status, and the docs now use the measured numbers (0.8 GB loaded, 1.2 GB
+under load, 15 min idle unload, about 1 to 1.5 s per 5 KB).
 
 ## Verify (after O8)
 

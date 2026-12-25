@@ -378,7 +378,7 @@ Status: shipped in phase 5. Off by default. It adds the categories `person` and 
 - **Model:** `knowledgator/gliner-pii-base-v1.0` (int8, Apache-2.0) through `gline-rs` and ONNX Runtime 1.20.1. It is not bundled. The admin turns NER on in the Privacy page, reads the confirm dialog, and Routrix downloads it once. Prompt text stays on the server.
 - **Download:** model, tokenizer and the ONNX Runtime library for this platform, about 222 MB in the dialog fallback (the dialog shows the exact size from the manifest) and about 240 MB on disk. Every file has a pinned HTTPS URL, size and SHA-256. A wrong hash removes the file and marks the install failed. A network error, a 5xx reply or a connection that ends early is retried up to 3 times (after 1 s, 4 s and 10 s). A retry resumes with an HTTP `Range` request after re-hashing the part already on disk; a server that does not answer `206` with a matching `Content-Range` gets a fresh download. A 4xx reply, a wrong hash or a file over the pinned size is not retried. A server restart drops the partial file.
 - **Platforms:** macOS arm64, Linux x86_64, Linux aarch64. There is no musl build (the Docker runtime image is glibc). Elsewhere NER shows as unavailable.
-- **Cost:** about 0.6 to 0.9 GB RAM while the model is loaded (measured 0.4 to 0.6 GB on Linux, 0.7 to 0.9 GB on macOS), load time under 1 s, about 63 ms per 74-word chunk. Text is split by sentence into chunks of at most about 60 words. A request has one 10 s inference budget (model load not counted). A timeout, a load failure, or a model error never removes the regex protection, see NER failure below.
+- **Cost:** about 0.8 GB RAM while the model is loaded and up to about 1.2 GB under load (2 scans at a time), measured on macOS arm64 in a release build (see Performance, NER). Load time is under 1 s. A scan takes about 1 to 1.5 s per 5 KB of text. Text is split by sentence into chunks of at most about 60 words. A request has one 10 s inference budget (model load not counted). A timeout, a load failure, or a model error never removes the regex protection, see NER failure below.
 - **Idle unload:** the model is dropped after 15 minutes without a scan and with no run in flight (a check runs every 60 s). The next scan loads it again (under 1 s, outside the request deadline). A new model version frees the old one before it loads.
 - **NER failure:** on a timeout, a model load failure, a model error, or a permit wait over the cap, Routrix rescans the same text without the model (regex detectors and address cues) and uses that result. The result is never cached, the request detail gets `nerPartial: true`, and a daily counter in `privacyNerPartialDaily` (`day`, `apiKeyId`, `count`) counts it. The Usage table shows a "NER partial" badge. What happens next depends on the effective policy of the request (key override, `ruleActions`, category):
   - **Best effort:** every NER rule id (`ner-person`, `ner-address`, `ner-address-cue`) resolves to `log_only` or off. The request continues with the regex result.
@@ -567,6 +567,17 @@ More on CPU and latency:
 | Routrix credentials, custom rules, heuristic | under 1 MB | Small automata |
 | Per-message LRU cache | at most 16 MB | Fixed bound in `cache.rs` |
 | Per request: redacted text and `RedactionMap` | the size of the request text | Temporary. Counts text only: image data is not scanned or copied. 32 MiB of text means about 32 MiB extra while the request runs |
+
+### NER
+
+Optional NER (see Names and addresses) has its own limits:
+
+- **Concurrency:** at most 2 model runs at the same time. Other scans wait for a permit.
+- **Deadline:** one 10 s budget per request, shared by all its chunks and by the permit wait.
+- **Best effort:** if the budget runs out, Routrix keeps the regex result and marks the request `nerPartial` (see NER failure).
+- **RAM:** about 0.8 GB while the model is loaded, up to about 1.2 GB with 2 scans at a time.
+- **Latency:** about 1 to 1.5 s per 5 KB of text, longer for larger text (roughly linear).
+- **Idle unload:** the model is freed after 15 minutes without a scan, and the next scan loads it again.
 
 ### Logs
 

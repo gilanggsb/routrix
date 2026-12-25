@@ -10,6 +10,9 @@ import {
   NER_EXPECTED_RAM,
   NER_FALLBACK_DISK_LABEL,
   NER_FALLBACK_DOWNLOAD_LABEL,
+  NER_MODEL_MISSING_STATUS,
+  NER_PROFILE_NOTE,
+  NER_SCAN_SPEED,
   nerFailureMessage,
   nerStatusBadge,
   parseNerStatus
@@ -67,8 +70,19 @@ describe('ner confirm dialog details and status helpers', () => {
     assert.equal(details.downloadSize, '203.4 MB');
     assert.equal(details.diskUse, '~223.4 MB');
     assert.equal(details.expectedRam, NER_EXPECTED_RAM);
+    assert.ok(/0\.8 GB while loaded/.test(details.expectedRam));
+    assert.ok(/1\.2 GB under load/.test(details.expectedRam));
+    assert.ok(/15 minutes idle/.test(details.expectedRam));
+    assert.equal(details.scanSpeed, NER_SCAN_SPEED);
+    assert.equal(details.profileNote, NER_PROFILE_NOTE);
+    assert.ok(/log only/.test(details.profileNote));
     assert.equal(details.license, 'Apache-2.0');
     assert.ok(/stays on this server/i.test(details.privacyNote));
+  });
+
+  it('shows a short status when detection is on without a model', () => {
+    assert.ok(/Model not installed/.test(NER_MODEL_MISSING_STATUS));
+    assert.ok(/address cues/.test(NER_MODEL_MISSING_STATUS));
   });
 
   it('falls back to T1 estimates when downloadBytes is absent and switches copy for updates', () => {

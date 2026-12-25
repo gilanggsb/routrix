@@ -26,6 +26,8 @@ export interface NerConfirmDetails {
   downloadSize: string;
   diskUse: string;
   expectedRam: string;
+  scanSpeed: string;
+  profileNote: string;
   privacyNote: string;
   license: string;
   isUpdate: boolean;
@@ -40,7 +42,11 @@ export interface NerBadgeInfo {
 
 export const NER_DEFAULT_MODEL = 'knowledgator/gliner-pii-base-v1.0 (int8)';
 export const NER_DEFAULT_LICENSE = 'Apache-2.0';
-export const NER_EXPECTED_RAM = 'about 0.6 to 0.9 GB';
+export const NER_EXPECTED_RAM =
+  'about 0.8 GB while loaded, up to about 1.2 GB under load (2 scans at a time). Freed after 15 minutes idle.';
+export const NER_SCAN_SPEED = 'about 1 to 1.5 s per 5 KB of text';
+export const NER_PROFILE_NOTE = 'The Recommended preset keeps person and address on log only.';
+export const NER_MODEL_MISSING_STATUS = 'Model not installed — only address cues run';
 export const NER_FALLBACK_DOWNLOAD_LABEL = '~222 MB';
 export const NER_FALLBACK_DISK_LABEL = '~240 MB';
 export const NER_PRIVACY_NOTE =
@@ -110,6 +116,8 @@ export function buildNerConfirmDetails(status: NerStatusResponse | null): NerCon
     downloadSize,
     diskUse,
     expectedRam: NER_EXPECTED_RAM,
+    scanSpeed: NER_SCAN_SPEED,
+    profileNote: NER_PROFILE_NOTE,
     privacyNote: NER_PRIVACY_NOTE,
     license: status?.license || NER_DEFAULT_LICENSE,
     isUpdate

@@ -43,8 +43,16 @@
         <dd>{details.expectedRam}</dd>
       </div>
       <div class="ner-fact-row">
+        <dt>Scan speed</dt>
+        <dd>{details.scanSpeed}</dd>
+      </div>
+      <div class="ner-fact-row">
         <dt>Privacy</dt>
         <dd>{details.privacyNote}</dd>
+      </div>
+      <div class="ner-fact-row">
+        <dt>Default action</dt>
+        <dd>{details.profileNote}</dd>
       </div>
       <div class="ner-fact-row">
         <dt>License</dt>

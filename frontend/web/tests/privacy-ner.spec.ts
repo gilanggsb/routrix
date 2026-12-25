@@ -136,7 +136,7 @@ test('confirm dialog gates download, shows API size and facts, and polls to read
   await expect(dialog).toContainText('knowledgator/gliner-pii-base-v1.0 (int8)');
   await expect(dialog).toContainText('203.4 MB');
   await expect(dialog).toContainText('~223.4 MB');
-  await expect(dialog).toContainText('about 0.6 to 0.9 GB');
+  await expect(dialog).toContainText('about 0.8 GB while loaded');
   await expect(dialog).toContainText('stays on this server');
   await expect(dialog).toContainText('Apache-2.0');
 
