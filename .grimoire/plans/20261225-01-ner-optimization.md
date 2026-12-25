@@ -66,6 +66,33 @@ Correctness and safety:
   Not part of `make test-rust`.
 - Acceptance: baseline table in this plan before O2/O3.
 
+**Baseline (release, macOS arm64)** — Mac, 8 cores, arm64, 2026-12-25, engine as is (4 threads, batch 8
+chunks, no memory options). One invocation per row:
+
+```sh
+cargo build --release -p ner-engine --example ner_bench
+target/release/examples/ner_bench --data-dir .routrix/data/ner/files \
+  --concurrency <C> --sizes <KB> --requests <N> --idle-secs <0|60>
+```
+
+RSS before load 2 MB; after load and one warm-up request 789 MB.
+
+| concurrency | size | requests | p50 | p95 | peak RSS | RSS after idle |
+|---|---|---|---|---|---|---|
+| 1 | 5 KB | 40 | 1484 ms | 1917 ms | 1291 MB | - |
+| 2 | 5 KB | 40 | 2466 ms | 2732 ms | 1760 MB | - |
+| 4 | 5 KB | 40 | 4720 ms | 5184 ms | 2373 MB | - |
+| 10 | 5 KB | 40 | 11945 ms | 13218 ms | 3775 MB | - |
+| 20 | 5 KB | 40 | 28407 ms | 32769 ms | 3745 MB | 12 MB (60 s idle) |
+| 1 | 1 KB | 20 | 391 ms | 595 ms | 874 MB | - |
+| 1 | 20 KB | 10 | 5469 ms | 6739 ms | 1399 MB | - |
+| 1 | 100 KB | 4 | 36185 ms | 47817 ms | 1384 MB | - |
+
+Notes: peak RSS is sampled every 50 ms with `ps`, so it varies by a few hundred MB between runs. The
+"after idle" 12 MB is not the real floor: macOS compresses idle pages of the process, so `ps` RSS drops
+while the model is still loaded. Use the 789 MB "after load" figure as the floor on this machine.
+The `--threads` flag is not implemented: `gliner.rs` fixes `THREADS = 4` (O2/O3 will expose it).
+
 ### [ ] O2. Patched orp session options
 - Goal: control ORT memory options that orp hides.
 - Files: `vendor/orp/` (copy of orp 1.0.0 with its license), root `Cargo.toml` `[patch.crates-io] orp`,
