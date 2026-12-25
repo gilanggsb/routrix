@@ -410,9 +410,14 @@ describe('API key filter, parsing, context, and HTML safety', () => {
       new URL('../src/features/console-log/ui/LogDetailModal.svelte', import.meta.url),
       'utf8'
     );
+    const tableSrc = await fs.readFile(
+      new URL('../src/features/console-log/ui/RequestTable.svelte', import.meta.url),
+      'utf8'
+    );
     assert.equal(pageSrc.includes('{@html'), false);
+    assert.equal(tableSrc.includes('{@html'), false);
     assert.equal(modalSrc.includes('{@html'), false);
-    assert.ok(pageSrc.includes('{entry.api_key_name}'));
+    assert.ok(tableSrc.includes('{group.apiKey ||'));
     assert.ok(modalSrc.includes('{entry.api_key_name}'));
   });
 });
@@ -535,5 +540,61 @@ describe('request grouping, query, and histogram', () => {
     const total = h.reduce((n, b) => n + b.ok + b.warn + b.error, 0);
     assert.equal(total, 5);
     assert.equal(h.reduce((n, b) => n + b.warn, 0), 1);
+  });
+});
+
+import {
+  buildQuery,
+  commitQueryInput,
+  countPendingRequests,
+  levelFromQuery,
+  requestStatusTone
+} from '../src/features/console-log/logic/console-log-page.ts';
+
+describe('console log page logic', () => {
+  it('commits key:value tokens on trailing space or Enter, not mid-typing', () => {
+    assert.deepEqual(commitQueryInput('status:5', false), { tokens: [], rest: 'status:5' });
+    assert.deepEqual(commitQueryInput('status:5xx ', false), {
+      tokens: [{ key: 'status', value: '5xx' }],
+      rest: ''
+    });
+    assert.deepEqual(commitQueryInput('key:prod boom', true), {
+      tokens: [{ key: 'key', value: 'prod' }],
+      rest: 'boom'
+    });
+  });
+
+  it('builds one query from chips and typed text', () => {
+    const query = buildQuery([{ key: 'status', value: '429' }], 'model:gpt retry');
+    assert.deepEqual(query.tokens, [
+      { key: 'status', value: '429' },
+      { key: 'model', value: 'gpt' }
+    ]);
+    assert.equal(query.free, 'retry');
+  });
+
+  it('reads the level token and ignores invalid levels', () => {
+    assert.equal(levelFromQuery(parseQuery('level:WARN')), 'warn');
+    assert.equal(levelFromQuery(parseQuery('level:loud')), 'all');
+    assert.equal(levelFromQuery(parseQuery('')), 'all');
+  });
+
+  it('counts only request ids that are not shown yet while paused', () => {
+    const shown = [row(1, { request_id: 'a' })];
+    const pending = [
+      row(2, { request_id: 'a' }),
+      row(3, { request_id: 'b' }),
+      row(4, { request_id: 'b' }),
+      row(5, {})
+    ];
+    assert.equal(countPendingRequests(shown, pending), 1);
+    assert.equal(countPendingRequests([], []), 0);
+  });
+
+  it('maps status to a tone', () => {
+    assert.equal(requestStatusTone(null), 'pending');
+    assert.equal(requestStatusTone(200), 'ok');
+    assert.equal(requestStatusTone(429), 'warn');
+    assert.equal(requestStatusTone(502), 'error');
   });
 });
