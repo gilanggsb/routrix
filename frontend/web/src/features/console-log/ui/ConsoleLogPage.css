@@ -251,9 +251,26 @@
 
 .cl-bars {
   display: flex;
-  gap: 2px;
+  gap: 3px;
   align-items: flex-end;
-  height: 2.6rem;
+  height: 3.5rem;
+  border-top: 1px dashed color-mix(in srgb, var(--rx-border) 60%, transparent);
+  border-bottom: 1px solid var(--rx-border);
+}
+
+.cl-hist-top strong {
+  margin-right: 0.2rem;
+  color: var(--rx-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cl-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.35rem;
+  color: var(--rx-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
 }
 
 .cl-col {
@@ -264,6 +281,14 @@
   border-radius: 2px 2px 0 0;
   overflow: hidden;
   opacity: 0.85;
+}
+
+.cl-col.empty {
+  flex: 1 1 0;
+  height: 2px;
+  min-height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--rx-slate-bar) 25%, transparent);
 }
 
 .cl-paused,

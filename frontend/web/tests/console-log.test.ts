@@ -479,7 +479,7 @@ describe('request grouping, query, and histogram', () => {
   it('returns empty results for an empty buffer', () => {
     assert.deepEqual(groupRequests([]), []);
     assert.deepEqual(systemEntries([]), []);
-    assert.deepEqual(buildHistogram([]), Array.from({ length: 20 }, () => ({ ok: 0, warn: 0, error: 0 })));
+    assert.deepEqual(buildHistogram([], 0), Array.from({ length: 30 }, () => ({ ok: 0, warn: 0, error: 0 })));
   });
 
   it('parses tokens and treats unknown keys as free text', () => {
@@ -512,13 +512,29 @@ describe('request grouping, query, and histogram', () => {
   });
 
   it('counts lines per level in time buckets', () => {
-    const h = buildHistogram(entries, 4);
+    const now = Date.parse('2026-01-01T00:00:04Z');
+    const h = buildHistogram(entries, now, 4, 4000);
     assert.equal(h.length, 4);
     assert.deepEqual(h[0], { ok: 2, warn: 0, error: 0 });
     assert.deepEqual(h[3], { ok: 0, warn: 0, error: 1 });
     const total = h.reduce((n, b) => n + b.ok + b.warn + b.error, 0);
     assert.equal(total, 5);
     assert.equal(h.reduce((n, b) => n + b.warn, 0), 1);
+  });
+
+  it('keeps a fixed window: one line is one bar, old lines are skipped', () => {
+    const now = Date.parse('2026-01-01T00:15:00Z');
+    const h = buildHistogram(
+      [
+        row(1, { ts: '2026-01-01T00:14:59Z' }),
+        row(2, { ts: '2025-12-31T23:59:00Z' }),
+        row(3, { ts: 'not-a-date' })
+      ],
+      now
+    );
+    assert.equal(h.length, 30);
+    assert.deepEqual(h[29], { ok: 1, warn: 0, error: 0 });
+    assert.equal(h.reduce((n, b) => n + b.ok + b.warn + b.error, 0), 1);
   });
 });
 

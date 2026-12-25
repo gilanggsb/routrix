@@ -11,6 +11,8 @@ import {
 } from '../logic/console-log';
 import {
   buildHistogram,
+  HISTOGRAM_BUCKETS,
+  HISTOGRAM_WINDOW_MS,
   dismissConsoleError,
   filterGroups,
   groupRequests,
@@ -43,6 +45,8 @@ export class ConsoleLogState {
   selectedSystemSeq = $state<number | null>(null);
   confirmingClear = $state(false);
   paused = $state(false);
+  /** Clock for the histogram window; ticks once per bucket so bars slide while idle. */
+  now = $state(Date.now());
   connection = $state<'connecting' | 'connected' | 'reconnecting'>('connecting');
   loadError = $state('');
   ui = $state(createActionState());
@@ -64,7 +68,7 @@ export class ConsoleLogState {
       requestId: ''
     })
   );
-  histogram = $derived(buildHistogram(this.buffer.entries));
+  histogram = $derived(buildHistogram(this.buffer.entries, this.now));
   /** Lines behind the visible rows of the active tab, oldest first. */
   visibleLines = $derived<LogEntry[]>(
     this.tab === 'requests'
@@ -76,7 +80,10 @@ export class ConsoleLogState {
 
   mount = (): (() => void) => {
     void this.refresh();
-    return subscribeConsoleLogs({
+    const clock = setInterval(() => {
+      this.now = Date.now();
+    }, HISTOGRAM_WINDOW_MS / HISTOGRAM_BUCKETS);
+    const unsubscribe = subscribeConsoleLogs({
       onEntries: (rows) => this.ingest(rows),
       onDropped: (count) => {
         this.buffer = addDropped(this.buffer, count);
@@ -88,6 +95,10 @@ export class ConsoleLogState {
         this.connection = 'reconnecting';
       }
     });
+    return () => {
+      clearInterval(clock);
+      unsubscribe();
+    };
   };
 
   refresh = async (): Promise<void> => {

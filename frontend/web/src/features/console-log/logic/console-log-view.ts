@@ -334,7 +334,8 @@ export interface HistogramBucket {
   error: number;
 }
 
-export const HISTOGRAM_BUCKETS = 20;
+export const HISTOGRAM_BUCKETS = 30;
+export const HISTOGRAM_WINDOW_MS = 15 * 60 * 1000;
 
 const LEVEL_BUCKET_KEY: Record<LogEntry['level'], keyof HistogramBucket> = {
   info: 'ok',
@@ -343,20 +344,24 @@ const LEVEL_BUCKET_KEY: Record<LogEntry['level'], keyof HistogramBucket> = {
 };
 
 /** Count lines per level in equal time slices between the oldest and newest line. */
+/**
+ * Counts lines per level in a fixed time window that ends at `now`.
+ * Bucket width never depends on the data, so one line is one thin bar.
+ * Lines older than the window or with a bad timestamp are skipped.
+ */
 export function buildHistogram(
   entries: ReadonlyArray<LogEntry>,
-  buckets: number = HISTOGRAM_BUCKETS
+  now: number = Date.now(),
+  buckets: number = HISTOGRAM_BUCKETS,
+  windowMs: number = HISTOGRAM_WINDOW_MS
 ): HistogramBucket[] {
   const result = Array.from({ length: buckets }, () => ({ ok: 0, warn: 0, error: 0 }));
-  const timed = entries
-    .map((entry) => ({ entry, at: Date.parse(entry.ts) }))
-    .filter((item) => !Number.isNaN(item.at));
-  if (timed.length === 0) return result;
-  const times = timed.map((item) => item.at);
-  const min = Math.min(...times);
-  const span = Math.max(...times) - min;
-  for (const { entry, at } of timed) {
-    const index = span === 0 ? buckets - 1 : Math.min(buckets - 1, Math.floor(((at - min) / span) * buckets));
+  const start = now - windowMs;
+  const bucketMs = windowMs / buckets;
+  for (const entry of entries) {
+    const at = Date.parse(entry.ts);
+    if (Number.isNaN(at) || at < start) continue; // future ts (clock skew) lands in the last bucket
+    const index = Math.min(buckets - 1, Math.floor((at - start) / bucketMs));
     result[index][LEVEL_BUCKET_KEY[entry.level]] += 1;
   }
   return result;

@@ -23,7 +23,7 @@
 
 <div class="cl-hist">
   <div class="cl-hist-top">
-    <span>{lineCount} lines in buffer</span>
+    <span><strong>{totals.ok + totals.warn + totals.error}</strong> lines · last 15 min · {lineCount} in buffer</span>
     <span class="cl-legend">
       <span><i class="ok"></i>ok {totals.ok}</span>
       <span><i class="warn"></i>warn {totals.warn}</span>
@@ -36,11 +36,18 @@
     aria-label={`Volume by level: ${totals.ok} ok, ${totals.warn} warn, ${totals.error} error`}
   >
     {#each buckets as bucket, index (index)}
-      <div class="cl-col" style:height={`${((bucket.ok + bucket.warn + bucket.error) / peak) * 100}%`}>
+      {@const total = bucket.ok + bucket.warn + bucket.error}
+      <div
+        class="cl-col"
+        class:empty={total === 0}
+        style:height={total === 0 ? undefined : `${(total / peak) * 100}%`}
+        title={`${(buckets.length - index) * 30}s ago · ok ${bucket.ok} · warn ${bucket.warn} · error ${bucket.error}`}
+      >
         {#if bucket.ok > 0}<span class="ok" style:height={share(bucket.ok, bucket)}></span>{/if}
         {#if bucket.warn > 0}<span class="warn" style:height={share(bucket.warn, bucket)}></span>{/if}
         {#if bucket.error > 0}<span class="error" style:height={share(bucket.error, bucket)}></span>{/if}
       </div>
     {/each}
   </div>
+  <div class="cl-axis" aria-hidden="true"><span>−15m</span><span>−10m</span><span>−5m</span><span>now</span></div>
 </div>
