@@ -283,6 +283,7 @@ impl Worker {
         }
         .await;
         let policy = finish_tx(tx, staged).await?;
+        self.db.pricing_cache.invalidate();
         self.policy = None; // Schedule from import, not from the previous database contents.
         self.flush_at = None;
         self.apply_policy(policy);

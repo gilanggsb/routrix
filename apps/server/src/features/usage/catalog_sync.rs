@@ -331,6 +331,7 @@ impl Database {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        self.pricing_cache.invalidate();
         self.enforce_sidecar_modes()?;
         Ok(())
     }

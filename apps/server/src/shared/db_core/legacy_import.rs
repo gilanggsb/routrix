@@ -91,6 +91,7 @@ impl Database {
         }
 
         tx.commit().await?;
+        self.pricing_cache.invalidate();
         for (name, bytes) in raw_backups {
             write_backup(&self.backups_dir.join(format!("legacy-{name}")), &bytes)?;
         }

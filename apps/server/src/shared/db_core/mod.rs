@@ -14,7 +14,7 @@ mod usage_models;
 use std::{
     fmt, fs,
     path::{Path, PathBuf},
-    sync::atomic::AtomicU64,
+    sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -24,6 +24,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 
+use crate::features::usage::pricing_cache::PricingCache;
 use crate::shared::{
     keys::KeyError,
     security::{
@@ -126,6 +127,9 @@ pub struct Database {
     pub(crate) db_path: PathBuf,
     pub(crate) backups_dir: PathBuf,
     pub(crate) pool: SqlitePool,
+    /// Shared by every clone; see `features::usage::pricing_cache` for the
+    /// invalidation points.
+    pub(crate) pricing_cache: Arc<PricingCache>,
 }
 
 impl fmt::Debug for Database {
@@ -171,6 +175,7 @@ impl Database {
             db_path,
             backups_dir,
             pool,
+            pricing_cache: Arc::default(),
         };
         db.enforce_sidecar_modes()?;
         Ok(db)
