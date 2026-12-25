@@ -3,7 +3,7 @@
 //! The model finds few Indonesian addresses (recall about 0.3 at its default threshold, T1
 //! spike), but an address is full of cues: street (Jl., Jalan, Gg.), RT/RW, administrative
 //! units (Kel., Kec., Kab., Kota), a 5-digit postal code. Cues that sit close together form one
-//! span, and a span counts only when it holds a strong cue, so "Kota Bekasi" alone is not an
+//! span, and a span counts only when it holds a strong cue, so "Kota Mekarjaya" alone is not an
 //! address and a lone 5-digit number is not a postal code.
 
 use std::sync::{Arc, OnceLock};
@@ -159,11 +159,11 @@ mod tests {
 
     #[test]
     fn full_indonesian_address_is_one_span() {
-        let text = "Kirim ke Siti, Jl. Melati No. 5, RT 03/RW 07, Kel. Jatiwaringin, Kec. Pondok Gede, Kota Bekasi, Jawa Barat 17111. Terima kasih.";
+        let text = "Kirim ke Siti, Jl. Melati No. 5, RT 03/RW 07, Kel. Sukamaju, Kec. Cempaka Indah, Kota Mekarjaya, Jawa Barat 40999. Terima kasih.";
         assert_eq!(
             found(text),
             [
-                "Jl. Melati No. 5, RT 03/RW 07, Kel. Jatiwaringin, Kec. Pondok Gede, Kota Bekasi, Jawa Barat 17111"
+                "Jl. Melati No. 5, RT 03/RW 07, Kel. Sukamaju, Kec. Cempaka Indah, Kota Mekarjaya, Jawa Barat 40999"
             ]
         );
     }
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn weak_cues_alone_are_not_an_address() {
-        assert!(found("Saya lahir di Kota Bekasi.").is_empty());
+        assert!(found("Saya lahir di Kota Mekarjaya.").is_empty());
         assert!(found("Total 10000 rupiah dan 12345 item").is_empty());
         assert!(found("jalan raya macet hari ini").is_empty());
     }
@@ -189,8 +189,8 @@ mod tests {
     #[test]
     fn two_admin_units_or_admin_plus_postal_count() {
         assert_eq!(
-            found("Kec. Pondok Gede, Kota Bekasi"),
-            ["Kec. Pondok Gede, Kota Bekasi"]
+            found("Kec. Cempaka Indah, Kota Mekarjaya"),
+            ["Kec. Cempaka Indah, Kota Mekarjaya"]
         );
         assert_eq!(found("Kota Bandung 40115"), ["Kota Bandung 40115"]);
     }

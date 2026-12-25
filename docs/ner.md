@@ -30,7 +30,7 @@ Settings (inside `privacyFirewall`):
 
 Thresholds are one per label. `ner.thresholds.person` defaults to 0.5 and `ner.thresholds.address` to 0.3. The server accepts 0.1 to 1.0. The Privacy page limits the sliders to 0.10 to 0.95. Addresses need the lower default because Indonesian addresses score low.
 
-Address cues: Indonesian address patterns (Jl., Jalan, Gg., RT/RW, Kel., Kec., Kab., Kota, 5-digit postal code) work as soon as `ner.enabled` is true, even before the model is downloaded. A span needs a strong cue, so "Kota Bekasi" alone is not an address.
+Address cues: Indonesian address patterns (Jl., Jalan, Gg., RT/RW, Kel., Kec., Kab., Kota, 5-digit postal code) work as soon as `ner.enabled` is true, even before the model is downloaded. A span needs a strong cue, so "Kota Mekarjaya" alone is not an address.
 
 Quality (T1 spike, a 60-line set written for the spike, may be overfit): F1 Indonesian 0.90 person and 0.75 address (0.84 with cues). English 0.96 and 0.92.
 
