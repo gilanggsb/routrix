@@ -44,7 +44,7 @@ function filterableKey(name: string): string | null {
 
 function buildSheet(
   lines: LogEntry[],
-  head: Pick<SheetModel, 'tone' | 'statusLabel' | 'title'> & { idLabel: string },
+  head: Pick<SheetModel, 'tone' | 'statusLabel' | 'title'>,
   summary: { latencyMs: number | null; model: string; node: string; apiKey: string }
 ): SheetModel {
   const first = lines[0];
@@ -52,13 +52,12 @@ function buildSheet(
   const context = lines.map(extractEntryContext);
   const category = lastWhere(context, (c) => c.category);
   const requested = lastWhere(lines, displayRequestedModel);
-  const providerId = lastWhere(lines, (e) => e.provider);
   const none = '-';
   return {
     tone: head.tone,
     statusLabel: head.statusLabel,
     title: head.title,
-    meta: head.idLabel ? `${formatFullTime(first.ts)} · ${head.idLabel}` : formatFullTime(first.ts),
+    meta: formatFullTime(first.ts),
     stats: [
       { label: 'Latency', value: summary.latencyMs === null ? none : formatDuration(summary.latencyMs) },
       { label: 'Model', value: summary.model || none },
@@ -67,8 +66,7 @@ function buildSheet(
     details: [
       ...field('API key', summary.apiKey),
       ...field('Requested model', requested),
-      ...field('Category', category),
-      ...field('Node ID', providerId)
+      ...field('Category', category)
     ],
     timeline: buildTimeline(lines, latest),
     rawJson: JSON.stringify(lines, null, 2),
@@ -83,8 +81,7 @@ export function requestSheet(group: RequestGroup): SheetModel {
     {
       tone: requestStatusTone(group.status),
       statusLabel: group.status === null ? 'pending' : String(group.status),
-      title: group.title,
-      idLabel: `#${group.id.slice(0, 8)}`
+      title: group.title
     },
     group
   );
@@ -94,7 +91,7 @@ export function requestSheet(group: RequestGroup): SheetModel {
 export function systemSheet(entry: LogEntry): SheetModel {
   return buildSheet(
     [entry],
-    { tone: LEVEL_TONE[entry.level], statusLabel: entry.level, title: entry.message, idLabel: '' },
+    { tone: LEVEL_TONE[entry.level], statusLabel: entry.level, title: entry.message },
     {
       latencyMs: entry.duration_ms ?? null,
       model: entry.model ?? '',

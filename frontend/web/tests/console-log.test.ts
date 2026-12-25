@@ -32,7 +32,6 @@ import {
   entryMetaChips,
   formatDuration,
   nodeLabel,
-  shortProviderId,
   formatEntriesText,
   formatLogTime,
   isScrolledToBottom,
@@ -129,7 +128,6 @@ describe('console log view helpers', () => {
     });
     const chips = entryMetaChips(entry);
     assert.deepEqual(chips.map((c) => c.text), ['ontoken', 'gpt']);
-    assert.equal(chips[0].title, full);
     assert.deepEqual(entryMetaChips(row(2)), []);
     const lines = formatEntriesText([entry, row(2)]).split('\n');
     assert.equal(lines.length, 2);
@@ -144,15 +142,12 @@ describe('console log view helpers', () => {
     assert.equal(formatDuration(1516), '1.5s');
   });
 
-  it('falls back to the short id when provider_name is empty', () => {
+  it('shows the node name only, never the provider id', () => {
     const full = 'openai-compatible-chat-6edf9186-ae55-469f-9e5f-02a25f0b3f0b';
     const entry = row(1, { message: 'x', provider: full, provider_name: '  ', model: 'm' });
-    assert.equal(shortProviderId(full), '6edf9186');
-    assert.equal(shortProviderId('openai'), 'openai');
-    assert.equal(nodeLabel(entry), '6edf9186');
-    const chips = entryMetaChips(entry);
-    assert.equal(chips[0].text, '6edf9186');
-    assert.equal(chips[0].title, full);
+    assert.equal(nodeLabel(entry), '');
+    assert.equal(nodeLabel(row(2, { provider: full, provider_name: 'Ontoken' })), 'Ontoken');
+    assert.ok(!entryMetaChips(entry).some((c) => c.text.includes('6edf9186')));
     assert.ok(!formatEntriesText([entry]).includes(full));
   });
 
@@ -618,7 +613,7 @@ describe('side sheet model', () => {
     assert.equal(sheet.tone, 'error');
     assert.equal(sheet.statusLabel, '502');
     assert.equal(sheet.title, 'bad payload');
-    assert.ok(sheet.meta.endsWith('#c40e7aa1'));
+    assert.ok(!sheet.meta.includes('#'));
     assert.deepEqual(sheet.stats, [
       { label: 'Latency', value: '1.2s' },
       { label: 'Model', value: 'gemini' },
@@ -629,8 +624,7 @@ describe('side sheet model', () => {
       [
         ['API key', 'prod-web'],
         ['Requested model', 'auto:vision'],
-        ['Category', 'image'],
-        ['Node ID', 'node-a91f']
+        ['Category', 'image']
       ]
     );
     assert.deepEqual(sheet.timeline.map((t) => t.offset), ['+0ms', '+1.2s']);

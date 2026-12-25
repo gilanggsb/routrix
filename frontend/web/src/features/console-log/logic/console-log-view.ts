@@ -24,29 +24,18 @@ export type MetaChipKind = 'node' | 'model' | 'status' | 'duration';
 export interface MetaChip {
   kind: MetaChipKind;
   text: string;
-  /** Full provider id; only set on the node chip, shown as a tooltip. */
-  title?: string;
   tone?: 'ok' | 'warn' | 'error';
 }
 
-const UUID_PREFIX_RE = /([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** First 8 chars of the UUID inside a provider id, else the first 8 chars of the id. */
-export function shortProviderId(id: string): string {
-  const match = UUID_PREFIX_RE.exec(id);
-  return (match ? match[1] : id).slice(0, 8);
-}
 
 /** Compact duration: `949ms`, `1.5s`. */
 export function formatDuration(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
-/** Node name, or the short id when the name is empty. Never the full id. */
+/** Node name only. Ids are never shown; an unnamed node shows nothing. */
 export function nodeLabel(entry: LogEntry): string {
-  const name = entry.provider_name?.trim();
-  if (name) return name;
-  return entry.provider ? shortProviderId(entry.provider) : '';
+  return entry.provider_name?.trim() ?? '';
 }
 
 function statusTone(status: number): MetaChip['tone'] {
@@ -66,7 +55,7 @@ export function entryMetaChips(entry: LogEntry): MetaChip[] {
   };
   const node = nodeLabel(entry);
   if (node) {
-    add({ kind: 'node', text: node, ...(entry.provider ? { title: entry.provider } : {}) });
+    add({ kind: 'node', text: node });
   }
   if (entry.model) add({ kind: 'model', text: entry.model });
   if (typeof entry.status === 'number') {
