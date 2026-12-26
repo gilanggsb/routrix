@@ -23,7 +23,7 @@ VPS with NER: ~600 MB loaded, 1.18 GB peak, 94 MB after unload; arena A/B 100 ->
 
 ## Tasks
 
-### [ ] T1. Measurement scripts
+### [x] T1. Measurement scripts
 
 - Waits on: none
 - Read first: references/code-rules.md
