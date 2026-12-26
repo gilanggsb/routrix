@@ -43,6 +43,8 @@ export interface PrivacyNerThresholds {
 export interface PrivacyNerConfig {
   enabled: boolean;
   thresholds: PrivacyNerThresholds;
+  /** Minutes of idle time before the model is freed from RAM. */
+  idleUnloadMinutes: number;
 }
 
 export interface PrivacyFirewallConfig {

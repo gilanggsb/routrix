@@ -53,7 +53,7 @@ export function createNerState(deps: NerStateDeps) {
   let badge = $derived(
     nerStatusBadge(loading && !status ? 'loading' : (status?.state ?? 'unavailable'))
   );
-  let confirmDetails = $derived(buildNerConfirmDetails(status));
+  let confirmDetails = $derived(buildNerConfirmDetails(status, savedNer.idleUnloadMinutes));
   let progress = $derived(downloadProgress(status?.bytes, status?.total));
   let thresholdsDirty = $derived(thresholdsChanged(savedNer.thresholds, personDraft, addressDraft));
 
@@ -195,6 +195,12 @@ export function createNerState(deps: NerStateDeps) {
     await saveNerPolicy({ ...savedNer, enabled: checked });
   }
 
+  async function setIdleUnloadMinutes(minutes: number): Promise<void> {
+    if (isBusy) return;
+    error = '';
+    await saveNerPolicy({ ...savedNer, idleUnloadMinutes: minutes });
+  }
+
   function setPersonDraft(value: string): void {
     personDraft = value;
     if (thresholdErrors.person) thresholdErrors = { ...thresholdErrors, person: '' };
@@ -244,6 +250,7 @@ export function createNerState(deps: NerStateDeps) {
     toggleEnabled,
     setPersonDraft,
     setAddressDraft,
-    saveThresholds
+    saveThresholds,
+    setIdleUnloadMinutes
   };
 }

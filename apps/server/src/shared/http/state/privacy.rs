@@ -1,11 +1,16 @@
-use std::sync::{
-    Arc, RwLock,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
 use crate::{
-    features::privacy::{RuleSet, known::KnownCredentials, policy::PrivacyPolicy},
-    shared::db_core::DbError,
+    features::privacy::{
+        RuleSet, known::KnownCredentials, ner::idle::TimeoutSource, policy::PrivacyPolicy,
+    },
+    shared::db_core::{Database, DbError},
 };
 
 use super::ProductionState;
@@ -29,6 +34,27 @@ pub(crate) struct PrivacyCache {
     /// Matcher over the provider secrets of ALL active connections, plus its own generation.
     known: RwLock<Option<Arc<KnownCredentials>>>,
     known_generation: AtomicU64,
+}
+
+/// Idle timeout of the NER model from the stored policy, read fresh on each call so a
+/// settings change applies at the next idle tick. `None` when the policy cannot be read: the
+/// idle task then keeps the model. No database means the default policy.
+pub(super) fn ner_idle_timeout_source(db: Option<Arc<Database>>) -> TimeoutSource {
+    Arc::new(move || {
+        let db = db.clone();
+        Box::pin(async move {
+            let policy = match db {
+                None => PrivacyPolicy::default(),
+                Some(db) => {
+                    let settings = db.get_settings_projected().await.ok()?;
+                    PrivacyPolicy::from_settings_lenient(&settings).ok()?.0
+                }
+            };
+            Some(Duration::from_secs(
+                u64::from(policy.ner.idle_unload_minutes) * 60,
+            ))
+        })
+    })
 }
 
 impl ProductionState {
