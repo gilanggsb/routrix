@@ -92,31 +92,11 @@ Dashboard session. Mutations need CSRF.
 
 ## Performance and RAM
 
-Measured in a release build on macOS arm64, and in Docker (Linux, glibc) for idle memory below.
-
-| Case | Result |
-| --- | --- |
-| One scan of 5 KB | Peak about 815 MB RSS, p50 about 1.3 s |
-| 10 to 20 parallel requests | Peak about 1.19 GB (the limit is 2 runs) |
-| Serial scans of 2, 5, 10, 30 KB | 431, 1329, 2464, 7282 ms |
-| 50 to 100 KB | About 10.5 s, so the 10 s budget runs out and the scan falls back to regex |
-| RSS 60 s after a burst | About 570 MB |
-| After idle unload | Live allocations about 9 MB. The macOS footprint stays about 200 MB because the allocator keeps pages |
-
-Rule of thumb: about 0.8 GB per loaded scan, about 1.2 GB at the cap. Load time is under 1 s. Latency grows roughly linear with text size.
-
-macOS note: RSS is misleading there because of memory compression. Use the footprint (`vmmap`) as the honest number.
-
-Docker (Linux, glibc, 4 cores, `MALLOC_ARENA_MAX=2`), one blocked chat request of about 2 KB with a name and
-an address per scan:
-
-| State | Before (15 min, no trim) | After (5 min default, trim) |
-| --- | --- | --- |
-| Loaded, idle | 443 MB | 431 MB |
-| 10 parallel requests, peak | 795 MB | 764 MB |
-| 20 s after the burst | 489 MB | 460 MB |
-| After the idle unload | 245 MB | 61 MB |
-| First scan after unload | 1.77 s (warm 0.71 s) | 1.91 s (warm 0.74 s) |
+Plan for about 430 MB while the model is loaded and about 1.2 GB at the 2-run cap. Scan time
+grows roughly linear with text size (about 1.3 s for 5 KB, 7.3 s for 30 KB on macOS arm64);
+past about 50 KB the 10 s budget runs out and the scan falls back to regex. After an idle
+unload the server trims the heap, and RSS goes back to about 60-95 MB on Linux. Measured
+tables, sizing and how to measure: [Performance and RAM](performance.md).
 
 The server returns freed heap to the system (`malloc_trim`) after an idle unload and when the last scan of a
 burst ends. A cold load (file hash check and session build) adds about 1.1 s to the first scan after an unload.

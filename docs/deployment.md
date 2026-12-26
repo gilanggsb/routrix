@@ -258,6 +258,9 @@ Environment=MALLOC_ARENA_MAX=2
 
 macOS does not use glibc, so the variable has no effect there.
 
+How much RAM to give the server (with and without NER) and how to measure it:
+[Performance and RAM](performance.md).
+
 ### Request size limits
 
 Inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,

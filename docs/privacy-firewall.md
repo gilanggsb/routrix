@@ -549,7 +549,7 @@ More on CPU and latency:
 
 ### NER
 
-Optional NER has its own limits. Full table and measurements: [ner.md](ner.md#performance-and-ram).
+Optional NER has its own limits: [ner.md](ner.md#limits). Measurements: [Performance and RAM](performance.md).
 
 - **Concurrency:** at most 2 model runs at the same time, shared by gateway requests and Test text. Other scans wait up to 30 s for a permit.
 - **Deadline:** one 10 s budget per request, shared by all its chunks. If it runs out, Routrix keeps the regex result and marks the request `nerPartial` (see Names and addresses).
