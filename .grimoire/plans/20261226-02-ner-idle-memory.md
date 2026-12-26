@@ -63,7 +63,9 @@ frees the session but glibc keeps ~230 MB of heap: the trim in T2 targets that.
 - Edge cases: old stored settings without the field: load as 5; policy read fails at tick: keep the model, retry next tick; NER disabled mid-idle: existing clear path unchanged
 - Verify: `cargo test -p server ner` -> all pass; `cargo clippy --workspace --all-targets -- -D warnings` -> clean
 
-### [ ] T3. Trim once after a burst
+### [x] T3. Trim once after a burst
+
+- Loaded: references/code-rules.md (coder); skills: none
 
 - Waits on: T2
 - Read first: references/code-rules.md
