@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { RefreshCw } from '@lucide/svelte';
   import { MonitoringState } from '../state/monitoring.svelte.ts';
   import { newestFirst } from '../logic/monitoring-pure.ts';
   import ActiveStreamsChart from './ActiveStreamsChart.svelte';
@@ -51,19 +52,35 @@
     <div class="monitor-alert" role="alert">{monitorState.error} Updates will resume after reconnect.</div>
   {/if}
 
-  <div class="monitor-tabs" role="tablist" aria-label="Monitoring views">
-    {#each TABS as item}
-      <button
-        id={`tab-${item.id}`}
-        class:active={tab === item.id}
-        type="button"
-        role="tab"
-        aria-selected={tab === item.id}
-        onclick={() => (tab = item.id)}
-      >
-        {item.label}
-      </button>
-    {/each}
+  <div class="monitor-tabs-row">
+    <div class="monitor-tabs" role="tablist" aria-label="Monitoring views">
+      {#each TABS as item}
+        <button
+          id={`tab-${item.id}`}
+          class:active={tab === item.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === item.id}
+          onclick={() => (tab = item.id)}
+        >
+          {item.label}
+        </button>
+      {/each}
+    </div>
+    <button
+      type="button"
+      class="stream-refresh-btn"
+      aria-label={monitorState.status === 'reconnecting' || monitorState.status === 'paused' ? 'Reconnect stream' : 'Refresh stream'}
+      title={monitorState.status === 'reconnecting' || monitorState.status === 'paused' ? 'Reconnect stream' : 'Refresh stream'}
+      disabled={monitorState.status === 'connecting' || monitorState.status === 'denied'}
+      onclick={() => monitorState.refresh()}
+    >
+      <RefreshCw
+        size={16}
+        aria-hidden="true"
+        class={monitorState.status === 'connecting' ? 'spin-icon' : ''}
+      />
+    </button>
   </div>
 
   {#if tab === 'overview'}

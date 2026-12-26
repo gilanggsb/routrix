@@ -28,6 +28,10 @@ export class MonitoringState {
     return () => this.dispose();
   };
 
+  refresh = (): void => {
+    this.stream?.reconnect();
+  };
+
   dispose = (): void => {
     this.removeVisibilityListener?.();
     this.removeVisibilityListener = null;
