@@ -169,3 +169,26 @@ Findings:
   (`report.rs:188` is set before it). Both passes share the 10 s budget, so pass 2 can run out on big texts. Proposed
   as a new task after a decision: how much of the rescan must use the model.
 
+
+### T1 extra cases (2026-12-27, same image and setup; scratch `probe3.py`, `probe4.py`)
+
+| Case | Wall ms (avg / max) | `scanMs` | Peak / RSS after |
+|---|---|---|---|
+| C9 10 parallel x 20 KB, no names | 25,000 / 31,693 | up to 31,395 (includes gate wait) | 841 / 519 MB after 15 s |
+| C9 10 parallel x 20 KB, with names | 25,279 / 32,253 | up to 32,001 | 847 / 513 MB |
+| C12 20 parallel x 20 KB, with names | 27,837 / 33,004 | up to 32,730 | 878 / 550 MB |
+| C15 one 60 KB text, with / without names | 10,576 / 10,868 | 10,265 / 10,478, `nerPartial` | 618 / 549 MB |
+| C14 English 5 KB with names | 4,005-5,275 | 1,600-2,359 | 623-695 MB; person and address found |
+| C14 Indonesian 5 KB with names | 3,063 | 1,363 | 618 MB |
+| C16 Mira-like: system prompt changes every 40 s, unload after 1 min | 2,698-4,440 per request | 1,362-2,154 | 451 MB during, 54 MB 95 s after the last |
+
+Findings:
+- Under a burst the 2-run gate is the limit: waits reach about 30 s (`PERMIT_WAIT_CAP`), so names or no names give the
+  same wall time; many requests end `nerPartial`. Peak stays under 900 MB even with 20 parallel 20 KB requests in this
+  setup (the VPS peaked at 1,176 MB with real coding-agent traffic).
+- Above about 50 KB the 10 s budget always runs out (`nerPartial`), with or without names.
+- English text costs more per KB than Indonesian (about 1.2-1.7x for 5 KB); both categories are found.
+- The Mira pattern (new text more often than the idle time) keeps the model loaded by design; it unloads about 1 min
+  plus one 30 s tick after the last scan. T2 does not change this; only a longer gap or no NER for that client does.
+- The per-request `nerPartial` count from request details was not reliable under bursts (the list lagged), so it is
+  left out.
