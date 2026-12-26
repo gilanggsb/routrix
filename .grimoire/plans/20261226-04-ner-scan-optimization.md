@@ -1,0 +1,131 @@
+<!-- plan
+status: in-progress
+phase: 1 of 1
+-->
+# Plan: NER scan and memory optimization
+
+_Run or resume: load the grimoire skill, read its `references/plan-execute.md`. `Read first` paths are in that skill._
+
+**Goal:** Lower NER RAM both when idle and at peak: repeated traffic does not keep the model loaded, a cold load is faster, RSS after an idle unload gets closer to the no-NER idle, and the burst peak drops (smaller batches, a UI setting for 1 or 2 parallel scans), all backed by before/after numbers.
+**Branch:** perf/ner-scan-optimization (from development, pulled first)
+**Commits:** one per task on this branch (`T<n>: <summary>`), no push
+**Approach:** measure first, then cut work that is not needed: (1) do not load the model when every text is already in the scan cache, (2) do not send non-prose fields (tool schemas, names) to the model, (3) remember a verified file hash so a reload skips the 197 MB SHA-256, (4) only then try ORT memory options for the residue, each gated by a measurement, (5) lower the peak with a smaller batch per run and a Privacy page setting for 1 or 2 parallel scans. Separate plans if needed: a smaller model (researcher looks for candidates first; needs an accuracy check on Indonesian names and addresses). Rejected for now: NER in a child process (removes all residue but is a multi-day architecture change; revisit if T6 leaves > 40 MB residue); pruning the model vocabulary (needs model re-export and quality checks).
+**Assumptions:**
+- The scan cache (`privacy/cache.rs`, key = SHA-256 of text + policy/NER version) is correct today; we only use its hits earlier.
+- A field skipped by NER still gets the regex rules, so secrets detection does not change.
+- Hash memo is safe when keyed by path + size + mtime and cleared on delete or a new version.
+- Fake names and addresses only in fixtures; all CODER native (routrix: agy/opencode often fail).
+**Out of scope:** model change or vocab pruning, child-process NER, UI changes other than the parallel scans select.
+**Security:** privacy behavior must not weaken: every text that reached NER before and can hold a person name or address in free text still reaches it (T3 tests list what is skipped); hash memo must not let a changed file load without a check (T4 test).
+**Created:** 2026-12-26 22:25 (WIB)
+**Updated:** 2026-12-27 (WIB)
+
+Known from code reading (Explore, 2026-12-26):
+- `pipeline.rs:141-159` `begin_inference` loads/warms the model even when every text is a cache hit.
+- `walk.rs:11-43` sends system, all messages, reasoning, tool args, and tool name/description/schema strings; `MIN_TEXT_CHARS` = 4.
+- `scan.rs:27-49` one scan per field; `ner/detector.rs:99-111` one `infer` per batch per field.
+- `guard.rs:258-271` rescan of redacted fields misses the cache.
+- `runtime.rs:159-161,215-217` SHA-256 of model (~197 MB) and ORT lib on every load.
+- `gliner.rs:70-73` `ort::init_from(...).commit()` on every load; ORT env and dylib live for the process.
+- Mira case on the VPS: same ~20 KB, 42-turn chat every minute, scan ~12 s, `nerPartial`; expected cache hits did not stop the 12 s.
+
+Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 KB 40-turn chat with 6 tools, fake data, idle unload 1 min):
+
+| Request | Wall ms | RSS after |
+|---|---|---|
+| 1st (cold load + scan) | 4,802 | 515 MB |
+| Same body, repeats 2-4 | 307-332 | 516 MB |
+| After idle unload (RSS 55 MB), same body again | 1,437 | 430 MB |
+| Same body + 1 new message | 327 | 423 MB |
+
+- Confirmed: the cache works for repeats, but a fully cached request still loads the model (55 -> 430 MB, +1.1 s).
+- Not confirmed: a routrix cache miss for identical bodies. The Mira 12 s scans most likely come from a body that changes each minute (new text, e.g. time or new turns). T1 checks this; T3 then matters for changed text.
+
+## Tasks
+
+### [ ] T1. Baseline harness and numbers
+
+- Waits on: none
+- Read first: references/code-rules.md
+- Files: scratch only (Docker + `scripts/perf/` from PR #44, or a copy if not merged); results go into this plan
+- Interface: replay one fixed ~20 KB, 40-turn chat request (fake data, a few tool definitions) N times against a Docker build of development with NER on
+- Test: none: measurement task
+- Edge cases: first request cold vs repeats warm; record `scanMs`, `nerPartial`, model loaded or not between repeats (request details + RSS)
+- Verify: table in this plan: scan ms for request 1 and 2-5, count of texts sent to NER per request and how many are tool-schema strings, cold load ms (hash vs session build), RSS loaded / after unload / after Remove; plus why repeat 2 is (or is not) a cache hit
+
+### [ ] T2. Skip the model when every text is cached
+
+- Waits on: T1
+- Read first: references/code-rules.md
+- Files: `apps/server/src/features/privacy/pipeline.rs`, `rules.rs` (edit), plus the cache-miss cause found in T1 if it is in `walk.rs`/`rules.rs`/`guard.rs`
+- Interface: before `begin_inference`, check the cache for every text the request would scan; all hits -> use cached findings, no gate permit, no model load, idle timer not refreshed
+- Test: a request scanned twice: second run makes 0 model calls and does not load an unloaded model; one changed message -> model runs only for that text; findings identical to the first run
+- Edge cases: policy or NER version change -> cache miss, model runs; cache evicted (16 MiB) -> model runs; fallible `scan_text` path (bypasses cache today) keeps its behavior or is routed through the cache, decided by T1
+- Verify: `make test-rust` (privacy) pass; T1 replay: repeats 2-5 scan ms near 0 and model unloads after the idle time while repeats continue
+
+### [ ] T3. Send only free text to NER (optional: only if T1 shows a real tool-schema share)
+
+- Waits on: T2
+- Read first: references/code-rules.md
+- Files: `apps/server/src/features/privacy/walk.rs` or `scan.rs`, `ner/detector.rs` (edit)
+- Interface: NER runs on message content, system prompt, reasoning and tool-call argument strings; it skips tool definition names, descriptions and JSON-schema strings, and texts under a small word count (constant, e.g. 3 words); regex rules still run on every field
+- Test: request with tool schemas -> schema strings get regex findings, 0 NER calls; a fake name and address in a user message and in a tool-call argument -> still found; a 2-word text -> no NER call
+- Edge cases: a person name in a tool description (rare, operator-written): documented as not scanned by NER; non-Latin text; empty strings
+- Verify: tests pass; T1 replay: texts sent to NER per request drop by the schema share
+
+### [ ] T4. Remember verified file hashes
+
+- Waits on: T1
+- Read first: references/code-rules.md
+- Files: `apps/server/src/features/privacy/ner/runtime.rs` (edit)
+- Interface: after a successful SHA-256 check, keep (path, size, mtime, hash) in memory; a reload with the same tuple skips the hash; delete, new version, or a mismatch clears it and hashes again
+- Test: second load skips hashing (counter); changed mtime or size -> full hash; file replaced with wrong bytes and new mtime -> load refused as today
+- Edge cases: clock or filesystem with coarse mtime: also compare size; memo cleared on `Slot::clear`
+- Verify: tests pass; T1 replay: first scan after an unload drops by the hash time (expected ~0.5-1 s on Linux)
+
+### [ ] T5. Cut the after-unload residue (measure-gated)
+
+- Waits on: T2, T4
+- Read first: references/code-rules.md
+- Files: `crates/ner-engine/src/gliner.rs`, `vendor/orp/src/model.rs` or `apps/server/src/features/privacy/ner/runtime.rs` (edit, only what the winning try needs)
+- Interface: try, one at a time, with RSS after unload measured each time: (a) init the ORT environment once instead of on every load, (b) disable the ORT CPU memory arena, (c) both; keep a change only if residue drops by >= 10 MB and warm scan ms rises <= 10 %
+- Test: load -> unload -> load cycle 3 times keeps working (existing tests + one cycle test); RSS numbers in the plan for each try
+- Edge cases: none kept -> task ends with the numbers and no code change
+- Verify: tests pass; table of residue and warm scan ms per try
+
+### [ ] T6. Smaller batch per run (measure-gated)
+
+- Waits on: T1
+- Read first: references/code-rules.md
+- Files: `apps/server/src/features/privacy/ner/batch.rs` (edit `BATCH_WORD_BUDGET`)
+- Interface: measure 480 (today), 240 and 120 padded words per `infer`; keep the smallest value whose burst peak drops >= 50 MB and whose warm scan time rises <= 20 %; else keep 480
+- Test: existing batch planner tests still pass with the new value; a text longer than one batch still yields findings from every chunk
+- Edge cases: one chunk longer than the budget still runs alone (as today)
+- Verify: table of peak RSS and scan ms per value (10 parallel requests, 2 KB and 20 KB)
+
+### [ ] T7. Parallel scans setting (1 or 2) on the Privacy page
+
+- Waits on: T1
+- Read first: references/code-rules.md, DESIGN.md
+- Files: `apps/server/src/features/privacy/inference_gate.rs`, `ner/config.rs`, settings validation (edit); web: `NerReadyControls.svelte`, `privacy-ner-config.ts`, `privacy-types.ts`, `ner-state.svelte.ts` (edit) + tests
+- Interface: `privacyFirewall.ner.concurrency` = 1 | 2 (default 2), select "Parallel scans" next to "Free RAM after idle", help text "1 uses less RAM, 2 is faster when busy"; the gate reads the live value: lowering it lets running scans finish and limits new ones, raising it frees a slot at once; no restart
+- Test: server rejects 0, 3 and non-numbers (400); setting saved and read back; with 1, two concurrent scans never overlap (gate test); change 2 -> 1 -> 2 at runtime keeps the count right; web: select shows 2 options, saves, reload keeps the value
+- Edge cases: missing field in an old policy -> 2; Test text previews share the same gate
+- Verify: `make test-rust`, `make test-unit`, `make check`; Playwright privacy-ner spec passes; peak RSS with 1 vs 2 in the T8 table
+
+### [ ] T8. Results and docs
+
+- Waits on: T2, T3, T4, T5, T6, T7
+- Read first: none: docs only
+- Files: this plan, `docs/ner.md`, `docs/performance.md`, `docs/privacy-firewall.md` (what NER skips, parallel scans setting)
+- Interface: before/after table from T1 replay; note which fields NER skips and that cached texts do not load the model
+- Test: none: docs only
+- Edge cases: none
+- Verify: `make test-rust`, clippy, fmt, `make check` pass after the last edit; Docker build ok
+
+## Review focus
+
+- A text that can hold a real name or address no longer reaching NER (T3): covered by T3 tests
+- A cache hit that returns stale findings after a policy or model change (T2): covered by T2 edge cases
+- A changed model file loading without a hash check (T4): covered by T4 test
+- Gate count wrong after a runtime change of parallel scans (T7): covered by T7 tests
