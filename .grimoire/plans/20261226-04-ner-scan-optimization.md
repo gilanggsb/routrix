@@ -43,7 +43,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 
 ## Tasks
 
-### [ ] T1. Baseline harness and numbers
+### [x] T1. Baseline harness and numbers
 
 - Waits on: none
 - Read first: references/code-rules.md
@@ -129,3 +129,43 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - A cache hit that returns stale findings after a policy or model change (T2): covered by T2 edge cases
 - A changed model file loading without a hash check (T4): covered by T4 test
 - Gate count wrong after a runtime change of parallel scans (T7): covered by T7 tests
+
+## T1 results (2026-12-27)
+
+Docker image of development @56b1d80 (`routrix-ner-scan:base`), 4 cores, `MALLOC_ARENA_MAX=2`, NER on, person and
+address `log_only`, idle unload 1 min, upstream is a dummy key (401 -> 502 right away, so wall time is almost all
+privacy work). Fake names and addresses only. Harness: scratch `ner-cache-test/t1.py`, `probe.py`, `probe2.py`.
+
+| Case | Wall ms | `scanMs` | Peak / RSS after |
+|---|---|---|---|
+| Boot | – | – | 26 MB |
+| C0 first scan ever, 2 KB (cold load) | 2,819 | 1,635 | 479 / 451 MB |
+| C0 warm scan, 2 KB | 1,473 | 625 | 498 / 451 MB |
+| C6 fresh 5 / 10 / 20 KB | 5,180 / 6,791 / 11,538 | 2,356 / 3,556 / 5,422 | 709-710 / 450 MB |
+| C1 19 KB 40-turn chat + 6 tools, 1st / repeats 2-4 | 3,456 / 251-304 | 1,717 / 0 | 630 / 451 MB |
+| C3 same chat, system prompt changes each time | 1,869-1,883 | 818-832 | 646-720 / 466 MB |
+| C4 same chat + one new turn each time | 326-356 | 56-58 | 459 MB |
+| C5 6 fresh tools + tiny msg / tiny msg only | 337 / 267 | 87 / 22 | 459 MB |
+| C7 10 parallel x 2 KB (avg / max) | 8,911 / 14,363 | – | 782 MB, 460 MB after 20 s |
+| C7 10 parallel x 20 KB (avg / max) | 25,188 / 32,674 | – | 953 MB, 458 MB after 20 s |
+| After idle unload | – | – | 54-57 MB |
+| C2 fully cached chat after unload | 1,549 | 1,231 | 436 / 413 MB |
+| After Remove (5 s) | – | – | 57 MB |
+| 20 KB, NER off | 540 | 11 | 21 MB |
+| 20 KB without names / with names (log_only) / with names (redact) | 5,443 / 10,431 / 10,397 | 5,193 / 5,088 / 5,043 | – |
+
+`sha256sum` of the three NER files (218 MB) in a Linux container on the same machine: 1,072-1,123 ms; on the VPS 494 ms
+with a warm page cache and 5,628 ms cold.
+
+Findings:
+- T2 confirmed: a fully cached request after an unload loads the model again (54 -> 413 MB, +1.2 s).
+- The scan cache works: identical repeats cost 0 ms; a changed system prompt or a new turn re-scans only that text.
+- T3 dropped: 6 fresh tool definitions add about 65 ms on a first request and are cached after that.
+- T4 confirmed: the cold load is about 1.0-1.2 s locally and the file hash alone is about 1.1 s with `sha256sum`.
+- T5 ceiling: the residue after unload is about 30 MB (26 -> 54-57 MB). T5 can save at most that.
+- New: when the text has a name or address, the model runs twice. Pass 2 is the guard rescan of the redacted copy
+  (`guard.rs:258` via `pipeline.rs:250-281`, shadow check for `log_only`, real redaction for `redact`); the redacted
+  text has a different cache key. It doubles wall time (5.4 s -> 10.4 s for 20 KB) and is not in `scanMs`
+  (`report.rs:188` is set before it). Both passes share the 10 s budget, so pass 2 can run out on big texts. Proposed
+  as a new task after a decision: how much of the rescan must use the model.
+
