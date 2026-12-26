@@ -724,6 +724,13 @@ async fn fallback_consumes_one_admission_and_local_rejection_never_dispatches() 
     let value: serde_json::Value =
         serde_json::from_slice(&to_bytes(second.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(value["code"], "rpm_limit");
+    assert!(
+        crate::shared::console_log::console_log()
+            .snapshot()
+            .iter()
+            .any(|e| e.status == Some(429) && e.message.contains("ditolak limit lokal")),
+        "local 429 must be logged to the console"
+    );
     assert_eq!(hits1.lock().unwrap().len(), 1);
     assert_eq!(hits2.lock().unwrap().len(), 1);
     h1.abort();

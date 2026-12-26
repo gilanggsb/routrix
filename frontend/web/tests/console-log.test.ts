@@ -28,12 +28,10 @@ import {
   buildTimeline,
   displayRequestedModel,
   pickFocusTarget,
-  formatDetailText,
   formatOffset,
   entryMetaChips,
   formatDuration,
   nodeLabel,
-  shortProviderId,
   formatEntriesText,
   formatLogTime,
   isScrolledToBottom,
@@ -130,7 +128,6 @@ describe('console log view helpers', () => {
     });
     const chips = entryMetaChips(entry);
     assert.deepEqual(chips.map((c) => c.text), ['ontoken', 'gpt']);
-    assert.equal(chips[0].title, full);
     assert.deepEqual(entryMetaChips(row(2)), []);
     const lines = formatEntriesText([entry, row(2)]).split('\n');
     assert.equal(lines.length, 2);
@@ -145,15 +142,12 @@ describe('console log view helpers', () => {
     assert.equal(formatDuration(1516), '1.5s');
   });
 
-  it('falls back to the short id when provider_name is empty', () => {
+  it('shows the node name only, never the provider id', () => {
     const full = 'openai-compatible-chat-6edf9186-ae55-469f-9e5f-02a25f0b3f0b';
     const entry = row(1, { message: 'x', provider: full, provider_name: '  ', model: 'm' });
-    assert.equal(shortProviderId(full), '6edf9186');
-    assert.equal(shortProviderId('openai'), 'openai');
-    assert.equal(nodeLabel(entry), '6edf9186');
-    const chips = entryMetaChips(entry);
-    assert.equal(chips[0].text, '6edf9186');
-    assert.equal(chips[0].title, full);
+    assert.equal(nodeLabel(entry), '');
+    assert.equal(nodeLabel(row(2, { provider: full, provider_name: 'Ontoken' })), 'Ontoken');
+    assert.ok(!entryMetaChips(entry).some((c) => c.text.includes('6edf9186')));
     assert.ok(!formatEntriesText([entry]).includes(full));
   });
 
@@ -203,26 +197,6 @@ describe('detail modal logic', () => {
     assert.equal(items[0].selected, true);
   });
 
-  it('copy text includes detail only when present', () => {
-    const e = row(1, {
-      level: 'error',
-      request_id: 'r1',
-      provider: 'openai-0b7e1f2a-1111-2222-3333-444444444444',
-      provider_name: 'Main',
-      status: 502,
-      duration_ms: 949,
-      detail: 'connect refused'
-    });
-    const text = formatDetailText(e);
-    assert.ok(/^ERROR gateway /.test(text));
-    assert.ok(/request_id: r1/.test(text));
-    assert.ok(/node: Main/.test(text));
-    assert.ok(/status: 502/.test(text));
-    assert.ok(/duration: 949ms/.test(text));
-    assert.ok(/detail:\nconnect refused$/.test(text));
-    assert.ok(!/detail:/.test(formatDetailText(row(2))));
-    assert.ok(!/request_id/.test(formatDetailText(row(2))));
-  });
 });
 
 describe('requested model and focus target', () => {
@@ -406,14 +380,19 @@ describe('API key filter, parsing, context, and HTML safety', () => {
       new URL('../src/features/console-log/ui/ConsoleLogPage.svelte', import.meta.url),
       'utf8'
     );
-    const modalSrc = await fs.readFile(
-      new URL('../src/features/console-log/ui/LogDetailModal.svelte', import.meta.url),
+    const sheetSrc = await fs.readFile(
+      new URL('../src/features/console-log/ui/RequestSheet.svelte', import.meta.url),
+      'utf8'
+    );
+    const tableSrc = await fs.readFile(
+      new URL('../src/features/console-log/ui/RequestTable.svelte', import.meta.url),
       'utf8'
     );
     assert.equal(pageSrc.includes('{@html'), false);
-    assert.equal(modalSrc.includes('{@html'), false);
-    assert.ok(pageSrc.includes('{entry.api_key_name}'));
-    assert.ok(modalSrc.includes('{entry.api_key_name}'));
+    assert.equal(tableSrc.includes('{@html'), false);
+    assert.equal(sheetSrc.includes('{@html'), false);
+    assert.ok(tableSrc.includes('{group.apiKey ||'));
+    assert.ok(sheetSrc.includes('{detail.value}'));
   });
 });
 
@@ -447,5 +426,232 @@ describe('console log error priority and targeted dismiss', () => {
       message: 'clear failed'
     });
     assert.deepEqual(afterActionDismiss, { loadError: '', actionError: '' });
+  });
+});
+
+import {
+  buildHistogram,
+  filterGroups,
+  groupRequests,
+  parseQuery,
+  systemEntries
+} from '../src/features/console-log/logic/console-log-view.ts';
+
+describe('request grouping, query, and histogram', () => {
+  const entries = [
+    row(1, { request_id: 'a', ts: '2026-01-01T00:00:00Z', message: 'start', model: 'gpt', api_key_name: 'k1' }),
+    row(2, { request_id: 'b', ts: '2026-01-01T00:00:01Z', message: 'start b' }),
+    row(3, { request_id: 'a', ts: '2026-01-01T00:00:02Z', message: 'done', status: 200, duration_ms: 949, level: 'warn', provider_name: 'node-1' }),
+    row(4, { request_id: 'b', ts: '2026-01-01T00:00:03Z', message: 'bad gateway', status: 502, detail: 'upstream timeout', level: 'error' }),
+    row(5, { message: 'boot' })
+  ];
+
+  it('merges lines by request_id, newest first, and sets summary fields', () => {
+    const groups = groupRequests(entries);
+    assert.deepEqual(groups.map((g) => g.id), ['b', 'a']);
+    const a = groups[1];
+    assert.deepEqual(a.lines.map((l) => l.seq), [1, 3]);
+    assert.equal(a.status, 200);
+    assert.equal(a.model, 'gpt');
+    assert.equal(a.apiKey, 'k1');
+    assert.equal(a.node, 'node-1');
+    assert.equal(a.latencyMs, 949);
+    assert.equal(a.title, 'done');
+    assert.equal(a.worstLevel, 'warn');
+    assert.equal(a.startedAt, '2026-01-01T00:00:00Z');
+  });
+
+  it('marks a request pending when no line has a status', () => {
+    const [g] = groupRequests([row(1, { request_id: 'x' })]);
+    assert.equal(g.status, null);
+  });
+
+  it('keeps lines without request_id in the system list only', () => {
+    assert.equal(groupRequests(entries).some((g) => g.lines.some((l) => l.seq === 5)), false);
+    assert.deepEqual(systemEntries(entries).map((e) => e.seq), [5]);
+  });
+
+  it('returns empty results for an empty buffer', () => {
+    assert.deepEqual(groupRequests([]), []);
+    assert.deepEqual(systemEntries([]), []);
+    assert.deepEqual(buildHistogram([], 0), Array.from({ length: 30 }, () => ({ ok: 0, warn: 0, error: 0 })));
+  });
+
+  it('parses tokens and treats unknown keys as free text', () => {
+    assert.deepEqual(parseQuery('status:5xx model:gpt hello foo:bar'), {
+      tokens: [
+        { key: 'status', value: '5xx' },
+        { key: 'model', value: 'gpt' }
+      ],
+      free: 'hello foo:bar'
+    });
+    assert.deepEqual(parseQuery('  '), { tokens: [], free: '' });
+  });
+
+  it('filters by status class, exact status, key, level, and pending', () => {
+    const groups = groupRequests([...entries, row(6, { request_id: 'p' })]);
+    const ids = (q: string) => filterGroups(groups, parseQuery(q)).map((g) => g.id);
+    assert.deepEqual(ids('status:5xx'), ['b']);
+    assert.deepEqual(ids('status:200'), ['a']);
+    assert.deepEqual(ids('status:pending'), ['p']);
+    assert.deepEqual(ids('key:K1'), ['a']);
+    assert.deepEqual(ids('level:error'), ['b']);
+    assert.deepEqual(ids('status:2xx model:gpt'), ['a']);
+  });
+
+  it('matches free text against detail and status', () => {
+    const groups = groupRequests(entries);
+    assert.deepEqual(filterGroups(groups, parseQuery('upstream')).map((g) => g.id), ['b']);
+    assert.deepEqual(filterGroups(groups, parseQuery('502')).map((g) => g.id), ['b']);
+    assert.deepEqual(filterGroups(groups, parseQuery('nomatch')), []);
+  });
+
+  it('counts lines per level in time buckets', () => {
+    const now = Date.parse('2026-01-01T00:00:04Z');
+    const h = buildHistogram(entries, now, 4, 4000);
+    assert.equal(h.length, 4);
+    assert.deepEqual(h[0], { ok: 2, warn: 0, error: 0 });
+    assert.deepEqual(h[3], { ok: 0, warn: 0, error: 1 });
+    const total = h.reduce((n, b) => n + b.ok + b.warn + b.error, 0);
+    assert.equal(total, 5);
+    assert.equal(h.reduce((n, b) => n + b.warn, 0), 1);
+  });
+
+  it('keeps a fixed window: one line is one bar, old lines are skipped', () => {
+    const now = Date.parse('2026-01-01T00:15:00Z');
+    const h = buildHistogram(
+      [
+        row(1, { ts: '2026-01-01T00:14:59Z' }),
+        row(2, { ts: '2025-12-31T23:59:00Z' }),
+        row(3, { ts: 'not-a-date' })
+      ],
+      now
+    );
+    assert.equal(h.length, 30);
+    assert.deepEqual(h[29], { ok: 1, warn: 0, error: 0 });
+    assert.equal(h.reduce((n, b) => n + b.ok + b.warn + b.error, 0), 1);
+  });
+});
+
+import {
+  buildQuery,
+  commitQueryInput,
+  countPendingRequests,
+  levelFromQuery,
+  requestStatusTone
+} from '../src/features/console-log/logic/console-log-page.ts';
+
+describe('console log page logic', () => {
+  it('commits key:value tokens on trailing space or Enter, not mid-typing', () => {
+    assert.deepEqual(commitQueryInput('status:5', false), { tokens: [], rest: 'status:5' });
+    assert.deepEqual(commitQueryInput('status:5xx ', false), {
+      tokens: [{ key: 'status', value: '5xx' }],
+      rest: ''
+    });
+    assert.deepEqual(commitQueryInput('key:prod boom', true), {
+      tokens: [{ key: 'key', value: 'prod' }],
+      rest: 'boom'
+    });
+  });
+
+  it('builds one query from chips and typed text', () => {
+    const query = buildQuery([{ key: 'status', value: '429' }], 'model:gpt retry');
+    assert.deepEqual(query.tokens, [
+      { key: 'status', value: '429' },
+      { key: 'model', value: 'gpt' }
+    ]);
+    assert.equal(query.free, 'retry');
+  });
+
+  it('reads the level token and ignores invalid levels', () => {
+    assert.equal(levelFromQuery(parseQuery('level:WARN')), 'warn');
+    assert.equal(levelFromQuery(parseQuery('level:loud')), 'all');
+    assert.equal(levelFromQuery(parseQuery('')), 'all');
+  });
+
+  it('counts only request ids that are not shown yet while paused', () => {
+    const shown = [row(1, { request_id: 'a' })];
+    const pending = [
+      row(2, { request_id: 'a' }),
+      row(3, { request_id: 'b' }),
+      row(4, { request_id: 'b' }),
+      row(5, {})
+    ];
+    assert.equal(countPendingRequests(shown, pending), 1);
+    assert.equal(countPendingRequests([], []), 0);
+  });
+
+  it('maps status to a tone', () => {
+    assert.equal(requestStatusTone(null), 'pending');
+    assert.equal(requestStatusTone(200), 'ok');
+    assert.equal(requestStatusTone(429), 'warn');
+    assert.equal(requestStatusTone(502), 'error');
+  });
+});
+
+import { requestSheet, systemSheet } from '../src/features/console-log/logic/console-log-sheet.ts';
+
+describe('side sheet model', () => {
+  const lines = [
+    row(1, { request_id: 'c40e7aa1-0000', ts: '2026-01-01T00:00:00.000Z', message: 'received', api_key_name: 'prod-web', requested_model: 'auto:vision', category: 'image' }),
+    row(2, {
+      request_id: 'c40e7aa1-0000',
+      ts: '2026-01-01T00:00:01.240Z',
+      level: 'error',
+      message: 'bad payload',
+      status: 502,
+      duration_ms: 1240,
+      model: 'gemini',
+      provider: 'node-a91f',
+      provider_name: 'pool-b'
+    })
+  ];
+  const [group] = groupRequests(lines);
+
+  it('builds a request sheet with stats, details, timeline and raw JSON', () => {
+    const sheet = requestSheet(group);
+    assert.equal(sheet.tone, 'error');
+    assert.equal(sheet.statusLabel, '502');
+    assert.equal(sheet.title, 'bad payload');
+    assert.ok(!sheet.meta.includes('#'));
+    assert.deepEqual(sheet.stats, [
+      { label: 'Latency', value: '1.2s' },
+      { label: 'Model', value: 'gemini' },
+      { label: 'Node', value: 'pool-b' }
+    ]);
+    assert.deepEqual(
+      sheet.details.map((d) => [d.label, d.value]),
+      [
+        ['API key', 'prod-web'],
+        ['Requested model', 'auto:vision'],
+        ['Category', 'image']
+      ]
+    );
+    assert.deepEqual(sheet.timeline.map((t) => t.offset), ['+0ms', '+1.2s']);
+    assert.equal(JSON.parse(sheet.rawJson).length, 2);
+    assert.equal(sheet.filterKey, 'prod-web');
+  });
+
+  it('shows pending and dashes for a request with no status or latency', () => {
+    const [pending] = groupRequests([row(9, { request_id: 'p1' })]);
+    const sheet = requestSheet(pending);
+    assert.equal(sheet.tone, 'pending');
+    assert.equal(sheet.statusLabel, 'pending');
+    assert.equal(sheet.stats[0].value, '-');
+    assert.equal(sheet.filterKey, null);
+  });
+
+  it('builds a single-line sheet for a system entry', () => {
+    const sheet = systemSheet(row(5, { level: 'warn', message: 'boot' }));
+    assert.equal(sheet.tone, 'warn');
+    assert.equal(sheet.statusLabel, 'warn');
+    assert.equal(sheet.timeline.length, 1);
+    assert.equal(JSON.parse(sheet.rawJson).length, 1);
+    assert.ok(!sheet.meta.includes('#'));
+  });
+
+  it('does not offer a key filter for names with whitespace', () => {
+    const [spaced] = groupRequests([row(1, { request_id: 'r', api_key_name: 'my key' })]);
+    assert.equal(requestSheet(spaced).filterKey, null);
   });
 });

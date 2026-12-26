@@ -52,7 +52,8 @@ pub(crate) use legacy_fixture::{ApiState, router_with_state};
 pub(crate) use live_usage::{ActiveRequestGuard, UsageLiveTracker};
 pub use monitoring::{MonitoringRequest, MonitoringTracker, RequestOutcome};
 pub use observability::{
-    REQUEST_ID_HEADER, RequestId, http_error_category, is_valid_request_id, with_http_observability,
+    ConsoleRequestId, REQUEST_ID_HEADER, RequestId, http_error_category, is_valid_request_id,
+    with_http_observability,
 };
 pub(crate) use reauth::reauth_header_gate;
 pub use reauth::{ReauthCredential, strict_reauth_credential};

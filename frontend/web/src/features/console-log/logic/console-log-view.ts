@@ -24,29 +24,18 @@ export type MetaChipKind = 'node' | 'model' | 'status' | 'duration';
 export interface MetaChip {
   kind: MetaChipKind;
   text: string;
-  /** Full provider id; only set on the node chip, shown as a tooltip. */
-  title?: string;
   tone?: 'ok' | 'warn' | 'error';
 }
 
-const UUID_PREFIX_RE = /([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** First 8 chars of the UUID inside a provider id, else the first 8 chars of the id. */
-export function shortProviderId(id: string): string {
-  const match = UUID_PREFIX_RE.exec(id);
-  return (match ? match[1] : id).slice(0, 8);
-}
 
 /** Compact duration: `949ms`, `1.5s`. */
 export function formatDuration(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
-/** Node name, or the short id when the name is empty. Never the full id. */
+/** Node name only. Ids are never shown; an unnamed node shows nothing. */
 export function nodeLabel(entry: LogEntry): string {
-  const name = entry.provider_name?.trim();
-  if (name) return name;
-  return entry.provider ? shortProviderId(entry.provider) : '';
+  return entry.provider_name?.trim() ?? '';
 }
 
 function statusTone(status: number): MetaChip['tone'] {
@@ -66,7 +55,7 @@ export function entryMetaChips(entry: LogEntry): MetaChip[] {
   };
   const node = nodeLabel(entry);
   if (node) {
-    add({ kind: 'node', text: node, ...(entry.provider ? { title: entry.provider } : {}) });
+    add({ kind: 'node', text: node });
   }
   if (entry.model) add({ kind: 'model', text: entry.model });
   if (typeof entry.status === 'number') {
@@ -167,28 +156,6 @@ export function pickFocusTarget(
   return hasChip ? 'chip' : 'toolbar';
 }
 
-/** Concise plain text of one entry for the Copy detail action. */
-export function formatDetailText(entry: LogEntry): string {
-  const lines = [
-    `${entry.level.toUpperCase()} ${entry.source} ${entry.ts}`.trim(),
-    entry.message
-  ];
-  const fields: Array<[string, string | number | null | undefined]> = [
-    ['request_id', entry.request_id],
-    ['node', nodeLabel(entry)],
-    ['provider', entry.provider],
-    ['model', entry.model],
-    ['requested_model', displayRequestedModel(entry)],
-    ['status', entry.status],
-    ['duration', typeof entry.duration_ms === 'number' ? formatDuration(entry.duration_ms) : null]
-  ];
-  for (const [key, value] of fields) {
-    if (value !== null && value !== undefined && value !== '') lines.push(`${key}: ${value}`);
-  }
-  if (entry.detail) lines.push('', 'detail:', entry.detail);
-  return lines.join('\n');
-}
-
 export type ConsoleErrorSource = 'load' | 'action';
 
 export interface ActiveConsoleError {
@@ -216,4 +183,175 @@ export function dismissConsoleError(
     return { ...current, actionError: '' };
   }
   return current;
+}
+
+export interface RequestGroup {
+  id: string;
+  startedAt: string;
+  /** Last status seen on any line, or null while the request is pending. */
+  status: number | null;
+  model: string;
+  apiKey: string;
+  node: string;
+  latencyMs: number | null;
+  /** Message of the newest line. */
+  title: string;
+  worstLevel: LogEntry['level'];
+  /** Lines of the request, oldest first. */
+  lines: LogEntry[];
+}
+
+const LEVEL_RANK: Record<LogEntry['level'], number> = { info: 0, warn: 1, error: 2 };
+
+/** Last non-empty value picked from the items, scanning from the end. */
+export function lastWhere<I, T>(items: ReadonlyArray<I>, pick: (item: I) => T | null | undefined): T | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const value = pick(items[i]);
+    if (value !== null && value !== undefined && value !== '') return value;
+  }
+  return null;
+}
+
+function buildGroup(id: string, lines: LogEntry[]): RequestGroup {
+  lines.sort((a, b) => a.seq - b.seq);
+  const worst = lines.reduce<LogEntry['level']>(
+    (acc, e) => (LEVEL_RANK[e.level] > LEVEL_RANK[acc] ? e.level : acc),
+    'info'
+  );
+  return {
+    id,
+    startedAt: lines[0].ts,
+    status: lastWhere(lines, (e) => e.status),
+    model: lastWhere(lines, (e) => e.model) ?? '',
+    apiKey: lastWhere(lines, (e) => e.api_key_name) ?? '',
+    node: lastWhere(lines, nodeLabel) ?? '',
+    latencyMs: lastWhere(lines, (e) => e.duration_ms),
+    title: lines[lines.length - 1].message,
+    worstLevel: worst,
+    lines
+  };
+}
+
+/** Group entries that carry a request_id into requests, newest first. */
+export function groupRequests(entries: ReadonlyArray<LogEntry>): RequestGroup[] {
+  const byId = new Map<string, LogEntry[]>();
+  for (const entry of entries) {
+    if (!entry.request_id) continue;
+    const list = byId.get(entry.request_id);
+    if (list) list.push(entry);
+    else byId.set(entry.request_id, [entry]);
+  }
+  const groups = [...byId].map(([id, lines]) => buildGroup(id, lines));
+  const newestSeq = (g: RequestGroup) => g.lines[g.lines.length - 1].seq;
+  return groups.sort((a, b) => newestSeq(b) - newestSeq(a));
+}
+
+/** Entries without a request_id, newest first. */
+export function systemEntries(entries: ReadonlyArray<LogEntry>): LogEntry[] {
+  return entries.filter((e) => !e.request_id).sort((a, b) => b.seq - a.seq);
+}
+
+export type QueryKey = 'status' | 'model' | 'key' | 'level';
+
+export interface QueryToken {
+  key: QueryKey;
+  value: string;
+}
+
+export interface ParsedQuery {
+  tokens: QueryToken[];
+  free: string;
+}
+
+const QUERY_KEYS: ReadonlySet<string> = new Set<QueryKey>(['status', 'model', 'key', 'level']);
+
+/** Split search text into `key:value` tokens and free text. Unknown keys stay free text. */
+export function parseQuery(text: string): ParsedQuery {
+  const tokens: QueryToken[] = [];
+  const free: string[] = [];
+  for (const word of text.trim().split(/\s+/)) {
+    if (!word) continue;
+    const colon = word.indexOf(':');
+    const key = word.slice(0, colon).toLowerCase();
+    const value = word.slice(colon + 1);
+    if (colon > 0 && value && QUERY_KEYS.has(key)) tokens.push({ key: key as QueryKey, value });
+    else free.push(word);
+  }
+  return { tokens, free: free.join(' ') };
+}
+
+function matchesStatus(status: number | null, value: string): boolean {
+  if (status === null) return value.toLowerCase() === 'pending';
+  const v = value.toLowerCase();
+  return /^[1-5]xx$/.test(v) ? String(status)[0] === v[0] : String(status) === v;
+}
+
+function matchesToken(group: RequestGroup, { key, value }: QueryToken): boolean {
+  const needle = value.toLowerCase();
+  switch (key) {
+    case 'status':
+      return matchesStatus(group.status, value);
+    case 'model':
+      return group.model.toLowerCase().includes(needle);
+    case 'key':
+      return group.apiKey.toLowerCase().includes(needle);
+    case 'level':
+      return group.lines.some((e) => e.level === needle);
+  }
+}
+
+function lineHaystack(entry: LogEntry): string {
+  return [entry.message, entry.operation, entry.category, entry.status, entry.detail]
+    .filter((part) => part !== null && part !== undefined)
+    .join(' ')
+    .toLowerCase();
+}
+
+/** Keep groups that match every token and the free text (message, operation, category, status, detail). */
+export function filterGroups(groups: ReadonlyArray<RequestGroup>, query: ParsedQuery): RequestGroup[] {
+  const free = query.free.trim().toLowerCase();
+  return groups.filter(
+    (g) =>
+      query.tokens.every((t) => matchesToken(g, t)) &&
+      (!free || g.lines.some((e) => lineHaystack(e).includes(free)))
+  );
+}
+
+export interface HistogramBucket {
+  ok: number;
+  warn: number;
+  error: number;
+}
+
+export const HISTOGRAM_BUCKETS = 30;
+export const HISTOGRAM_WINDOW_MS = 15 * 60 * 1000;
+
+const LEVEL_BUCKET_KEY: Record<LogEntry['level'], keyof HistogramBucket> = {
+  info: 'ok',
+  warn: 'warn',
+  error: 'error'
+};
+
+/** Count lines per level in equal time slices between the oldest and newest line. */
+/**
+ * Counts lines per level in a fixed time window that ends at `now`.
+ * Bucket width never depends on the data, so one line is one thin bar.
+ * Lines older than the window or with a bad timestamp are skipped.
+ */
+export function buildHistogram(
+  entries: ReadonlyArray<LogEntry>,
+  now: number = Date.now(),
+  buckets: number = HISTOGRAM_BUCKETS,
+  windowMs: number = HISTOGRAM_WINDOW_MS
+): HistogramBucket[] {
+  const result = Array.from({ length: buckets }, () => ({ ok: 0, warn: 0, error: 0 }));
+  const start = now - windowMs;
+  const bucketMs = windowMs / buckets;
+  for (const entry of entries) {
+    const at = Date.parse(entry.ts);
+    if (Number.isNaN(at) || at < start) continue; // future ts (clock skew) lands in the last bucket
+    const index = Math.min(buckets - 1, Math.floor((at - start) / bucketMs));
+    result[index][LEVEL_BUCKET_KEY[entry.level]] += 1;
+  }
+  return result;
 }

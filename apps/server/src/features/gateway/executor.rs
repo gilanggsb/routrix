@@ -21,7 +21,8 @@ use crate::{
     keys::ExternalKeyProvider,
     outbound::OutboundByteStream,
     shared::http::{
-        ActiveRequestGuard, ApiError, ProductionState, format_epoch_utc, headers_to_json,
+        ActiveRequestGuard, ApiError, ConsoleRequestId, ProductionState, format_epoch_utc,
+        headers_to_json,
         monitoring::{
             ApiKeyLabel, IngressMetadata, MonitoringGuard, MonitoringRequest, RequestOutcome,
         },
@@ -226,7 +227,7 @@ async fn execute_monitored_chat(
     if let Some(response) = reject_on_privacy(&ctx).await {
         return response;
     }
-    admit_and_run(
+    let mut response = admit_and_run(
         &ctx,
         api_key,
         candidates,
@@ -234,7 +235,11 @@ async fn execute_monitored_chat(
         client_wants_stream,
         monitoring,
     )
-    .await
+    .await;
+    response
+        .extensions_mut()
+        .insert(ConsoleRequestId(ctx.request_id.clone()));
+    response
 }
 
 /// Admits the request, runs the candidate loop and ties the permit to the response.
