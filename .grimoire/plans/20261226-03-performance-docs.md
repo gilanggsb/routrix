@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Performance and RAM guide
@@ -14,7 +14,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Out of scope:** new measurements beyond a smoke run of the scripts; CI perf job; code changes.
 **Security:** none: docs and local scripts only; the load script reads the API key from an env var and never prints it (checked in T1).
 **Created:** 2026-12-26 12:08 (WIB)
-**Updated:** 2026-12-26 12:08 (WIB)
+**Updated:** 2026-12-26 12:40 (WIB)
 
 Sources of numbers (already measured): pricing sync 103 -> 29 MB peak, login +38 MB -> flat (20261226-01);
 NER idle 245 -> 61 MB after unload, burst 795/764 MB, cold load ~1.1 s, Remove 366 -> 73 MB (20261226-02);
@@ -43,7 +43,7 @@ VPS with NER: ~600 MB loaded, 1.18 GB peak, 94 MB after unload; arena A/B 100 ->
 - Edge cases: numbers from different setups: label each table with its setup; macOS vs Linux RSS: say which is honest
 - Verify: page under ~300 lines; links resolve (`grep -o '](docs/[^)]*'` targets exist)
 
-### [ ] T3. Link and trim other docs
+### [x] T3. Link and trim other docs
 
 - Waits on: T2
 - Read first: none: docs only

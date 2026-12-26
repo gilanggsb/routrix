@@ -340,12 +340,8 @@ own. After a burst of large requests each pool keeps its freed memory instead of
 back to the system, so the server looks bigger than it is. With 2 pools the freed memory is
 reused.
 
-Measured on the same image, 4 cores, 3 bursts of 50 parallel requests of 100 KB to 1 MB:
-
-| Setting | RSS at start | RSS after the bursts |
-|---|---|---|
-| glibc default (no limit) | 45–65 MB | 100–107 MB, still growing when idle |
-| `MALLOC_ARENA_MAX=2` (image default) | 45–65 MB | 51–53 MB |
+In a test with 3 bursts of 50 parallel requests of 100 KB to 1 MB, idle RSS after the
+bursts was 51–53 MB with `2` and 100–107 MB with the glibc default.
 
 Routrix spends most of its time waiting on the network, so the extra lock contention is
 not visible in latency.
@@ -364,14 +360,10 @@ services:
       - MALLOC_ARENA_MAX=4
 ```
 
-The server also returns freed memory to the system (`malloc_trim`) after the daily pricing
-catalog sync, which parses a large file from models.dev. Without that, the sync alone left
-about 100 MB in RSS; now the server idles at about 25-30 MB after it. It does the same after
-each dashboard password check (login, password change, re-auth), because an Argon2id hash
-uses about 19 MiB. Without that, each login added about 38 MB that stayed in RSS.
-
-The variable only affects glibc. It does not change the optional NER model, which needs
-about 0.8 to 1.2 GB while loaded; see [NER performance](ner.md#performance-and-ram).
+The server also returns freed memory to the system (`malloc_trim`) after the pricing
+catalog sync, after each dashboard password check, and after the optional NER model is
+unloaded. Sizing (256 MB without NER, 1.5 GB+ with it), measured peaks and how to measure
+are in [Performance and RAM](performance.md).
 
 ### Things to know
 
