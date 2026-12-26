@@ -33,7 +33,7 @@ VPS with NER: ~600 MB loaded, 1.18 GB peak, 94 MB after unload; arena A/B 100 ->
 - Edge cases: 5xx or timeout per request: counted, run continues; `--pii` text uses fake names/addresses only; container not running: rss-sample exits 1 with a message
 - Verify: `python3 -m py_compile scripts/perf/load.py` and `sh -n scripts/perf/rss-sample.sh` -> ok; smoke run output as above
 
-### [ ] T2. docs/performance.md
+### [x] T2. docs/performance.md
 
 - Waits on: T1
 - Read first: none: docs only
