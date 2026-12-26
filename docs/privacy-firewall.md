@@ -554,7 +554,7 @@ Optional NER has its own limits. Full table and measurements: [ner.md](ner.md#pe
 - **Concurrency:** at most 2 model runs at the same time, shared by gateway requests and Test text. Other scans wait up to 30 s for a permit.
 - **Deadline:** one 10 s budget per request, shared by all its chunks. If it runs out, Routrix keeps the regex result and marks the request `nerPartial` (see Names and addresses).
 - **RAM and latency:** about 0.8 GB per loaded scan, up to about 1.2 GB under load. About 1.3 s for 5 KB, about 7 s for 30 KB, and 50 KB or more falls back to regex. Measured on macOS arm64 in a release build only.
-- **Idle unload:** the model is freed after 15 minutes without a scan, and the next scan loads it again.
+- **Idle unload:** the model is freed after 5 minutes without a scan (setting `ner.idleUnloadMinutes`: 1, 3, 5, 15, 30 or 60), and the next scan loads it again (about 1.1 s).
 
 ### Logs
 

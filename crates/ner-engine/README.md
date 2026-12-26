@@ -84,7 +84,7 @@ runs. "Footprint" is macOS `phys_footprint`.
 | RSS 60 s after the burst (bench) | 12 MB (macOS compression, not a real floor) | 1051 MB; the model stays loaded |
 | server RSS 60 s after the burst | 1.37 GB (30 s) | 570 MB (617 MB at 30 s) |
 
-Idle unload (15 min without a run, `NER_IDLE_UNLOAD`) frees the model; arena shrink alone did not
+Idle unload (default 5 min without a run, setting `privacyFirewall.ner.idleUnloadMinutes`) frees the model, and a heap trim follows (Docker: 245 MB -> 61 MB after unload); arena shrink alone did not
 lower RSS on macOS. The per-variant table (batch budgets, memory pattern, prepacking, arena, threads)
 is in the plan under O3. Prepacking off was rejected (+20 % latency at one request, limit 15 %).
 Arena off is not used.

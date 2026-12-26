@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: NER idle memory
@@ -14,7 +14,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Out of scope:** concurrency limit 2 -> 1; vocab-trimmed model; skipping the SHA-256 pass on reload.
 **Security:** none: no auth, token, or trust-boundary path changes; the new field goes through the existing admin-only PATCH /api/settings validation (bad values rejected in T2).
 **Created:** 2026-12-26 06:26 (WIB)
-**Updated:** 2026-12-26 06:26 (WIB)
+**Updated:** 2026-12-26 09:40 (WIB)
 
 Facts (Explore, 2026-12-26): `NER_IDLE_UNLOAD` const 15 min (`privacy/ner/runtime.rs:29`), tick 60 s
 (`ner/idle.rs:14`), unload `Slot::unload_idle` (runtime.rs:86-99, in-flight keeps it via `Arc::strong_count`),
@@ -87,7 +87,24 @@ frees the session but glibc keeps ~230 MB of heap: the trim in T2 targets that.
 - Edge cases: server lacks the field (older build): show 5, save still works
 - Verify: `make test-unit` and `make check` -> pass; DESIGN.md select style followed
 
-### [ ] T5. Measure and docs
+### [x] T5. Measure and docs
+
+- Loaded: none; skills: none
+
+Result (same script as T1, image from T3 commit, default 5 min; waited 380 s):
+
+| State | Before (T1) | After |
+|---|---|---|
+| Loaded, idle 10 s | 443 MB | 431 MB |
+| 10-parallel burst peak | 795 MB | 764 MB |
+| 20 s after the burst | 489 MB | 460 MB |
+| After the idle unload | 245 MB (15 min) | 61 MB (5 min) |
+| After one cold scan | 667 MB | 491 MB |
+| Warm / first scan after unload | 711 / 1,772 ms | 742 / 1,912 ms |
+
+Target met (<= ~80 MB after unload). The burst trim saves only ~30 MB: the model and ORT arena stay loaded.
+Checks: `make test-rust` 2059 passed, 0 failed; clippy and fmt clean; `make test-unit` and `make check` pass;
+Playwright `privacy-ner.spec.ts` 5 passed; Docker build ok.
 
 - Waits on: T3, T4
 - Read first: none: docs and numbers only

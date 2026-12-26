@@ -92,7 +92,7 @@ Dashboard session. Mutations need CSRF.
 
 ## Performance and RAM
 
-Measured in a release build on macOS arm64 only. Linux was not measured.
+Measured in a release build on macOS arm64, and in Docker (Linux, glibc) for idle memory below.
 
 | Case | Result |
 | --- | --- |
@@ -107,6 +107,20 @@ Rule of thumb: about 0.8 GB per loaded scan, about 1.2 GB at the cap. Load time 
 
 macOS note: RSS is misleading there because of memory compression. Use the footprint (`vmmap`) as the honest number.
 
+Docker (Linux, glibc, 4 cores, `MALLOC_ARENA_MAX=2`), one blocked chat request of about 2 KB with a name and
+an address per scan:
+
+| State | Before (15 min, no trim) | After (5 min default, trim) |
+| --- | --- | --- |
+| Loaded, idle | 443 MB | 431 MB |
+| 10 parallel requests, peak | 795 MB | 764 MB |
+| 20 s after the burst | 489 MB | 460 MB |
+| After the idle unload | 245 MB | 61 MB |
+| First scan after unload | 1.77 s (warm 0.71 s) | 1.91 s (warm 0.74 s) |
+
+The server returns freed heap to the system (`malloc_trim`) after an idle unload and when the last scan of a
+burst ends. A cold load (file hash check and session build) adds about 1.1 s to the first scan after an unload.
+
 ### Limits
 
 | Limit | Value | Where |
@@ -115,10 +129,10 @@ macOS note: RSS is misleading there because of memory compression. Use the footp
 | Threads per run | cores / 2, clamped to 1..4 | `intra_threads` (`ner/config.rs`) |
 | Inference budget per request | 10 s, shared by all chunks (model load not counted) | `INFERENCE_BUDGET` (`privacy/detector.rs`) |
 | Wait for a free permit | at most 30 s | `PERMIT_WAIT_CAP` (`privacy/inference_gate.rs`) |
-| Idle unload | 15 min without a scan and no run in flight | `NER_IDLE_UNLOAD` (`ner/runtime.rs`) |
-| Idle check interval | 60 s | `TICK` (`ner/idle.rs`) |
+| Idle unload | 5 min without a scan and no run in flight (setting: 1, 3, 5, 15, 30 or 60 min) | `privacyFirewall.ner.idleUnloadMinutes`, Privacy page "Free RAM after idle" |
+| Idle check interval | 30 s | `TICK` (`ner/idle.rs`) |
 
-After an idle unload, the next scan loads the model again (under 1 s, outside the request deadline). A new model version frees the old one before it loads.
+After an idle unload, the next scan loads the model again (about 1.1 s on Linux, outside the request deadline). A shorter idle time saves RAM; a longer one avoids that load on busy servers. A change applies at the next check, without a restart. A new model version frees the old one before it loads.
 
 Engine tuning kept: graph optimization Level3 and embedded weights. Two experiments (external weights, other opt levels) were not adopted. See `.grimoire/plans/20261225-01-ner-optimization.md`, section "Follow-up experiments".
 
@@ -149,7 +163,7 @@ Test text (preview) never falls back silently. Without a free permit it returns 
 | Many "NER partial" badges | Large texts hit the 10 s budget, or all permits are busy | Expect it for texts of about 50 KB and more. Regex still protects |
 | Test text returns 429 `ner_busy` | Both permits are in use | Retry in a moment |
 | Test text returns 502 `ner_failed` | Model load or scan error | Check Console Log. Retry. A failed load is remembered for 30 s |
-| High RAM after a burst | The allocator keeps pages | The model unloads after 15 min idle. On macOS read the footprint, not RSS |
+| High RAM after a burst | The model stays loaded until the idle time passes | Lower "Free RAM after idle" (default 5 min). On macOS read the footprint, not RSS |
 | Names or addresses missed | Threshold too high, or the model misses them | Lower the slider. Check that the action is not `log_only` if you expect redaction |
 
 ## Upgrading `gline-rs`, `ort` or the model
