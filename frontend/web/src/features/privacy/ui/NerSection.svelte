@@ -156,9 +156,11 @@
             addressDraft={ner.addressDraft}
             errors={ner.thresholdErrors}
             dirty={ner.thresholdsDirty}
+            idleUnloadMinutes={ner.savedNer.idleUnloadMinutes}
             ontoggle={(checked) => void ner.toggleEnabled(checked)}
             onperson={ner.setPersonDraft}
             onaddress={ner.setAddressDraft}
+            onidleunload={(minutes) => void ner.setIdleUnloadMinutes(minutes)}
             onsavethresholds={() => void ner.saveThresholds()}
             onremove={ner.openRemoveDialog}
           />

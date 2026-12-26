@@ -75,7 +75,9 @@ frees the session but glibc keeps ~230 MB of heap: the trim in T2 targets that.
 - Edge cases: scan panics or times out: permit still drops and the transition still counts once; preview permit (`handlers.rs:97-99`) counts as in-flight
 - Verify: `cargo test -p server privacy` -> all pass
 
-### [ ] T4. UI select and copy
+### [x] T4. UI select and copy
+
+- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md (coder); skills: none
 
 - Waits on: T2
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md

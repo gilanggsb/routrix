@@ -7,7 +7,8 @@ import {
   isNerPollingState,
   NER_DEFAULT_LICENSE,
   NER_DEFAULT_MODEL,
-  NER_EXPECTED_RAM,
+  formatIdleMinutes,
+  nerExpectedRam,
   NER_FALLBACK_DISK_LABEL,
   NER_FALLBACK_DOWNLOAD_LABEL,
   NER_MODEL_MISSING_STATUS,
@@ -62,14 +63,14 @@ describe('ner confirm dialog details and status helpers', () => {
       installedVersion: null,
       version: '1',
       downloadBytes: 213_284_648
-    });
+    }, 15);
     assert.equal(details.isUpdate, false);
     assert.equal(details.title, 'Enable name and address detection');
     assert.equal(details.confirmLabel, 'Download and enable');
     assert.equal(details.model, 'knowledgator/gliner-pii-base-v1.0 (int8)');
     assert.equal(details.downloadSize, '203.4 MB');
     assert.equal(details.diskUse, '~223.4 MB');
-    assert.equal(details.expectedRam, NER_EXPECTED_RAM);
+    assert.equal(details.expectedRam, nerExpectedRam(15));
     assert.ok(/0\.8 GB while loaded/.test(details.expectedRam));
     assert.ok(/1\.2 GB under load/.test(details.expectedRam));
     assert.ok(/15 minutes idle/.test(details.expectedRam));
@@ -86,7 +87,7 @@ describe('ner confirm dialog details and status helpers', () => {
   });
 
   it('falls back to T1 estimates when downloadBytes is absent and switches copy for updates', () => {
-    const fallback = buildNerConfirmDetails(null);
+    const fallback = buildNerConfirmDetails(null, 5);
     assert.equal(fallback.model, NER_DEFAULT_MODEL);
     assert.equal(fallback.license, NER_DEFAULT_LICENSE);
     assert.equal(fallback.downloadSize, NER_FALLBACK_DOWNLOAD_LABEL);
@@ -99,7 +100,7 @@ describe('ner confirm dialog details and status helpers', () => {
       installedVersion: '1',
       version: '2',
       downloadBytes: 220 * 1024 * 1024
-    });
+    }, 5);
     assert.equal(update.isUpdate, true);
     assert.equal(update.title, 'Update name and address model');
     assert.equal(update.confirmLabel, 'Download update');
@@ -183,7 +184,7 @@ describe('ner threshold validation and policy round-trip', () => {
 
   it('extracts and patches privacyFirewall.ner with defaults when absent', () => {
     const def = defaultPrivacyFirewall();
-    assert.deepEqual(def.ner, { enabled: false, thresholds: { person: 0.5, address: 0.3 } });
+    assert.deepEqual(def.ner, { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5 });
 
     const extracted = extractPrivacyFirewallConfig({
       privacyFirewall: {
@@ -191,9 +192,33 @@ describe('ner threshold validation and policy round-trip', () => {
         ner: { enabled: true, thresholds: { person: 0.45, address: 0.2 } }
       }
     });
-    assert.deepEqual(extracted.ner, { enabled: true, thresholds: { person: 0.45, address: 0.2 } });
+    assert.deepEqual(extracted.ner, {
+      enabled: true,
+      thresholds: { person: 0.45, address: 0.2 },
+      idleUnloadMinutes: 5
+    });
 
     const patch = buildPrivacyFirewallPatch(extracted).privacyFirewall;
-    assert.deepEqual(patch.ner, { enabled: true, thresholds: { person: 0.45, address: 0.2 } });
+    assert.deepEqual(patch.ner, {
+      enabled: true,
+      thresholds: { person: 0.45, address: 0.2 },
+      idleUnloadMinutes: 5
+    });
+  });
+
+  it('keeps valid idleUnloadMinutes and falls back to 5 when missing or unknown', () => {
+    const read = (ner: Record<string, unknown>) =>
+      extractPrivacyFirewallConfig({ privacyFirewall: { mode: 'redact', ner } }).ner?.idleUnloadMinutes;
+    assert.equal(read({ enabled: true, idleUnloadMinutes: 1 }), 1);
+    assert.equal(read({ enabled: true, idleUnloadMinutes: 60 }), 60);
+    assert.equal(read({ enabled: true }), 5);
+    assert.equal(read({ enabled: true, idleUnloadMinutes: 7 }), 5);
+    assert.equal(read({ enabled: true, idleUnloadMinutes: null }), 5);
+  });
+
+  it('formats idle minutes with a singular unit for one', () => {
+    assert.equal(formatIdleMinutes(1), '1 minute');
+    assert.equal(formatIdleMinutes(15), '15 minutes');
+    assert.ok(/Freed after 1 minute idle\./.test(nerExpectedRam(1)));
   });
 });

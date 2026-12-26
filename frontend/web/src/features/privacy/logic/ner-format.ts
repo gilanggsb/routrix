@@ -42,8 +42,15 @@ export interface NerBadgeInfo {
 
 export const NER_DEFAULT_MODEL = 'knowledgator/gliner-pii-base-v1.0 (int8)';
 export const NER_DEFAULT_LICENSE = 'Apache-2.0';
-export const NER_EXPECTED_RAM =
-  'about 0.8 GB while loaded, up to about 1.2 GB under load (2 scans at a time). Freed after 15 minutes idle.';
+
+/** "1 minute" or "15 minutes". */
+export function formatIdleMinutes(minutes: number): string {
+  return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+}
+
+export function nerExpectedRam(idleUnloadMinutes: number): string {
+  return `about 0.8 GB while loaded, up to about 1.2 GB under load (2 scans at a time). Freed after ${formatIdleMinutes(idleUnloadMinutes)} idle.`;
+}
 export const NER_SCAN_SPEED = 'about 1 to 1.5 s per 5 KB of text';
 export const NER_PROFILE_NOTE = 'The Recommended preset keeps person and address on log only.';
 export const NER_MODEL_MISSING_STATUS = 'Model not installed — only address cues run';
@@ -98,7 +105,10 @@ export function downloadProgress(
 }
 
 /** Build the metadata shown in the download or update confirmation dialog. */
-export function buildNerConfirmDetails(status: NerStatusResponse | null): NerConfirmDetails {
+export function buildNerConfirmDetails(
+  status: NerStatusResponse | null,
+  idleUnloadMinutes: number
+): NerConfirmDetails {
   const isUpdate = status?.state === 'update_available';
   const hasSize =
     typeof status?.downloadBytes === 'number' &&
@@ -115,7 +125,7 @@ export function buildNerConfirmDetails(status: NerStatusResponse | null): NerCon
     model: status?.model || NER_DEFAULT_MODEL,
     downloadSize,
     diskUse,
-    expectedRam: NER_EXPECTED_RAM,
+    expectedRam: nerExpectedRam(idleUnloadMinutes),
     scanSpeed: NER_SCAN_SPEED,
     profileNote: NER_PROFILE_NOTE,
     privacyNote: NER_PRIVACY_NOTE,

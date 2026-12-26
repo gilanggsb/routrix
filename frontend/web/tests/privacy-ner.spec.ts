@@ -21,6 +21,7 @@ type NerStatus = {
 type NerConfig = {
   enabled: boolean;
   thresholds: { person: number; address: number };
+  idleUnloadMinutes: number;
 };
 
 interface MockNerOptions {
@@ -35,7 +36,8 @@ async function mockNerApi(page: Page, options: MockNerOptions = {}) {
   let status: NerStatus = { ...DEFAULT_NER_STATUS, ...options.initialStatus };
   let ner: NerConfig = options.initialNer ?? {
     enabled: false,
-    thresholds: { person: 0.5, address: 0.3 }
+    thresholds: { person: 0.5, address: 0.3 },
+    idleUnloadMinutes: 5
   };
   const pollQueue = [...(options.pollSequence ?? [])];
   const calls = {
@@ -173,7 +175,7 @@ test('downloading shows progress bytes and Cancel sends DELETE', async ({ page }
 test('ready state toggles enabled, validates and saves thresholds, and confirms removal', async ({ page }) => {
   const calls = await mockNerApi(page, {
     initialStatus: { state: 'ready', installedVersion: '1' },
-    initialNer: { enabled: false, thresholds: { person: 0.5, address: 0.3 } }
+    initialNer: { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5 }
   });
 
   await page.goto('/dashboard/privacy');
@@ -201,8 +203,13 @@ test('ready state toggles enabled, validates and saves thresholds, and confirms 
   await expect.poll(() => calls.patches.length).toBe(2);
   expect(calls.patches[1].privacyFirewall.ner).toEqual({
     enabled: true,
-    thresholds: { person: 0.45, address: 0.15 }
+    thresholds: { person: 0.45, address: 0.15 },
+    idleUnloadMinutes: 5
   });
+
+  await section.getByLabel('Free RAM after idle').selectOption('30');
+  await expect.poll(() => calls.patches.length).toBe(3);
+  expect(calls.patches[2].privacyFirewall.ner?.idleUnloadMinutes).toBe(30);
 
   await section.getByRole('button', { name: 'Remove model' }).click();
   const removeDialog = page.getByRole('dialog', { name: 'Remove name and address model' });
@@ -252,7 +259,7 @@ test('update_available uses the same confirm dialog and failed shows reason with
 test('NER section has no horizontal overflow at 375 px', async ({ page }) => {
   await mockNerApi(page, {
     initialStatus: { state: 'ready', installedVersion: '1' },
-    initialNer: { enabled: true, thresholds: { person: 0.5, address: 0.3 } }
+    initialNer: { enabled: true, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5 }
   });
   await page.goto('/dashboard/privacy');
   await expect(page.getByTestId('privacy-ner-section')).toBeVisible();

@@ -1,5 +1,7 @@
 <script lang="ts">
   import RuleSwitch from '../../settings/ui/RuleSwitch.svelte';
+  import { NER_IDLE_UNLOAD_DEFAULT, NER_IDLE_UNLOAD_OPTIONS } from '../../settings/logic/privacy-ner-config';
+  import { formatIdleMinutes } from '../logic/ner-format';
   import {
     NER_THRESHOLD_MAX,
     NER_THRESHOLD_MIN,
@@ -15,6 +17,8 @@
     addressDraft: string;
     errors: NerThresholdErrors;
     dirty: boolean;
+    idleUnloadMinutes: number;
+    onidleunload: (minutes: number) => void;
     ontoggle: (checked: boolean) => void;
     onperson: (value: string) => void;
     onaddress: (value: string) => void;
@@ -31,6 +35,8 @@
     addressDraft,
     errors,
     dirty,
+    idleUnloadMinutes,
+    onidleunload,
     ontoggle,
     onperson,
     onaddress,
@@ -53,6 +59,26 @@
       label="Enable name and address detection"
       onchange={ontoggle}
     />
+  </div>
+
+  <div class="rx-field ner-idle">
+    <label for="ner-idle-unload">Free RAM after idle</label>
+    <select
+      id="ner-idle-unload"
+      value={String(idleUnloadMinutes)}
+      disabled={busy}
+      aria-describedby="ner-idle-unload-hint"
+      onchange={(e) => onidleunload(Number(e.currentTarget.value))}
+    >
+      {#each NER_IDLE_UNLOAD_OPTIONS as minutes (minutes)}
+        <option value={String(minutes)}>
+          After {formatIdleMinutes(minutes)}{minutes === NER_IDLE_UNLOAD_DEFAULT ? ' (default)' : ''}
+        </option>
+      {/each}
+    </select>
+    <span id="ner-idle-unload-hint" class="rx-field-hint">
+      The model leaves memory after this much idle time. The next scan loads it again.
+    </span>
   </div>
 
   <div class="ner-thresholds">
@@ -147,6 +173,12 @@
 
   .ner-thresholds .rx-field {
     min-width: 0;
+  }
+
+  .ner-idle select {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
 
   .ner-thresholds input {
