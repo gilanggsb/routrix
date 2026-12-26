@@ -114,6 +114,18 @@ Playwright `privacy-ner.spec.ts` 5 passed; Docker build ok.
 - Edge cases: cold load > NER budget: report it, do not hide it
 - Verify: before/after table here and in docs/ner.md; `make test-rust` -> 0 failed; Docker build ok
 
+### [x] T6. Trim after Remove (added 2026-12-26 after user report)
+
+- Waits on: T2
+- Read first: references/code-rules.md
+- Loaded: references/code-rules.md (earlier); skills: none
+- Files: `privacy/ner/runtime.rs`, `privacy/ner/mod.rs`, `shared/alloc.rs`, `ner/tests/idle_tests.rs` (edit)
+- Interface: `Slot::clear() -> bool` (true when a model was in the slot); Remove and the "files gone" path call `release_free_memory_soon()` (spawn_blocking when a runtime exists)
+- Test: `clear_reports_a_loaded_model_and_frees_it`: empty -> false; loaded -> true and engine dropped; second clear -> false
+- Why: VPS after Remove held 365 MB RSS (335 MB anonymous) because Remove emptied the slot without a trim, and the idle tick then had nothing to unload.
+- Result (Docker): after Remove, base 366 MB at 5 s (49 MB at 45 s here; the VPS stayed at 365 MB), T6 73 MB at 5 s.
+- Verify: `cargo test -p server --lib ner` -> 106 passed; clippy clean
+
 ## Review focus
 
 - Unload while a scan holds the engine (must keep it): covered by T2 existing in-flight test

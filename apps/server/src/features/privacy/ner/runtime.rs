@@ -15,6 +15,8 @@ use std::{
 
 use ner_engine::{EngineError, EnginePaths, GlinerConfig, GlinerEngine, NerEngine};
 
+use crate::shared::alloc::release_free_memory_soon;
+
 use super::{
     NerManager, Status,
     config::{NerConfig, intra_threads},
@@ -127,8 +129,10 @@ impl Slot {
         }
     }
 
-    pub(super) fn clear(&self) {
-        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    /// Empties the slot. Returns true when a model was in it, so the caller can trim the heap.
+    pub(super) fn clear(&self) -> bool {
+        let old = self.state.lock().unwrap_or_else(|e| e.into_inner()).take();
+        old.is_some()
     }
 }
 
@@ -233,7 +237,9 @@ impl NerManager {
 impl EngineSource for NerManager {
     fn engine(&self) -> Result<Arc<dyn NerEngine>, SourceError> {
         let Some(key) = self.ready_key() else {
-            self.engine.clear();
+            if self.engine.clear() {
+                release_free_memory_soon();
+            }
             return Err(SourceError::Unavailable);
         };
         self.engine.get(&key, || self.load_engine())

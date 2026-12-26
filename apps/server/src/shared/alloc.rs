@@ -12,6 +12,15 @@ pub async fn release_free_memory() {
     let _ = tokio::task::spawn_blocking(release_free_memory_blocking).await;
 }
 
+/// Trims on the blocking pool without waiting, for sync code that may run on an async worker
+/// (for example the NER Remove button). Without a Tokio runtime it trims on this thread.
+pub fn release_free_memory_soon() {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => drop(handle.spawn_blocking(release_free_memory_blocking)),
+        Err(_) => release_free_memory_blocking(),
+    }
+}
+
 /// Same as [`release_free_memory`], for code that already runs on a blocking
 /// thread (for example inside `spawn_blocking` right after a password hash).
 pub fn release_free_memory_blocking() {

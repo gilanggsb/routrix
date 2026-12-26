@@ -101,6 +101,17 @@ fn unloads_after_configured_minutes() {
 }
 
 #[test]
+fn clear_reports_a_loaded_model_and_frees_it() {
+    let live = Arc::new(AtomicUsize::new(0));
+    let slot = Slot::with_clock(fake_now);
+    assert!(!slot.clear(), "empty slot: nothing to trim");
+    drop(slot.get("a", || Counted::make(&live)).unwrap());
+    assert!(slot.clear(), "loaded model: caller trims");
+    assert_eq!(live.load(Ordering::SeqCst), 0);
+    assert!(!slot.clear(), "second clear: nothing left");
+}
+
+#[test]
 fn a_use_restarts_the_idle_time() {
     let live = Arc::new(AtomicUsize::new(0));
     let slot = Slot::with_clock(fake_now);

@@ -227,7 +227,9 @@ impl NerManager {
         if let Some(store) = &self.store {
             store.remove_all();
         }
-        self.engine.clear();
+        if self.engine.clear() {
+            crate::shared::alloc::release_free_memory_soon();
+        }
         shared.installed = None;
         shared.status = Status::NotInstalled;
     }
