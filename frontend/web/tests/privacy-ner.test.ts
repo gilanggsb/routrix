@@ -184,7 +184,7 @@ describe('ner threshold validation and policy round-trip', () => {
 
   it('extracts and patches privacyFirewall.ner with defaults when absent', () => {
     const def = defaultPrivacyFirewall();
-    assert.deepEqual(def.ner, { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5 });
+    assert.deepEqual(def.ner, { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5, concurrency: 2 });
 
     const extracted = extractPrivacyFirewallConfig({
       privacyFirewall: {
@@ -195,14 +195,16 @@ describe('ner threshold validation and policy round-trip', () => {
     assert.deepEqual(extracted.ner, {
       enabled: true,
       thresholds: { person: 0.45, address: 0.2 },
-      idleUnloadMinutes: 5
+      idleUnloadMinutes: 5,
+      concurrency: 2
     });
 
     const patch = buildPrivacyFirewallPatch(extracted).privacyFirewall;
     assert.deepEqual(patch.ner, {
       enabled: true,
       thresholds: { person: 0.45, address: 0.2 },
-      idleUnloadMinutes: 5
+      idleUnloadMinutes: 5,
+      concurrency: 2
     });
   });
 
@@ -214,6 +216,17 @@ describe('ner threshold validation and policy round-trip', () => {
     assert.equal(read({ enabled: true }), 5);
     assert.equal(read({ enabled: true, idleUnloadMinutes: 7 }), 5);
     assert.equal(read({ enabled: true, idleUnloadMinutes: null }), 5);
+  });
+
+  it('keeps concurrency 1 or 2 and falls back to 2 otherwise', () => {
+    const read = (ner: Record<string, unknown>) =>
+      extractPrivacyFirewallConfig({ privacyFirewall: { mode: 'redact', ner } }).ner?.concurrency;
+    assert.equal(read({ enabled: true, concurrency: 1 }), 1);
+    assert.equal(read({ enabled: true, concurrency: 2 }), 2);
+    assert.equal(read({ enabled: true }), 2);
+    assert.equal(read({ enabled: true, concurrency: 3 }), 2);
+    assert.equal(read({ enabled: true, concurrency: 0 }), 2);
+    assert.equal(read({ enabled: true, concurrency: '1' }), 2);
   });
 
   it('formats idle minutes with a singular unit for one', () => {

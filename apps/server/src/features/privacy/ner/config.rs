@@ -14,9 +14,12 @@ const MAX_MILLI: u16 = 1000;
 const DEFAULT_PERSON_MILLI: u16 = 500;
 const DEFAULT_ADDRESS_MILLI: u16 = 300;
 
-/// Inference runs allowed at once. Shared with the request limiter (O4); intra-op threads of
-/// one run are the cores divided by this.
+/// Default and largest number of inference runs at once. The live value is the `concurrency`
+/// setting, applied to the gate; intra-op threads of one run are the cores divided by this
+/// largest value.
 pub const NER_CONCURRENCY_LIMIT: usize = 2;
+/// Accepted values of `ner.concurrency`.
+pub const CONCURRENCY_OPTIONS: [u32; 2] = [1, 2];
 const MAX_INTRA_THREADS: usize = 4;
 
 /// Intra-op threads of one run: cores / concurrency limit, from 1 to 4.
@@ -59,6 +62,7 @@ pub struct NerConfig {
     pub enabled: bool,
     pub thresholds: NerThresholds,
     pub idle_unload_minutes: u32,
+    pub concurrency: u32,
 }
 
 impl Default for NerConfig {
@@ -67,6 +71,7 @@ impl Default for NerConfig {
             enabled: false,
             thresholds: NerThresholds::default(),
             idle_unload_minutes: DEFAULT_IDLE_UNLOAD_MINUTES,
+            concurrency: NER_CONCURRENCY_LIMIT as u32,
         }
     }
 }
@@ -82,6 +87,14 @@ fn idle_minutes(value: &Value) -> Result<u32, RuleError> {
                 "must be one of 1, 3, 5, 15, 30, 60",
             )
         })
+}
+
+fn concurrency(value: &Value) -> Result<u32, RuleError> {
+    value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| CONCURRENCY_OPTIONS.contains(n))
+        .ok_or_else(|| RuleError::field("ner.concurrency", "must be 1 or 2"))
 }
 
 fn milli(value: &Value, field: &'static str) -> Result<u16, RuleError> {
@@ -119,10 +132,9 @@ impl NerConfig {
             Some(Value::Object(object)) => object,
             Some(_) => return Err(RuleError::field("ner", "must be an object")),
         };
-        if object
-            .keys()
-            .any(|k| !["enabled", "thresholds", "idleUnloadMinutes"].contains(&k.as_str()))
-        {
+        if object.keys().any(|k| {
+            !["enabled", "thresholds", "idleUnloadMinutes", "concurrency"].contains(&k.as_str())
+        }) {
             return Err(RuleError::field("ner", "unknown field"));
         }
         let enabled = match object.get("enabled") {
@@ -138,10 +150,15 @@ impl NerConfig {
             None => DEFAULT_IDLE_UNLOAD_MINUTES,
             Some(value) => idle_minutes(value)?,
         };
+        let concurrency = match object.get("concurrency") {
+            None => NER_CONCURRENCY_LIMIT as u32,
+            Some(value) => concurrency(value)?,
+        };
         Ok(Self {
             enabled,
             thresholds,
             idle_unload_minutes,
+            concurrency,
         })
     }
 
@@ -153,6 +170,7 @@ impl NerConfig {
                 "address": self.thresholds.address(),
             },
             "idleUnloadMinutes": self.idle_unload_minutes,
+            "concurrency": self.concurrency,
         })
     }
 }
@@ -211,6 +229,26 @@ mod tests {
             json!(5.5),
         ] {
             let value = json!({"idleUnloadMinutes": bad});
+            assert!(NerConfig::parse(Some(&value)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn concurrency_defaults_to_two_and_accepts_one_or_two() {
+        assert_eq!(NerConfig::parse(None).unwrap().concurrency, 2);
+        let old = NerConfig::parse(Some(&json!({"enabled": true}))).unwrap();
+        assert_eq!(old.concurrency, 2);
+        for n in CONCURRENCY_OPTIONS {
+            let config = NerConfig::parse(Some(&json!({"concurrency": n}))).unwrap();
+            assert_eq!(config.concurrency, n);
+            assert_eq!(config.to_value()["concurrency"], n);
+        }
+    }
+
+    #[test]
+    fn concurrency_rejects_other_values() {
+        for bad in [json!(0), json!(3), json!("2"), json!(null), json!(1.5)] {
+            let value = json!({"concurrency": bad});
             assert!(NerConfig::parse(Some(&value)).is_err(), "{bad}");
         }
     }

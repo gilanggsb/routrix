@@ -113,7 +113,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: one chunk longer than the budget still runs alone (as today)
 - Verify: table of peak RSS and scan ms per value (10 parallel requests, 2 KB and 20 KB)
 
-### [ ] T7. Parallel scans setting (1 or 2) on the Privacy page
+### [x] T7. Parallel scans setting (1 or 2) on the Privacy page
 
 - Waits on: T1
 - Read first: references/code-rules.md, DESIGN.md
