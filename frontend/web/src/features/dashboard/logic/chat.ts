@@ -15,11 +15,15 @@ import {
   collectPlaygroundModelOptions,
   collectSelectableModels,
   extractChatResponse,
+  extractRoutrixEvent,
+  extractRoutrixMeta,
   extractSseDelta,
   parseSseEvents,
   type ChatCompletionRequest,
+  type ChatUsageMeta,
   type ChatUsageSummary,
-  type SelectableModelOption
+  type SelectableModelOption,
+  type UsageToolRun
 } from './chat-pure.ts';
 
 export * from './chat-pure.ts';
@@ -32,6 +36,7 @@ export type GatewayChatOutcome =
       reasoning?: string;
       model: string | null;
       usage: ChatUsageSummary | null;
+      meta?: ChatUsageMeta;
     }
   | {
       kind: 'error';
@@ -79,6 +84,12 @@ export async function loadChatApiKeys(): Promise<ApiKeyMeta[]> {
   return res.data.apiKeys.filter((k) => k.isActive);
 }
 
+/** Whether the Settings opt-in for the Local Chat usage tool is on. Any failure reads as off. */
+export async function loadChatUsageAccess(): Promise<boolean> {
+  const res = await apiRequest<Record<string, unknown>>(API_ROUTES.settings);
+  return res.ok && res.data.chatUsageAccess === true;
+}
+
 function parseNonStreamError(status: number, rawText: string): GatewayChatOutcome {
   let parsed: unknown = null;
   if (rawText.trim()) {
@@ -121,7 +132,11 @@ export interface ChatStreamDelta {
   reasoning?: string;
   model: string | null;
   usage: ChatUsageSummary | null;
+  /** Usage tool runs, aliases, and notices seen so far. */
+  meta?: ChatUsageMeta;
 }
+
+const UNSUPPORTED_NOTICE = 'This model does not support tools, so it answered without reading usage.';
 
 function readWithin(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -150,6 +165,19 @@ async function readChatStream(
   let usage: ChatUsageSummary | null = null;
   let finished = false;
   let sawDone = false;
+  const tools: UsageToolRun[] = [];
+  const aliases: [string, string][] = [];
+  const notices: string[] = [];
+  const currentMeta = (): ChatUsageMeta => ({
+    ...(tools.length ? { tools: [...tools] } : {}),
+    ...(aliases.length ? { aliases: [...aliases] } : {}),
+    ...(notices.length ? { notices: [...notices] } : {})
+  });
+
+  const metaField = (): { meta?: ChatUsageMeta } => {
+    const meta = currentMeta();
+    return Object.keys(meta).length ? { meta } : {};
+  };
 
   const succeed = (): GatewayChatOutcome => ({
     kind: 'ok',
@@ -157,7 +185,8 @@ async function readChatStream(
     content,
     ...(reasoning ? { reasoning } : {}),
     model,
-    usage
+    usage,
+    ...metaField()
   });
   const fail = (errorStatus: number, error: string, code?: string): GatewayChatOutcome => ({
     kind: 'error',
@@ -184,6 +213,20 @@ async function readChatStream(
     buffer = remainder;
 
     for (const event of events) {
+      const routrix = extractRoutrixEvent(event);
+      if (routrix) {
+        if (routrix.type === 'tool') {
+          const running = tools.findIndex((t) => t.name === routrix.name && t.status === 'running');
+          if (running >= 0) tools[running] = { name: routrix.name, status: routrix.status };
+          else tools.push({ name: routrix.name, status: routrix.status });
+        } else if (routrix.type === 'aliases') {
+          aliases.push(...routrix.entries);
+        } else if (!notices.includes(routrix.text)) {
+          notices.push(routrix.text);
+        }
+        onDelta?.({ content, ...(reasoning ? { reasoning } : {}), model, usage, ...metaField() });
+        continue;
+      }
       const parsed = extractSseDelta(event);
       if (parsed.model) model = parsed.model;
       if (parsed.usage) usage = parsed.usage;
@@ -198,7 +241,7 @@ async function readChatStream(
       if (answer || parsed.reasoningDelta) {
         content += answer;
         reasoning += parsed.reasoningDelta ?? '';
-        onDelta?.({ content, ...(reasoning ? { reasoning } : {}), model, usage });
+        onDelta?.({ content, ...(reasoning ? { reasoning } : {}), model, usage, ...metaField() });
       }
     }
 
@@ -236,8 +279,13 @@ export async function sendGatewayChatAction(
   }
 
   const contentType = result.response.headers.get('content-type')?.toLowerCase() ?? '';
+  const unsupported = result.response.headers.get('x-routrix-usage-tools') === 'unsupported';
   if (result.response.ok && payload.stream && contentType.includes('text/event-stream') && result.response.body) {
-    return readChatStream(result.response.body, result.response.status, onDelta, deps.signal);
+    const streamed = await readChatStream(result.response.body, result.response.status, onDelta, deps.signal);
+    if (unsupported && streamed.kind === 'ok' && !streamed.meta?.notices?.length) {
+      return { ...streamed, meta: { ...streamed.meta, notices: [UNSUPPORTED_NOTICE] } };
+    }
+    return streamed;
   }
 
   const rawText = await result.response.text().catch(() => '');
@@ -263,12 +311,19 @@ export async function sendGatewayChatAction(
     };
   }
 
+  const routrix = extractRoutrixMeta(parsed);
+  const notices = routrix.notices.length ? routrix.notices : unsupported ? [UNSUPPORTED_NOTICE] : [];
+  const meta: ChatUsageMeta = {
+    ...(routrix.aliases.length ? { aliases: routrix.aliases } : {}),
+    ...(notices.length ? { notices } : {})
+  };
   return {
     kind: 'ok',
     status: result.response.status,
     content: extracted.content,
     ...(extracted.reasoning ? { reasoning: extracted.reasoning } : {}),
     model: extracted.model,
-    usage: extracted.usage
+    usage: extracted.usage,
+    ...(Object.keys(meta).length ? { meta } : {})
   };
 }

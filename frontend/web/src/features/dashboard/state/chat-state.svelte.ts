@@ -5,9 +5,11 @@ import {
   buildChatCompletionRequest,
   loadChatApiKeys,
   loadChatModels,
+  loadChatUsageAccess,
   selectableModelCategory,
   sendGatewayChatAction,
   type ChatTurn,
+  type ChatUsageMeta,
   type ChatUsageSummary,
   type SelectableModelOption
 } from '../logic/chat';
@@ -23,6 +25,12 @@ export interface ChatPaneState {
   errorMsg: string;
   replyModel: string | null;
   usage: ChatUsageSummary | null;
+  /** Usage is attached to this pane's requests. Needs the global opt-in. */
+  usageAttached: boolean;
+  /** A usage-attached request is pending. */
+  usageReading: boolean;
+  /** Usage tool data of the pending request. */
+  liveMeta: ChatUsageMeta;
 }
 
 export function createPaneState(): ChatPaneState {
@@ -34,7 +42,10 @@ export function createPaneState(): ChatPaneState {
     failedReply: null,
     errorMsg: '',
     replyModel: null,
-    usage: null
+    usage: null,
+    usageAttached: false,
+    usageReading: false,
+    liveMeta: {}
   };
 }
 
@@ -52,6 +63,8 @@ export class ChatState {
   systemPrompt = $state('');
   userPrompt = $state('');
   streamEnabled = $state(true);
+  /** Global opt-in from Settings. The attach button is hidden when off. */
+  chatUsageAccess = $state(false);
   sending = $state(false);
   pendingPrompt = $state('');
   private abortController: AbortController | null = null;
@@ -77,9 +90,14 @@ export class ChatState {
   );
 
   init = async (): Promise<void> => {
-    const [loadedModels, loadedKeys] = await Promise.all([loadChatModels(), loadChatApiKeys()]);
+    const [loadedModels, loadedKeys, usageAccess] = await Promise.all([
+      loadChatModels(),
+      loadChatApiKeys(),
+      loadChatUsageAccess()
+    ]);
     this.modelOptions = loadedModels.options;
     this.apiKeys = loadedKeys;
+    this.chatUsageAccess = usageAccess;
 
     if (loadedModels.options.length > 0 && !this.modelInput.trim()) {
       this.modelInput = loadedModels.options[0].value;
@@ -91,9 +109,19 @@ export class ChatState {
     }
   };
 
+  /** Toggle the usage attach for one pane. */
+  toggleUsage = (pane: 'A' | 'B'): void => {
+    const target = pane === 'A' ? this.paneA : this.paneB;
+    target.usageAttached = !target.usageAttached;
+  };
+
   clearConversation = (): void => {
+    const attachedA = this.paneA.usageAttached;
+    const attachedB = this.paneB.usageAttached;
     this.paneA = createPaneState();
     this.paneB = createPaneState();
+    this.paneA.usageAttached = attachedA;
+    this.paneB.usageAttached = attachedB;
     this.pendingPrompt = '';
   };
 
@@ -109,14 +137,19 @@ export class ChatState {
       this.systemPrompt,
       pane.turns,
       this.streamEnabled,
-      this.selectedApiKeyId
+      this.selectedApiKeyId,
+      // The server also checks the opt-in. Here a flag turned off hides the button and sends false.
+      this.chatUsageAccess && pane.usageAttached
     );
     if (!request) {
       pane.errorMsg = 'Select a target model/combo/alias and enter a prompt message.';
       return 'done';
     }
+    pane.liveMeta = {};
+    pane.usageReading = request.attachUsage === true;
     try {
       const outcome = await sendGatewayChatAction(request, (delta) => {
+        if (delta.meta) pane.liveMeta = delta.meta;
         pane.streamingDraft = delta.content;
         pane.streamingReasoning = delta.reasoning ?? '';
         if (delta.model) pane.replyModel = delta.model;
@@ -139,6 +172,7 @@ export class ChatState {
           role: 'assistant',
           content: outcome.content,
           ...(outcome.reasoning ? { reasoning: outcome.reasoning } : {}),
+          ...(outcome.meta ?? {}),
           ...(signal.aborted ? { stopped: true } : {})
         }
       ];
@@ -159,6 +193,9 @@ export class ChatState {
           ? `Gateway error: ${error.message}`
           : 'Gateway request failed unexpectedly.';
       return 'done';
+    } finally {
+      pane.usageReading = false;
+      pane.liveMeta = {};
     }
   }
 

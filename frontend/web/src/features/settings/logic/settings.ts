@@ -8,6 +8,7 @@ import {
 } from '../services/settings-api.ts';
 import {
   buildExportSummary,
+  buildChatUsageAccessPatch,
   buildPricingSyncPatch,
   buildSettingsPatch,
   detectImportBundleFormat,
@@ -150,6 +151,21 @@ export async function savePricingSyncAction(
 ): Promise<boolean> {
   const result = await runApiAction(ui, () => patchSettings(buildPricingSyncPatch(values)), {
     successNotice,
+    onSuccess
+  });
+  return result.ok;
+}
+
+/** Save the Local Chat usage tool opt-in and refresh state. */
+export async function saveChatUsageAccessAction(
+  ui: ActionState,
+  enabled: boolean,
+  onSuccess: () => Promise<void>
+): Promise<boolean> {
+  const result = await runApiAction(ui, () => patchSettings(buildChatUsageAccessPatch(enabled)), {
+    successNotice: enabled
+      ? 'Local Chat can now read usage when you attach it.'
+      : 'Local Chat usage access is off.',
     onSuccess
   });
   return result.ok;

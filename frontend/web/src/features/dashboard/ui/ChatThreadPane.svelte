@@ -1,7 +1,13 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronRight } from '@lucide/svelte';
-  import type { ChatTurn, ChatUsageSummary } from '../logic/chat';
+  import {
+    dealiasText,
+    truncateLabel,
+    type ChatTurn,
+    type ChatUsageMeta,
+    type ChatUsageSummary
+  } from '../logic/chat';
   import ChatMarkdown from './ChatMarkdown.svelte';
 
   interface Props {
@@ -15,6 +21,10 @@
     failedReply: { content: string; reasoning: string } | null;
     errorMsg: string;
     usage: ChatUsageSummary | null;
+    /** A usage-attached request is pending. */
+    usageReading?: boolean;
+    /** Usage tool data of the pending request. */
+    liveMeta?: ChatUsageMeta;
   }
 
   let {
@@ -27,7 +37,9 @@
     failedPrompt,
     failedReply,
     errorMsg,
-    usage
+    usage,
+    usageReading = false,
+    liveMeta = {}
   }: Props = $props();
 
   let threadEl: HTMLDivElement | undefined = $state();
@@ -74,6 +86,25 @@
   </div>
 {/snippet}
 
+{#snippet usageChips(meta: ChatUsageMeta, pending: boolean)}
+  {#if pending || meta.tools?.length || meta.notices?.length}
+    <div class="usage-chips">
+      {#if pending && !(meta.tools?.length)}
+        <span class="rx-badge usage-chip"><span class="thinking-indicator">Reading usage…</span></span>
+      {/if}
+      {#each meta.tools ?? [] as tool, i (i)}
+        <span class="rx-badge usage-chip" class:ok={tool.status === 'done'} class:off={tool.status === 'error'}>
+          {tool.status === 'running' ? 'Reading usage…' : tool.status === 'error' ? 'Usage error' : 'Read usage'}
+          · {truncateLabel(tool.name)}
+        </span>
+      {/each}
+      {#each meta.notices ?? [] as notice, i (i)}
+        <span class="rx-muted usage-notice">{truncateLabel(notice, 160)}</span>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
 <section class="rx-card chat-pane" aria-live="polite">
   <div class="chat-pane-head">
     <span class="pane-model-tag">
@@ -98,9 +129,12 @@
         {#if turn.reasoning}
           {@render reasoningPanel(idx, turn.reasoning)}
         {/if}
+        {#if turn.role === 'assistant'}
+          {@render usageChips(turn, false)}
+        {/if}
         {#if turn.content}
           {#if turn.role === 'assistant'}
-            <ChatMarkdown content={turn.content} />
+            <ChatMarkdown content={dealiasText(turn.content, turn.aliases)} />
           {:else}
             <pre class="reply-body">{turn.content}</pre>
           {/if}
@@ -123,8 +157,9 @@
           {#if streamingReasoning}
             {@render reasoningPanel(turns.length + 1, streamingReasoning)}
           {/if}
+          {@render usageChips(liveMeta, usageReading)}
           {#if streamingDraft}
-            <ChatMarkdown content={streamingDraft} />
+            <ChatMarkdown content={dealiasText(streamingDraft, liveMeta.aliases)} />
           {:else}
             <span class="thinking-indicator">Reasoning…</span>
           {/if}
@@ -132,7 +167,10 @@
       {:else}
         <div class="reply-turn thinking">
           <span class="turn-role">assistant</span>
-          <span class="thinking-indicator">Thinking…</span>
+          {@render usageChips(liveMeta, usageReading)}
+          {#if !usageReading}
+            <span class="thinking-indicator">Thinking…</span>
+          {/if}
         </div>
       {/if}
     {/if}

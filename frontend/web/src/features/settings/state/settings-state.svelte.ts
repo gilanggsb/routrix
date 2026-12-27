@@ -8,10 +8,12 @@ import {
 import {
   DEFAULT_PRICING_SYNC_VALUES,
   exportDatabaseAction,
+  extractChatUsageAccess,
   extractPricingSyncValues,
   extractSettingsFormValues,
   importDatabaseAction,
   loadImportJsonFile,
+  saveChatUsageAccessAction,
   savePricingSyncAction,
   saveSettingsFormAction,
   triggerPricingSyncAction,
@@ -39,6 +41,7 @@ export class SettingsState {
   privacyError = $state('');
   pricingSyncForm = $state<PricingSyncFormValues>({ ...DEFAULT_PRICING_SYNC_VALUES });
   pricingSyncStatus = $state<PricingSyncStatus | null>(null);
+  chatUsageAccess = $state(false);
   monitoringStatus = $state<MonitoringHistoryStatus | null>(null);
   monitoringError = $state('');
   syncingPricing = $state(false);
@@ -61,6 +64,7 @@ export class SettingsState {
     this.monitoringSettings = res.settingsBody;
     this.privacyFirewall = extractPrivacyFirewallConfig(res.settingsBody);
     this.pricingSyncForm = extractPricingSyncValues(res.settingsBody);
+    this.chatUsageAccess = extractChatUsageAccess(res.settingsBody);
     this.settingsJsonText = JSON.stringify(res.settingsBody, null, 2);
     if (syncRes.ok) this.pricingSyncStatus = syncRes.data;
     if (monitoringRes.ok) {
@@ -100,6 +104,10 @@ export class SettingsState {
 
   savePricingSync = async (values: PricingSyncFormValues): Promise<boolean> => {
     return savePricingSyncAction(this.ui, values, this.loadSettings);
+  };
+
+  saveChatUsageAccess = async (enabled: boolean): Promise<boolean> => {
+    return saveChatUsageAccessAction(this.ui, enabled, this.loadSettings);
   };
 
   saveMonitoringRetention = async (patch: Record<string, number>): Promise<boolean> => {

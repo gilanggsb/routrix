@@ -518,3 +518,31 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
 }
+
+.usage-attach-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.usage-attach-group .is-attached {
+  border-color: var(--rx-accent, currentColor);
+}
+
+.usage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.usage-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-notice {
+  font-size: 0.82rem;
+}

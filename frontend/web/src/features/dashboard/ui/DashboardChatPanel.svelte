@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ChevronDown, ChevronRight, Plus } from '@lucide/svelte';
+  import { BarChart3, ChevronDown, ChevronRight, Plus } from '@lucide/svelte';
   import type { DashboardState } from '../../auth/logic/session';
   import PillToggle from '../components/PillToggle.svelte';
   import SearchableSelect from '../components/SearchableSelect.svelte';
@@ -16,6 +16,7 @@
   let { initialSessionState = 'authenticated' }: Props = $props();
 
   const state = new ChatState();
+  let usagePanes = $derived<('A' | 'B')[]>(state.compareMode ? ['A', 'B'] : ['A']);
   let sessionState = $derived(state.sessionOverride ?? initialSessionState);
 
   onMount(() => {
@@ -146,6 +147,25 @@
         {/if}
       </button>
 
+      {#if state.chatUsageAccess}
+        <div class="usage-attach-group">
+          {#each usagePanes as paneKey (paneKey)}
+            {@const attached = (paneKey === 'A' ? state.paneA : state.paneB).usageAttached}
+            <button
+              type="button"
+              class="rx-btn secondary small"
+              class:is-attached={attached}
+              aria-pressed={attached}
+              disabled={state.sending}
+              onclick={() => state.toggleUsage(paneKey)}
+            >
+              <BarChart3 size={14} />
+              <span>{state.compareMode ? `Usage (${paneKey})` : 'Attach usage'}{attached ? ': on' : ''}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+
       <label class="stream-toggle">
         <input id="chat-stream" type="checkbox" bind:checked={state.streamEnabled} disabled={state.sending} />
         <span>Stream response (SSE)</span>
@@ -179,6 +199,8 @@
       failedPrompt={state.paneA.failedPrompt}
       errorMsg={state.paneA.errorMsg}
       usage={state.paneA.usage}
+      usageReading={state.paneA.usageReading}
+      liveMeta={state.paneA.liveMeta}
     />
 
     {#if state.compareMode}
@@ -193,6 +215,8 @@
         failedPrompt={state.paneB.failedPrompt}
         errorMsg={state.paneB.errorMsg}
         usage={state.paneB.usage}
+        usageReading={state.paneB.usageReading}
+        liveMeta={state.paneB.liveMeta}
       />
     {/if}
   </div>

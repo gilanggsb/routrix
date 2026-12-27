@@ -17,14 +17,39 @@ export interface ChatCompletionMessage {
   content: string;
 }
 
-/** A turn shown in the playground; `reasoning` and `stopped` are display-only and never sent back. */
-export type ChatTurn = ChatCompletionMessage & { reasoning?: string; stopped?: boolean };
+export type UsageToolStatus = 'running' | 'done' | 'error';
+
+export interface UsageToolRun {
+  name: string;
+  status: UsageToolStatus;
+}
+
+/** Alias -> display name pairs sent by the server for one request. */
+export type UsageAliasEntries = readonly (readonly [string, string])[];
+
+/** A `routrix` frame the server adds when the usage tool is attached. */
+export type RoutrixEvent =
+  | { type: 'tool'; name: string; status: UsageToolStatus }
+  | { type: 'aliases'; entries: [string, string][] }
+  | { type: 'notice'; text: string };
+
+/** Display-only usage tool data of a reply. Never sent back to the model. */
+export interface ChatUsageMeta {
+  tools?: UsageToolRun[];
+  aliases?: [string, string][];
+  notices?: string[];
+}
+
+/** A turn shown in the playground; `reasoning`, `stopped`, and usage meta are display-only and never sent back. */
+export type ChatTurn = ChatCompletionMessage &
+  ChatUsageMeta & { reasoning?: string; stopped?: boolean };
 
 export interface ChatCompletionRequest {
   model: string;
   messages: ChatCompletionMessage[];
   stream: boolean;
   apiKeyId?: string;
+  attachUsage?: boolean;
 }
 
 export interface ChatUsageSummary {
@@ -254,7 +279,8 @@ export function buildChatCompletionRequest(
   systemPrompt = '',
   history: readonly ChatCompletionMessage[] = [],
   stream = false,
-  apiKeyId = ''
+  apiKeyId = '',
+  attachUsage = false
 ): ChatCompletionRequest | null {
   const trimmedModel = model.trim();
   const trimmedPrompt = prompt.trim();
@@ -279,8 +305,70 @@ export function buildChatCompletionRequest(
     model: trimmedModel,
     messages,
     stream,
-    ...(trimmedKeyId ? { apiKeyId: trimmedKeyId } : {})
+    ...(trimmedKeyId ? { apiKeyId: trimmedKeyId } : {}),
+    ...(attachUsage ? { attachUsage: true } : {})
   };
+}
+
+const TOOL_STATUSES: readonly string[] = ['running', 'done', 'error'];
+
+function parseAliasEntries(value: unknown): [string, string][] {
+  if (!Array.isArray(value)) return [];
+  const entries: [string, string][] = [];
+  for (const item of value) {
+    if (Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string') {
+      entries.push([item[0], item[1]]);
+    }
+  }
+  return entries;
+}
+
+/** Parse the `routrix` object of an SSE `data` payload. Returns null for any other frame. */
+export function extractRoutrixEvent(rawData: string): RoutrixEvent | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawData.trim());
+  } catch {
+    return null;
+  }
+  const frame = asRecord(asRecord(parsed)?.routrix);
+  if (!frame) return null;
+  if (frame.type === 'tool' && typeof frame.name === 'string' && TOOL_STATUSES.includes(frame.status as string)) {
+    return { type: 'tool', name: frame.name, status: frame.status as UsageToolStatus };
+  }
+  if (frame.type === 'aliases') return { type: 'aliases', entries: parseAliasEntries(frame.entries) };
+  if (frame.type === 'notice' && typeof frame.text === 'string' && frame.text) {
+    return { type: 'notice', text: frame.text };
+  }
+  return null;
+}
+
+/** Aliases and notices of a non-streaming response (`routrix: {aliases, notices}`). */
+export function extractRoutrixMeta(body: unknown): { aliases: [string, string][]; notices: string[] } {
+  const meta = asRecord(asRecord(body)?.routrix);
+  const notices = Array.isArray(meta?.notices)
+    ? meta.notices.filter((n): n is string => typeof n === 'string' && n !== '')
+    : [];
+  return { aliases: parseAliasEntries(meta?.aliases), notices };
+}
+
+/** Replace server aliases (`key_A`) with display names. Unknown aliases stay. Display only. */
+export function dealiasText(text: string, entries: UsageAliasEntries | undefined): string {
+  if (!text || !entries || entries.length === 0) return text;
+  const names = new Map(entries.map(([alias, name]) => [alias, name]));
+  const escaped = [...names.keys()]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (escaped.length === 0) return text;
+  const pattern = new RegExp(`(?<![A-Za-z0-9_])(?:${escaped.join('|')})(?![A-Za-z0-9_])`, 'g');
+  return text.replace(pattern, (match) => names.get(match) ?? match);
+}
+
+/** Shorten a long label for the usage chip. */
+export function truncateLabel(label: string, max = 32): string {
+  const chars = Array.from(label);
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : label;
 }
 
 function extractTextFromContent(content: unknown): string | null {

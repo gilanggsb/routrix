@@ -55,6 +55,16 @@ export function buildPricingSyncPatch(values: PricingSyncFormValues): Record<str
   };
 }
 
+/** Read the opt-in flag for the Local Chat usage tool. Anything but `true` is off. */
+export function extractChatUsageAccess(settingsBody: Record<string, unknown>): boolean {
+  return settingsBody.chatUsageAccess === true;
+}
+
+/** Build a settings PATCH payload for the Local Chat usage tool opt-in. */
+export function buildChatUsageAccessPatch(enabled: boolean): Record<string, unknown> {
+  return { chatUsageAccess: enabled };
+}
+
 export type ImportFormatKind = 'routrix-v1' | 'routrix-v2' | 'legacy-9router' | 'unknown';
 
 export interface ImportPreviewSummary {
