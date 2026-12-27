@@ -128,6 +128,7 @@ pub fn scan_preview(
     let opts = ScanOpts {
         deadline,
         regex_only: false,
+        cache_only: false,
     };
     let findings: Vec<Finding> = rules
         .try_scan_text_with(text, opts)?

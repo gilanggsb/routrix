@@ -25,6 +25,7 @@ pub(super) fn opts() -> ScanOpts {
     ScanOpts {
         deadline: None,
         regex_only: true,
+        cache_only: false,
     }
 }
 

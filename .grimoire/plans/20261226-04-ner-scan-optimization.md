@@ -63,7 +63,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: shadow finds a leftover regex hit -> reported as today; NER off -> no change; budget: the shadow pass no longer eats the 10 s budget for `log_only`
 - Verify: `make test-rust` (privacy) pass; replay 20 KB with names (`log_only`): wall about the no-names value (~5.4 s, was 10.4 s)
 
-### [ ] T2. Skip the model when every text is cached
+### [x] T2. Skip the model when every text is cached
 
 - Waits on: T1b
 - Read first: references/code-rules.md

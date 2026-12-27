@@ -142,6 +142,18 @@ impl RuleSet {
         Ok(Some(Instant::now() + INFERENCE_BUDGET))
     }
 
+    /// True when the cache holds the result of `text` under this rule set, so a scan needs no
+    /// model. Without a model detector the answer is true (nothing to skip).
+    pub fn is_cached(&self, text: &str) -> bool {
+        !self.fallible || cache::global().contains(&CacheKey::new(self.version, text))
+    }
+
+    /// Test hook: drops the cached result of `text`, like an eviction.
+    #[cfg(test)]
+    pub(super) fn forget_cached(&self, text: &str) {
+        cache::global().forget(&CacheKey::new(self.version, text));
+    }
+
     /// `try_scan_text` with a request deadline, or without the model (`regex_only`).
     pub fn try_scan_text_with(
         &self,
@@ -161,6 +173,12 @@ impl RuleSet {
         let key = CacheKey::new(self.version, text);
         if let Some(hits) = cache::global().get(&key) {
             return Ok(hits);
+        }
+        if opts.cache_only {
+            return Err(DetectorFailure {
+                detector: "cache",
+                reason: "miss",
+            });
         }
         let hits = self.collect(text, true, opts.deadline)?;
         cache::global().put(key, &hits);

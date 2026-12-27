@@ -17,6 +17,7 @@ pub(crate) mod ner_api;
 mod ner_fallback;
 pub mod pii;
 mod pipeline;
+mod pipeline_cached;
 mod pipeline_shadow;
 pub mod policy;
 pub mod redact;

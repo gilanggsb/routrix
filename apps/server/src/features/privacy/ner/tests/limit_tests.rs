@@ -186,6 +186,7 @@ fn one_deadline_covers_every_field() {
     let opts = ScanOpts {
         deadline: Some(Instant::now() + Duration::from_millis(150)),
         regex_only: false,
+        cache_only: false,
     };
     let known = KnownCredentials::default();
     let failure = try_scan_all(&req, &rules, &known, opts).unwrap_err();
@@ -205,6 +206,7 @@ fn model_load_time_is_not_counted() {
     let opts = ScanOpts {
         deadline,
         regex_only: false,
+        cache_only: false,
     };
     let hits = rules
         .try_scan_text_with("load: please ask Budi Santoso about it", opts)

@@ -158,8 +158,18 @@ impl ScanCache {
         self.lock().get(key)
     }
 
+    /// Whether `key` is stored. It does not change the use order.
+    pub(super) fn contains(&self, key: &CacheKey) -> bool {
+        self.lock().entries.contains_key(key)
+    }
+
     pub(super) fn put(&self, key: CacheKey, hits: &[TextHit]) {
         self.lock().put(key, hits.to_vec(), self.limit);
+    }
+
+    #[cfg(test)]
+    pub(super) fn forget(&self, key: &CacheKey) {
+        self.lock().remove(key);
     }
 
     #[cfg(test)]

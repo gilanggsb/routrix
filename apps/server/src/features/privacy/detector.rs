@@ -30,6 +30,8 @@ pub struct ScanOpts {
     pub deadline: Option<Instant>,
     /// Skip the fallible detectors (the model): regex detectors only, nothing cached.
     pub regex_only: bool,
+    /// Answer from the scan cache only: a miss is an error and the model never loads.
+    pub cache_only: bool,
 }
 
 /// Why a fallible detector could not scan. Names only, never a value from the text.
