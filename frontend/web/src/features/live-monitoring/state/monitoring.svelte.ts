@@ -1,4 +1,5 @@
 import type { MonitoringSnapshot, StreamStatus } from '../logic/types.ts';
+import { getSession } from '../../auth/services/auth-api.ts';
 import { createMonitoringStream, type MonitoringStream } from '../services/monitoring-stream.ts';
 
 export class MonitoringState {
@@ -13,7 +14,7 @@ export class MonitoringState {
       this.snapshot = view.snapshot;
       this.status = view.status;
       this.error = view.error;
-    });
+    }, { checkSession: getSession });
     if (typeof document !== 'undefined') {
       const handleVisibility = () => {
         if (document.hidden) this.stream?.pause();
