@@ -1,4 +1,5 @@
 mod admission;
+mod dashboard_tools;
 pub(crate) mod executor;
 mod executor_io;
 pub(crate) mod handlers;

@@ -18,7 +18,11 @@ use crate::{
     },
 };
 
-use super::{executor::execute_gateway_chat, translate::FormatLabel};
+use super::{
+    dashboard_tools::{DashboardChat, run_tool_loop, usage_access_enabled},
+    executor::execute_gateway_chat,
+    translate::FormatLabel,
+};
 
 pub(crate) async fn production_chat_route(
     State(state): State<ProductionState>,
@@ -61,6 +65,25 @@ pub(crate) async fn production_chat_route(
         },
         None => None,
     };
+    // Never forwarded upstream. The server still checks the global opt-in below.
+    let attach_usage = obj.remove("attachUsage").and_then(|v| v.as_bool()) == Some(true);
+    if attach_usage {
+        let settings = match db.get_settings_projected().await {
+            Ok(settings) => settings,
+            Err(error) => return map_db_error(error).into_response(),
+        };
+        if usage_access_enabled(&settings, attach_usage) {
+            let chat = DashboardChat {
+                state: &state,
+                db: &db,
+                keys: keys.as_ref(),
+                api_key: api_key_record.as_ref(),
+                headers: &headers,
+                ingress,
+            };
+            return run_tool_loop(&chat, value).await;
+        }
+    }
     execute_gateway_chat(
         &state,
         &db,

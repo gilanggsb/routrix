@@ -198,5 +198,8 @@ pub fn project_settings_json(raw: Option<&str>) -> Result<Value, StorageError> {
     object
         .entry("monitoringRecentRetentionHours".to_owned())
         .or_insert_with(|| Value::from(24));
+    object
+        .entry("chatUsageAccess".to_owned())
+        .or_insert(Value::Bool(false));
     Ok(Value::Object(object))
 }
