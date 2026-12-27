@@ -53,7 +53,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: first request cold vs repeats warm; record `scanMs`, `nerPartial`, model loaded or not between repeats (request details + RSS)
 - Verify: table in this plan: scan ms for request 1 and 2-5, count of texts sent to NER per request and how many are tool-schema strings, cold load ms (hash vs session build), RSS loaded / after unload / after Remove; plus why repeat 2 is (or is not) a cache hit
 
-### [ ] T1b. Shadow check for `log_only` without the model
+### [x] T1b. Shadow check for `log_only` without the model
 
 - Waits on: T1
 - Read first: references/code-rules.md

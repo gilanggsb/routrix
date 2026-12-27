@@ -32,6 +32,12 @@ pub(super) fn shadow_check(
         on_guard_failure: Default::default(),
         ner: Default::default(),
     };
+    // The rescan of the copy uses the regex detectors only: the model already ran on `req`,
+    // and a second model pass would double the scan time of every `log_only` request.
+    let opts = ScanOpts {
+        regex_only: true,
+        ..opts
+    };
     let mut copy = req.clone();
     match redact_and_check(&mut copy, findings, &shadow_policy, rules, known, opts) {
         Ok(_) => Shadow {
