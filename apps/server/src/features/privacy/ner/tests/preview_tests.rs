@@ -120,6 +120,22 @@ async fn a_busy_gate_gives_busy_not_empty_findings() {
 }
 
 #[tokio::test]
+async fn a_cached_text_is_answered_while_the_gate_is_full() {
+    let engine = StubEngine::new(vec![("Budi Santoso", PERSON, 0.9)]);
+    let rules = model_rules(&policy(), engine.clone());
+    let gate = gate();
+    let text = "preview cached: please ask Budi Santoso about it";
+    let first = preview(rules.clone(), text, &gate).await.unwrap();
+    assert_eq!(engine.call_count(), 1);
+    let _held = gate.try_acquire().expect("one permit");
+    let again = preview(rules.clone(), text, &gate).await.unwrap();
+    assert_eq!(again, first, "same findings from the cache");
+    assert_eq!(engine.call_count(), 1, "the model did not run again");
+    let fresh = "preview cached: a new text about Budi Santoso";
+    assert_eq!(preview(rules, fresh, &gate).await, Err(PreviewError::Busy));
+}
+
+#[tokio::test]
 async fn a_rule_set_without_a_model_ignores_the_gate() {
     let held_gate = gate();
     let _held = held_gate.try_acquire().unwrap();
