@@ -133,7 +133,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: a second restart while one is pending -> 409; non-Unix build -> route answers 501 (feature unavailable); sessions survive (stored in the DB), so no new login after restart; streaming responses longer than 10 s are cut
 - Verify: `make test-rust`, `make test-unit`, `make check`; Docker: click flow via API (login, reauth, POST) -> container keeps running (same container start time), RSS back to the boot value, dashboard answers again
 
-### [ ] T8. Results and docs
+### [x] T8. Results and docs
 
 - Waits on: T1b, T2, T4, T5, T6, T7, T9
 - Read first: none: docs only

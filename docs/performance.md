@@ -15,7 +15,8 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 | With NER | 1.5 GB | 2 GB | `1536m` or more | 2 cores or more (a scan uses up to 4 threads) |
 
 - Without NER the server idles at about 40 MB and stayed under 80 MB in every burst we ran.
-- With NER a busy burst peaked at about 1.2 GB. A limit under that can kill the server
+- With NER a busy burst peaked at about 1.2 GB (measured before the batch size dropped to 120;
+  the smaller batch cut burst peaks by 250-300 MB on macOS). A limit under that can kill the server
   (OOM) during a burst, not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
 
@@ -64,6 +65,11 @@ NER rows use one blocked chat request of about 2 KB with a fake name and address
 Only 2 NER runs go at once. Other requests wait for a free run (at most 30 s), so under a
 burst the scan time adds up. Full limits: [NER limits](ner.md#limits).
 
+- Parallel scans (Privacy page) can be 1 or 2. The default is 2. The effect of 1 on the peak is not measured.
+- The model batch is 120 padded words (was 480). On macOS, the peak is about 150 MB lower for one scan and 250-300 MB lower in a burst. Linux is to be confirmed.
+- A request whose texts are all cached does not load the model, take a scan slot, or reset the idle timer.
+- In `log_only`, the shadow check does not run the model again, so wall time for texts with names drops (20 KB with a name: 8158 ms before, 4342 ms after, native macOS).
+
 ## What uses RAM and why
 
 - **glibc memory pools (arenas).** By default glibc keeps up to 8 pools per core. After a
@@ -95,8 +101,8 @@ nothing.
 | Pricing sync interval (Settings, `pricingSyncIntervalHours`) | 24 h | 6-12 h: short peak more often | 168 h: fewer peaks; or turn auto-sync off |
 | NER on or off (Privacy page) | off | off: no model, under 80 MB | on: plan for 1.5 GB+ |
 
-The NER run limit (2) is fixed in code (`NER_CONCURRENCY_LIMIT`). The idle unload setting
-applies at the next 30 s check, without a restart.
+The NER run limit is 1 or 2 (Privacy page "Parallel scans", default 2) and applies live. The
+idle unload setting applies at the next 30 s check, without a restart.
 
 ## How to measure
 

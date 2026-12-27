@@ -92,20 +92,31 @@ Dashboard session. Mutations need CSRF.
 
 ## Performance and RAM
 
-Plan for about 430 MB while the model is loaded and about 1.2 GB at the 2-run cap. Scan time
+Plan for about 430 MB while the model is loaded.
+The 1.2 GB peak at the 2-run cap was measured on a VPS with real traffic, before the smaller batch (see below).
+The effect of Parallel scans 1 on the peak is not measured. Scan time
 grows roughly linear with text size (about 1.3 s for 5 KB, 7.3 s for 30 KB on macOS arm64);
 past about 50 KB the 10 s budget runs out and the scan falls back to regex. After an idle
 unload the server trims the heap, and RSS goes back to about 60-95 MB on Linux. Measured
 tables, sizing and how to measure: [Performance and RAM](performance.md).
 
 The server returns freed heap to the system (`malloc_trim`) after an idle unload and when the last scan of a
-burst ends. A cold load (file hash check and session build) adds about 1.1 s to the first scan after an unload.
+burst ends. A cold load (file hash check and session build) adds about 1.1 s to the first scan after an unload. After a verified SHA-256, a reload of the same file (same size and mtime) skips the hash.
+
+The batch budget is 120 padded words (it was 480). On macOS, peak RSS is about 150 MB lower for one scan and 250-300 MB lower in a burst. Scan time stays within 5 %. Linux is not measured yet.
+
+If RSS stays high after NER use, use **Settings -> Server -> Restart server**. See [Restart from the dashboard](deployment.md#restart-from-the-dashboard). A restart signs every dashboard session out.
+
+### What NER skips
+
+- **Cached texts.** If every text of a request is already in the scan cache, Routrix answers from the cache. It does not load the model, take a scan slot, or reset the idle timer. After an idle unload, such a request leaves the model out.
+- **Second pass in `log_only`.** The shadow check runs the regex rules only. The model runs once per text. In `redact`, Routrix still rescans the redacted text with the model, so the model can run twice for a text with a name or address.
 
 ### Limits
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Model runs at once | 2, shared by gateway requests and Test text previews | `NER_CONCURRENCY_LIMIT` (`ner/config.rs`) |
+| Model runs at once | 1 or 2 (default 2), shared by gateway requests and Test text previews. Setting: Privacy page "Parallel scans", applied live | `NER_CONCURRENCY_LIMIT` (`ner/config.rs`) |
 | Threads per run | cores / 2, clamped to 1..4 | `intra_threads` (`ner/config.rs`) |
 | Inference budget per request | 10 s, shared by all chunks (model load not counted) | `INFERENCE_BUDGET` (`privacy/detector.rs`) |
 | Wait for a free permit | at most 30 s | `PERMIT_WAIT_CAP` (`privacy/inference_gate.rs`) |
@@ -113,6 +124,8 @@ burst ends. A cold load (file hash check and session build) adds about 1.1 s to 
 | Idle check interval | 30 s | `TICK` (`ner/idle.rs`) |
 
 After an idle unload, the next scan loads the model again (about 1.1 s on Linux, outside the request deadline). A shorter idle time saves RAM; a longer one avoids that load on busy servers. A change applies at the next check, without a restart. A new model version frees the old one before it loads.
+
+With Parallel scans set to 1, a second scan waits for the slot (at most 30 s). The dashboard scan endpoint (Test text) returns `429 ner_busy` right away.
 
 Engine tuning kept: graph optimization Level3 and embedded weights. Two experiments (external weights, other opt levels) were not adopted. See `.grimoire/plans/20261225-01-ner-optimization.md`, section "Follow-up experiments".
 
