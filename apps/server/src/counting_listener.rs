@@ -18,12 +18,13 @@ use tokio::{
 /// Wraps a `TcpListener` to count currently open TCP connections.
 /// Works identically across Linux, macOS, and Windows.
 pub(crate) struct CountingListener {
-    inner: TcpListener,
+    inner: Arc<TcpListener>,
     active: Arc<AtomicUsize>,
 }
 
 impl CountingListener {
-    pub(crate) fn new(inner: TcpListener, active: Arc<AtomicUsize>) -> Self {
+    /// Shares the socket, so dropping this listener does not close it.
+    pub(crate) fn shared(inner: Arc<TcpListener>, active: Arc<AtomicUsize>) -> Self {
         Self { inner, active }
     }
 }

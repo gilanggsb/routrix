@@ -143,3 +143,27 @@ export async function importDatabaseSnapshot(
     allowReauthDenied: true
   });
 }
+
+/** Ask the server to restart in place. Needs the dashboard password; answers 202 when accepted. */
+export async function restartServer(
+  reauthPassword: string
+): Promise<ApiCallResult<{ restarting?: boolean }>> {
+  return apiRequest<{ restarting?: boolean }>(API_ROUTES.systemRestart, {
+    method: 'POST',
+    extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
+    allowReauthDenied: true
+  });
+}
+
+/** True when the health route answers within a short time. A refused or hung connection is false. */
+export async function pingHealth(timeoutMs = 2000): Promise<boolean> {
+  try {
+    const response = await fetch(API_ROUTES.health, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}

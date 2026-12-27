@@ -61,6 +61,7 @@ use crate::{
             database_export_route, database_import_route, health_route, require_login_route,
             settings_get_route, settings_patch_route,
         },
+        system::system_restart_route,
         usage::{
             pricing_delete_route, pricing_get_route, pricing_patch_route, pricing_sync_get_route,
             pricing_sync_post_route, spawn_pricing_sync_scheduler as start_pricing_sync_scheduler,
@@ -130,6 +131,7 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::SETTINGS, patch(settings_patch_route))
         .route(routes::SETTINGS_DATABASE, get(database_export_route))
         .route(routes::SETTINGS_DATABASE, post(database_import_route))
+        .route(routes::SYSTEM_RESTART, post(system_restart_route))
         .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
         .route(routes::PRIVACY_FINDINGS, get(privacy_findings_route))
         .route(
@@ -343,6 +345,7 @@ pub fn production_router_with_client_ip_policy(
         None,
         None,
         StreamLimits::default(),
+        None,
     )
 }
 
@@ -365,6 +368,7 @@ pub fn production_router_with_client_ip_policy_and_connections(
     active_connections: Option<Arc<std::sync::atomic::AtomicUsize>>,
     monitoring: Option<MonitoringParts>,
     stream_limits: StreamLimits,
+    restart: Option<Arc<crate::features::system::RestartController>>,
 ) -> Router {
     let mut state = match monitoring {
         Some((tracker, health, coordinator)) => production_state_with_persistence_and_monitoring(
@@ -382,6 +386,9 @@ pub fn production_router_with_client_ip_policy_and_connections(
     .with_stream_limits(stream_limits);
     if let Some(counter) = active_connections {
         state = state.with_active_connections(counter);
+    }
+    if let Some(controller) = restart {
+        state = state.with_restart(controller);
     }
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);

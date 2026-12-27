@@ -1,4 +1,5 @@
 mod counting_listener;
+mod serve_loop;
 
 use std::{
     ffi::OsString,
@@ -15,7 +16,10 @@ use server::{
     auth::{AuthConfig, CookieTransport},
     bootstrap::{self, FirstRun, FirstRunSettings},
     db::Database,
-    features::monitoring::{HealthProbe, persistence::Coordinator},
+    features::{
+        monitoring::{HealthProbe, persistence::Coordinator},
+        system::{RestartController, exec_self},
+    },
     keys::{ExternalKeyProvider, FileExternalKeyProvider},
     routes,
     shared::http::MonitoringTracker,
@@ -302,6 +306,7 @@ pub fn app_with_persistence_and_path(
         None,
         None,
         StreamLimits::default(),
+        None,
     )
 }
 
@@ -322,6 +327,7 @@ fn production_app(
     active_connections: Option<Arc<AtomicUsize>>,
     monitoring: Option<MonitoringParts>,
     stream_limits: StreamLimits,
+    restart: Option<Arc<RestartController>>,
 ) -> Router {
     let readiness = Readiness {
         configured: config.is_some(),
@@ -339,6 +345,7 @@ fn production_app(
             active_connections,
             monitoring,
             stream_limits,
+            restart,
         ),
         frontend,
         Some(readiness),
@@ -678,6 +685,7 @@ fn loaded_app(
     active_connections: Option<Arc<AtomicUsize>>,
     monitoring: Option<MonitoringParts>,
     stream_limits: StreamLimits,
+    restart: Option<Arc<RestartController>>,
 ) -> Router {
     let (db, keys) = match loaded.persistence {
         Some((db, keys)) => (Some(db), Some(keys)),
@@ -693,6 +701,7 @@ fn loaded_app(
         active_connections,
         monitoring,
         stream_limits,
+        restart,
     )
 }
 
@@ -725,6 +734,7 @@ async fn app_from_args(args: &[String]) -> Router {
             None,
             None,
             StreamLimits::default(),
+            None,
         ),
         Err(_) => app_with_config(None),
     }
@@ -783,6 +793,7 @@ async fn run(args: &[String]) -> Result<(), String> {
     )?;
 
     let active_connections = Arc::new(AtomicUsize::new(0));
+    let restart = RestartController::new();
     let mut shutdown_coordinator: Option<Coordinator> = None;
     let mut shutdown_tracker: Option<Arc<MonitoringTracker>> = None;
     let mut persistence_worker = None;
@@ -857,6 +868,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                     Some(Arc::clone(&active_connections)),
                     monitoring,
                     stream_limits,
+                    Some(Arc::clone(&restart)),
                 ),
                 warnings,
             )
@@ -869,65 +881,28 @@ async fn run(args: &[String]) -> Result<(), String> {
         ));
     }
 
-    let listener = tokio::net::TcpListener::bind(address)
-        .await
-        .map_err(|error| format!("cannot listen on {address}: {error}"))?;
-    let listener = counting_listener::CountingListener::new(listener, active_connections);
+    let listener = Arc::new(
+        tokio::net::TcpListener::bind(address)
+            .await
+            .map_err(|error| format!("cannot listen on {address}: {error}"))?,
+    );
     console_log().push(LogEntry::info(
         "startup",
         format!("Routrix listening on http://{address}"),
     ));
     println!("Routrix listening on http://{address}");
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    let mut server = tokio::spawn(async move {
-        axum::serve(listener, counting_listener::CountingMakeService::new(app))
-            .with_graceful_shutdown(async move {
-                shutdown_signal().await;
-                if let Some(tracker) = shutdown_tracker {
-                    tracker.signal_shutdown();
-                }
-                let _ = shutdown_tx.send(());
-            })
-            .await
-    });
-    // Drain and final-flush deadlines start only after a shutdown signal arrives.
-    let served = tokio::select! {
-        joined = &mut server => match joined {
-            Ok(result) => result.map_err(|error| format!("server stopped: {error}")),
-            Err(error) => Err(format!("server task stopped: {error}")),
-        },
-        _ = &mut shutdown_rx => {
-            match tokio::time::timeout(Duration::from_secs(5), &mut server).await {
-                Ok(Ok(result)) => result.map_err(|error| format!("server stopped: {error}")),
-                Ok(Err(error)) => Err(format!("server task stopped: {error}")),
-                Err(_) => {
-                    server.abort();
-                    let _ = server.await;
-                    Err("server drain timed out after 5 seconds".to_owned())
-                }
-            }
-        }
-    };
-    let shutdown_deadline = tokio::time::Instant::now() + Duration::from_secs(6);
-    if let Some(coordinator) = shutdown_coordinator {
-        let remaining = shutdown_deadline.saturating_duration_since(tokio::time::Instant::now());
-        if let Err(error) = tokio::time::timeout(remaining, coordinator.shutdown()).await {
-            console_log().push_stderr(LogEntry::warn(
-                "shutdown",
-                format!("routrix: monitoring persistence shutdown timed out: {error}"),
-            ));
-        }
-    }
-    if let Some(worker) = persistence_worker {
-        let remaining = shutdown_deadline.saturating_duration_since(tokio::time::Instant::now());
-        if tokio::time::timeout(remaining, worker).await.is_err() {
-            console_log().push_stderr(LogEntry::warn(
-                "shutdown",
-                "routrix: monitoring persistence worker did not stop before exit".to_owned(),
-            ));
-        }
-    }
-    served
+    serve_loop::serve_until_stopped(serve_loop::ServeParts {
+        listener,
+        active: active_connections,
+        app,
+        tracker: shutdown_tracker,
+        coordinator: shutdown_coordinator,
+        worker: persistence_worker,
+        controller: restart,
+        exec: exec_self,
+        stop_signal: shutdown_signal,
+    })
+    .await
 }
 
 async fn shutdown_signal() {

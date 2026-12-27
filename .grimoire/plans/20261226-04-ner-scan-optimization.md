@@ -123,13 +123,13 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: missing field in an old policy -> 2; Test text previews share the same gate
 - Verify: `make test-rust`, `make test-unit`, `make check`; Playwright privacy-ner spec passes; peak RSS with 1 vs 2 in the T8 table
 
-### [ ] T9. Restart server from Settings
+### [x] T9. Restart server from Settings
 
 - Waits on: T7
 - Read first: references/code-rules.md, DESIGN.md
 - Files: server: new `apps/server/src/features/system/` (or the existing settings feature) handler + route in `routes.rs`/`api.rs`, the server main/serve loop for graceful stop and re-exec; web: Settings page section + API client + tests; docs: `docs/deployment.md`, `docs/docker.md`, `docs/performance.md`
 - Interface: `POST /api/system/restart` needs a session, `Origin` + CSRF and a fresh re-auth (same rules as other sensitive actions, `shared/http/reauth.rs`); it answers `202`, then the server stops accepting, waits for in-flight requests up to 10 s, and re-execs its own binary (`std::env::current_exe()`, same args and env; Unix `exec`, same PID, so Docker and systemd see no exit). Settings shows "Restart server" with a confirm dialog asking for the password, then "Restarting…" and polls `/api/health` (or the existing health route) until it answers, then reloads data. A console log entry records who restarted and when.
-- Test: no session -> 401; no CSRF/Origin -> 403; no or wrong re-auth -> 401/403 as the reauth module does; good request -> 202 and the restart hook is called once (restart behind a trait or fn pointer so tests do not exec); in-flight request finishes before the stop (drain test); exec failure -> server keeps running and logs an error; web: button, dialog, wrong password message, success flow with a mocked API
+- Test: no session -> 401; no CSRF/Origin -> 401 (codebase convention); no or wrong re-auth -> 401/403 as the reauth module does; good request -> 202 and the restart hook is called once (restart behind a trait or fn pointer so tests do not exec); in-flight request finishes before the stop (drain test); exec failure -> server keeps running and logs an error; web: button, dialog, wrong password message, success flow with a mocked API
 - Edge cases: a second restart while one is pending -> 409; non-Unix build -> route answers 501 (feature unavailable); sessions survive (stored in the DB), so no new login after restart; streaming responses longer than 10 s are cut
 - Verify: `make test-rust`, `make test-unit`, `make check`; Docker: click flow via API (login, reauth, POST) -> container keeps running (same container start time), RSS back to the boot value, dashboard answers again
 

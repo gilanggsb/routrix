@@ -137,6 +137,7 @@ Tips:
 | --- | --- | --- |
 | RSS stays at 500 MB+ and the NER model never unloads | A client sends a request with text in it at least once per idle window, so the model is never idle | Open **Usage**, look at request details for the last minutes, and find the client (API key, headers, user agent). Slow it down, fix it, or set that key's privacy mode to `off` ([per-key policy](privacy-firewall.md#per-key-policy); NER has no per-key switch) |
 | RSS stays 50-100 MB above idle after a burst | glibc pools hold freed memory | Check that `MALLOC_ARENA_MAX=2` is set (the image does it; systemd needs it, see [Deploying: Memory](deployment.md#memory)) |
+| RSS stays above the boot value after NER was used | glibc keeps pages the model released | **Settings -> Server -> Restart server**: same PID, RSS back to the boot value ([details](deployment.md#restart-from-the-dashboard)) |
 | RSS jumps once a day | Pricing catalog sync | Normal: it goes back within seconds. Lower the interval or turn auto-sync off if you need flat RAM |
 | Server killed during a burst (exit 137) | Container memory limit under the NER peak | Raise `mem_limit` to 1.5 GB+, or turn NER off |
 | RSS on macOS looks very different from Linux | Memory compression; no trim on macOS | Read `footprint`, not RSS |

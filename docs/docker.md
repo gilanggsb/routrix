@@ -365,6 +365,15 @@ catalog sync, after each dashboard password check, and after the optional NER mo
 unloaded. Sizing (256 MB without NER, 1.5 GB+ with it), measured peaks and how to measure
 are in [Performance and RAM](performance.md).
 
+### Restart from the dashboard
+
+**Settings -> Server -> Restart server** restarts the server inside the running
+container. The process keeps its PID, so Docker does not see the container exit: the
+container start time and the restart count stay the same, and no `restart:` policy is
+involved. Running requests get up to 10 seconds; longer ones are cut. The listening port
+and the volume stay as they are. The dashboard polls `/api/health` and reloads when the
+server answers again (it gives up after 60 seconds).
+
 ### Things to know
 
 - The first build compiles the Rust server and takes a few minutes; later builds reuse
