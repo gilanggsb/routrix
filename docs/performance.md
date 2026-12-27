@@ -15,9 +15,10 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 | With NER | 1.5 GB | 2 GB | `1536m` or more | 2 cores or more (a scan uses up to 4 threads) |
 
 - Without NER the server idles at about 40 MB and stayed under 80 MB in every burst we ran.
-- With NER a busy burst peaked at about 1.2 GB (measured before the batch size dropped to 120;
-  in Docker on Linux the smaller batch cut a 10 x 20 KB burst peak from about 890 MB to 500 MB). A limit under that can kill the server
-  (OOM) during a burst, not when it is idle.
+- With NER a busy burst on the VPS peaked at about 1.2 GB, before the batch dropped to 120.
+  In Docker on Linux the smaller batch cut a 10 x 20 KB burst peak from about 890 MB to 500 MB,
+  so expect about 0.8 GB now. A limit under the peak can kill the server (OOM) during a burst,
+  not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
 
 ## Measured RAM by state

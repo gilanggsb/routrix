@@ -94,7 +94,7 @@ Dashboard session. Mutations need CSRF.
 
 Plan for about 430 MB while the model is loaded.
 The 1.2 GB peak at the 2-run cap was measured on a VPS with real traffic, before the smaller batch (see below).
-The effect of Parallel scans 1 on the peak is not measured. Scan time
+With Parallel scans 1, a macOS stress run (8 clients, 2 KB texts) showed the same peak as 2 and about the same throughput; on Linux it is not measured. Scan time
 grows roughly linear with text size (about 1.3 s for 5 KB, 7.3 s for 30 KB on macOS arm64);
 past about 50 KB the 10 s budget runs out and the scan falls back to regex. After an idle
 unload the server trims the heap, and RSS goes back to about 60-95 MB on Linux. Measured

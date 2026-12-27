@@ -71,8 +71,8 @@ describe('ner confirm dialog details and status helpers', () => {
     assert.equal(details.downloadSize, '203.4 MB');
     assert.equal(details.diskUse, '~223.4 MB');
     assert.equal(details.expectedRam, nerExpectedRam(15));
-    assert.ok(/0\.8 GB while loaded/.test(details.expectedRam));
-    assert.ok(/1\.2 GB under load/.test(details.expectedRam));
+    assert.ok(/0\.5 GB while loaded/.test(details.expectedRam));
+    assert.ok(/0\.8 GB under load/.test(details.expectedRam));
     assert.ok(/15 minutes idle/.test(details.expectedRam));
     assert.equal(details.scanSpeed, NER_SCAN_SPEED);
     assert.equal(details.profileNote, NER_PROFILE_NOTE);
