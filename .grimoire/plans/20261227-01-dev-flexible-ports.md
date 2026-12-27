@@ -21,7 +21,7 @@ clash, and login works in both.
 
 ## Tasks
 
-### [ ] P1. Ports from variables, with automatic free-port pick
+### [x] P1. Ports from variables, with automatic free-port pick
 
 - CODER: native
 - Files: `Makefile`, `frontend/web/vite.config.ts`, `scripts/dev-free-port.sh` (new, about 15 lines)
