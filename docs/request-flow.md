@@ -5,6 +5,11 @@ This page follows one inference request, for example
 same flow serves `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, their
 `/api/v1/*` aliases and the dashboard's **Local Chat**.
 
+Local Chat can also attach read-only usage tools, if you turn on `chatUsageAccess`
+in Settings and attach Usage in the pane. Usage data then goes to the upstream
+provider, and the answer is not streamed live. See "Local Chat usage tools" in
+[privacy-firewall.md](privacy-firewall.md).
+
 ```mermaid
 flowchart TD
     A[Client request] --> B{API key valid?}

@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: done
 phase: 1 of 2
 -->
 # Plan: Opt-in Usage tool for Local Chat Playground
@@ -19,7 +19,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 
 ## Tasks
 
-### [ ] T1. Usage tool core: queries, aliasing, error categories (server)
+### [x] T1. Usage tool core: queries, aliasing, error categories (server)
 
 - Waits on: none
 - Read first: references/code-rules.md
@@ -29,7 +29,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: empty usage DB: zero totals, empty lists; deleted key still in history: alias with display name "deleted key"; unknown error shape: category `unknown`.
 - Verify: `cargo test usage_tool` -> all pass
 
-### [ ] T2. Opt-in flag and server tool loop in dashboard chat
+### [x] T2. Opt-in flag and server tool loop in dashboard chat
 
 - Waits on: T1
 - Read first: references/code-rules.md
@@ -39,7 +39,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: settings PATCH with old clients (no key): flag stays false; tool error: sent to model as error result, chat continues; client disconnect mid-loop: loop stops.
 - Verify: `cargo test -p <server crate> gateway` and `cargo test settings` -> all pass
 
-### [ ] T3. Usage page toggle + Playground attach button and alias display
+### [x] T3. Usage page toggle + Playground attach button and alias display
 
 - Waits on: T2
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md
@@ -49,7 +49,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: flag turned off while pane attached: button hides, next request sends false; alias inside code block: still replaced; very long names: truncated in chip.
 - Verify: `npm run check && npm run test:unit` (frontend/web) -> 0 errors, all pass
 
-### [ ] T4. Docs
+### [x] T4. Docs
 
 - Waits on: T3
 - Read first: none: docs only
@@ -68,3 +68,10 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 ## Later phases
 
 - Phase 2: raw error on-demand (`usage_error_detail{requestId}` tool pauses the loop, UI shows approve/deny, server sends masked raw body only after approve) - plan after phase 1 ships
+
+## Rulings (2026-12-27)
+
+- Ruling: global toggle lives on the Settings page, not Usage - existing settings pattern lives there - cost if wrong: move one card.
+- Ruling: when attached, final answer is not streamed live; tool/alias frames arrive with the answer - executor tool rounds are non-streamed - cost if wrong: add live streaming of the final round later.
+- Ruling: firewall coverage of tool results proven at walker level, not end to end.
+- Note: reviewer never ran and no per-task commits exist - sandbox blocks git in this worktree.

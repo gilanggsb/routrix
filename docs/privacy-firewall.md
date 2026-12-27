@@ -451,6 +451,34 @@ Status: shipped in phase 4. A key can override part of the global policy.
 - Dashboard endpoint `POST /api/privacy/scan` for the Test text box: returns the ranges and types of findings, processed locally, not sent upstream, not stored. Useful to tune the allowlist.
 - Optional: response header `X-Routrix-Redactions: 3` to the client for debugging. `x-routrix-*` headers are already never forwarded upstream (`request_builder.rs`).
 
+## Local Chat usage tools
+
+Local Chat can let the model read your usage data. This is off by default. It has two opt-in layers:
+
+1. **Global setting:** `chatUsageAccess` on the Settings page (card "Chat usage access"). Default is off. The server enforces it. A client that asks for usage tools while the setting is off gets a normal chat without tools.
+2. **Per pane:** when the setting is on, Local Chat shows an attach button. Only panes where you attach Usage get the tools.
+
+Tools (read-only):
+
+- `usage_stats`: totals for requests, tokens, and cost, plus a per-day list. Arg: `period`.
+- `usage_breakdown`: usage grouped by `group` (`providers`, `models`, `accounts`, `apiKeys`). Args: `period`, `group` (required), `limit` (1 to 50, default 10).
+- `usage_request_details`: recent requests with status and an error category. Args: `period`, `provider`, `model`, `status`, `page`. Each page has at most 50 rows.
+
+`period` is `all` (default), `today`, `24h`, `7d`, `30d`, or `60d`.
+
+What the upstream model provider receives when you attach Usage: usage stats, breakdowns, and request details (timestamp, provider, model, status, error category, connection alias). This data leaves your machine, so turn it on only if you accept that.
+
+Safeguards:
+
+- Key and connection IDs become aliases such as `key_A` and `conn_B`. The UI maps aliases back to names. The model never sees the real IDs.
+- Upstream error bodies are not sent. Each error becomes a category: `quota`, `rate_limit`, `auth`, `timeout`, `upstream`, or `unknown`.
+- A turn runs at most 4 tool rounds. After that, the model must answer without tools, and a notice says the answer may be incomplete.
+- Every round goes through the normal gateway path, so the privacy firewall scans tool results like any other message.
+- With Usage attached, the answer is not streamed live. Tool rounds run non-streamed upstream, and the final answer arrives at the end.
+- If the upstream rejects `tools`, Routrix retries the plain question without tools and shows a notice.
+
+Code: `apps/server/src/features/usage/chat_tool.rs` and `apps/server/src/features/gateway/dashboard_tools.rs`.
+
 ## Validation, tracing, and incident handling
 
 Principle: an error is better than a leak, and a placeholder is better than broken JSON. Routrix never silently sends the original text as a fallback.
