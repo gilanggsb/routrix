@@ -93,7 +93,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: clock or filesystem with coarse mtime: also compare size; memo cleared on `Slot::clear`
 - Verify: tests pass; T1 replay: first scan after an unload drops by the hash time (expected ~0.5-1 s on Linux)
 
-### [ ] T5. Cut the after-unload residue (measure-gated)
+### [x] T5. Cut the after-unload residue (measure-gated)
 
 - Waits on: T2, T4
 - Read first: references/code-rules.md
@@ -103,7 +103,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: none kept -> task ends with the numbers and no code change
 - Verify: tests pass; table of residue and warm scan ms per try
 
-### [ ] T6. Smaller batch per run (measure-gated)
+### [x] T6. Smaller batch per run (measure-gated)
 
 - Waits on: T1
 - Read first: references/code-rules.md
@@ -213,3 +213,38 @@ Findings:
   plus one 30 s tick after the last scan. T2 does not change this; only a longer gap or no NER for that client does.
 - The per-request `nerPartial` count from request details was not reliable under bursts (the list lagged), so it is
   left out.
+
+## T5/T6 results (2026-12-27, native macOS release builds)
+
+Docker (OrbStack) stopped answering, so the replay ran on native release binaries on the dev Mac
+(4+ cores, system allocator, no `malloc_trim`). Same cases as T1; harness scratch `t1n.py`.
+macOS RSS is noisy: the same binary varied up to 250 MB in burst peaks between runs, so only
+trends seen in every run count. Numbers are MB and ms.
+
+| Metric | head (3 runs) | b240 (2 runs) | b120 (2 runs) | envonce (1 run) |
+|---|---|---|---|---|
+| Single 20 KB scan peak | 779-821 | 655-722 | 627-646 | 555 |
+| Burst 10x20 KB peak | 947-1073 | 873-898 | 676-713 | 1239 |
+| Burst 10x2 KB peak | 704-974 | 839-866 | 669-711 | 746 |
+| Warm 2 KB scan ms | 454-784 | 439-660 | 438-453 | 453 |
+| 20 KB scan ms | 3777-6251 | 3701-5467 | 3791-3980 | 3766 |
+| Burst 10x20 KB avg ms | 21310-22135 | 25352 (one run stalled) | 22170-22396 | 21299 |
+| RSS after unload | 126-218 | 146-344 | 237-270 | 175 |
+
+- T6: kept 120. Peak drops about 150 MB for one scan and 250-300 MB in a 20 KB burst, in
+  every run; scan time within 5 %. 240 sits between. Planner tests already cover 120.
+- T5: no code change. The residue after unload is inside head's own run-to-run range on
+  macOS, and glibc residue can only be measured on Linux. CPU arena off: not exposed by the
+  ort rc.9 builder. Re-check `envonce` on Linux (Docker or the VPS) before any change.
+
+### Before/after (base = development @56b1d80, head = this branch, native macOS)
+
+| Case | base wall/scan ms | head wall/scan ms |
+|---|---|---|
+| Fresh 5 KB with a name | 2739 / 1167 | 1376 / 1016 |
+| Fresh 20 KB with a name | 8158 / 3933 | 4342 / 3891 |
+| Burst 10x2 KB, slowest | 7683 | 4567 |
+| Fully cached body after unload | 1454 / 899, RSS 600 (model loaded again) | 546 / 0, RSS 197 (model stays out) |
+
+The wall time drop is T1b: the `log_only` shadow check no longer runs the model a second time.
+Peak RSS for base vs head was not compared on macOS (noise above); see T6 rows for the batch effect.

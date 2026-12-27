@@ -26,7 +26,7 @@ Settings (inside `privacyFirewall`):
 | Text shorter than this is skipped | 4 characters | `MIN_TEXT_CHARS` (`ner/detector.rs`) |
 | Chunk size | 60 words, split by sentence | `MAX_WORDS` (`ner/chunk.rs`) |
 | Overlap between chunks | 8 words | `OVERLAP_WORDS` (`ner/chunk.rs`) |
-| Words per model batch | 480 | `BATCH_WORD_BUDGET` (`ner/batch.rs`) |
+| Words per model batch | 120 | `BATCH_WORD_BUDGET` (`ner/batch.rs`) |
 
 Thresholds are one per label. `ner.thresholds.person` defaults to 0.5 and `ner.thresholds.address` to 0.3. The server accepts 0.1 to 1.0. The Privacy page limits the sliders to 0.10 to 0.95. Addresses need the lower default because Indonesian addresses score low.
 
