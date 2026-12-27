@@ -1,6 +1,6 @@
 # Plan: flexible ports for `make dev`
 
-- Status: in-progress
+- Status: done
 - Date: 2026-12-27
 - Branch: chore/dev-flexible-ports (from development)
 - Size: Small (3-4 files, about 80 lines)
@@ -39,7 +39,7 @@ clash, and login works in both.
   again); `lsof` missing (fall back to the default port); the shared cookie on one host (use
   `127.0.0.1` for one and `localhost` for the other; documented, not fixed).
 
-### [ ] P2. Docs
+### [x] P2. Docs
 
 - CODER: native
 - Files: `docs/local-development.md`, `README.md` (dev ports lines only)
