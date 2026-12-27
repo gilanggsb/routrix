@@ -83,7 +83,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: a person name in a tool description (rare, operator-written): documented as not scanned by NER; non-Latin text; empty strings
 - Verify: tests pass; T1 replay: texts sent to NER per request drop by the schema share
 
-### [ ] T4. Remember verified file hashes
+### [x] T4. Remember verified file hashes
 
 - Waits on: T1
 - Read first: references/code-rules.md

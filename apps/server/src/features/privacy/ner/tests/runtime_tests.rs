@@ -166,3 +166,57 @@ async fn an_older_install_is_not_ready_and_remove_makes_the_engine_unavailable()
     assert_eq!(ner.ready_key(), None);
     assert_eq!(ner.engine().err(), Some(SourceError::Unavailable));
 }
+
+fn load_stub(_: &EnginePaths) -> Result<Arc<dyn NerEngine>, EngineError> {
+    Ok(StubEngine::new(vec![]) as Arc<dyn NerEngine>)
+}
+
+fn set_mtime(path: &std::path::Path, secs: u64) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+#[tokio::test]
+async fn a_reload_skips_the_hash_of_files_that_did_not_change() {
+    let (ner, dir) = ready_manager("rt-memo", LIB, load_stub);
+    let model = dir.join("ner/files/model.onnx");
+    ner.engine().expect("loads");
+    assert_eq!(ner.engine.hash_count(), 3);
+    assert!(ner.engine.unload_idle(std::time::Duration::ZERO));
+    ner.engine().expect("reloads");
+    assert_eq!(ner.engine.hash_count(), 3, "no hash on the reload");
+
+    // Same size, other mtime: hashed again, and the same bytes still pass.
+    set_mtime(&model, 1_000);
+    assert!(ner.engine.unload_idle(std::time::Duration::ZERO));
+    ner.engine().expect("reloads");
+    assert_eq!(ner.engine.hash_count(), 4);
+
+    // Other bytes and another mtime: refused as before.
+    std::fs::write(&model, b"evil model!").unwrap();
+    set_mtime(&model, 2_000);
+    assert!(ner.engine.unload_idle(std::time::Duration::ZERO));
+    assert_eq!(ner.engine().err(), Some(SourceError::LoadFailed));
+    assert_eq!(ner.engine.hash_count(), 5);
+}
+
+#[tokio::test]
+async fn a_changed_size_or_a_clear_hashes_again() {
+    let (ner, dir) = ready_manager("rt-memo-size", LIB, load_stub);
+    ner.engine().expect("loads");
+    assert!(ner.engine.clear());
+    ner.engine().expect("reloads");
+    assert_eq!(ner.engine.hash_count(), 6, "clear forgets the memo");
+
+    let tokenizer = dir.join("ner/files/tokenizer.json");
+    let before = std::fs::metadata(&tokenizer).unwrap().modified().unwrap();
+    std::fs::write(&tokenizer, b"tokenizer bytes+").unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&tokenizer)
+        .unwrap();
+    file.set_modified(before).unwrap();
+    assert!(ner.engine.unload_idle(std::time::Duration::ZERO));
+    assert_eq!(ner.engine().err(), Some(SourceError::LoadFailed));
+}

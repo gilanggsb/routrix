@@ -7,10 +7,11 @@
 //! The slot is keyed by the installed manifest version, so an update loads a new engine.
 
 use std::{
+    collections::HashMap,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use ner_engine::{EngineError, EnginePaths, GlinerConfig, GlinerEngine, NerEngine};
@@ -62,6 +63,57 @@ pub(super) struct Slot {
     state: Mutex<Option<(String, Loaded)>>,
     last_use: Mutex<Instant>,
     clock: Clock,
+    verified: Verified,
+}
+
+/// What a passed hash check was about: the file as the disk shows it, and the manifest hash.
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    mtime: SystemTime,
+    sha256: String,
+}
+
+/// Files that passed the hash check, so a reload after an idle unload does not hash 200 MB
+/// again. A file that changed on disk (size or mtime) or a new manifest hash is hashed again.
+#[derive(Default)]
+struct Verified {
+    memo: Mutex<HashMap<PathBuf, Stamp>>,
+    #[cfg(test)]
+    hashes: std::sync::atomic::AtomicUsize,
+}
+
+impl Verified {
+    fn stamp(path: &Path, asset: &Asset) -> Option<Stamp> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Stamp {
+            size: meta.len(),
+            mtime: meta.modified().ok()?,
+            sha256: asset.file_sha256().to_owned(),
+        })
+    }
+
+    fn check(&self, path: &Path, asset: &Asset) -> bool {
+        // The stamp is taken before the hash: a write during the hash shows up next time.
+        let stamp = Self::stamp(path, asset);
+        let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
+        if stamp.is_some() && memo.get(path) == stamp.as_ref() {
+            return true;
+        }
+        memo.remove(path);
+        #[cfg(test)]
+        self.hashes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let ok = verify(path, asset);
+        if let (true, Some(stamp)) = (ok, stamp) {
+            memo.insert(path.to_path_buf(), stamp);
+        }
+        ok
+    }
+
+    fn clear(&self) {
+        self.memo.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
 }
 
 impl Default for Slot {
@@ -76,7 +128,20 @@ impl Slot {
             state: Mutex::new(None),
             last_use: Mutex::new(clock()),
             clock,
+            verified: Verified::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn hash_count(&self) -> usize {
+        self.verified
+            .hashes
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Hash check of an installed file; skipped when the same file passed before.
+    pub(super) fn verify_file(&self, path: &Path, asset: &Asset) -> bool {
+        self.verified.check(path, asset)
     }
 
     fn touch(&self) {
@@ -113,7 +178,8 @@ impl Slot {
             Some((k, Loaded::Failed(at))) if k == key && at.elapsed() < RETRY_AFTER => {
                 return Err(SourceError::LoadFailed);
             }
-            _ => {}
+            Some(_) => self.verified.clear(),
+            None => {}
         }
         // A new version never sits next to the old model: free it before the load.
         *slot = None;
@@ -131,6 +197,7 @@ impl Slot {
 
     /// Empties the slot. Returns true when a model was in it, so the caller can trim the heap.
     pub(super) fn clear(&self) -> bool {
+        self.verified.clear();
         let old = self.state.lock().unwrap_or_else(|e| e.into_inner()).take();
         old.is_some()
     }
@@ -212,7 +279,10 @@ impl NerManager {
             .as_ref()
             .map_err(|_| SourceError::Unavailable)?;
         let (paths, checks) = self.engine_paths(manifest).ok_or(SourceError::LoadFailed)?;
-        if !checks.iter().all(|(path, asset)| verify(path, asset)) {
+        if !checks
+            .iter()
+            .all(|(path, asset)| self.engine.verify_file(path, asset))
+        {
             return Err(SourceError::LoadFailed);
         }
         (self.loader)(&paths).map_err(|_| SourceError::LoadFailed)
