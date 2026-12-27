@@ -53,9 +53,19 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: first request cold vs repeats warm; record `scanMs`, `nerPartial`, model loaded or not between repeats (request details + RSS)
 - Verify: table in this plan: scan ms for request 1 and 2-5, count of texts sent to NER per request and how many are tool-schema strings, cold load ms (hash vs session build), RSS loaded / after unload / after Remove; plus why repeat 2 is (or is not) a cache hit
 
-### [ ] T2. Skip the model when every text is cached
+### [ ] T1b. Shadow check for `log_only` without the model
 
 - Waits on: T1
+- Read first: references/code-rules.md
+- Files: `apps/server/src/features/privacy/pipeline_shadow.rs`, `pipeline.rs`, `guard.rs` or `scan.rs` (edit, only what is needed) + tests
+- Interface: the shadow check (what-if redaction for `log_only` findings, `pipeline.rs:250-281`) rescans the redacted copy with regex rules only; the real `redact` path keeps the model rescan as today
+- Test: `log_only` request with a fake name -> 1 model run (counter), shadow result still reported; `redact` request with a fake name -> 2 model runs as today and output has no name left; text without names -> 1 run
+- Edge cases: shadow finds a leftover regex hit -> reported as today; NER off -> no change; budget: the shadow pass no longer eats the 10 s budget for `log_only`
+- Verify: `make test-rust` (privacy) pass; replay 20 KB with names (`log_only`): wall about the no-names value (~5.4 s, was 10.4 s)
+
+### [ ] T2. Skip the model when every text is cached
+
+- Waits on: T1b
 - Read first: references/code-rules.md
 - Files: `apps/server/src/features/privacy/pipeline.rs`, `rules.rs` (edit), plus the cache-miss cause found in T1 if it is in `walk.rs`/`rules.rs`/`guard.rs`
 - Interface: before `begin_inference`, check the cache for every text the request would scan; all hits -> use cached findings, no gate permit, no model load, idle timer not refreshed
@@ -115,7 +125,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 
 ### [ ] T8. Results and docs
 
-- Waits on: T2, T3, T4, T5, T6, T7
+- Waits on: T1b, T2, T4, T5, T6, T7
 - Read first: none: docs only
 - Files: this plan, `docs/ner.md`, `docs/performance.md`, `docs/privacy-firewall.md` (what NER skips, parallel scans setting)
 - Interface: before/after table from T1 replay; note which fields NER skips and that cached texts do not load the model
