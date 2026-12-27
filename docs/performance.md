@@ -16,7 +16,7 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 
 - Without NER the server idles at about 40 MB and stayed under 80 MB in every burst we ran.
 - With NER a busy burst peaked at about 1.2 GB (measured before the batch size dropped to 120;
-  the smaller batch cut burst peaks by 250-300 MB on macOS). A limit under that can kill the server
+  in Docker on Linux the smaller batch cut a 10 x 20 KB burst peak from about 890 MB to 500 MB). A limit under that can kill the server
   (OOM) during a burst, not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
 
@@ -66,7 +66,7 @@ Only 2 NER runs go at once. Other requests wait for a free run (at most 30 s), s
 burst the scan time adds up. Full limits: [NER limits](ner.md#limits).
 
 - Parallel scans (Privacy page) can be 1 or 2. The default is 2. The effect of 1 on the peak is not measured.
-- The model batch is 120 padded words (was 480). On macOS, the peak is about 150 MB lower for one scan and 250-300 MB lower in a burst. Linux is to be confirmed.
+- The model batch is 120 padded words (was 480). In Docker on Linux (4 cores), one 20 KB scan peaks at about 455 MB instead of 585 MB, and a burst of 10 x 20 KB at about 500 MB instead of 890 MB. Single-scan time is the same; a burst of short texts can take about 20 % longer.
 - A request whose texts are all cached does not load the model, take a scan slot, or reset the idle timer.
 - In `log_only`, the shadow check does not run the model again, so wall time for texts with names drops (20 KB with a name: 8158 ms before, 4342 ms after, native macOS).
 

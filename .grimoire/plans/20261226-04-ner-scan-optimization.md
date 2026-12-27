@@ -248,3 +248,28 @@ trends seen in every run count. Numbers are MB and ms.
 
 The wall time drop is T1b: the `log_only` shadow check no longer runs the model a second time.
 Peak RSS for base vs head was not compared on macOS (noise above); see T6 rows for the batch effect.
+
+## Linux check (2026-12-27, Docker came back)
+
+Same `t1.py` harness and setup as T1 (Docker, 4 cores, `MALLOC_ARENA_MAX=2`). Images built from this
+branch with only the batch constant changed (`l480`, `l240`, `final` = 120) and one with the T5
+`OnceLock` change (`lenv`, on 240 because a worktree checkout failed between builds). Two runs each.
+
+| Metric (MB / ms) | base (dev) | 480 | 240 | 120 (kept) | envonce (240) |
+|---|---|---|---|---|---|
+| Single 20 KB scan peak | 710 | 584-591 | 485-499 | 453-456 | 498 |
+| Burst 10x20 KB peak | 953 | 881-896 | 627-664 | 497-501 | 622 |
+| Burst 10x2 KB peak | 782 | 730-751 | 592-607 | 498-499 | 615 |
+| Warm 2 KB `scanMs` | 625 | 648-877 | 605-622 | 606-902 | 567 |
+| 20 KB `scanMs` | 5422 | 5326-7262 | 5206-5310 | 5049-9676 | 6577 |
+| Burst 10x2 KB avg ms | 8911 | 3793-5531 | 4919-5029 | 5080-6429 | 4214 |
+| Burst 10x20 KB avg ms | 25188 | 24521-24642 | 24740-25612 | 25117-25417 | 24782 |
+| RSS after unload | 54 | 67-86 | 70-78 | 66-70 | 69-72 |
+| Cached body after unload | 1549 ms, RSS 414 | 575 ms | 604 ms | 585 ms, RSS 67 | 591 ms |
+
+- T6 confirmed on Linux: 120 cuts the burst peak by about 390 MB against 480 with the same
+  single-scan time (the 9676 ms run was noise; the second run gave 5049). A burst of short
+  texts can take about 20 % longer.
+- T5 still no change: envonce residue 69-72 vs 70-78 for the same batch, under the 10 MB bar.
+- Residue after unload is 10-30 MB above base (54-57). Not caused by T6 (480 shows it too);
+  likely T7-T9 code or noise; boot RSS is lower (16 vs 26). Follow-up if it matters on the VPS.

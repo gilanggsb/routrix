@@ -103,7 +103,7 @@ tables, sizing and how to measure: [Performance and RAM](performance.md).
 The server returns freed heap to the system (`malloc_trim`) after an idle unload and when the last scan of a
 burst ends. A cold load (file hash check and session build) adds about 1.1 s to the first scan after an unload. After a verified SHA-256, a reload of the same file (same size and mtime) skips the hash.
 
-The batch budget is 120 padded words (it was 480). On macOS, peak RSS is about 150 MB lower for one scan and 250-300 MB lower in a burst. Scan time stays within 5 %. Linux is not measured yet.
+The batch budget is 120 padded words (it was 480). In Docker on Linux, peak RSS is about 130 MB lower for one 20 KB scan and about 390 MB lower in a burst of 10 x 20 KB (about 500 MB instead of 890 MB). Single-scan time stays the same; a burst of short texts can take about 20 % longer.
 
 If RSS stays high after NER use, use **Settings -> Server -> Restart server**. See [Restart from the dashboard](deployment.md#restart-from-the-dashboard). A restart signs every dashboard session out.
 

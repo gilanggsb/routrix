@@ -381,7 +381,7 @@ Status: shipped in phase 5. Off by default. It adds the categories `person` and 
 - **Thresholds:** `ner.thresholds.person` (default 0.5) and `ner.thresholds.address` (default 0.3).
 - **Merge:** NER findings rank below catalog and custom rules, equal to the heuristic, and above the PII patterns.
 - **API:** `GET`, `POST` (202, or 409) and `DELETE` on `/api/privacy/ner`. States: `not_installed`, `downloading`, `verifying`, `ready`, `update_available`, `failed`, `unavailable`.
-- **Cost:** about 0.8 GB RAM per loaded scan and about 1.2 GB under load (macOS arm64 only; measured before the smaller batch of T6, which lowers the peak on macOS). See [Performance, NER](#ner).
+- **Cost:** about 0.8 GB RAM per loaded scan and about 1.2 GB under load (macOS arm64; measured before the batch dropped to 120, which brings a Linux burst peak down to about 500 MB). See [Performance, NER](#ner).
 
 Settings (inside `privacyFirewall`):
 

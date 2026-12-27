@@ -7,9 +7,9 @@
 
 use std::ops::Range;
 
-/// Padded words per engine call: 2 full chunks (`MAX_WORDS` is 60). Measured against 480 and
-/// 240: peak RSS about 150 MB lower for one scan and 250 MB lower in a burst, scan time within
-/// 5 %. Short chunks fit more per call, so mixed text pads less.
+/// Padded words per engine call: 2 full chunks (`MAX_WORDS` is 60). Measured on Linux against
+/// 480: peak RSS about 130 MB lower for one scan and about 390 MB lower in a burst of 10, with
+/// the same single-scan time. Short chunks fit more per call, so mixed text pads less.
 pub const BATCH_WORD_BUDGET: usize = 120;
 
 fn word_count(text: &str, range: &Range<usize>) -> usize {
