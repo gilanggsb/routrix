@@ -71,13 +71,13 @@
 
     {#if ui.restarting}
       <p class="rx-muted settings-modal-hint" role="status">
-        Restarting… This page reloads its data when the server answers again.
+        Restarting… You will sign in again when the server answers.
       </p>
     {:else}
       <p class="rx-muted settings-modal-hint">
         The server stops taking new requests, waits up to 10 seconds for running ones, and then
-        starts again with the same process ID. You stay signed in. Confirm with your dashboard
-        password.
+        starts again with the same process ID. Sessions live in memory, so every dashboard
+        session must sign in again. Confirm with your dashboard password.
       </p>
     {/if}
 
