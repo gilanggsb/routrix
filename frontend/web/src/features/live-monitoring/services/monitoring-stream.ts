@@ -12,7 +12,7 @@ export interface MonitoringStreamOptions {
 }
 export interface MonitoringStreamView { snapshot: MonitoringSnapshot | null; status: StreamStatus; error: string | null }
 export interface MonitoringStream {
-  pause: () => void; resume: () => void; dispose: () => void;
+  pause: () => void; resume: () => void; reconnect: () => void; dispose: () => void;
 }
 const defaultSource = (url: string): Source => new EventSource(url);
 const defaultSchedule = (run: () => void, delay: number) => {
@@ -39,6 +39,7 @@ export function createMonitoringStream(onChange: (view: MonitoringStreamView) =>
   let disposed = false;
   let paused = status === 'paused';
   let retry = 0;
+  let attemptId = 0;
   const emit = () => onChange({ snapshot, status, error });
   const closeSource = () => {
     if (source === null) return;
@@ -50,6 +51,8 @@ export function createMonitoringStream(onChange: (view: MonitoringStreamView) =>
   const connect = () => {
     if (disposed || paused) return;
     closeSource();
+    attemptId += 1;
+    const currentAttempt = attemptId;
     status = retry ? 'reconnecting' : 'connecting';
     emit();
     source = sourceFactory(API_ROUTES.monitoringStream);
@@ -69,18 +72,19 @@ export function createMonitoringStream(onChange: (view: MonitoringStreamView) =>
     };
     source.onerror = () => {
       closeSource();
-      if (disposed || paused) return;
+      if (disposed || paused || currentAttempt !== attemptId) return;
       error = 'Monitoring stream disconnected.';
-      void handleAuthOrReconnect();
+      void handleAuthOrReconnect(currentAttempt);
     };
   };
-  const handleAuthOrReconnect = async () => {
-    if (disposed || paused) return;
+  const handleAuthOrReconnect = async (expectedAttempt: number) => {
+    if (disposed || paused || expectedAttempt !== attemptId) return;
     const auth = options.checkSession ? await options.checkSession() : null;
-    if (disposed || paused) return;
+    if (disposed || paused || expectedAttempt !== attemptId) return;
     if (auth === 'denied') {
       status = 'denied';
       await confirmSessionDenied(options.checkSession, options.onRedirect, APP_ROUTES.login);
+      if (disposed || expectedAttempt !== attemptId) return;
       emit();
       return;
     }
@@ -93,8 +97,9 @@ export function createMonitoringStream(onChange: (view: MonitoringStreamView) =>
   };
   if (!paused) connect(); else emit();
   return {
-    pause: () => { if (disposed) return; paused = true; cancelReconnect?.(); cancelReconnect = null; closeSource(); status = 'paused'; emit(); },
+    pause: () => { if (disposed) return; paused = true; attemptId += 1; cancelReconnect?.(); cancelReconnect = null; closeSource(); status = 'paused'; emit(); },
     resume: () => { if (disposed || !paused) return; paused = false; connect(); },
-    dispose: () => { disposed = true; cancelReconnect?.(); cancelReconnect = null; closeSource(); }
+    reconnect: () => { if (disposed) return; paused = false; retry = 0; error = null; attemptId += 1; cancelReconnect?.(); cancelReconnect = null; connect(); },
+    dispose: () => { disposed = true; attemptId += 1; cancelReconnect?.(); cancelReconnect = null; closeSource(); }
   };
 }
