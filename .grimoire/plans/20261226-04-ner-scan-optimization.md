@@ -271,5 +271,5 @@ branch with only the batch constant changed (`l480`, `l240`, `final` = 120) and 
   single-scan time (the 9676 ms run was noise; the second run gave 5049). A burst of short
   texts can take about 20 % longer.
 - T5 still no change: envonce residue 69-72 vs 70-78 for the same batch, under the 10 MB bar.
-- Residue after unload is 10-30 MB above base (54-57). Not caused by T6 (480 shows it too);
-  likely T7-T9 code or noise; boot RSS is lower (16 vs 26). Follow-up if it matters on the VPS.
+- Residue after unload: no regression. Two more base runs gave 53-74 MB (first run 54-57),
+  and 120 gives 63-70 MB, inside that range. The first base run was just the low end.
