@@ -183,7 +183,7 @@ async fn aggregates_totals_categories_rules_keys_and_days() {
     assert_eq!(keys[0]["name"], "Cursor laptop");
     assert_eq!(keys[0]["apiKeyId"], "k1");
     assert_eq!(keys[0]["total"], 7);
-    assert_eq!(keys[1]["name"], "No key / Local Chat");
+    assert_eq!(keys[1]["name"], "No key / Playground");
     assert_eq!(keys[1]["apiKeyId"], Value::Null);
     assert_eq!(keys[1]["deleted"], false);
     assert_eq!(keys[2]["name"], "Deleted key");

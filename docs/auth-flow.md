@@ -149,5 +149,5 @@ API keys are separate from the dashboard login:
   `403 model access denied`.
 - Limits and quotas are described in [API key limits and quotas](api-keys.md).
 
-The dashboard's own **Local Chat** uses the session instead of a key. It can
+The dashboard's own **Playground** uses the session instead of a key. It can
 optionally act as one of your keys, so that key's allow-list and limits apply.

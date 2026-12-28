@@ -13,7 +13,7 @@ export function createChatUsageAccessModel(): ChatUsageAccessModel {
   return { enabled: false, loading: true, loadError: '', ui: createActionState() };
 }
 
-/** Read the saved Local Chat usage opt-in. A failed read leaves it off and records the error. */
+/** Read the saved Playground usage opt-in. A failed read leaves it off and records the error. */
 export async function loadChatUsageAccessSetting(model: ChatUsageAccessModel): Promise<void> {
   model.loading = true;
   model.loadError = '';

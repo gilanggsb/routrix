@@ -3,11 +3,11 @@
 This page follows one inference request, for example
 `POST /v1/chat/completions`, from the client to the upstream provider and back. The
 same flow serves `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, their
-`/api/v1/*` aliases and the dashboard's **Local Chat**.
+`/api/v1/*` aliases and the dashboard's **Playground**.
 
-Local Chat can also attach read-only usage tools, if you turn on `chatUsageAccess`
+Playground can also attach read-only usage tools, if you turn on `chatUsageAccess`
 on the Usage page and attach Usage in the pane. Usage data then goes to the
-upstream provider. See "Local Chat usage tools" in
+upstream provider. See "Playground usage tools" in
 [privacy-firewall.md](privacy-firewall.md).
 
 ```mermaid

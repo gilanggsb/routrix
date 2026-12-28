@@ -23,7 +23,7 @@ const ALLOWED_DAYS: [u32; 3] = [7, 30, 90];
 const DEFAULT_DAYS: u32 = 7;
 const MAX_RULES: usize = 10;
 const MAX_KEYS: usize = 20;
-const NO_KEY_LABEL: &str = "No key / Local Chat";
+const NO_KEY_LABEL: &str = "No key / Playground";
 const DELETED_KEY_LABEL: &str = "Deleted key";
 
 /// Counts split by the action taken.

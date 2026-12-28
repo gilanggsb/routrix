@@ -85,7 +85,7 @@ export async function loadChatApiKeys(): Promise<ApiKeyMeta[]> {
   return res.data.apiKeys.filter((k) => k.isActive);
 }
 
-/** Whether the Settings opt-in for the Local Chat usage tool is on. Any failure reads as off. */
+/** Whether the Settings opt-in for the Playground usage tool is on. Any failure reads as off. */
 export async function loadChatUsageAccess(): Promise<boolean> {
   const res = await apiRequest<Record<string, unknown>>(API_ROUTES.settings);
   return res.ok && res.data.chatUsageAccess === true;

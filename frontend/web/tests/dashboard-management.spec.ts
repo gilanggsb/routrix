@@ -536,7 +536,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   // Interactive /dashboard/playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.
   await page.goto('/dashboard/playground');
   await expect(page.getByRole('navigation', { name: 'Dashboard navigation' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Local Chat' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Playground' })).toBeVisible();
   await page.locator('#chat-api-key').click();
   await expect(page.locator('#chat-api-key-listbox')).toContainText('UI Key');
   await page.locator('#chat-api-key-search').fill('UI Key');

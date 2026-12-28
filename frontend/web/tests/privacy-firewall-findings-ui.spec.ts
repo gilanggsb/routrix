@@ -50,7 +50,7 @@ function fixture(days: number) {
         logOnly: 0
       },
       { apiKeyId: 'k3', name: 'Deleted key', deleted: true, total: 40, blocked: 40, redacted: 0, logOnly: 0 },
-      { apiKeyId: null, name: 'No key / Local Chat', deleted: false, total: 84, blocked: 0, redacted: 84, logOnly: 0 }
+      { apiKeyId: null, name: 'No key / Playground', deleted: false, total: 84, blocked: 0, redacted: 84, logOnly: 0 }
     ],
     daily,
     heuristicPrefixes: [
@@ -95,7 +95,7 @@ test('Findings tab renders data, switches range, and makes a rule from a prefix'
   await expect(page.getByRole('img', { name: /^Secret: 74 blocked, 411 redacted, 60 log only/ })).toBeVisible();
   await expect(page.getByRole('img', { name: 'Card: 0 findings' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Findings per rule' }).getByRole('listitem')).toHaveCount(3);
-  await expect(page.getByText('No key / Local Chat').first()).toBeVisible();
+  await expect(page.getByText('No key / Playground').first()).toBeVisible();
   await expect(page.getByText('Deleted key')).toBeVisible();
   await expect(page.getByText('Only the prefix is stored, never the value.')).toBeVisible();
 

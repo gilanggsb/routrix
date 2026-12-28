@@ -156,7 +156,7 @@ export async function savePricingSyncAction(
   return result.ok;
 }
 
-/** Save the Local Chat usage tool opt-in and refresh state. */
+/** Save the Playground usage tool opt-in and refresh state. */
 export async function saveChatUsageAccessAction(
   ui: ActionState,
   enabled: boolean,
@@ -164,8 +164,8 @@ export async function saveChatUsageAccessAction(
 ): Promise<boolean> {
   const result = await runApiAction(ui, () => patchSettings(buildChatUsageAccessPatch(enabled)), {
     successNotice: enabled
-      ? 'Local Chat can now read usage when you attach it.'
-      : 'Local Chat usage access is off.',
+      ? 'Playground can now read usage when you attach it.'
+      : 'Playground usage access is off.',
     onSuccess
   });
   return result.ok;

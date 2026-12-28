@@ -4,12 +4,12 @@
 </script>
 
 <svelte:head>
-  <title>Local Chat | Routrix</title>
+  <title>Playground | Routrix</title>
   <meta name="description" content="Authenticated local dashboard chat playground." />
 </svelte:head>
 
 <DashboardShell
-  title="Local Chat"
+  title="Playground"
   subtitle="Chat directly with your configured providers, combos, and model aliases."
 >
   {#snippet children(sessionState)}

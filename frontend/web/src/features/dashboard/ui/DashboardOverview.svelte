@@ -66,7 +66,7 @@
     <ul>
       {#if checklist.providers}<li><a href={`${APP_ROUTES.providers}?target=connections`}>Add a provider connection</a></li>{/if}
       {#if checklist.keys}<li><a href={`${APP_ROUTES.keys}?target=list`}>Create a client API key</a></li>{/if}
-      <li><a href={APP_ROUTES.playground}>Try a request in Local Chat</a></li>
+      <li><a href={APP_ROUTES.playground}>Try a request in Playground</a></li>
     </ul>
   </section>
 {/if}

@@ -32,9 +32,9 @@
   <div class="usage-access-row">
     <BarChart3 size={18} class="usage-access-icon" />
     <div class="usage-access-text">
-      <h2 id="chat-usage-access-heading">Local Chat access</h2>
+      <h2 id="chat-usage-access-heading">Playground access</h2>
       <p class="rx-muted">
-        Lets Local Chat read usage totals when you attach Usage to a chat. IDs are hidden; error bodies need your OK.
+        Lets Playground read usage totals when you attach Usage to a chat. IDs are hidden; error bodies need your OK.
       </p>
     </div>
     {#if busy || pending !== null}
@@ -45,7 +45,7 @@
     <PillToggle
       checked={pending ?? enabled}
       disabled={loading || busy || pending !== null || loadError !== ''}
-      label="Local Chat access"
+      label="Playground access"
       ontoggle={handleToggle}
     />
   </div>

@@ -21,9 +21,9 @@ export interface PrivacyFindingsRule extends PrivacyFindingsSplit {
 }
 
 export interface PrivacyFindingsApiKey extends PrivacyFindingsSplit {
-  /** Null when the request had no API key (Local Chat). */
+  /** Null when the request had no API key (Playground). */
   apiKeyId: string | null;
-  /** Key name, "No key / Local Chat", or "Deleted key". */
+  /** Key name, "No key / Playground", or "Deleted key". */
   name: string;
   deleted: boolean;
 }
