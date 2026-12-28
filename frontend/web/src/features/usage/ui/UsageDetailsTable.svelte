@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { RequestDetailItem } from '../../../lib/api-client';
   import { formatUserDateTime, formatUserTimeZoneLabel } from '../../../lib/datetime';
   import { toggleSelectedDetail } from '../logic/usage-pure';
@@ -82,13 +83,13 @@
             </div>
           </td>
           <td class="right">
-            <button
-              class="rx-btn secondary small detail-inspect-btn"
+            <Button
+              variant="secondary" size="sm" class="detail-inspect-btn"
               type="button"
               onclick={() => (selectedDetail = toggleSelectedDetail(selectedDetail, det))}
             >
               Inspect JSON
-            </button>
+            </Button>
           </td>
         </tr>
       {/each}

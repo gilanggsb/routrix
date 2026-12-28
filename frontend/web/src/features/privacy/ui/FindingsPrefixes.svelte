@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import {
     draftRuleFromPrefix,
     formatCount,
@@ -45,15 +46,15 @@
               <td class="rx-mono">{formatCount(item.count)}</td>
               <td class="seen">{relativeTime(item.lastSeenAt)}</td>
               <td>
-                <button
-                  type="button"
-                  class="rx-btn secondary small"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   disabled={!draftRuleFromPrefix(item.prefix)}
                   aria-label="Make custom rule from prefix {item.prefix}"
                   onclick={() => make(item.prefix)}
                 >
                   Make custom rule
-                </button>
+                </Button>
               </td>
             </tr>
           {/each}

@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { Layers, Tag } from '@lucide/svelte';
   import { APP_ROUTES } from '../../../lib/routes';
+  import Button from '../../dashboard/components/Button.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { ModelsState } from '../state/models-state.svelte';
@@ -81,30 +82,26 @@
   <ErrorToast message={toastError} ondismiss={dismissError} />
 
   <div class="combos-tabs" role="tablist" aria-label="Combos and Model Alias sections">
-    <button
-      type="button"
+    <Button
       role="tab"
       aria-selected={activeTab === 'combos'}
-      class="combos-tab-btn"
-      class:active={activeTab === 'combos'}
+      class={activeTab === 'combos' ? 'combos-tab-btn active' : 'combos-tab-btn'}
       onclick={() => switchTab('combos')}
     >
       <Layers size={15} />
       <span>Combos</span>
       <span class="rx-badge">{modelsState.combos.length}</span>
-    </button>
-    <button
-      type="button"
+    </Button>
+    <Button
       role="tab"
       aria-selected={activeTab === 'aliases'}
-      class="combos-tab-btn"
-      class:active={activeTab === 'aliases'}
+      class={activeTab === 'aliases' ? 'combos-tab-btn active' : 'combos-tab-btn'}
       onclick={() => switchTab('aliases')}
     >
       <Tag size={15} />
       <span>Model Alias</span>
       <span class="rx-badge">{modelsState.allAliasEntries.length}</span>
-    </button>
+    </Button>
   </div>
 
   {#if activeTab === 'combos'}
@@ -112,7 +109,7 @@
       combos={modelsState.combos}
       highlightedId={highlightTarget.startsWith('combo-') ? highlightTarget.slice(6) : null}
       loading={modelsState.loading}
-      busy={modelsState.ui.busy}
+      ui={modelsState.ui}
       oncreate={modelsState.openCreateCombo}
       onedit={modelsState.openEditCombo}
       onstrategyChange={(c, next) => void modelsState.changeComboStrategy(c, next)}
@@ -124,7 +121,7 @@
       entries={modelsState.allAliasEntries}
       highlightedAlias={highlightTarget.startsWith('alias-') ? highlightTarget.slice(6) : null}
       loading={modelsState.loading}
-      busy={modelsState.ui.busy}
+      ui={modelsState.ui}
       oncreate={modelsState.openCreateAlias}
       onedit={modelsState.openEditAlias}
       ondelete={(alias) => void modelsState.deleteAlias(alias)}
@@ -135,7 +132,7 @@
   <ComboFormModal
     open={modelsState.showComboModal}
     editing={modelsState.editingCombo}
-    busy={modelsState.ui.busy}
+    saving={modelsState.comboSaving}
     onsubmitCombo={modelsState.saveCombo}
     onclose={modelsState.closeComboModal}
   />
@@ -143,7 +140,7 @@
   <AliasFormModal
     open={modelsState.showAliasModal}
     editing={modelsState.editingAlias}
-    busy={modelsState.ui.busy}
+    saving={modelsState.aliasSaving}
     onsubmitAlias={modelsState.saveAlias}
     onclose={modelsState.closeAliasModal}
   />

@@ -1,11 +1,15 @@
 <script lang="ts">
   import { Activity, ChevronDown, ChevronUp, Pencil, Trash2 } from '@lucide/svelte';
   import type { ProviderConnection } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
 
   interface Props {
     connection: ProviderConnection;
-    busy?: boolean;
+    /** This connection or its provider is busy. Locks the row actions. */
+    locked?: boolean;
+    /** A provider-wide action runs (reorder, bulk delete, toggle all). Locks selection and reorder. */
+    providerBusy?: boolean;
     selected?: boolean;
     isFirst?: boolean;
     isLast?: boolean;
@@ -21,7 +25,8 @@
 
   let {
     connection,
-    busy = false,
+    locked = false,
+    providerBusy = false,
     selected = false,
     isFirst = true,
     isLast = true,
@@ -42,7 +47,7 @@
       <input
         type="checkbox"
         checked={selected}
-        disabled={busy}
+        disabled={providerBusy}
         aria-label={`Select ${connection.name}`}
         onchange={(event) => ontoggleSelect(connection.id, event.currentTarget.checked)}
       />
@@ -50,26 +55,24 @@
 
     {#if showReorder}
       <div class="conn-reorder-btns">
-        <button
-          type="button"
+        <Button
+          iconOnly
+          size="sm"
           class="conn-reorder-btn"
-          disabled={busy || isFirst}
-          aria-label={`Move ${connection.name} up`}
-          title="Move up"
+          icon={ChevronUp}
+          disabled={providerBusy || locked || isFirst}
+          label={`Move ${connection.name} up`}
           onclick={() => onmoveUp?.(connection.id)}
-        >
-          <ChevronUp size={14} />
-        </button>
-        <button
-          type="button"
+        />
+        <Button
+          iconOnly
+          size="sm"
           class="conn-reorder-btn"
-          disabled={busy || isLast}
-          aria-label={`Move ${connection.name} down`}
-          title="Move down"
+          icon={ChevronDown}
+          disabled={providerBusy || locked || isLast}
+          label={`Move ${connection.name} down`}
           onclick={() => onmoveDown?.(connection.id)}
-        >
-          <ChevronDown size={14} />
-        </button>
+        />
       </div>
     {/if}
 
@@ -97,36 +100,18 @@
   </div>
 
   <div class="conn-row-actions">
-    <button
-      class="rx-btn secondary small"
-      type="button"
-      disabled={busy}
-      onclick={() => ontest(connection.id)}
-    >
-      <Activity size={14} />
-      <span>Test</span>
-    </button>
-    <button
-      class="rx-btn secondary small"
-      type="button"
-      disabled={busy}
-      onclick={() => onedit(connection)}
-    >
-      <Pencil size={14} />
-      <span>Edit</span>
-    </button>
-    <button
-      class="rx-btn danger small"
-      type="button"
-      disabled={busy}
-      onclick={() => ondelete(connection.id)}
-    >
-      <Trash2 size={14} />
-      <span>Delete</span>
-    </button>
+    <Button variant="secondary" size="sm" icon={Activity} disabled={locked} onclick={() => ontest(connection.id)}>
+      Test
+    </Button>
+    <Button variant="secondary" size="sm" icon={Pencil} disabled={locked} onclick={() => onedit(connection)}>
+      Edit
+    </Button>
+    <Button variant="danger" size="sm" icon={Trash2} disabled={locked} onclick={() => ondelete(connection.id)}>
+      Delete
+    </Button>
     <PillToggle
       checked={connection.isActive}
-      disabled={busy}
+      disabled={locked}
       label={connection.isActive ? `Disable ${connection.name}` : `Enable ${connection.name}`}
       ontoggle={(next) => ontoggle(connection, next)}
     />

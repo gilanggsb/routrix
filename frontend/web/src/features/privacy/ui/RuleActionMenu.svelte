@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { RuleShortcutKind, RuleShortcutState } from '../logic/rule-shortcut';
 
   interface Props {
@@ -18,8 +19,8 @@
 </script>
 
 <span class="menu">
-  <button
-    type="button"
+  <Button
+    variant="ghost"
     class="trigger"
     aria-haspopup="true"
     aria-expanded={open}
@@ -28,15 +29,15 @@
     onclick={() => (open = !open)}
   >
     Actions
-  </button>
+  </Button>
   {#if open}
     <span class="items" role="group" aria-label={`Choices for rule ${ruleId}`}>
-      <button type="button" class="rx-btn secondary small" disabled={status.logOnly || status.disabled} onclick={() => pick('log_only')}>
+      <Button variant="secondary" size="sm" disabled={status.logOnly || status.disabled} onclick={() => pick('log_only')}>
         Set to log only
-      </button>
-      <button type="button" class="rx-btn secondary small" disabled={status.disabled} onclick={() => pick('disable')}>
+      </Button>
+      <Button variant="secondary" size="sm" disabled={status.disabled} onclick={() => pick('disable')}>
         Disable
-      </button>
+      </Button>
     </span>
   {/if}
 </span>
@@ -51,7 +52,9 @@
     vertical-align: middle;
   }
 
-  .trigger {
+  .menu :global(.trigger.rx-btn) {
+    display: inline-block;
+    font: revert;
     min-height: 2rem;
     padding: 0 0.6rem;
     border: 1px solid var(--rx-border-strong);
@@ -63,11 +66,11 @@
     cursor: pointer;
   }
 
-  .trigger[aria-expanded='true'] {
+  .menu :global(.trigger.rx-btn[aria-expanded='true']) {
     color: var(--rx-accent);
   }
 
-  .trigger:disabled {
+  .menu :global(.trigger.rx-btn:disabled) {
     opacity: 0.5;
     cursor: not-allowed;
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   import { Cpu, Info, Layers, Plus } from '@lucide/svelte';
   import ModalDialog from './ModalDialog.svelte';
   import SearchInput from './SearchInput.svelte';
@@ -100,16 +101,16 @@
     <div class="rx-picker-toolbar">
       <span class="rx-muted">{filtered.visibleItems.length} models</span>
       {#if !singleSelect && filtered.visibleItems.length > 0}
-        <button
+        <Button
           type="button"
-          class="rx-btn secondary small"
+          variant="secondary" size="sm"
           disabled={busy}
           onclick={handleSelectToggleAll}
         >
           {allVisibleSelected
             ? `Deselect All (${filtered.visibleItems.length})`
             : `Select All (${filtered.visibleItems.length})`}
-        </button>
+        </Button>
       {/if}
     </div>
 
@@ -134,16 +135,16 @@
             <div class="rx-picker-chips">
               {#each group.items as item (item)}
                 {@const isSelected = selectedLowerSet.has(item.toLowerCase())}
-                <button
+                <Button
+                  unstyled
                   type="button"
-                  class="rx-picker-chip"
-                  class:selected={isSelected}
+                  class={`rx-picker-chip${isSelected ? ' selected' : ''}`}
                   disabled={busy}
                   aria-pressed={isSelected}
                   onclick={() => handlePickEntry(item)}
                 >
                   {item}
-                </button>
+                </Button>
               {/each}
             </div>
           </div>
@@ -159,10 +160,10 @@
         placeholder={customPatternPlaceholder}
         aria-label="Custom model or pattern"
       />
-      <button type="submit" class="rx-btn secondary small" disabled={!customPattern.trim() || busy}>
+      <Button type="submit" variant="secondary" size="sm" disabled={!customPattern.trim() || busy}>
         <Plus size={14} />
         <span>Add pattern</span>
-      </button>
+      </Button>
     </form>
   </div>
 </ModalDialog>

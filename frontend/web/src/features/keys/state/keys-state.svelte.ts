@@ -1,13 +1,15 @@
 import type { ApiKeyMeta } from '../../../lib/api-client';
-import { createActionState } from '../../dashboard/logic/action-runner';
+import { createActionState, isPending } from '../../dashboard/logic/action-runner';
 import {
   defaultPrivacyFirewall,
   type PrivacyFirewallConfig
 } from '../../settings/logic/privacy-pure';
 import {
   buildKeyAccessCatalog,
+  CREATE_KEY_KEY,
   createGeneratedKeyAction,
   deleteKeyAction,
+  keyActionKey,
   parseAllowList,
   serializeAllowList,
   toggleAllowEntry,
@@ -49,6 +51,14 @@ export class KeysState {
       : null
   );
 
+  /** The Create modal saves. Locks that dialog's close and Create only. */
+  creating = $derived(isPending(this.ui, CREATE_KEY_KEY));
+
+  /** The open limits modal saves. Locks that dialog's close only. */
+  limitsSaving = $derived(
+    this.limitsModalKeyId ? isPending(this.ui, keyActionKey(this.limitsModalKeyId, 'limits')) : false
+  );
+
   loadKeys = async (): Promise<void> => {
     this.loading = true;
     const res = await listApiKeys();
@@ -87,11 +97,11 @@ export class KeysState {
   };
 
   toggleActive = async (key: ApiKeyMeta, nextActive: boolean): Promise<void> => {
-    await updateKeyMetadataAction(this.ui, key, { isActive: nextActive }, this.loadKeys);
+    await updateKeyMetadataAction(this.ui, key, { isActive: nextActive }, this.loadKeys, 'active');
   };
 
   toggleRestrict = async (key: ApiKeyMeta, nextRestricted: boolean): Promise<void> => {
-    await updateKeyMetadataAction(this.ui, key, { accessRestricted: nextRestricted }, this.loadKeys);
+    await updateKeyMetadataAction(this.ui, key, { accessRestricted: nextRestricted }, this.loadKeys, 'restrict');
   };
 
   openAccessPicker = async (key: ApiKeyMeta): Promise<void> => {
@@ -108,7 +118,8 @@ export class KeysState {
       this.ui,
       key,
       { accessRestricted: true, accessAllow: serializeAllowList(next) },
-      this.loadKeys
+      this.loadKeys,
+      'allow'
     );
   }
 

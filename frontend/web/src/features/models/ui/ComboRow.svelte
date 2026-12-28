@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Layers, Pencil, Trash2 } from '@lucide/svelte';
   import type { ComboItem } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import { comboModelStrings } from '../logic/models-pure';
 
@@ -8,6 +9,8 @@
     combo: ComboItem;
     selected?: boolean;
     busy?: boolean;
+    /** This row's own delete (or save) runs. Shows a spinner on Delete. */
+    deleting?: boolean;
     ontoggleSelect: (id: string, checked: boolean) => void;
     onstrategyChange: (combo: ComboItem, nextKind: string) => void;
     onedit: (combo: ComboItem) => void;
@@ -19,6 +22,7 @@
     combo,
     selected = false,
     busy = false,
+    deleting = false,
     ontoggleSelect,
     onstrategyChange,
     onedit,
@@ -78,26 +82,22 @@
         title="Copy combo name"
         ariaLabel={`Copy ${combo.name}`}
       />
-      <button
-        type="button"
-        class="rx-icon-btn"
-        title="Edit combo"
-        aria-label={`Edit ${combo.name}`}
+      <Button
+        iconOnly
+        icon={Pencil}
+        label={`Edit ${combo.name}`}
         disabled={busy}
         onclick={() => onedit(combo)}
-      >
-        <Pencil size={16} />
-      </button>
-      <button
-        type="button"
-        class="rx-icon-btn danger"
-        title="Delete combo"
-        aria-label={`Delete ${combo.name}`}
+      />
+      <Button
+        iconOnly
+        class="danger"
+        icon={Trash2}
+        label={`Delete ${combo.name}`}
+        loading={deleting}
         disabled={busy}
         onclick={() => ondelete(combo.id)}
-      >
-        <Trash2 size={16} />
-      </button>
+      />
     </div>
   </div>
 </div>

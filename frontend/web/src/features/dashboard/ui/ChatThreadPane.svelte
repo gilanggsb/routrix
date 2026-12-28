@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronRight } from '@lucide/svelte';
   import type { ChatTurn, ChatUsageSummary } from '../logic/chat';
@@ -56,7 +57,8 @@
 
 {#snippet reasoningPanel(key: number, text: string)}
   <div class="reply-reasoning">
-    <button
+    <Button
+      unstyled
       type="button"
       class="system-prompt-toggle"
       aria-expanded={openReasoning[key] === true}
@@ -69,7 +71,7 @@
         <ChevronRight size={15} />
       {/if}
       <span>Reasoning</span>
-    </button>
+    </Button>
     <pre id="{uid}-reasoning-{key}" class="reply-body reply-reasoning-body" hidden={!openReasoning[key]}>{text}</pre>
   </div>
 {/snippet}

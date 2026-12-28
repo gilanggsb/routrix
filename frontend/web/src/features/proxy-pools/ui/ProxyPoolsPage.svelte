@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import { isProxyPoolSaving } from '../logic/proxy-pools';
   import { ProxyPoolsState } from '../state/proxy-pools-state.svelte';
   import ProxyPoolForm from './ProxyPoolForm.svelte';
   import ProxyPoolTable from './ProxyPoolTable.svelte';
@@ -26,14 +27,14 @@
   <ErrorToast message={toastError} ondismiss={dismissError} />
   <ProxyPoolForm
     editing={state.editing}
-    busy={state.ui.busy}
+    saving={isProxyPoolSaving(state.ui)}
     onsubmitPool={state.save}
     oncancel={state.cancelEdit}
   />
   <ProxyPoolTable
     pools={state.pools}
     loading={state.loading}
-    busy={state.ui.busy}
+    ui={state.ui}
     ontest={state.test}
     onedit={state.startEdit}
     ondelete={(id) => void state.remove(id)}

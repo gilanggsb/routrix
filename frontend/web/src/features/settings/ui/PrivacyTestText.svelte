@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { ScanSearch, WandSparkles } from '@lucide/svelte';
   import { scanPrivacyText } from '../services/settings-api';
   import {
@@ -72,10 +73,15 @@
   </div>
 
   <div class="rx-actions">
-    <button class="rx-btn secondary" type="button" disabled={scanning} onclick={() => void runScan()}>
-      <ScanSearch size={15} />
-      <span>{scanning ? 'Scanning...' : 'Scan text'}</span>
-    </button>
+    <Button
+      variant="secondary"
+      icon={ScanSearch}
+      loading={scanning}
+      loadingLabel="Scanning..."
+      onclick={() => void runScan()}
+    >
+      Scan text
+    </Button>
   </div>
 
   {#if scanning}
@@ -112,15 +118,15 @@
               <code data-testid="privacy-finding-source">{ruleSourceLabel(finding.ruleId)}</code>
               <span class="rx-field-hint">{finding.action}</span>
               {#if canDraftFromFinding(finding) && draftRuleFromFinding(scannedText, finding)}
-                <button
-                  class="rx-btn secondary small"
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={WandSparkles}
                   aria-label={`Make custom rule from ${ruleSourceLabel(finding.ruleId)} finding`}
                   onclick={() => makeRule(finding)}
                 >
-                  <WandSparkles size={14} />
-                  <span>Make custom rule</span>
-                </button>
+                  Make custom rule
+                </Button>
               {/if}
             </li>
           {/each}

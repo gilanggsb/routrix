@@ -4,8 +4,8 @@ import {
   type ComboItem,
   type ProviderConnection,
   type ProviderNode
-} from '../../../lib/api-client';
-import { API_ROUTES } from '../../../lib/routes';
+} from '../../../lib/api-client.ts';
+import { API_ROUTES } from '../../../lib/routes.ts';
 
 export async function fetchModelPickerCatalog(): Promise<{
   combos: ComboItem[];

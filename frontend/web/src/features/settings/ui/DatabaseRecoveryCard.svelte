@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Database, Download, Eye, FileJson, KeyRound, Upload } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
@@ -9,7 +10,12 @@
   } from '../logic/settings-pure';
 
   interface Props {
-    busy: boolean;
+    /** True while an export request runs. */
+    exporting: boolean;
+    /** True while the import runs (full-page lock). */
+    importing: boolean;
+    /** True while any full-page action (import database, restart) runs. */
+    exclusive: boolean;
     modalError: string;
     modalNotice: string;
     exportSummary: Record<string, unknown> | null;
@@ -23,7 +29,9 @@
   }
 
   let {
-    busy,
+    exporting,
+    importing,
+    exclusive,
     modalError,
     modalNotice,
     exportSummary,
@@ -44,6 +52,8 @@
   let loadedFileName = $state('');
   let showRawExport = $state(false);
   let preview = $derived(summarizeImportCandidate(importJsonText));
+  const exportLocked = $derived(exporting || exclusive);
+  const importLocked = $derived(importing || exclusive);
 
   function openExportModal() {
     onclearfeedback();
@@ -64,7 +74,7 @@
   }
 
   function closeModal() {
-    if (busy) return;
+    if (activeModal === 'export' ? exporting : importing) return;
     activeModal = null;
     reauthPassword = '';
     backupPassphrase = '';
@@ -76,7 +86,7 @@
 
   async function handleExportSubmit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (exportLocked) return;
     const pwd = reauthPassword;
     const passphrase = backupPassphrase;
     const confirm = confirmBackupPassphrase;
@@ -88,7 +98,7 @@
   }
 
   function handleDownloadExport() {
-    if (busy || !exportedJsonText) return;
+    if (exportLocked || !exportedJsonText) return;
     downloadJsonFile(DATABASE_EXPORT_FILENAME, exportedJsonText);
     closeModal();
   }
@@ -137,14 +147,12 @@
   </div>
 
   <div class="rx-actions backup-root-actions">
-    <button class="rx-btn secondary" type="button" onclick={openExportModal} disabled={busy}>
-      <Download size={15} />
-      <span>Download Backup</span>
-    </button>
-    <button class="rx-btn secondary" type="button" onclick={openImportModal} disabled={busy}>
-      <Upload size={15} />
-      <span>Import Backup</span>
-    </button>
+    <Button variant="secondary" icon={Download} onclick={openExportModal} disabled={exportLocked}>
+      Download Backup
+    </Button>
+    <Button variant="secondary" icon={Upload} onclick={openImportModal} disabled={importLocked}>
+      Import Backup
+    </Button>
   </div>
 </section>
 
@@ -153,6 +161,7 @@
   title="Download Backup"
   size={showRawExport ? 'lg' : 'md'}
   onclose={closeModal}
+  closeDisabled={exporting}
 >
   <form class="settings-modal-form" onsubmit={handleExportSubmit}>
     <StatusBanner errorMsg={modalError} notice={modalNotice} />
@@ -174,7 +183,7 @@
         autocomplete="current-password"
         placeholder="Enter dashboard password"
         bind:value={reauthPassword}
-        disabled={busy}
+        disabled={exportLocked}
       />
     </div>
 
@@ -189,7 +198,7 @@
         autocomplete="new-password"
         placeholder="At least 12 characters"
         bind:value={backupPassphrase}
-        disabled={busy}
+        disabled={exportLocked}
       />
     </div>
 
@@ -204,7 +213,7 @@
         autocomplete="new-password"
         placeholder="Re-enter backup passphrase"
         bind:value={confirmBackupPassphrase}
-        disabled={busy}
+        disabled={exportLocked}
       />
     </div>
 
@@ -232,33 +241,34 @@
     {/if}
 
     <div class="rx-actions rx-modal-actions">
-      <button class="rx-btn secondary" type="button" disabled={busy} onclick={closeModal}>
-        Close
-      </button>
+      <Button variant="secondary" disabled={exporting} onclick={closeModal}>Close</Button>
       {#if exportedJsonText}
-        <button
-          class="rx-btn secondary"
-          type="button"
-          disabled={busy}
+        <Button
+          variant="secondary"
+          icon={Eye}
+          disabled={exportLocked}
           onclick={() => (showRawExport = !showRawExport)}
         >
-          <Eye size={15} />
-          <span>{showRawExport ? 'Hide JSON' : 'View JSON'}</span>
-        </button>
-        <button
-          class="rx-btn secondary"
-          type="button"
-          disabled={busy}
+          {showRawExport ? 'Hide JSON' : 'View JSON'}
+        </Button>
+        <Button
+          variant="secondary"
+          icon={FileJson}
+          disabled={exportLocked}
           onclick={handleDownloadExport}
         >
-          <FileJson size={15} />
-          <span>Save File</span>
-        </button>
+          Save File
+        </Button>
       {/if}
-      <button class="rx-btn" type="submit" disabled={busy}>
-        <Download size={15} />
-        <span>Export Database</span>
-      </button>
+      <Button
+        type="submit"
+        icon={Download}
+        loading={exporting}
+        loadingLabel="Exporting…"
+        disabled={exclusive}
+      >
+        Export Database
+      </Button>
     </div>
   </form>
 </ModalDialog>
@@ -268,6 +278,7 @@
   title="Import Backup"
   size="lg"
   onclose={closeModal}
+  closeDisabled={importing}
 >
   <form class="settings-modal-form" onsubmit={handleImportSubmit}>
     <StatusBanner errorMsg={modalError} notice={modalNotice} />
@@ -287,7 +298,7 @@
         type="file"
         accept=".json,application/json"
         onchange={handleFileChange}
-        disabled={busy}
+        disabled={importLocked}
       />
     </label>
 
@@ -298,7 +309,7 @@
         class="settings-modal-textarea compact"
         placeholder="Paste Routrix export v1/v2 or legacy 9router db.json here..."
         bind:value={importJsonText}
-        disabled={busy}
+        disabled={importLocked}
       ></textarea>
     </div>
 
@@ -332,7 +343,7 @@
         autocomplete="current-password"
         placeholder="Enter dashboard password to authorize restore"
         bind:value={reauthPassword}
-        disabled={busy}
+        disabled={importLocked}
       />
     </div>
 
@@ -348,19 +359,22 @@
           autocomplete="off"
           placeholder="Passphrase used when this backup was created"
           bind:value={backupPassphrase}
-          disabled={busy}
+          disabled={importLocked}
         />
       </div>
     {/if}
 
     <div class="rx-actions rx-modal-actions">
-      <button class="rx-btn secondary" type="button" disabled={busy} onclick={closeModal}>
-        Cancel
-      </button>
-      <button class="rx-btn" type="submit" disabled={busy || !importJsonText.trim()}>
-        <Upload size={15} />
-        <span>Import Database Atomically</span>
-      </button>
+      <Button variant="secondary" disabled={importing} onclick={closeModal}>Cancel</Button>
+      <Button
+        type="submit"
+        icon={Upload}
+        loading={importing}
+        loadingLabel="Importing…"
+        disabled={exclusive || !importJsonText.trim()}
+      >
+        Import Database Atomically
+      </Button>
     </div>
   </form>
 </ModalDialog>

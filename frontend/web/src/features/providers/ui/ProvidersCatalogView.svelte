@@ -1,8 +1,11 @@
 <script lang="ts">
   import { ChevronDown, KeyRound, Plus, Puzzle, Sparkles } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
+  import type { ActionState } from '../../dashboard/logic/action-runner';
   import {
     filterProviderCards,
+    isProviderBusy,
     type ProviderCardItem,
     type ProviderCatalog,
     type ProviderStatusFilter
@@ -13,7 +16,7 @@
   interface Props {
     catalog: ProviderCatalog;
     loading: boolean;
-    busy: boolean;
+    ui: ActionState;
     showAllApiKey?: boolean;
     onopenProvider: (id: string) => void;
     onaddConnection: () => void;
@@ -25,7 +28,7 @@
   let {
     catalog,
     loading,
-    busy,
+    ui,
     showAllApiKey = false,
     onopenProvider,
     onaddConnection,
@@ -71,7 +74,7 @@
   }
 </script>
 
-<SsrfTargetValidator {busy} />
+<SsrfTargetValidator />
 
 <div class="providers-toolbar">
   <SearchInput
@@ -93,15 +96,7 @@
       <option value="empty">No connections</option>
     </select>
 
-    <button
-      type="button"
-      class="rx-btn small"
-      disabled={busy}
-      onclick={onaddConnection}
-    >
-      <Plus size={15} />
-      <span>Add Connection</span>
-    </button>
+    <Button size="sm" icon={Plus} onclick={onaddConnection}>Add Connection</Button>
   </div>
 </div>
 
@@ -114,24 +109,12 @@
     <div class="section-header">
       <h2 id="custom-providers-heading">Custom Providers (Compatible Nodes)</h2>
       <div class="section-actions">
-        <button
-          type="button"
-          class="rx-btn small"
-          disabled={busy}
-          onclick={() => onaddNode('anthropic-compatible')}
-        >
-          <Plus size={15} />
-          <span>Add Anthropic Compatible</span>
-        </button>
-        <button
-          type="button"
-          class="rx-btn secondary small"
-          disabled={busy}
-          onclick={() => onaddNode('openai-compatible')}
-        >
-          <Plus size={15} />
-          <span>Add OpenAI Compatible</span>
-        </button>
+        <Button size="sm" icon={Plus} onclick={() => onaddNode('anthropic-compatible')}>
+          Add Anthropic Compatible
+        </Button>
+        <Button variant="secondary" size="sm" icon={Plus} onclick={() => onaddNode('openai-compatible')}>
+          Add OpenAI Compatible
+        </Button>
       </div>
     </div>
 
@@ -149,7 +132,7 @@
         {#each filteredCustomCards as card (card.id)}
           <ProviderCard
             {card}
-            {busy}
+            busy={isProviderBusy(ui, card.id, card.connections)}
             onopen={onopenProvider}
             {ontoggleProvider}
           />
@@ -176,7 +159,7 @@
         {#each filteredFreeTierCards as card (card.id)}
           <ProviderCard
             {card}
-            {busy}
+            busy={isProviderBusy(ui, card.id, card.connections)}
             onopen={onopenProvider}
             {ontoggleProvider}
           />
@@ -203,21 +186,21 @@
         {#each visibleApiKeyCards as card (card.id)}
           <ProviderCard
             {card}
-            {busy}
+            busy={isProviderBusy(ui, card.id, card.connections)}
             onopen={onopenProvider}
             {ontoggleProvider}
           />
         {/each}
       </div>
       {#if hiddenApiKeyCount > 0}
-        <button
-          type="button"
+        <Button
+          variant="ghost"
           class="show-all-providers-btn"
+          icon={ChevronDown}
           onclick={handleShowAllClick}
         >
-          <ChevronDown size={16} />
-          <span>Show all {filteredApiKeyCards.length} API key providers</span>
-        </button>
+          Show all {filteredApiKeyCards.length} API key providers
+        </Button>
       {/if}
     {/if}
   </section>

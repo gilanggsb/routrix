@@ -1,17 +1,30 @@
-import type { ApiKeyMeta } from '../../../lib/api-client';
-import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
+import type { ApiKeyMeta } from '../../../lib/api-client.ts';
+import { isPending, runApiAction, type ActionState } from '../../dashboard/logic/action-runner.ts';
 import {
   deleteApiKey,
   saveApiKey,
   updateApiKeyLimits,
   type ApiKeyUpdatePayload,
   type CreateApiKeyPayload
-} from '../services/keys-api';
-import { generatePlaintextApiKey, generateUniqueKeyId } from './keys-pure';
+} from '../services/keys-api.ts';
+import { generatePlaintextApiKey, generateUniqueKeyId } from './keys-pure.ts';
 
-export * from './keys-pure';
-export * from './limits-pure';
-export * from './privacy-override';
+export * from './keys-pure.ts';
+export * from './limits-pure.ts';
+export * from './privacy-override.ts';
+
+/** Pending key for the Create Key form. */
+export const CREATE_KEY_KEY = 'create:key';
+
+/** Pending key for one API key. Any `key:<id>:…` key locks the whole row. */
+export function keyActionKey(id: string, action?: string): string {
+  return action ? `key:${id}:${action}` : `key:${id}`;
+}
+
+/** True while any action on this key runs (restrict, allow list, limits, enable, delete, privacy). */
+export function isKeyLocked(ui: ActionState, id: string): boolean {
+  return isPending(ui, keyActionKey(id));
+}
 
 /** Create or update an API key and refresh state on success. */
 export function saveKeyAction(
@@ -20,7 +33,7 @@ export function saveKeyAction(
   payload: CreateApiKeyPayload,
   onSuccess: () => Promise<void>
 ) {
-  return runApiAction(ui, () => saveApiKey(editingId, payload), {
+  return runApiAction(ui, editingId ? keyActionKey(editingId, 'save') : CREATE_KEY_KEY, () => saveApiKey(editingId, payload), {
     successNotice: (data) =>
       editingId
         ? `Updated API key metadata for "${data.apiKey.name}".`
@@ -46,6 +59,7 @@ export async function createGeneratedKeyAction(
   const plaintextKey = generatePlaintextApiKey();
   const res = await runApiAction(
     ui,
+    CREATE_KEY_KEY,
     () =>
       saveApiKey(null, {
         id,
@@ -70,7 +84,8 @@ export function updateKeyMetadataAction(
   ui: ActionState,
   key: ApiKeyMeta,
   patch: Partial<Pick<ApiKeyMeta, 'name' | 'isActive' | 'accessRestricted' | 'accessAllow'>>,
-  onSuccess: () => Promise<void>
+  onSuccess: () => Promise<void>,
+  action = 'update'
 ) {
   const payload: CreateApiKeyPayload = {
     id: key.id,
@@ -80,7 +95,7 @@ export function updateKeyMetadataAction(
     accessRestricted: patch.accessRestricted ?? key.accessRestricted,
     accessAllow: patch.accessAllow !== undefined ? patch.accessAllow : key.accessAllow
   };
-  return runApiAction(ui, () => saveApiKey(key.id, payload), {
+  return runApiAction(ui, keyActionKey(key.id, action), () => saveApiKey(key.id, payload), {
     successNotice: `Updated "${payload.name}".`,
     onSuccess
   });
@@ -93,7 +108,7 @@ export async function updateKeyLimitsAction(
   payload: ApiKeyUpdatePayload,
   onSuccess: () => Promise<void>
 ): Promise<string | null> {
-  const res = await runApiAction(ui, () => updateApiKeyLimits(key.id, payload), {
+  const res = await runApiAction(ui, keyActionKey(key.id, 'limits'), () => updateApiKeyLimits(key.id, payload), {
     successNotice: `Updated limits for "${key.name}".`,
     onSuccess
   });
@@ -106,7 +121,7 @@ export function deleteKeyAction(
   id: string,
   onSuccess: () => Promise<void>
 ) {
-  return runApiAction(ui, () => deleteApiKey(id), {
+  return runApiAction(ui, keyActionKey(id, 'delete'), () => deleteApiKey(id), {
     successNotice: 'Deleted API key.',
     onSuccess
   });

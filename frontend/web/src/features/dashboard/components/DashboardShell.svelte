@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   import { onMount, tick, type Component, type Snippet } from 'svelte';
   import { page } from '$app/state';
   import type { DashboardState } from '../../auth/logic/session';
@@ -51,8 +52,6 @@
   let { title, subtitle, children }: Props = $props();
   let isMobile = $state(false);
   let mobileNavOpen = $state(false);
-  let menuButtonEl: HTMLButtonElement | undefined = $state();
-  let closeButtonEl: HTMLButtonElement | undefined = $state();
   let drawerHiddenOnMobile = $derived.by(
     () => isMobile && (!mobileNavOpen || dashboardSession.mustChangePassword)
   );
@@ -94,13 +93,13 @@
     if (dashboardSession.mustChangePassword) return;
     mobileNavOpen = true;
     await tick();
-    closeButtonEl?.focus();
+    document.getElementById('rx-drawer-close')?.focus();
   }
 
   function closeMobileNav(restoreFocus = true) {
     mobileNavOpen = false;
     if (restoreFocus) {
-      queueMicrotask(() => menuButtonEl?.focus());
+      queueMicrotask(() => document.getElementById('rx-mobile-menu')?.focus());
     }
   }
 
@@ -136,18 +135,19 @@
     </div>
 
     {#if dashboardSession.mustChangePassword}
-      <button
+      <Button
         type="button"
-        class="rx-btn secondary small rx-mobile-signout"
+        variant="secondary" size="sm" class="rx-mobile-signout"
         onclick={handleSignOut}
         disabled={dashboardSession.signingOut}
       >
         <LogOut size={15} aria-hidden="true" />
         <span>Sign out</span>
-      </button>
+      </Button>
     {:else}
-      <button
-        bind:this={menuButtonEl}
+      <Button
+        unstyled
+        id="rx-mobile-menu"
         type="button"
         class="rx-icon-btn rx-mobile-menu-btn"
         aria-label="Navigation menu"
@@ -156,7 +156,7 @@
         onclick={() => (mobileNavOpen ? closeMobileNav(true) : openMobileNav())}
       >
         <Menu size={20} aria-hidden="true" />
-      </button>
+      </Button>
     {/if}
   </header>
 
@@ -193,15 +193,16 @@
       </div>
 
       {#if isMobile}
-        <button
-          bind:this={closeButtonEl}
+        <Button
+          unstyled
+          id="rx-drawer-close"
           type="button"
           class="rx-icon-btn rx-drawer-close"
           aria-label="Close menu"
           onclick={() => closeMobileNav(true)}
         >
           <X size={18} aria-hidden="true" />
-        </button>
+        </Button>
       {/if}
     </div>
 
@@ -226,15 +227,15 @@
     {/if}
 
     <div class="rx-sidebar-foot">
-      <button
+      <Button
         type="button"
-        class="rx-btn secondary full"
+        variant="secondary" class="full"
         onclick={handleSignOut}
         disabled={dashboardSession.signingOut}
       >
         <LogOut size={15} aria-hidden="true" />
         <span>Sign out</span>
-      </button>
+      </Button>
     </div>
   </aside>
 

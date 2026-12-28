@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Braces, Save, Settings, ShieldCheck } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
   import {
     extractSettingsFormValues,
     parseSettingsObject,
@@ -14,7 +16,9 @@
     initialValues: SettingsFormValues;
     settingsJsonText: string;
     loading: boolean;
-    busy: boolean;
+    ui: ActionState;
+    /** True while a full-page action (import database, restart) runs. */
+    exclusive: boolean;
     onsave: (values: SettingsFormValues, advancedJsonText?: string) => Promise<boolean>;
   }
 
@@ -24,9 +28,13 @@
     initialValues,
     settingsJsonText,
     loading,
-    busy,
+    ui,
+    exclusive,
     onsave
   }: Props = $props();
+
+  const saving = $derived(isPending(ui, 'save:config'));
+  const savingJson = $derived(isPending(ui, 'save:json'));
 
   let fallbackStrategy: DefaultFallbackStrategy = $state('fallback');
   let showJsonModal = $state(false);
@@ -49,7 +57,7 @@
   }
 
   function closeJsonModal() {
-    if (busy) return;
+    if (savingJson) return;
     showJsonModal = false;
     modalError = '';
   }
@@ -107,7 +115,7 @@
     <form class="settings-form" onsubmit={handleSubmit}>
       <div class="rx-field">
         <label for="settings-fallback-strategy">Default Routing Strategy</label>
-        <select id="settings-fallback-strategy" bind:value={fallbackStrategy} disabled={busy}>
+        <select id="settings-fallback-strategy" bind:value={fallbackStrategy} disabled={exclusive || saving || savingJson}>
           <option value="fallback">Fallback — try models in order</option>
           <option value="round-robin">Round Robin — rotate across requests</option>
         </select>
@@ -117,19 +125,18 @@
       </div>
 
       <div class="rx-actions">
-        <button class="rx-btn" type="submit" disabled={busy}>
-          <Save size={15} />
-          <span>Save Settings</span>
-        </button>
-        <button
-          class="rx-btn secondary"
-          type="button"
-          disabled={busy}
-          onclick={openJsonModal}
+        <Button
+          type="submit"
+          icon={Save}
+          loading={saving}
+          loadingLabel="Saving…"
+          disabled={exclusive || savingJson}
         >
-          <Braces size={15} />
-          <span>Advanced JSON</span>
-        </button>
+          Save Settings
+        </Button>
+        <Button variant="secondary" icon={Braces} disabled={exclusive} onclick={openJsonModal}>
+          Advanced JSON
+        </Button>
       </div>
     </form>
   {/if}
@@ -140,6 +147,7 @@
   title="Advanced Settings JSON"
   size="lg"
   onclose={closeJsonModal}
+  closeDisabled={savingJson}
 >
   <form class="settings-modal-form" onsubmit={handleSaveModalJson}>
     <p class="rx-muted settings-modal-hint">
@@ -151,7 +159,7 @@
         id="settings-json"
         class="settings-modal-textarea"
         bind:value={draftJsonText}
-        disabled={busy}
+        disabled={exclusive || savingJson}
       ></textarea>
     </div>
 
@@ -160,13 +168,16 @@
     {/if}
 
     <div class="rx-actions rx-modal-actions">
-      <button class="rx-btn secondary" type="button" disabled={busy} onclick={closeJsonModal}>
-        Cancel
-      </button>
-      <button class="rx-btn" type="submit" disabled={busy}>
-        <Save size={15} />
-        <span>Save JSON</span>
-      </button>
+      <Button variant="secondary" disabled={savingJson} onclick={closeJsonModal}>Cancel</Button>
+      <Button
+        type="submit"
+        icon={Save}
+        loading={savingJson}
+        loadingLabel="Saving…"
+        disabled={exclusive || saving}
+      >
+        Save JSON
+      </Button>
     </div>
   </form>
 </ModalDialog>

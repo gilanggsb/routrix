@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { UsageStatsResponse } from '../../../lib/api-client';
   import {
     buildAreaChartGeometry,
@@ -88,16 +89,16 @@
     <h2 id="daily-usage-heading" class="sr-only">Daily Usage</h2>
     <div class="usage-segmented" role="tablist" aria-label="Daily usage metric">
       {#each METRIC_TABS as tab}
-        <button
+        <Button
+          unstyled
           type="button"
           role="tab"
-          class="usage-seg-btn"
-          class:active={metric === tab.key}
+          class={`usage-seg-btn${metric === tab.key ? ' active' : ''}`}
           aria-selected={metric === tab.key}
           onclick={() => (metric = tab.key)}
         >
           {tab.label}
-        </button>
+        </Button>
       {/each}
     </div>
     {#if activePoint}

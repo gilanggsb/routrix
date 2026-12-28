@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { Snippet } from 'svelte';
   import { Plus, X } from '@lucide/svelte';
   import PrivacySection from './PrivacySection.svelte';
@@ -108,15 +109,14 @@
         bind:value={inputs[item.kind]}
         onkeydown={(e) => handleKeydown(e, item.kind)}
       />
-      <button
-        class="rx-btn secondary"
-        type="button"
+      <Button
+        variant="secondary"
+        icon={Plus}
         aria-label={`Add to ${item.label.toLowerCase()}`}
         onclick={() => add(item.kind)}
       >
-        <Plus size={15} />
-        <span>Add</span>
-      </button>
+        Add
+      </Button>
     </div>
     {#if item.hint}
       <span class="rx-field-hint" id={`rule-controls-${item.kind}-hint`}>{item.hint}</span>
@@ -129,14 +129,13 @@
         {#each list as value}
           <li class="rule-controls-item">
             <code>{value}</code>
-            <button
+            <Button
               class="rule-controls-remove"
-              type="button"
               aria-label={`Remove ${value}`}
               onclick={() => remove(item.kind, value)}
             >
               <X size={14} />
-            </button>
+            </Button>
           </li>
         {/each}
       </ul>
@@ -253,9 +252,10 @@
     overflow-wrap: anywhere;
   }
 
-  .rule-controls-remove {
+  .rule-controls :global(.rx-btn.rule-controls-remove) {
     display: inline-grid;
     place-items: center;
+    min-height: 0;
     padding: 0.2rem;
     border: 0;
     border-radius: 999px;
@@ -264,11 +264,11 @@
     cursor: pointer;
   }
 
-  .rule-controls-remove:hover {
+  .rule-controls :global(.rx-btn.rule-controls-remove:hover) {
     color: var(--rx-danger);
   }
 
-  .rule-controls-remove:focus-visible {
+  .rule-controls :global(.rx-btn.rule-controls-remove:focus-visible) {
     outline: 2px solid var(--rx-accent);
     outline-offset: 1px;
   }

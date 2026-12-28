@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { MonitoringFilter, MonitoringRequest } from '../logic/types.ts';
   import { formatDuration, formatRequestStart, matchesFilters } from '../logic/monitoring-pure.ts';
   import RequestTraceDetail from './RequestTraceDetail.svelte';
@@ -59,7 +60,7 @@
         <span class="rail-meta" role="status">{filtered.length} of {requests.length}</span>
       </div>
       {#if hasActiveFilter}
-        <button class="rail-reset-btn" type="button" onclick={reset}>Reset</button>
+        <Button unstyled class="rail-reset-btn" type="button" onclick={reset}>Reset</Button>
       {/if}
     </div>
 
@@ -100,9 +101,9 @@
 
     <div class="inspector-request-scroll" aria-label="Request list">
       {#each filtered as request (request.id)}
-        <button
-          class="inspector-row"
-          class:selected={selected?.id === request.id}
+        <Button
+          unstyled
+          class={`inspector-row${selected?.id === request.id ? ' selected' : ''}`}
           type="button"
           onclick={() => (selectedId = request.id)}
         >
@@ -129,12 +130,12 @@
           {#if request.startedAtMs !== undefined}
             <time class="request-time" datetime={new Date(request.startedAtMs).toISOString()}>{formatRequestStart(request.startedAtMs)}</time>
           {/if}
-        </button>
+        </Button>
       {:else}
         <div class="empty-state">
           <p>{requests.length === 0 ? 'No requests recorded yet.' : 'No matching requests.'}</p>
           {#if hasActiveFilter}
-            <button class="filter-reset-btn" type="button" onclick={reset}>Reset filters</button>
+            <Button unstyled class="filter-reset-btn" type="button" onclick={reset}>Reset filters</Button>
           {/if}
         </div>
       {/each}

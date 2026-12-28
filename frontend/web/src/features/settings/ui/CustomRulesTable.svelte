@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { Pencil, Trash2 } from '@lucide/svelte';
   import RuleSwitch from './RuleSwitch.svelte';
   import {
@@ -81,24 +82,24 @@
           </td>
           <td class="cell-actions">
             <div class="row-actions">
-              <button
-                class="rx-btn secondary small"
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={busy}
                 aria-label={`Edit rule ${rule.id}`}
                 onclick={() => onedit(rule)}
               >
                 <Pencil size={14} />
-              </button>
-              <button
-                class="rx-btn danger small"
-                type="button"
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
                 disabled={busy}
                 aria-label={`Delete rule ${rule.id}`}
                 onclick={() => onremove(rule.id)}
               >
                 <Trash2 size={14} />
-              </button>
+              </Button>
             </div>
           </td>
         </tr>

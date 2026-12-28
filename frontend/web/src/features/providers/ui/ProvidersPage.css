@@ -402,7 +402,7 @@
   flex-shrink: 0;
 }
 
-.providers-page .conn-reorder-btn {
+.providers-page .conn-reorder-btn.rx-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -416,12 +416,12 @@
   cursor: pointer;
 }
 
-.providers-page .conn-reorder-btn:hover:not(:disabled) {
+.providers-page .conn-reorder-btn.rx-icon-btn:hover:not(:disabled) {
   color: var(--rx-accent);
   background: rgba(120, 212, 255, 0.12);
 }
 
-.providers-page .conn-reorder-btn:disabled {
+.providers-page .conn-reorder-btn.rx-icon-btn:disabled {
   opacity: 0.3;
   cursor: default;
 }
@@ -643,24 +643,5 @@
 
   .providers-page .section-actions .rx-btn svg {
     flex-shrink: 0;
-  }
-}
-
-@keyframes rx-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.providers-page .rx-spin {
-  animation: rx-spin 0.8s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .providers-page .rx-spin {
-    animation: none;
   }
 }

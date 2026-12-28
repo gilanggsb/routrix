@@ -35,6 +35,39 @@ export function draftsFromSaved(saved: PrivacyFirewallConfig): PrivacyDrafts {
   };
 }
 
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  return keys.every((key) => key in right && sameValue(left[key], right[key]));
+}
+
+export type MergedDrafts = Omit<PrivacyDrafts, 'ner'>;
+
+/**
+ * Drafts after the saved policy reloads. A group the user did not edit (it still equals
+ * the drafts of the old baseline) follows the new saved policy. An edited group is kept.
+ */
+export function mergeDraftsOnReload(
+  baseline: PrivacyFirewallConfig,
+  nextSaved: PrivacyFirewallConfig,
+  draft: MergedDrafts
+): MergedDrafts {
+  const old = draftsFromSaved(baseline);
+  const next = draftsFromSaved(nextSaved);
+  return {
+    categories: sameValue(draft.categories, old.categories) ? next.categories : draft.categories,
+    rules: sameValue(draft.rules, old.rules) ? next.rules : draft.rules,
+    controls: sameValue(draft.controls, old.controls) ? next.controls : draft.controls,
+    actionRows: sameValue(draft.actionRows, old.actionRows) ? next.actionRows : draft.actionRows,
+    guard: draft.guard === old.guard ? next.guard : draft.guard
+  };
+}
+
 /** Save payload: every draft, including rule actions and the guard failure setting. */
 export function buildDraftPayload(
   mode: PrivacyMode,

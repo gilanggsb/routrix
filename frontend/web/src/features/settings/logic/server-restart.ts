@@ -1,4 +1,9 @@
-import { createActionState, formatActionError, type ActionState } from '../../dashboard/logic/action-runner.ts';
+import {
+  createActionState,
+  formatActionError,
+  runExclusive,
+  type ActionState
+} from '../../dashboard/logic/action-runner.ts';
 import { pingHealth, restartServer } from '../services/settings-api.ts';
 
 export const RESTART_POLL_INTERVAL_MS = 1000;
@@ -70,26 +75,26 @@ export async function restartServerAction(
     ui.errorMsg = 'Enter the dashboard password to restart the server.';
     return false;
   }
-  ui.busy = true;
-  try {
-    const result = await deps.restart(password);
-    if (!result.ok) {
-      ui.errorMsg = restartErrorMessage(result);
-      return false;
+  return runExclusive(ui, async () => {
+    try {
+      const result = await deps.restart(password);
+      if (!result.ok) {
+        ui.errorMsg = restartErrorMessage(result);
+        return false;
+      }
+      ui.restarting = true;
+      const back = await waitForServerBack(deps);
+      ui.restarting = false;
+      if (!back) {
+        ui.errorMsg =
+          'The server did not answer within 60 seconds. Check the service or container logs.';
+        return false;
+      }
+      ui.notice = 'Server restarted.';
+      await onBack();
+      return true;
+    } finally {
+      ui.restarting = false;
     }
-    ui.restarting = true;
-    const back = await waitForServerBack(deps);
-    ui.restarting = false;
-    if (!back) {
-      ui.errorMsg =
-        'The server did not answer within 60 seconds. Check the service or container logs.';
-      return false;
-    }
-    ui.notice = 'Server restarted.';
-    await onBack();
-    return true;
-  } finally {
-    ui.restarting = false;
-    ui.busy = false;
-  }
+  });
 }

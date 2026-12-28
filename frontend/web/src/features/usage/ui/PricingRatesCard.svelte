@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { PricingSnapshot } from '../services/usage-api';
   import { buildPricingEntries, parsePricingDraft } from '../logic/usage-pure';
 
@@ -55,7 +56,7 @@
       <input id="pricing-output" type="number" step="0.0001" min="0" bind:value={outputRate} disabled={busy} />
     </div>
     <div class="rx-actions span-all">
-      <button class="rx-btn" type="submit" disabled={busy}>Save Rate</button>
+      <Button type="submit" disabled={busy}>Save Rate</Button>
     </div>
   </form>
 
@@ -92,17 +93,19 @@
               </td>
               <td>
                 {#if entry.overridden}
-                  <button
-                    class="rx-btn secondary small"
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     type="button"
                     disabled={busy}
                     onclick={() => void onresetRate(entry.model)}
                   >
                     Reset
-                  </button>
+                  </Button>
                 {:else}
-                  <button
-                    class="rx-btn secondary small"
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     type="button"
                     disabled={busy}
                     onclick={() => {
@@ -112,7 +115,7 @@
                     }}
                   >
                     Edit
-                  </button>
+                  </Button>
                 {/if}
               </td>
             </tr>

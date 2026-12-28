@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Database, RefreshCw, RotateCcw, Save } from '@lucide/svelte';
   import { formatUserDateTime } from '../../../lib/datetime';
+  import Button from '../../dashboard/components/Button.svelte';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
   import {
     DEFAULT_PRICING_SYNC_VALUES,
     type PricingSyncFormValues,
@@ -12,14 +14,15 @@
     initialValues: PricingSyncFormValues;
     status: PricingSyncStatus | null;
     loading: boolean;
-    busy: boolean;
-    syncing: boolean;
+    ui: ActionState;
+    /** True while a full-page action (import database, restart) runs. */
+    exclusive: boolean;
     onsave: (values: PricingSyncFormValues) => Promise<boolean>;
     onreset: () => Promise<boolean>;
     onsync: () => Promise<void>;
   }
 
-  let { initialValues, status, loading, busy, syncing, onsave, onreset, onsync }: Props = $props();
+  let { initialValues, status, loading, ui, exclusive, onsave, onreset, onsync }: Props = $props();
 
   let enabled = $state(DEFAULT_PRICING_SYNC_VALUES.pricingSyncEnabled);
   let intervalHours = $state<PricingSyncIntervalHours>(
@@ -31,7 +34,11 @@
     intervalHours = initialValues.pricingSyncIntervalHours;
   });
 
-  let isLocked = $derived(busy || syncing || Boolean(status?.running));
+  const saving = $derived(isPending(ui, 'save:pricing-sync'));
+  const syncing = $derived(isPending(ui, 'sync:pricing') || Boolean(status?.running));
+  const resetting = $derived(isPending(ui, 'reset:pricing'));
+  // One pricing action at a time inside this card. Other cards stay free.
+  let isLocked = $derived(exclusive || saving || syncing || resetting);
   let lastSyncedLabel = $derived(
     status?.lastSyncedAt ? formatUserDateTime(status.lastSyncedAt) : 'Never synced'
   );
@@ -124,28 +131,35 @@
       </div>
 
       <div class="rx-actions">
-        <button class="rx-btn" type="submit" disabled={isLocked}>
-          <Save size={15} />
-          <span>Save Sync Settings</span>
-        </button>
-        <button
-          class="rx-btn secondary"
-          type="button"
+        <Button
+          type="submit"
+          icon={Save}
+          loading={saving}
+          loadingLabel="Saving…"
+          disabled={isLocked}
+        >
+          Save Sync Settings
+        </Button>
+        <Button
+          variant="secondary"
+          icon={RefreshCw}
+          loading={syncing}
+          loadingLabel="Syncing…"
           disabled={isLocked}
           onclick={() => void onsync()}
         >
-          <RefreshCw size={15} />
-          <span>{syncing || status?.running ? 'Syncing…' : 'Sync Now'}</span>
-        </button>
-        <button
-          class="rx-btn secondary"
-          type="button"
+          Sync Now
+        </Button>
+        <Button
+          variant="secondary"
+          icon={RotateCcw}
+          loading={resetting}
+          loadingLabel="Resetting…"
           disabled={isLocked}
           onclick={() => void onreset()}
         >
-          <RotateCcw size={15} />
-          <span>Reset Defaults</span>
-        </button>
+          Reset Defaults
+        </Button>
       </div>
     </form>
   {/if}

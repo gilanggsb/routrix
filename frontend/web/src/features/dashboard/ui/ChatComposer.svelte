@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { Send, Square } from '@lucide/svelte';
 
   interface Props {
@@ -46,15 +47,15 @@
       ></textarea>
     </div>
     {#if sending}
-      <button class="rx-btn secondary composer-send-btn" type="button" onclick={onstop}>
+      <Button variant="secondary" class="composer-send-btn" type="button" onclick={onstop}>
         <Square size={15} />
         <span>Stop</span>
-      </button>
+      </Button>
     {:else}
-      <button class="rx-btn composer-send-btn" type="submit" {disabled}>
+      <Button class="composer-send-btn" type="submit" {disabled}>
         <Send size={15} />
         <span>Send Chat</span>
-      </button>
+      </Button>
     {/if}
   </div>
 </form>

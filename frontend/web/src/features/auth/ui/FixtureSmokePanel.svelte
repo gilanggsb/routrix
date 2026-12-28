@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { onMount } from 'svelte';
   import { runFixtureSmoke, type FixtureState } from '../logic/fixture';
   import './FixtureSmokePanel.css';
@@ -22,7 +23,7 @@
     <p class="eyebrow">E2E fixture only</p>
     <h1>Dashboard fixture smoke</h1>
     <p>This separately labeled page is compiled only for compatibility testing and never represents production authentication.</p>
-    <button onclick={run} disabled={!hydrated || fixtureState === 'submitting'}>Run synthetic fixture</button>
+    <Button unstyled onclick={run} disabled={!hydrated || fixtureState === 'submitting'}>Run synthetic fixture</Button>
     <div role="status">
       {#if fixtureState === 'synthetic'}Synthetic response confirmed. No provider was contacted.
       {:else if fixtureState === 'denied'}Fixture access denied.

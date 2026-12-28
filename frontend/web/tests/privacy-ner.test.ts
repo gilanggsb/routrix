@@ -5,6 +5,7 @@ import {
   downloadProgress,
   formatNerBytes,
   isNerPollingState,
+  nerDownloadLabel,
   NER_DEFAULT_LICENSE,
   NER_DEFAULT_MODEL,
   formatIdleMinutes,
@@ -21,6 +22,7 @@ import {
 import {
   formatThresholdInput,
   parseThreshold,
+  shouldResetThresholdDrafts,
   thresholdsChanged,
   validateNerThresholds
 } from '../src/features/privacy/logic/ner-thresholds.ts';
@@ -233,5 +235,35 @@ describe('ner threshold validation and policy round-trip', () => {
     assert.equal(formatIdleMinutes(1), '1 minute');
     assert.equal(formatIdleMinutes(15), '15 minutes');
     assert.ok(/Freed after 1 minute idle\./.test(nerExpectedRam(1)));
+  });
+});
+
+describe('ner download label', () => {
+  it('shows a start label before the status reports a download', () => {
+    assert.equal(nerDownloadLabel(null), 'Starting download…');
+  });
+
+  it('shows percent while downloading and a verify label after', () => {
+    const base = { model: '', license: '', version: '' } as never;
+    const downloading = { ...(base as object), state: 'downloading', bytes: 50, total: 200 } as never;
+    const verifying = { ...(base as object), state: 'verifying' } as never;
+    assert.equal(nerDownloadLabel(downloading), 'Downloading… 25%');
+    assert.equal(nerDownloadLabel(verifying), 'Verifying…');
+  });
+});
+
+describe('ner threshold draft reset rule', () => {
+  const a = { person: 0.5, address: 0.3 };
+  it('resets on first sight', () => {
+    assert.equal(shouldResetThresholdDrafts(null, a, false), true);
+  });
+  it('does not reset when the saved numbers are unchanged', () => {
+    assert.equal(shouldResetThresholdDrafts(a, { ...a }, false), false);
+    assert.equal(shouldResetThresholdDrafts(a, { ...a }, true), false);
+  });
+  it('resets on a changed saved value only when not dirty', () => {
+    const b = { person: 0.6, address: 0.3 };
+    assert.equal(shouldResetThresholdDrafts(a, b, false), true);
+    assert.equal(shouldResetThresholdDrafts(a, b, true), false);
   });
 });

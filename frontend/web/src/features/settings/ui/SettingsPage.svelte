@@ -4,6 +4,7 @@
   import ChangePasswordForm from '../../auth/ui/ChangePasswordForm.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import { isPending } from '../../dashboard/logic/action-runner';
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
   import PrivacyLinkCard from './PrivacyLinkCard.svelte';
@@ -14,7 +15,8 @@
   import './SettingsPage.css';
 
   const state = new SettingsState();
-  let busy = $derived(state.ui.busy || state.backupUi.busy);
+  // Only full-page actions (import database, restart) lock the whole page.
+  let exclusive = $derived(state.backupUi.exclusive || state.restartUi.exclusive);
   let toastError = $derived(state.ui.errorMsg);
 
   function dismissError() {
@@ -31,13 +33,17 @@
 <div class="settings-page">
   <StatusBanner notice={state.ui.notice} />
   <ErrorToast message={toastError} ondismiss={dismissError} />
+  {#if state.exclusiveLabel}
+    <div class="rx-banner" role="status" aria-live="polite">{state.exclusiveLabel}</div>
+  {/if}
   <SettingsConfigCard
     requireLogin={state.requireLogin}
     mitmSudoConfigured={state.mitmSudoConfigured}
     initialValues={state.settingsForm}
     settingsJsonText={state.settingsJsonText}
     loading={state.loading}
-    {busy}
+    ui={state.ui}
+    {exclusive}
     onsave={state.saveSettings}
   />
   <MonitoringRetentionCard
@@ -45,7 +51,8 @@
     status={state.monitoringStatus}
     statusError={state.monitoringError}
     loading={state.loading}
-    {busy}
+    ui={state.ui}
+    {exclusive}
     onrefresh={state.refreshMonitoring}
     onsave={state.saveMonitoringRetention}
     onclear={state.clearMonitoring}
@@ -55,8 +62,8 @@
     initialValues={state.pricingSyncForm}
     status={state.pricingSyncStatus}
     loading={state.loading}
-    {busy}
-    syncing={state.syncingPricing}
+    ui={state.ui}
+    {exclusive}
     onsave={state.savePricingSync}
     onreset={state.resetPricingSyncDefaults}
     onsync={state.syncPricingNow}
@@ -76,7 +83,9 @@
     <ChangePasswordForm />
   </section>
   <DatabaseRecoveryCard
-    {busy}
+    exporting={isPending(state.backupUi, 'export:db')}
+    importing={state.backupUi.exclusive}
+    {exclusive}
     modalError={state.backupUi.errorMsg}
     modalNotice={state.backupUi.notice}
     exportSummary={state.exportSummary}
@@ -88,5 +97,5 @@
     onimport={state.importDatabase}
     onloadfile={state.loadFile}
   />
-  <ServerRestartCard onrestarted={state.loadSettings} />
+  <ServerRestartCard ui={state.restartUi} {exclusive} onrestarted={state.loadSettings} />
 </div>

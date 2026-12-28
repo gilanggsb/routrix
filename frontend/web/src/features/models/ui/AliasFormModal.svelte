@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Search } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import { buildModelPickerCatalog, type ModelPickerGroup } from '../../dashboard/logic/model-picker';
@@ -9,12 +10,13 @@
   interface Props {
     open: boolean;
     editing: AliasEntry | null;
-    busy: boolean;
+    /** This form's own save runs. Locks the form and the dialog close. */
+    saving: boolean;
     onsubmitAlias: (editingAlias: string | null, alias: string, target: string) => Promise<boolean>;
     onclose: () => void;
   }
 
-  let { open, editing, busy, onsubmitAlias, onclose }: Props = $props();
+  let { open, editing, saving, onsubmitAlias, onclose }: Props = $props();
 
   let aliasName = $state('');
   let targetModel = $state('');
@@ -32,7 +34,7 @@
   });
 
   let validationError = $derived(touched ? validateAliasDraft(aliasName, targetModel) : '');
-  let canSubmit = $derived(!validateAliasDraft(aliasName, targetModel) && !busy);
+  let canSubmit = $derived(!validateAliasDraft(aliasName, targetModel) && !saving);
 
   async function openTargetPicker() {
     showPicker = true;
@@ -45,12 +47,17 @@
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
     touched = true;
-    if (validateAliasDraft(aliasName, targetModel) || busy) return;
+    if (validateAliasDraft(aliasName, targetModel) || saving) return;
     await onsubmitAlias(editing?.alias ?? null, aliasName.trim(), targetModel.trim());
   }
 </script>
 
-<ModalDialog {open} title={editing ? 'Edit Model Alias' : 'Create Model Alias'} {onclose}>
+<ModalDialog
+  {open}
+  title={editing ? 'Edit Model Alias' : 'Create Model Alias'}
+  {onclose}
+  closeDisabled={saving}
+>
   <form class="combo-modal-form" onsubmit={handleSubmit}>
     <div class="rx-field">
       <label for="alias-name">Alias Name</label>
@@ -76,15 +83,16 @@
           oninput={() => (touched = true)}
           required
         />
-        <button
-          type="button"
-          class="rx-btn secondary small"
-          disabled={busy}
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={Search}
+          loading={loadingCatalog}
+          disabled={saving}
           onclick={() => void openTargetPicker()}
         >
-          <Search size={14} />
-          <span>Choose Model</span>
-        </button>
+          Choose Model
+        </Button>
       </div>
       {#if validationError}
         <span class="combo-field-error">{validationError}</span>
@@ -94,10 +102,10 @@
     </div>
 
     <div class="rx-modal-actions">
-      <button type="button" class="rx-btn secondary" onclick={onclose}>Cancel</button>
-      <button type="submit" class="rx-btn" disabled={!canSubmit}>
+      <Button variant="secondary" disabled={saving} onclick={onclose}>Cancel</Button>
+      <Button type="submit" loading={saving} loadingLabel="Saving…" disabled={!canSubmit}>
         {editing ? 'Save Alias' : 'Create Alias'}
-      </button>
+      </Button>
     </div>
   </form>
 </ModalDialog>
@@ -108,7 +116,7 @@
   groups={pickerGroups}
   selectedEntries={targetModel.trim() ? [targetModel.trim()] : []}
   {loadingCatalog}
-  {busy}
+  busy={saving}
   singleSelect={true}
   customPatternPlaceholder="Enter target model ID (e.g. weize/wz/gpt-6-luna)"
   ontoggleEntry={(entry) => {

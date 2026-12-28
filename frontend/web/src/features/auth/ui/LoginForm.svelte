@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { onMount } from 'svelte';
   import { initialLoginState, submitLogin, type LoginState } from '../logic/login';
   import { DEFAULT_PASSWORD } from '../logic/password';
@@ -38,9 +39,9 @@
     {#if showDefaultHint}
       <span class="login-hint">default: <code>{DEFAULT_PASSWORD}</code></span>
     {/if}
-    <button type="submit" disabled={loginState === 'checking' || loginState === 'submitting'}>
+    <Button unstyled type="submit" disabled={loginState === 'checking' || loginState === 'submitting'}>
       {loginState === 'submitting' ? 'Signing in…' : 'Sign in'}
-    </button>
+    </Button>
   </form>
 
   <div class="status" role="status" aria-live="polite">

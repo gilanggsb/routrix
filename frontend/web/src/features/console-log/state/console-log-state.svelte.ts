@@ -1,5 +1,6 @@
 import { formatApiError } from '../../../lib/api-client';
-import { createActionState, runApiAction } from '../../dashboard/logic/action-runner';
+import { createActionState } from '../../dashboard/logic/action-runner';
+import { clearConsoleLogAction, isClearingLog } from '../logic/console-log-actions';
 import {
   addDropped,
   emptyLogBuffer,
@@ -29,7 +30,7 @@ import {
   countPendingRequests,
   levelFromQuery
 } from '../logic/console-log-page';
-import { clearConsoleLogs, fetchConsoleLogs, subscribeConsoleLogs } from '../services/console-log-api';
+import { fetchConsoleLogs, subscribeConsoleLogs } from '../services/console-log-api';
 
 export type ConsoleLogTab = 'requests' | 'system';
 
@@ -172,16 +173,13 @@ export class ConsoleLogState {
   };
 
   cancelClear = (): void => {
-    if (!this.ui.busy) this.confirmingClear = false;
+    if (!isClearingLog(this.ui)) this.confirmingClear = false;
   };
 
   clear = async (): Promise<void> => {
-    await runApiAction(this.ui, () => clearConsoleLogs(), {
-      successNotice: 'Console log cleared.',
-      onSuccess: () => {
-        this.buffer = emptyLogBuffer();
-        this.selectRequest(null);
-      }
+    await clearConsoleLogAction(this.ui, () => {
+      this.buffer = emptyLogBuffer();
+      this.selectRequest(null);
     });
     this.confirmingClear = false;
   };

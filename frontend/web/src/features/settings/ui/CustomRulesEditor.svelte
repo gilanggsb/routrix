@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { Plus } from '@lucide/svelte';
   import CustomRuleForm from './CustomRuleForm.svelte';
   import CustomRulesIo from './CustomRulesIo.svelte';
@@ -115,15 +116,14 @@
           bind:errors={importErrors}
           bind:notice={importNotice}
         >
-          <button
-            class="rx-btn small"
-            type="button"
+          <Button
+            size="sm"
+            icon={Plus}
             disabled={busy || rules.length >= CUSTOM_RULE_LIMITS.maxRules}
             onclick={openAdd}
           >
-            <Plus size={14} />
-            <span>Add rule</span>
-          </button>
+            Add rule
+          </Button>
         </CustomRulesIo>
       </div>
     {/snippet}

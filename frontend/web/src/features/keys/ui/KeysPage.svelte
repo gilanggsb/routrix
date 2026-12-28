@@ -2,11 +2,12 @@
   import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { KeyRound, Plus } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import { parseAllowList } from '../logic/keys';
+  import { isKeyLocked, parseAllowList } from '../logic/keys';
   import { KeysState } from '../state/keys-state.svelte';
   import ApiEndpointCard from './ApiEndpointCard.svelte';
   import ApiKeyLimitsModal from './ApiKeyLimitsModal.svelte';
@@ -69,15 +70,9 @@
         <KeyRound size={18} class="keys-header-icon" />
         <h2 id="api-keys-heading">API Keys</h2>
       </div>
-      <button
-        type="button"
-        class="rx-btn small"
-        disabled={keysState.ui.busy}
-        onclick={() => (keysState.showCreateModal = true)}
-      >
-        <Plus size={15} />
-        <span>Create Key</span>
-      </button>
+      <Button size="sm" icon={Plus} onclick={() => (keysState.showCreateModal = true)}>
+        Create Key
+      </Button>
     </div>
 
     <div class="require-key-row">
@@ -100,22 +95,16 @@
         </div>
         <p class="keys-empty-title">No API keys yet</p>
         <p class="rx-muted">Create your first API key to get started</p>
-        <button
-          type="button"
-          class="rx-btn small"
-          disabled={keysState.ui.busy}
-          onclick={() => (keysState.showCreateModal = true)}
-        >
-          <Plus size={15} />
-          <span>Create Key</span>
-        </button>
+        <Button size="sm" icon={Plus} onclick={() => (keysState.showCreateModal = true)}>
+          Create Key
+        </Button>
       </div>
     {:else}
       <div class="key-rows-list">
         {#each keysState.apiKeys as item (item.id)}
           <ApiKeyRow
             apiKey={item}
-            busy={keysState.ui.busy}
+            ui={keysState.ui}
             ontoggleActive={(k, next) => void keysState.toggleActive(k, next)}
             ontoggleRestrict={(k, next) => void keysState.toggleRestrict(k, next)}
             onopenAccessPicker={(k) => void keysState.openAccessPicker(k)}
@@ -130,7 +119,7 @@
 
   <CreateKeyModal
     open={keysState.showCreateModal}
-    busy={keysState.ui.busy}
+    saving={keysState.creating}
     oncreate={keysState.createKey}
     onclose={() => (keysState.showCreateModal = false)}
   />
@@ -146,7 +135,7 @@
     groups={keysState.accessCatalogGroups}
     selectedEntries={keysState.accessPickerKey ? parseAllowList(keysState.accessPickerKey.accessAllow) : []}
     loadingCatalog={keysState.loadingCatalog}
-    busy={keysState.ui.busy}
+    busy={keysState.accessPickerKeyId !== null && isKeyLocked(keysState.ui, keysState.accessPickerKeyId)}
     customPatternPlaceholder="Add wildcard or custom pattern (e.g. openai/*)"
     ontoggleEntry={(entry) => void keysState.toggleAllowEntry(entry)}
     onselectBatch={(entries) => void keysState.selectBatch(entries)}
@@ -157,7 +146,7 @@
   <ApiKeyLimitsModal
     apiKey={keysState.limitsModalKey}
     globalPrivacy={keysState.globalPrivacy}
-    busy={keysState.ui.busy}
+    saving={keysState.limitsSaving}
     onsave={keysState.saveLimits}
     onclose={() => (keysState.limitsModalKeyId = null)}
   />

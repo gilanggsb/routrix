@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { onMount } from 'svelte';
   import { ChevronDown, ChevronRight, Plus } from '@lucide/svelte';
   import type { DashboardState } from '../../auth/logic/session';
@@ -43,15 +44,15 @@
     </div>
 
     <div class="playground-topbar-actions">
-      <button
-        class="rx-btn secondary small"
+      <Button
+        variant="secondary" size="sm"
         type="button"
         onclick={state.clearConversation}
         disabled={state.sending}
       >
         <Plus size={14} />
         <span>New Chat</span>
-      </button>
+      </Button>
     </div>
   </div>
 
@@ -128,7 +129,8 @@
     {/if}
 
     <div class="playground-subcontrols">
-      <button
+      <Button
+        unstyled
         type="button"
         class="system-prompt-toggle"
         aria-expanded={state.showSystemPrompt}
@@ -144,7 +146,7 @@
         {#if state.systemPrompt.trim()}
           <span class="rx-badge ok">active</span>
         {/if}
-      </button>
+      </Button>
 
       <label class="stream-toggle">
         <input id="chat-stream" type="checkbox" bind:checked={state.streamEnabled} disabled={state.sending} />

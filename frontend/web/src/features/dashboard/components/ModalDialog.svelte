@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   import type { Snippet } from 'svelte';
   import { X } from '@lucide/svelte';
 
@@ -7,20 +8,22 @@
     title: string;
     size?: 'md' | 'lg';
     onclose: () => void;
+    /** Block Esc, backdrop click, and the header X while true. Pass the same flag that disables the dialog's Cancel button. */
+    closeDisabled?: boolean;
     children: Snippet;
   }
 
-  let { open, title, size = 'md', onclose, children }: Props = $props();
+  let { open, title, size = 'md', onclose, closeDisabled = false, children }: Props = $props();
 
   function handleKeydown(event: KeyboardEvent) {
     if (open && event.key === 'Escape') {
       event.preventDefault();
-      onclose();
+      if (!closeDisabled) onclose();
     }
   }
 
   function handleBackdropClick(event: MouseEvent) {
-    if (event.target === event.currentTarget) {
+    if (event.target === event.currentTarget && !closeDisabled) {
       onclose();
     }
   }
@@ -39,9 +42,16 @@
     >
       <div class="rx-modal-header">
         <h2>{title}</h2>
-        <button type="button" class="rx-icon-btn" aria-label="Close modal" onclick={onclose}>
+        <Button
+          unstyled
+          type="button"
+          class="rx-icon-btn"
+          aria-label="Close modal"
+          disabled={closeDisabled}
+          onclick={onclose}
+        >
           <X size={18} />
-        </button>
+        </Button>
       </div>
       <div class="rx-modal-body">
         {@render children()}

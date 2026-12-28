@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { tick } from 'svelte';
   import { X } from '@lucide/svelte';
 
@@ -95,20 +96,21 @@
       <p class="rx-error-toast-message" id={messageId}>{trimmedMessage}</p>
     </div>
 
-    <button
+    <Button
+      unstyled
       type="button"
       class="rx-error-toast-close"
       aria-label="Dismiss error"
       onclick={handleDismiss}
     >
       <X size={18} aria-hidden="true" />
-    </button>
+    </Button>
 
     {#if hasAction}
       <div class="rx-error-toast-actions">
-        <button type="button" class="rx-btn secondary" onclick={handleAction}>
+        <Button type="button" variant="secondary" onclick={handleAction}>
           {trimmedActionLabel}
-        </button>
+        </Button>
       </div>
     {/if}
   </aside>

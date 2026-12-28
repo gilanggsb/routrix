@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { Activity, FileText } from '@lucide/svelte';
@@ -130,23 +131,23 @@
 
   <div class="usage-toolbar">
     <div class="usage-segmented" role="tablist" aria-label="Usage views">
-      <button
+      <Button
+        unstyled
         type="button"
         role="tab"
         aria-selected={usageState.activeTab === 'overview'}
-        class="usage-seg-btn"
-        class:active={usageState.activeTab === 'overview'}
+        class={`usage-seg-btn${usageState.activeTab === 'overview' ? ' active' : ''}`}
         onclick={() => { usageState.activeTab = 'overview'; }}
       >
         <Activity size={15} />
         <span>Overview</span>
-      </button>
-      <button
+      </Button>
+      <Button
+        unstyled
         type="button"
         role="tab"
         aria-selected={usageState.activeTab === 'details'}
-        class="usage-seg-btn"
-        class:active={usageState.activeTab === 'details'}
+        class={`usage-seg-btn${usageState.activeTab === 'details' ? ' active' : ''}`}
         onclick={() => { usageState.activeTab = 'details'; }}
       >
         <FileText size={15} />
@@ -154,20 +155,20 @@
         {#if usageState.detailsPagination}
           <span class="usage-tab-badge">{usageState.detailsPagination.total}</span>
         {/if}
-      </button>
+      </Button>
     </div>
 
     <div class="usage-segmented small" role="group" aria-label="Usage period">
       {#each USAGE_PERIOD_OPTIONS as opt}
-        <button
+        <Button
+          unstyled
           type="button"
           aria-pressed={usageState.period === opt.value}
-          class="usage-seg-btn"
-          class:active={usageState.period === opt.value}
+          class={`usage-seg-btn${usageState.period === opt.value ? ' active' : ''}`}
           onclick={() => usageState.selectPeriod(opt.value)}
         >
           {opt.label}
-        </button>
+        </Button>
       {/each}
     </div>
   </div>

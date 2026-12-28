@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   import { Check, Copy } from '@lucide/svelte';
 
   interface Props {
@@ -43,9 +44,9 @@
 </script>
 
 {#if text}
-  <button
+  <Button
     type="button"
-    class="rx-btn secondary"
+    variant="secondary"
     aria-label={ariaLabel}
     title={copied ? copiedTitle : title}
     onclick={() => void handleCopy()}
@@ -57,12 +58,12 @@
       <Copy size={16} />
       <span>{text}</span>
     {/if}
-  </button>
+  </Button>
 {:else}
-  <button
+  <Button
+    unstyled
     type="button"
-    class="rx-icon-btn"
-    class:small={size === 'sm'}
+    class={`rx-icon-btn${size === 'sm' ? ' small' : ''}`}
     title={copied ? copiedTitle : title}
     aria-label={ariaLabel}
     onclick={() => void handleCopy()}
@@ -72,5 +73,5 @@
     {:else}
       <Copy size={size === 'sm' ? 14 : 16} />
     {/if}
-  </button>
+  </Button>
 {/if}
