@@ -1,16 +1,23 @@
 <script lang="ts">
-  import type { ProviderCardItem } from '../logic/providers-pure';
-  import PillToggle from '../../dashboard/components/PillToggle.svelte';
+  import { ChevronRight, CircleAlert } from '@lucide/svelte';
+  import {
+    providerHostLabel,
+    providerProblem,
+    type ConnectionTestResults,
+    type ProviderCardItem
+  } from '../logic/providers-pure';
   import ProviderIcon from './ProviderIcon.svelte';
 
   interface Props {
     card: ProviderCardItem;
-    busy?: boolean;
+    modelCount: number;
+    testResults: ConnectionTestResults;
     onopen: (id: string) => void;
-    ontoggleProvider: (card: ProviderCardItem, nextActive: boolean) => void;
   }
 
-  let { card, busy = false, onopen, ontoggleProvider }: Props = $props();
+  let { card, modelCount, testResults, onopen }: Props = $props();
+
+  let problem = $derived(providerProblem(card, testResults));
 
   function handleNavigate(event: MouseEvent) {
     event.preventDefault();
@@ -20,44 +27,32 @@
 
 <a
   href={`/dashboard/providers?provider=${encodeURIComponent(card.id)}`}
-  class="provider-card rx-card"
-  class:is-disabled={card.stats.allDisabled}
+  class="provider-row"
   onclick={handleNavigate}
   data-provider-card={card.id}
 >
-  <div class="provider-card-main">
-    <div class="provider-card-identity">
-      <ProviderIcon
-        providerId={card.iconId}
-        alt={card.name}
-        shortCode={card.shortCode}
-        color={card.color}
-        custom={card.kind === 'custom'}
-      />
-      <div class="provider-card-meta">
-        <h3>{card.name}</h3>
-        <div class="provider-card-status">
-          {#if card.stats.allDisabled}
-            <span class="rx-badge off">Disabled</span>
-          {:else if card.stats.connectedCount > 0}
-            <span class="rx-badge ok">{card.stats.connectedCount} Connected</span>
-          {:else}
-            <span class="rx-muted">No connections</span>
-          {/if}
-          <span class="rx-badge">{card.badgeLabel}</span>
-        </div>
-      </div>
-    </div>
-
-    {#if card.stats.totalCount > 0}
-      <div class="provider-card-toggle">
-        <PillToggle
-          checked={!card.stats.allDisabled}
-          disabled={busy}
-          label={card.stats.allDisabled ? `Enable ${card.name}` : `Disable ${card.name}`}
-          ontoggle={(next) => ontoggleProvider(card, next)}
-        />
-      </div>
+  <ProviderIcon
+    providerId={card.iconId}
+    alt=""
+    shortCode={card.shortCode}
+    color={card.color}
+    custom={card.kind === 'custom'}
+  />
+  <span class="provider-row-name">
+    <strong title={card.name}>{card.name}</strong>
+    <span class="provider-row-host rx-mono">{providerHostLabel(card)}</span>
+  </span>
+  <span class="provider-row-conns">
+    {card.stats.totalCount} connection{card.stats.totalCount === 1 ? '' : 's'}
+  </span>
+  <span class="provider-row-status">
+    {#if problem}
+      <span class="rx-badge problem-badge {problem.tone}">
+        <CircleAlert size={12} aria-hidden="true" />
+        {problem.text}
+      </span>
     {/if}
-  </div>
+  </span>
+  <span class="provider-row-models">{modelCount} model{modelCount === 1 ? '' : 's'}</span>
+  <ChevronRight size={16} class="provider-row-chevron" aria-hidden="true" />
 </a>

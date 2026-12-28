@@ -115,7 +115,11 @@ import {
   parseFetchedModelIds,
   resolveBaseUrlForProviderChange,
   resolveProviderModelPrefix,
-  summarizeProviderStats
+  summarizeProviderStats,
+  connectionMeta,
+  connectionStatus,
+  providerHostLabel,
+  providerProblem
 } from '../src/features/providers/logic/providers-pure.ts';
 import {
   buildApiKeyPayload,
@@ -2274,5 +2278,53 @@ describe('provider writes that need the dashboard password', () => {
       assert.equal(await saveConnectionAction(ui, 'c1', connection, async () => {}), null);
       assert.equal(ui.errorMsg, 'forbidden');
     });
+  });
+});
+
+describe('providers list and connection rows', () => {
+  const conn = (id: string, isActive = true, data: Record<string, unknown> = {}) =>
+    ({ id, isActive, data }) as never;
+
+  it('shows a connection as healthy only after a passed test', () => {
+    assert.deepEqual(connectionStatus(true), { tone: 'idle', text: 'Not tested' });
+    assert.deepEqual(connectionStatus(true, { ok: true, message: '' }), { tone: 'ok', text: 'Healthy' });
+    assert.deepEqual(
+      connectionStatus(true, { ok: false, message: 'Connection "A" check failed (HTTP 401).' }),
+      { tone: 'err', text: 'Check failed (HTTP 401)' }
+    );
+    assert.equal(connectionStatus(false, { ok: true, message: '' }).text, 'Paused');
+  });
+
+  it('notes custom headers and a proxy', () => {
+    assert.deepEqual(connectionMeta({}), []);
+    assert.deepEqual(
+      connectionMeta({ proxyUrl: 'http://p', headers: [{ name: 'x-a', value: '1' }] }),
+      ['1 header', 'Proxy']
+    );
+  });
+
+  it('marks a provider only when something is wrong', () => {
+    const card = (connections: never[], totalCount: number, allDisabled = false) => ({
+      connections,
+      stats: { totalCount, allDisabled, connectedCount: 0, disabledCount: 0 }
+    });
+    const failed = { a: { ok: false, message: 'x' } };
+    assert.equal(providerProblem(card([conn('a')], 1), {}), null);
+    assert.deepEqual(providerProblem(card([conn('a')], 1), failed), { tone: 'err', text: '1 error' });
+    assert.equal(providerProblem(card([], 0), {})?.text, 'Setup needed');
+    assert.equal(providerProblem(card([conn('a', false)], 1, true), failed)?.text, 'Paused');
+  });
+
+  it('labels a provider row with its host or node prefix', () => {
+    const base = { kind: 'builtin' as const, prefix: '', defaultBaseUrl: 'https://api.openai.com/v1' };
+    assert.equal(providerHostLabel({ ...base, connections: [] }), 'api.openai.com');
+    assert.equal(
+      providerHostLabel({ ...base, connections: [conn('a', true, { baseUrl: 'http://gw:8080/v1' })] }),
+      'gw:8080'
+    );
+    assert.equal(
+      providerHostLabel({ ...base, kind: 'custom', prefix: 'vllm', connections: [] }),
+      'node · vllm/'
+    );
   });
 });

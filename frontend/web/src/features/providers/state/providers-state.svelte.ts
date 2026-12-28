@@ -24,6 +24,7 @@ import {
   testProviderModelAction,
   toggleConnectionActiveAction,
   toggleProviderActiveAction,
+  type ConnectionTestResult,
   type ProviderCardItem,
   type ProviderModelRow,
   type ReauthStep
@@ -45,12 +46,16 @@ export class ProvidersState {
   loading = $state(true);
   ui = $state(createActionState());
   showAllApiKey = $state(false);
+  /** Last test result per connection id. Kept for this page session only. */
+  testResults = $state<Record<string, ConnectionTestResult>>({});
 
   toggleShowAllApiKey = (): void => {
     this.showAllApiKey = !this.showAllApiKey;
   };
 
   showConnectionModal = $state(false);
+  /** The add drawer picks a provider first. Editing shows the details only. */
+  connectionStep = $state<'pick' | 'details'>('details');
   editingConn = $state<ProviderConnection | null>(null);
   connectionDefaultProvider = $state<string | undefined>(undefined);
   connectionDefaultBaseUrl = $state<string | undefined>(undefined);
@@ -145,6 +150,7 @@ export class ProvidersState {
     this.editingConn = null;
     this.connectionDefaultProvider = card?.id;
     this.connectionDefaultBaseUrl = card?.defaultBaseUrl;
+    this.connectionStep = card ? 'details' : 'pick';
     this.ui.errorMsg = '';
     this.showConnectionModal = true;
     void this.loadEnvVars();
@@ -154,9 +160,21 @@ export class ProvidersState {
     this.editingConn = conn;
     this.connectionDefaultProvider = conn.provider;
     this.connectionDefaultBaseUrl = undefined;
+    this.connectionStep = 'details';
     this.ui.errorMsg = '';
     this.showConnectionModal = true;
     void this.loadEnvVars();
+  };
+
+  pickConnectionProvider = (card: ProviderCardItem): void => {
+    this.connectionDefaultProvider = card.id;
+    this.connectionDefaultBaseUrl = card.defaultBaseUrl;
+    this.connectionStep = 'details';
+  };
+
+  backToProviderPick = (): void => {
+    this.ui.errorMsg = '';
+    this.connectionStep = 'pick';
   };
 
   closeConnectionModal = (): void => {
@@ -190,11 +208,14 @@ export class ProvidersState {
     payload: ProviderConnectionPayload,
     reauthPassword: string
   ): Promise<ReauthStep | null> => {
+    const editingId = this.editingConn?.id ?? null;
     return saveConnectionAction(
       this.ui,
-      this.editingConn?.id ?? null,
+      editingId,
       payload,
       async () => {
+        // The old test result does not describe the new settings.
+        if (editingId) delete this.testResults[editingId];
         this.closeConnectionModal();
         await this.loadAll();
       },
@@ -230,14 +251,17 @@ export class ProvidersState {
   };
 
   testConnection = async (id: string, name?: string): Promise<void> => {
-    await testConnectionAction(this.ui, id, name);
+    const res = await testConnectionAction(this.ui, id, name);
+    this.testResults[id] = { ok: res.ok, message: res.errorMsg };
   };
 
   testAllConnections = async (
     providerId: string,
     connections: ProviderConnection[]
   ): Promise<void> => {
-    await testAllConnectionsAction(this.ui, providerId, connections);
+    await testAllConnectionsAction(this.ui, providerId, connections, (id, result) => {
+      this.testResults[id] = result;
+    });
   };
 
   toggleConnectionActive = async (conn: ProviderConnection, next: boolean): Promise<void> => {

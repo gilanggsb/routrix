@@ -370,3 +370,27 @@ describe('connection custom headers', () => {
     assert.deepEqual(sent, [null, 'pw', null, 'pw']);
   });
 });
+
+describe('test all connections results', () => {
+  it('reports each active connection', async () => {
+    const original = globalThis.fetch;
+    const results: Array<[string, boolean]> = [];
+    let calls = 0;
+    globalThis.fetch = async (input) => {
+      if (String(input).includes('csrf')) return Response.json({ csrfToken: 't' });
+      calls += 1;
+      return Response.json({ valid: calls === 1, status: calls === 1 ? 200 : 401 });
+    };
+    try {
+      await testAllConnectionsAction(
+        createActionState(),
+        'openai',
+        [connection('a', 1), connection('b', 2)],
+        (id, result) => results.push([id, result.ok])
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual(results, [['a', true], ['b', false]]);
+  });
+});

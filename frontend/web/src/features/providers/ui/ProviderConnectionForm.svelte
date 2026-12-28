@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Activity } from '@lucide/svelte';
+  import { Activity, ChevronDown } from '@lucide/svelte';
+  import { tick } from 'svelte';
   import type { ProviderConnection } from '../../../lib/api-client';
   import Button from '../../dashboard/components/Button.svelte';
   import { createActionState, isPending } from '../../dashboard/logic/action-runner';
@@ -10,11 +11,13 @@
     buildConnectionPayload,
     connectionDraftFromModel,
     headerRowError,
-    resolveBaseUrlForProviderChange
+    resolveBaseUrlForProviderChange,
+    type ProviderCardItem
   } from '../logic/providers-pure';
   import type { EnvVar } from '../services/env-api';
   import type { ProviderConnectionPayload } from '../services/providers-api';
   import HeadersEditor from './HeadersEditor.svelte';
+  import ProviderIcon from './ProviderIcon.svelte';
   import ReauthPasswordField from './ReauthPasswordField.svelte';
 
   interface ProviderOption {
@@ -34,6 +37,11 @@
     envVars: EnvVar[];
     envLoading: boolean;
     envLoadError: string;
+    oncreateVariable: () => void;
+    /** Add flow: returns to the provider step. */
+    onback: () => void;
+    /** Add flow: the picked provider with its icon. */
+    pickedCard?: ProviderCardItem | null;
     onsubmitConnection: (
       payload: ProviderConnectionPayload,
       reauthPassword: string
@@ -55,6 +63,9 @@
     envVars,
     envLoading,
     envLoadError,
+    oncreateVariable,
+    onback,
+    pickedCard = null,
     onsubmitConnection,
     oncancel
   }: Props = $props();
@@ -66,6 +77,12 @@
   let reauth = $state<ReauthStep | null>(null);
   let reauthPassword = $state('');
   let headersInvalid = $derived(draft.headers.some((_, i) => headerRowError(draft.headers, i)));
+  let advancedOpen = $state(false);
+
+  // A folded section must not hide why the form cannot be saved.
+  $effect(() => {
+    if (headersInvalid) advancedOpen = true;
+  });
 
   $effect(() => {
     draft = connectionDraftFromModel(editing, {
@@ -100,6 +117,12 @@
     previousProvider = nextProvider;
   }
 
+  /** Picking a provider removes the focused tile, so the add form takes the focus. */
+  function focusOnAdd(node: HTMLInputElement) {
+    // After the tick the dialog has noted which element opened it.
+    if (!editing) void tick().then(() => node.focus());
+  }
+
   let selectOptions = $derived(
     !draft.provider || providerOptions.some((opt) => opt.id === draft.provider)
       ? providerOptions
@@ -124,93 +147,146 @@
   }
 </script>
 
-<form class="rx-form-grid" onsubmit={handleSubmit}>
+{#snippet baseUrlField()}
   <div class="rx-field">
-    <label for="conn-name">Display Name</label>
-    <input id="conn-name" type="text" bind:value={draft.name} placeholder="Primary Key" required />
-  </div>
-  <div class="rx-field">
-    <label for="conn-priority">Priority</label>
-    <input id="conn-priority" type="number" bind:value={draft.priority} />
-  </div>
-  <div class="rx-field span-all">
-    <label for="conn-provider">Provider</label>
-    <select id="conn-provider" value={draft.provider} onchange={handleProviderChange}>
-      {#each selectOptions as option}
-        <option value={option.id}>{option.label}</option>
-      {/each}
-    </select>
-  </div>
-  <div class="rx-field span-all">
-    <label for="conn-base-url">Upstream Base URL</label>
+    <label for="conn-base-url">Base URL</label>
     <input id="conn-base-url" type="text" bind:value={draft.baseUrl} required />
   </div>
+{/snippet}
+
+{#snippet apiKeyField()}
   <div class="rx-field">
-    <label for="conn-proxy-url">Optional Proxy URL</label>
-    <input id="conn-proxy-url" type="text" bind:value={draft.proxyUrl} placeholder="https://proxy..." />
-  </div>
-  <div class="rx-field">
-    <label for="conn-api-key">Provider API Key</label>
+    <label for="conn-api-key">API key</label>
     <input
       id="conn-api-key"
       type="password"
+      autocomplete="new-password"
       bind:value={draft.apiKey}
       placeholder={editing ? 'Leave blank to keep existing key' : 'sk-...'}
       required={editing === null}
     />
     <span class="rx-field-hint">Stored encrypted, never echoed.</span>
   </div>
+{/snippet}
 
-  <div class="span-all">
-    <HeadersEditor
-      bind:rows={draft.headers}
-      {envVars}
-      {envLoading}
-      {envLoadError}
-      disabled={saving}
-      onleave={oncancel}
-    />
+{#snippet proxyField()}
+  <div class="rx-field">
+    <label for="conn-proxy-url">Proxy URL (optional)</label>
+    <input id="conn-proxy-url" type="text" bind:value={draft.proxyUrl} placeholder="https://proxy..." />
+  </div>
+{/snippet}
+
+{#snippet headersEditor()}
+  <HeadersEditor
+    bind:rows={draft.headers}
+    {envVars}
+    {envLoading}
+    {envLoadError}
+    disabled={saving}
+    {oncreateVariable}
+  />
+{/snippet}
+
+<form class="drawer-form" onsubmit={handleSubmit}>
+  {#if !editing}
+    <div class="picked-provider">
+      {#if pickedCard}
+        <ProviderIcon
+          providerId={pickedCard.iconId}
+          alt=""
+          shortCode={pickedCard.shortCode}
+          color={pickedCard.color}
+          custom={pickedCard.kind === 'custom'}
+        />
+      {/if}
+      <strong>{pickedCard?.name ?? draft.provider}</strong>
+      <Button variant="ghost" size="sm" disabled={saving} onclick={onback}>Change</Button>
+    </div>
+  {/if}
+
+  <div class="name-order-row">
+    <div class="rx-field">
+      <label for="conn-name">Name</label>
+      <input id="conn-name" {@attach focusOnAdd} type="text" bind:value={draft.name} placeholder="e.g. Production" required />
+    </div>
+    <div class="rx-field">
+      <label for="conn-priority">Order</label>
+      <input id="conn-priority" type="number" bind:value={draft.priority} />
+    </div>
   </div>
 
-  {#if reauth}
-    <div class="span-all">
-      <ReauthPasswordField
-        bind:value={reauthPassword}
-        reason={reauth.reason}
-        error={reauth.error}
-        disabled={saving || testing}
-      />
+  {#if editing}
+    <div class="rx-field">
+      <label for="conn-provider">Provider</label>
+      <select id="conn-provider" value={draft.provider} onchange={handleProviderChange}>
+        {#each selectOptions as option}
+          <option value={option.id}>{option.label}</option>
+        {/each}
+      </select>
     </div>
+    {@render baseUrlField()}
+    {@render apiKeyField()}
+    {@render proxyField()}
+    {@render headersEditor()}
+  {:else}
+    {@render apiKeyField()}
+    <details class="advanced-section" bind:open={advancedOpen} oninvalidcapture={() => (advancedOpen = true)}>
+      <summary>
+        <span>Advanced</span>
+        <span class="rx-field-hint">Base URL, proxy, headers</span>
+        <ChevronDown size={16} class="advanced-chevron" aria-hidden="true" />
+      </summary>
+      <div class="advanced-body">
+        {@render baseUrlField()}
+        {@render proxyField()}
+        {@render headersEditor()}
+      </div>
+    </details>
   {/if}
 
-  {#if errorMsg}
-    <div class="span-all">
-      <StatusBanner {errorMsg} />
+  <div class="test-box">
+    <div>
+      <strong>Check before saving</strong>
+      <span class="rx-field-hint">Sends one request with these settings.</span>
     </div>
-  {/if}
-
-  {#if testUi.errorMsg || testUi.notice}
-    <div class="span-all">
-      <StatusBanner errorMsg={testUi.errorMsg} notice={testUi.notice} />
-    </div>
-  {/if}
-
-  <div class="rx-actions rx-modal-actions span-all">
     <Button
       variant="secondary"
+      size="sm"
       icon={Activity}
       loading={testing}
       loadingLabel="Testing…"
       disabled={saving || headersInvalid}
       onclick={() => void handleTestConnection()}
     >
-      Test Connection
+      Run test
     </Button>
-    <div class="rx-modal-actions-right">
+  </div>
+
+  {#if testUi.errorMsg || testUi.notice}
+    <StatusBanner errorMsg={testUi.errorMsg} notice={testUi.notice} />
+  {/if}
+
+  {#if reauth}
+    <ReauthPasswordField
+      bind:value={reauthPassword}
+      reason={reauth.reason}
+      error={reauth.error}
+      disabled={saving || testing}
+    />
+  {/if}
+
+  {#if errorMsg}
+    <StatusBanner {errorMsg} />
+  {/if}
+
+  <div class="rx-drawer-footer">
+    {#if editing}
       <Button variant="secondary" disabled={saving} onclick={oncancel}>Cancel</Button>
-      <Button type="submit" loading={saving} disabled={testing || headersInvalid}>
-        {editing ? 'Save Connection' : 'Create Connection'}
-      </Button>
-    </div>
+    {:else}
+      <Button variant="secondary" disabled={saving} onclick={onback}>Back</Button>
+    {/if}
+    <Button type="submit" loading={saving} disabled={testing || headersInvalid}>
+      {editing ? 'Save' : 'Add connection'}
+    </Button>
   </div>
 </form>

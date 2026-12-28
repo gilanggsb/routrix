@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Lock, Plus, Trash2 } from '@lucide/svelte';
-  import { APP_ROUTES } from '../../../lib/routes';
   import Button from '../../dashboard/components/Button.svelte';
   import {
     MAX_CONNECTION_HEADERS,
@@ -17,21 +16,15 @@
     envLoading: boolean;
     envLoadError: string;
     disabled: boolean;
-    /** Closes the form when the user leaves for the Environment tab. */
-    onleave: () => void;
+    /** Opens the variable form on top, so the connection draft stays. */
+    oncreateVariable: () => void;
   }
 
-  let { rows = $bindable(), envVars, envLoading, envLoadError, disabled, onleave }: Props = $props();
+  let { rows = $bindable(), envVars, envLoading, envLoadError, disabled, oncreateVariable }: Props = $props();
 
-  let open = $state(false);
   let errors = $derived(rows.map((_, i) => headerRowError(rows, i)));
   let full = $derived(rows.length >= MAX_CONNECTION_HEADERS);
   let envRefs = $derived(envVars.map((item) => `{{${item.name}}}`));
-
-  // A collapsed section must not hide why the form cannot be saved.
-  $effect(() => {
-    if (errors.some(Boolean)) open = true;
-  });
 
   function addRow(secret: boolean) {
     rows.push({ name: '', value: '', secret });
@@ -41,15 +34,10 @@
   function refOptions(value: string): string[] {
     return hasHeaderRef(value) && !envRefs.includes(value) ? [value, ...envRefs] : envRefs;
   }
-
-  function leave(event: MouseEvent) {
-    if (disabled) event.preventDefault();
-    else if (!event.metaKey && !event.ctrlKey && !event.shiftKey) onleave();
-  }
 </script>
 
-<details class="headers-editor" bind:open>
-  <summary>Headers ({rows.length})</summary>
+<div class="headers-editor" role="group" aria-labelledby="headers-title">
+  <p id="headers-title" class="form-group-title">Headers ({rows.length})</p>
   <div class="headers-body">
     {#each rows as row, i}
       {@const label = `Header ${i + 1}`}
@@ -132,10 +120,17 @@
       >
         Secret header
       </Button>
-      <a href={`${APP_ROUTES.providers}?tab=environment`} onclick={leave}>Create variable</a>
+      <Button
+        unstyled
+        class="link-btn headers-create-var"
+        {disabled}
+        onclick={oncreateVariable}
+      >
+        Create variable
+      </Button>
     </div>
     {#if full}
       <span class="rx-field-hint">A connection can have up to {MAX_CONNECTION_HEADERS} headers.</span>
     {/if}
   </div>
-</details>
+</div>

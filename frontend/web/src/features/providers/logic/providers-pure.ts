@@ -721,3 +721,61 @@ export function envInUseMessage(name: string, usedBy: ReadonlyArray<{ name: stri
   const users = usedBy.map((user) => user.name).join(', ') || 'a connection';
   return `${name} is used by ${users}. Remove it there first.`;
 }
+
+/** The result of the last connection test in this page session. */
+export interface ConnectionTestResult {
+  ok: boolean;
+  message: string;
+}
+
+export type ConnectionTestResults = Readonly<Record<string, ConnectionTestResult>>;
+
+export interface ConnectionStatus {
+  tone: 'ok' | 'err' | 'off' | 'idle';
+  text: string;
+}
+
+/** The status dot of a connection row. A connection is healthy only after a test passed. */
+export function connectionStatus(isActive: boolean, result?: ConnectionTestResult): ConnectionStatus {
+  if (!isActive) return { tone: 'off', text: 'Paused' };
+  if (!result) return { tone: 'idle', text: 'Not tested' };
+  if (result.ok) return { tone: 'ok', text: 'Healthy' };
+  const code = /HTTP (\d{3})\)\.$/.exec(result.message);
+  return { tone: 'err', text: code ? `Check failed (HTTP ${code[1]})` : result.message };
+}
+
+/** Short notes for a connection row: custom headers and proxy. */
+export function connectionMeta(data: Record<string, unknown>): string[] {
+  const notes: string[] = [];
+  const count = storedHeaders(data).length;
+  if (count) notes.push(`${count} header${count === 1 ? '' : 's'}`);
+  if (typeof data.proxyUrl === 'string' && data.proxyUrl.trim()) notes.push('Proxy');
+  return notes;
+}
+
+/** The badge of a provider list row. Null when nothing is wrong. */
+export function providerProblem(
+  card: Pick<ProviderCardItem, 'connections' | 'stats'>,
+  results: ConnectionTestResults
+): { tone: 'err' | 'warn'; text: string } | null {
+  if (card.stats.totalCount === 0) return { tone: 'warn', text: 'Setup needed' };
+  if (card.stats.allDisabled) return { tone: 'warn', text: 'Paused' };
+  const errors = card.connections.filter(
+    (conn) => conn.isActive && results[conn.id]?.ok === false
+  ).length;
+  return errors ? { tone: 'err', text: `${errors} error${errors === 1 ? '' : 's'}` } : null;
+}
+
+/** The second line of a provider list row. */
+export function providerHostLabel(
+  card: Pick<ProviderCardItem, 'kind' | 'prefix' | 'defaultBaseUrl' | 'connections'>
+): string {
+  if (card.kind === 'custom' && card.prefix) return `node · ${card.prefix}/`;
+  const stored = card.connections[0]?.data.baseUrl;
+  const url = typeof stored === 'string' && stored ? stored : card.defaultBaseUrl;
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}

@@ -457,6 +457,7 @@ test.describe('T2 migrated management pages (providers, keys, models, proxy pool
         validateCalls += 1;
         return route.fulfill({ json: { valid: true, status: 200 } });
       }
+      if (pathname === '/api/provider-env') return route.fulfill({ json: [] });
       if (pathname === '/api/provider-nodes') return route.fulfill({ json: { nodes: [] } });
       if (pathname === '/api/models') return route.fulfill({ json: { aliases: {}, models: [] } });
       return route.fulfill({ status: 404, json: { error: `unexpected ${pathname}` } });
@@ -493,30 +494,35 @@ test.describe('T2 migrated management pages (providers, keys, models, proxy pool
     // Modal form error stays inline inside modal, NOT duplicated as ErrorToast.
     await page.getByRole('button', { name: 'Add Connection' }).first().click();
     await page.locator('#conn-name').fill('Bad Conn');
+    await page.locator('.rx-modal').getByText('Advanced', { exact: true }).click();
     await page.locator('#conn-base-url').fill('http://127.0.0.1:8080/v1');
     await page.locator('#conn-api-key').fill('sk-test');
-    await page.getByRole('button', { name: 'Create Connection' }).click();
+    await page.locator('.rx-modal').getByRole('button', { name: 'Add connection' }).click();
     await expect(page.locator('.rx-modal').getByRole('alert')).toContainText('Host blocked by policy');
     expect(postConnCalls).toBe(1);
     await expect(toast).toHaveCount(0);
-    await page.locator('.rx-modal').getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('.rx-modal').getByRole('button', { name: 'Close modal' }).click();
     await expect(toast).toHaveCount(0);
 
     // Mutation failure: exact 1 request -> toast -> dismiss -> identical failure reappears -> different replaces.
     const connRow = page.locator('.conn-row', { hasText: 'Primary OpenAI' });
-    await connRow.getByRole('button', { name: 'Delete' }).click();
+    const deleteConnection = async () => {
+      await connRow.getByRole('button', { name: 'More actions for Primary OpenAI' }).click();
+      await connRow.getByRole('menuitem', { name: 'Delete' }).click();
+    };
+    await deleteConnection();
     await expect(toast).toContainText('Delete failed once');
     expect(deleteCalls).toBe(1);
     await toast.locator('.rx-error-toast-close').click();
     await expect(toast).toHaveCount(0);
     expect(deleteCalls).toBe(1);
 
-    await connRow.getByRole('button', { name: 'Delete' }).click();
+    await deleteConnection();
     await expect(toast).toContainText('Delete failed once');
     expect(deleteCalls).toBe(2);
 
     deleteErr = 'Different delete error';
-    await connRow.getByRole('button', { name: 'Delete' }).click();
+    await deleteConnection();
     await expect(toast).toHaveCount(1);
     await expect(toast).toContainText('Different delete error');
     expect(deleteCalls).toBe(3);

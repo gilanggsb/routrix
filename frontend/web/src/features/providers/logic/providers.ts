@@ -35,6 +35,7 @@ import {
   parseFetchedModelIds,
   type ConnectionDraft,
   type ConnectionHeader,
+  type ConnectionTestResult,
   type ProviderModelRow
 } from './providers-pure.ts';
 
@@ -411,7 +412,8 @@ export async function deleteEnvVarAction(
 export async function testAllConnectionsAction(
   ui: ActionState,
   providerId: string,
-  connections: ReadonlyArray<ProviderConnection>
+  connections: ReadonlyArray<ProviderConnection>,
+  onResult?: (id: string, result: ConnectionTestResult) => void
 ) {
   const activeConns = connections.filter((c) => c.isActive);
   if (activeConns.length === 0) {
@@ -427,7 +429,12 @@ export async function testAllConnectionsAction(
       const failedLabels: string[] = [];
       for (const conn of activeConns) {
         const res = await validateProviderConnection(conn.id);
-        if (res.ok && res.data.valid) {
+        const ok = res.ok && res.data.valid;
+        onResult?.(conn.id, {
+          ok,
+          message: res.ok ? `Check failed (HTTP ${res.data.status}).` : formatActionError(res)
+        });
+        if (ok) {
           passed += 1;
         } else {
           failedLabels.push(formatProviderEntityName(conn.id, conn.name));

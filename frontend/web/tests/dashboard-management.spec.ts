@@ -139,31 +139,41 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page).toHaveURL(/\/dashboard\/providers\?provider=openai$/);
   await page.getByRole('button', { name: 'Add Connection' }).first().click();
 
-  // Verify modal layout: no manual ID input, aligned Proxy/API key inputs, bounded Provider select, and Test Connection button.
+  // Verify drawer layout: no manual ID input, picked provider, folded Advanced fields, and test button.
   await expect(page.locator('#conn-id')).toHaveCount(0);
-  const modalBox = await page.locator('.rx-modal').boundingBox();
-  const selectBox = await page.locator('#conn-provider').boundingBox();
+  const drawer = page.locator('.rx-modal');
+  await expect(drawer.getByRole('button', { name: 'Change' })).toBeVisible();
+  await expect(page.locator('#conn-base-url')).toBeHidden();
+  await drawer.getByText('Advanced', { exact: true }).click();
+  // The drawer slides in, so wait until it rests against the right edge.
+  await expect.poll(async () => {
+    const box = await drawer.boundingBox();
+    return box!.x + box!.width;
+  }).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const modalBox = await drawer.boundingBox();
   const proxyBox = await page.locator('#conn-proxy-url').boundingBox();
   const apiKeyBox = await page.locator('#conn-api-key').boundingBox();
-  expect(modalBox && selectBox).toBeTruthy();
-  expect(selectBox!.x + selectBox!.width).toBeLessThanOrEqual(modalBox!.x + modalBox!.width + 1);
-  expect(proxyBox && apiKeyBox).toBeTruthy();
-  expect(Math.abs(proxyBox!.y - apiKeyBox!.y)).toBeLessThanOrEqual(2);
-  expect(Math.abs(proxyBox!.height - apiKeyBox!.height)).toBeLessThanOrEqual(2);
-
+  for (const box of [proxyBox, apiKeyBox]) {
+    expect(box!.x).toBeGreaterThanOrEqual(modalBox!.x);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(modalBox!.x + modalBox!.width);
+  }
   await page.locator('#conn-name').fill('UI OpenAI');
   await page.locator('#conn-base-url').fill('http://127.0.0.1:8080/v1');
-  const testBtnBox = await page.getByRole('button', { name: 'Test Connection' }).boundingBox();
-  const createBtnBox = await page.getByRole('button', { name: 'Create Connection' }).boundingBox();
-  expect(testBtnBox && createBtnBox).toBeTruthy();
-  expect(Math.abs(testBtnBox!.y - createBtnBox!.y)).toBeLessThanOrEqual(2);
+  // Creating a variable stacks its dialog on the drawer and keeps the draft. Escape closes the top one only.
+  await drawer.getByRole('button', { name: 'Create variable' }).click();
+  const envDialog = page.getByRole('dialog', { name: 'Add variable' });
+  await expect(envDialog.locator('#env-name')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(envDialog).toHaveCount(0);
+  await expect(page.locator('#conn-name')).toHaveValue('UI OpenAI');
+  await expect(drawer.getByRole('button', { name: 'Create variable' })).toBeFocused();
 
-  await page.getByRole('button', { name: 'Test Connection' }).click();
+  await page.getByRole('button', { name: 'Run test' }).click();
   await expect(page.locator('.rx-modal').getByRole('alert')).toContainText(/Request rejected \(400\)/i);
 
   await page.locator('#conn-base-url').fill('https://93.184.216.34/v1');
   await page.locator('#conn-api-key').fill(providerSecret);
-  await page.getByRole('button', { name: 'Create Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add connection' }).click();
   const connRow = page.locator('.conn-row', { hasText: 'UI OpenAI' });
   await expect(connRow).toBeVisible();
   await expect(connRow).not.toContainText(/conn-[0-9a-f]{8}-/i);
@@ -172,9 +182,10 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
   // Partial edit of existing connection without re-entering apiKey preserves redacted secret.
-  await connRow.getByRole('button', { name: 'Edit' }).click();
+  await connRow.getByRole('button', { name: 'More actions for UI OpenAI' }).click();
+  await connRow.getByRole('menuitem', { name: 'Edit' }).click();
   await page.locator('#conn-name').fill('UI OpenAI Updated');
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   const updatedConnRow = page.locator('.conn-row', { hasText: 'UI OpenAI Updated' });
   await expect(updatedConnRow).toContainText('UI OpenAI Updated');
   await expect(updatedConnRow).toContainText('apiKey: [REDACTED]');
@@ -185,10 +196,11 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   const movedBaseUrl = 'https://93.184.216.35/v1';
   const dialog = page.getByRole('dialog');
   const reauthField = dialog.getByLabel('Dashboard Password');
-  await updatedConnRow.getByRole('button', { name: 'Edit' }).click();
+  await updatedConnRow.getByRole('button', { name: 'More actions for UI OpenAI Updated' }).click();
+  await updatedConnRow.getByRole('menuitem', { name: 'Edit' }).click();
   await page.locator('#conn-base-url').fill(movedBaseUrl);
   await expect(reauthField).toHaveCount(0);
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(reauthField).toBeFocused();
   await expect(reauthField).toHaveAttribute('autocomplete', 'current-password');
   await expect(reauthField).toHaveAccessibleDescription(/saved API key to a new address/);
@@ -201,23 +213,24 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize({ width: 1440, height: 900 });
   await reauthField.fill('wrong-password');
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByRole('alert')).toContainText('password was not accepted');
   await expect(page.locator('#conn-base-url')).toHaveValue(movedBaseUrl);
   await expect(reauthField).toHaveValue('');
   await expect(reauthField).toBeFocused();
   await reauthField.fill(password);
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
-  await updatedConnRow.getByRole('button', { name: 'Edit' }).click();
+  await updatedConnRow.getByRole('button', { name: 'More actions for UI OpenAI Updated' }).click();
+  await updatedConnRow.getByRole('menuitem', { name: 'Edit' }).click();
   await expect(page.locator('#conn-base-url')).toHaveValue(movedBaseUrl);
   await expect(reauthField).toHaveCount(0);
 
   // A save error shows inside the form, keeps the input, and is gone after Cancel.
   await page.locator('#conn-base-url').fill('https://missing.invalid/v1');
   await page.locator('#conn-api-key').fill('typed-before-error');
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByRole('alert')).toContainText('Could not find this host');
   await expect(page.getByRole('alert')).toHaveCount(1);
   await expect(page.locator('#conn-base-url')).toHaveValue('https://missing.invalid/v1');
@@ -235,7 +248,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(addedModelRow).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Back to Providers' }).click();
-  await expect(page.locator('[data-provider-card="openai"]')).toContainText('1 Connected');
+  await expect(page.locator('[data-provider-card="openai"]')).toContainText('1 connection');
 
   await page.getByRole('button', { name: 'Add OpenAI Compatible' }).click();
   await expect(page.locator('#node-id')).toHaveCount(0);

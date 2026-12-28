@@ -11,6 +11,7 @@
   import { ProvidersState } from '../state/providers-state.svelte';
   import EnvironmentView from './EnvironmentView.svelte';
   import EnvVarForm from './EnvVarForm.svelte';
+  import ProviderPicker from './ProviderPicker.svelte';
   import ProviderConnectionForm from './ProviderConnectionForm.svelte';
   import ProviderDetailView from './ProviderDetailView.svelte';
   import ProviderNodeForm from './ProviderNodeForm.svelte';
@@ -143,6 +144,8 @@
         prefix={selectedPrefix}
         modelRows={selectedModelRows}
         ui={providersState.ui}
+        testResults={providersState.testResults}
+        ontoggleProvider={(c, next) => void providersState.toggleProviderActive(c, next)}
         onback={backToGrid}
         onaddConnection={() => providersState.openAddConnectionModal(selectedCard)}
         oneditConnection={providersState.openEditConnectionModal}
@@ -214,12 +217,12 @@
       nodesOnly={activeTab === 'nodes'}
       catalog={providersState.catalog}
       loading={providersState.loading}
-      ui={providersState.ui}
+      testResults={providersState.testResults}
+      modelCount={(card) => providersState.modelRowsFor(card).length}
       showAllApiKey={providersState.showAllApiKey}
       onopenProvider={openProvider}
       onaddConnection={() => providersState.openAddConnectionModal(null)}
       onaddNode={providersState.openAddNodeModal}
-      ontoggleProvider={(c, next) => void providersState.toggleProviderActive(c, next)}
       ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
     />
     </div>
@@ -227,29 +230,53 @@
   {/if}
 
   <ModalDialog
+    placement="drawer"
     open={providersState.showConnectionModal}
-    title={providersState.editingConn
-      ? `Edit Connection (${providersState.editingConn.name})`
-      : 'Add Provider Connection'}
+    title={providersState.editingConn ? 'Edit connection' : 'Add connection'}
+    subtitle={providersState.editingConn
+      ? (providersState.findCard(providersState.editingConn.provider)?.name ??
+        providersState.editingConn.provider)
+      : ''}
     onclose={providersState.closeConnectionModal}
     closeDisabled={providersState.connectionSaving}
   >
-    <ProviderConnectionForm
-      editing={providersState.editingConn}
-      defaultProvider={providersState.connectionDefaultProvider}
-      defaultBaseUrl={providersState.connectionDefaultBaseUrl}
-      providerOptions={providersState.providerFormOptions}
-      saving={providersState.connectionSaving}
-      errorMsg={providersState.ui.errorMsg}
-      envVars={providersState.envVars}
-      envLoading={providersState.envLoading}
-      envLoadError={providersState.envLoadError}
-      onsubmitConnection={providersState.saveConnection}
-      oncancel={providersState.closeConnectionModal}
-    />
+    {#if !providersState.editingConn}
+      <ol class="drawer-steps">
+        <li aria-current={providersState.connectionStep === 'pick' ? 'step' : undefined}>1 Provider</li>
+        <li aria-current={providersState.connectionStep === 'details' ? 'step' : undefined}>2 Details</li>
+      </ol>
+    {/if}
+    {#if providersState.connectionStep === 'pick'}
+      <ProviderPicker
+        cards={providersState.allCards}
+        onpick={providersState.pickConnectionProvider}
+        onaddNode={(type) => {
+          providersState.closeConnectionModal();
+          providersState.openAddNodeModal(type);
+        }}
+      />
+    {:else}
+      <ProviderConnectionForm
+        editing={providersState.editingConn}
+        defaultProvider={providersState.connectionDefaultProvider}
+        defaultBaseUrl={providersState.connectionDefaultBaseUrl}
+        providerOptions={providersState.providerFormOptions}
+        pickedCard={providersState.findCard(providersState.connectionDefaultProvider ?? null)}
+        saving={providersState.connectionSaving}
+        errorMsg={providersState.envForm ? '' : providersState.ui.errorMsg}
+        envVars={providersState.envVars}
+        envLoading={providersState.envLoading}
+        envLoadError={providersState.envLoadError}
+        oncreateVariable={() => providersState.openEnvForm(null)}
+        onback={providersState.backToProviderPick}
+        onsubmitConnection={providersState.saveConnection}
+        oncancel={providersState.closeConnectionModal}
+      />
+    {/if}
   </ModalDialog>
 
   <ModalDialog
+    placement="drawer"
     open={providersState.showNodeModal}
     title={providersState.editingNode ? `Edit Node (${providersState.editingNode.name})` : 'Add Provider Node'}
     onclose={providersState.closeNodeModal}
