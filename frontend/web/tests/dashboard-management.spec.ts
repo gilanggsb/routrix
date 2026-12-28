@@ -116,7 +116,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   await safePasswordSubmit(page, password);
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Providers', exact: true })).toBeVisible();
 
   // Providers & Nodes: Grid -> Detail layout, SSRF validation error, and redacted credentials.
   await page.goto('/dashboard/providers');

@@ -232,6 +232,7 @@ test('production same-origin session flow stays cookie-backed and redacts auth m
   if ((await page.locator('body').innerText()).includes(wrongPassword)) throw new Error('invalid password appeared in UI');
 
   await login(page);
+  await page.goto('/dashboard/playground');
   await expect(page.getByRole('status')).toContainText('Authenticated');
   const session = (await page.context().cookies()).find((cookie) => cookie.name === 'routrix_session');
   if (session === undefined) throw new Error('owned browser session setup failed');
