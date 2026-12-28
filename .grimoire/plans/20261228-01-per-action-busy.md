@@ -7,7 +7,7 @@ phase: 1 of 1
 **Goal:** Each button shows its own loading state and locks only itself or its resource. A full-page lock stays only for import database and server restart.
 **Branch:** fix/per-action-busy (from blocking-process). One commit per task, no push.
 **Approach:** `pending: Set<string>` keyed per action, plus an `exclusive` flag for tier C. Rejected: one local flag per component (logic duplicated, no resource lock).
-**Assumptions:** Verify uses `npm run check` and `npm run test:unit` in frontend/web. Cancel in a dialog closes it while the request keeps running; the result shows as a toast.
+**Assumptions:** Verify uses `npm run check` and `npm run test:unit` in frontend/web. A dialog can not close (Cancel, Esc, backdrop, X) only while its own action is pending; other pending actions never block it.
 **Out of scope:** backend changes, dead `usage/ui/PricingRatesCard.svelte`.
 **Source:** `.agent/busy-inventory-explore.md` (tiers A/B/C from the last reply).
 
