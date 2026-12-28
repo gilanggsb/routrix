@@ -43,6 +43,11 @@ phase: 1 of 1
 ### T7. Proxy pools + console log + cleanup (native)
 - Row keys for proxy pools; Button loading on Clear log. Remove derived `ui.busy` if no caller is left.
 
+### T4b. privacyFirewall write lock (native)
+- Found after T4: NER saves, rule shortcut, and the privacy save bar each PATCH the full `privacyFirewall` object; server replaces it whole, so overlapping saves lose updates.
+- All writes to `privacyFirewall` share one resource key (tier B). Each button still shows its own loading; the others are disabled with no spinner.
+- Out of scope: unsaved draft wipe after a reload (pre-existing, reported to user).
+
 Rule for T3–T7: migrate every `<button>` in that feature to `<Button>`, async or not.
 
 ### T8. Remaining buttons + guard (opencode)
