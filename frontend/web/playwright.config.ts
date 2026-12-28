@@ -11,6 +11,7 @@ export default defineConfig({
     'production-auth.spec.ts',
     'failure-safety.spec.ts',
     'dashboard-management.spec.ts',
+    'providers-env-headers.spec.ts',
     'live-monitoring.spec.ts',
     'live-monitoring-series.spec.ts',
     'feature-logic.test.ts',
