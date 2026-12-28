@@ -536,7 +536,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.
   await page.goto('/dashboard/chat');
   await expect(page.getByRole('navigation', { name: 'Dashboard navigation' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Local Chat' })).toBeVisible();
   await page.locator('#chat-api-key').click();
   await expect(page.locator('#chat-api-key-listbox')).toContainText('UI Key');
   await page.locator('#chat-api-key-search').fill('UI Key');
@@ -550,15 +550,17 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.locator('#chat-model-input-search').fill('smart-ui');
   await page.locator('#chat-model-input-listbox').getByRole('option', { name: /smart-ui/ }).click();
 
+  await expect(page.getByRole('button', { name: 'Usage off' })).toBeDisabled();
+  await expect(page.getByRole('link', { name: 'Turn on in Usage' })).toHaveAttribute('href', '/dashboard/usage');
   await expect(page.locator('#chat-stream')).toBeChecked();
   await expect(page.locator('#chat-system')).toHaveCount(0);
   await page.getByRole('button', { name: 'System prompt' }).click();
   await expect(page.locator('#chat-system')).toBeVisible();
-  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Select a target model/combo/alias and enter a prompt message.');
 
   await page.locator('#chat-prompt').fill('Hello Routrix');
-  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Gateway error (403):');
   void allowPlaygroundNotFound;
 
@@ -727,7 +729,7 @@ test('playground keeps partial text, toggles reasoning by keyboard, and reports 
   await expect(page.locator('#chat-model-input')).toContainText('stream-test');
 
   await page.locator('#chat-prompt').fill('First');
-  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Gateway error (504): Upstream stalled.');
   await expect(page.locator('.reply-body', { hasText: 'Partial answer' })).toBeVisible();
 
@@ -747,17 +749,17 @@ test('playground keeps partial text, toggles reasoning by keyboard, and reports 
   await expect(panel).toBeHidden();
 
   await page.locator('#chat-prompt').fill('Second');
-  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('The response stream was interrupted before it finished.');
   await expect(page.locator('.reply-body', { hasText: 'Cut off here' })).toBeVisible();
   // The failed turn is not part of the history of the next request.
   expect(JSON.parse(requests[1]).messages).toEqual([{ role: 'user', content: 'Second' }]);
 
   await page.locator('#chat-prompt').fill('Third');
-  await page.getByRole('button', { name: 'Send Chat' }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => requests.length).toBe(3);
   await page.getByRole('button', { name: 'Stop' }).click();
-  await expect(page.getByRole('button', { name: 'Send Chat' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
   await expect(page.locator('#chat-prompt')).toHaveValue('Third');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });

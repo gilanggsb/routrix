@@ -69,8 +69,8 @@ export class ChatState {
   systemPrompt = $state('');
   userPrompt = $state('');
   streamEnabled = $state(true);
-  /** Global opt-in from Settings. The attach button is hidden when off. */
-  chatUsageAccess = $state(false);
+  /** Global opt-in from Settings. Null until loaded. The attach chip is disabled when off. */
+  chatUsageAccess = $state<boolean | null>(null);
   sending = $state(false);
   pendingPrompt = $state('');
   private abortController: AbortController | null = null;
@@ -148,8 +148,8 @@ export class ChatState {
         pane.turns,
         this.streamEnabled,
         this.selectedApiKeyId,
-        // The server also checks the opt-in. Here a flag turned off hides the button and sends false.
-        this.chatUsageAccess && pane.usageAttached
+        // The server also checks the opt-in. Here a flag turned off disables the chip and sends false.
+        this.chatUsageAccess === true && pane.usageAttached
       );
     if (!request) {
       pane.errorMsg = 'Select a target model/combo/alias and enter a prompt message.';

@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { Send, Square } from '@lucide/svelte';
+  import { BarChart3, Send, Square } from '@lucide/svelte';
+  import { APP_ROUTES } from '../../../lib/routes';
 
   interface Props {
     value: string;
-    streamEnabled: boolean;
+    /** Global opt-in from Settings. Null until it is loaded. */
+    usageAccess: boolean | null;
+    usageToggles: { pane: 'A' | 'B'; suffix: string; attached: boolean }[];
+    ontoggleusage: (pane: 'A' | 'B') => void;
     disabled?: boolean;
     sending?: boolean;
     onsubmit: () => void | Promise<void>;
@@ -12,7 +16,9 @@
 
   let {
     value = $bindable(''),
-    streamEnabled,
+    usageAccess,
+    usageToggles,
+    ontoggleusage,
     disabled = false,
     sending = false,
     onsubmit,
@@ -33,6 +39,30 @@
 </script>
 
 <form class="rx-card chat-composer-card" onsubmit={handleSubmit} novalidate>
+  {#if usageAccess === true}
+    <div class="composer-usage">
+      {#each usageToggles as toggle (toggle.pane)}
+        <button
+          type="button"
+          class="rx-btn small usage-toggle"
+          aria-pressed={toggle.attached}
+          disabled={sending}
+          onclick={() => ontoggleusage(toggle.pane)}
+        >
+          <BarChart3 size={14} />
+          <span>{toggle.attached ? 'Usage attached' : 'Attach usage'}{toggle.suffix}</span>
+        </button>
+      {/each}
+    </div>
+  {:else if usageAccess === false}
+    <div class="composer-usage">
+      <button type="button" class="rx-btn small usage-toggle" disabled>
+        <BarChart3 size={14} />
+        <span>Usage off</span>
+      </button>
+      <a class="usage-enable-link" href={APP_ROUTES.usage}>Turn on in Usage</a>
+    </div>
+  {/if}
   <div class="composer-row">
     <div class="rx-field composer-field">
       <label for="chat-prompt" class="sr-only">Message</label>
@@ -53,17 +83,8 @@
     {:else}
       <button class="rx-btn composer-send-btn" type="submit" {disabled}>
         <Send size={15} />
-        <span>Send Chat</span>
+        <span>Send</span>
       </button>
     {/if}
   </div>
 </form>
-
-<div class="playground-tip-bar">
-  <span class="rx-badge">tip</span>
-  <span class="rx-muted">
-    {streamEnabled
-      ? 'Streaming active. Requests route through configured Routrix providers, combos, and aliases.'
-      : 'Streaming disabled. Waiting for full completion response.'}
-  </span>
-</div>

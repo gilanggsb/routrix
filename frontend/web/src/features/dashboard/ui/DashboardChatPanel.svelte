@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { BarChart3, ChevronDown, ChevronRight, Plus } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Plus } from '@lucide/svelte';
   import type { DashboardState } from '../../auth/logic/session';
   import PillToggle from '../components/PillToggle.svelte';
   import SearchableSelect from '../components/SearchableSelect.svelte';
@@ -16,7 +16,13 @@
   let { initialSessionState = 'authenticated' }: Props = $props();
 
   const state = new ChatState();
-  let usagePanes = $derived<('A' | 'B')[]>(state.compareMode ? ['A', 'B'] : ['A']);
+  let usageToggles = $derived(
+    (state.compareMode ? (['A', 'B'] as const) : (['A'] as const)).map((pane) => ({
+      pane,
+      suffix: state.compareMode ? ` (${pane})` : '',
+      attached: (pane === 'A' ? state.paneA : state.paneB).usageAttached
+    }))
+  );
   let sessionState = $derived(state.sessionOverride ?? initialSessionState);
 
   onMount(() => {
@@ -27,7 +33,7 @@
 <div class="chat-playground">
   <div class="playground-topbar">
     <div class="playground-topbar-left">
-      <h2 id="playground-heading" class="playground-section-title">Gateway Chat Playground</h2>
+      <h2 id="playground-heading" class="sr-only">Chat controls</h2>
       <div class="playground-session-pill rx-badge" role="status" aria-live="polite">
         {#if sessionState === 'checking'}
           Checking session…
@@ -147,25 +153,6 @@
         {/if}
       </button>
 
-      {#if state.chatUsageAccess}
-        <div class="usage-attach-group">
-          {#each usagePanes as paneKey (paneKey)}
-            {@const attached = (paneKey === 'A' ? state.paneA : state.paneB).usageAttached}
-            <button
-              type="button"
-              class="rx-btn secondary small"
-              class:is-attached={attached}
-              aria-pressed={attached}
-              disabled={state.sending}
-              onclick={() => state.toggleUsage(paneKey)}
-            >
-              <BarChart3 size={14} />
-              <span>{state.compareMode ? `Usage (${paneKey})` : 'Attach usage'}{attached ? ': on' : ''}</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-
       <label class="stream-toggle">
         <input id="chat-stream" type="checkbox" bind:checked={state.streamEnabled} disabled={state.sending} />
         <span>Stream response (SSE)</span>
@@ -227,7 +214,9 @@
 
   <ChatComposer
     bind:value={state.userPrompt}
-    streamEnabled={state.streamEnabled}
+    usageAccess={state.chatUsageAccess}
+    {usageToggles}
+    ontoggleusage={state.toggleUsage}
     disabled={state.sending || sessionState === 'submitting'}
     sending={state.sending}
     onsubmit={state.sendMessage}
