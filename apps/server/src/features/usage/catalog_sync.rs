@@ -172,6 +172,7 @@ impl PricingSyncCoordinator {
         }
 
         let request = OutboundRequest {
+            private_header_names: Vec::new(),
             method: Method::GET,
             url: self.catalog_url.clone(),
             headers,

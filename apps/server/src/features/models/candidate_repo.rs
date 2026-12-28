@@ -134,6 +134,7 @@ fn append_spec_candidates(
             api_key,
             format,
             proxy,
+            headers: conn.data["headers"].clone(),
         });
     }
 }

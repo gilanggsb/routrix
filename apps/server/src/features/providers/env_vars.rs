@@ -26,7 +26,7 @@ const MAX_NAME_BYTES: usize = 64;
 const MAX_VALUE_BYTES: usize = 4 * 1024;
 
 /// `^[A-Z][A-Z0-9_]{0,63}$`
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     name.len() <= MAX_NAME_BYTES
         && name.starts_with(|c: char| c.is_ascii_uppercase())
         && name
@@ -35,14 +35,12 @@ fn is_valid_name(name: &str) -> bool {
 }
 
 #[derive(Debug)]
-#[allow(dead_code)] // Read once connections send headers.
 pub(crate) enum EnvVarError {
     Missing(String),
     Db(DbError),
 }
 
 /// Opens the stored value of `name`.
-#[cfg_attr(not(test), allow(dead_code))] // Used once connections send headers.
 pub(crate) async fn resolve_env_var(
     db: &Database,
     keys: &dyn ExternalKeyProvider,

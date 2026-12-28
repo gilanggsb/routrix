@@ -115,6 +115,7 @@ mod tests {
             api_key: None,
             format: FormatLabel::OpenAi,
             proxy: None,
+            headers: Default::default(),
         }
     }
 

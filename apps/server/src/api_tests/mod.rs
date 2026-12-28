@@ -10,6 +10,7 @@ mod compatibility_crud_checks;
 mod compatibility_crud_tests;
 mod console_log_tests;
 mod credential_destination_tests;
+mod custom_headers_tests;
 mod dashboard_usage_tool_tests;
 mod database_routes_tests;
 mod fixture_alias_tests;

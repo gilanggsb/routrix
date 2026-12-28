@@ -21,6 +21,8 @@ use crate::{
     translate::FormatLabel,
 };
 
+use super::custom_headers::resolve_headers;
+
 pub(crate) async fn providers_models_get_id_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
@@ -57,6 +59,10 @@ async fn import_provider_models(state: &ProductionState, id: &str) -> Result<Res
         .await
         .map_err(map_outbound_error)?;
 
+    let custom = match resolve_headers(&db, keys.as_ref(), &conn.data["headers"]).await {
+        Ok(custom) => custom,
+        Err(error) => return Ok(error.into_response()),
+    };
     let req = build_models_request(
         state,
         &models_url,
@@ -64,7 +70,8 @@ async fn import_provider_models(state: &ProductionState, id: &str) -> Result<Res
         extract_connection_api_key(data_obj),
         resolve_candidate_proxy(data_obj, &active_pools),
     )
-    .await?;
+    .await?
+    .with_custom_headers(custom.headers);
 
     let response = state
         .outbound

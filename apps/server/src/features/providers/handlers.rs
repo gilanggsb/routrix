@@ -19,7 +19,8 @@ use crate::shared::{
 };
 
 use super::{
-    credential_destination::{connection_update_moves_secret, lock_destination},
+    credential_destination::{connection_update_moves_secret, lock_destination, require_reauth},
+    custom_headers::{header_refs, validate_headers},
     repo::collect_outbound_url_strings,
 };
 
@@ -74,6 +75,7 @@ async fn upsert_provider_connection_request(
     if !data.is_object() {
         return Err(ApiError::InvalidInput);
     }
+    validate_headers(&data["headers"])?;
     let mut merged_for_ssrf = data.clone();
     if let Some(raw_existing) = existing_raw.as_ref() {
         preserve_missing_sensitive_json_fields(raw_existing, &mut merged_for_ssrf);
@@ -88,8 +90,14 @@ async fn upsert_provider_connection_request(
             })
             .await?
         }
-        // A new connection carries only the secrets sent with it.
-        None => state.credential_destination_lock.lock().await,
+        // A new connection carries only the secrets sent with it, except the
+        // stored ones its headers refer to.
+        None => {
+            if !header_refs(&input.data["headers"]).is_empty() {
+                require_reauth(state, authenticated, headers).await?;
+            }
+            state.credential_destination_lock.lock().await
+        }
     };
     // Read again under the lock: the row may have changed since the check above.
     let (existing_created_at, existing_raw) =

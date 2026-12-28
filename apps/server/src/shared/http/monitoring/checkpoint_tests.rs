@@ -30,6 +30,7 @@ fn checkpoint_privacy() {
         api_key: None,
         format: FormatLabel::OpenAi,
         proxy: None,
+        headers: Default::default(),
     });
     _guard.fallback(Some(axum::http::StatusCode::TOO_MANY_REQUESTS));
     let elapsed = tracker.lock_state().active[0]
@@ -453,6 +454,7 @@ fn checkpoint_keeps_names_and_measurements_across_restart() {
         api_key: None,
         format: FormatLabel::OpenAi,
         proxy: None,
+        headers: Default::default(),
     });
     let (id, elapsed) = {
         let mut state = tracker.lock_state();

@@ -1,5 +1,6 @@
 //! A stored provider secret may only move to another origin when the caller
-//! proves the dashboard password (or the CLI token) again.
+//! proves the dashboard password (or the CLI token) again. A `{{NAME}}` header
+//! reference counts as a stored secret.
 
 use std::{collections::HashSet, future::Future};
 
@@ -8,6 +9,7 @@ use serde_json::Value;
 use tokio::sync::MutexGuard;
 use url::Url;
 
+use super::custom_headers::header_refs;
 use crate::{
     features::models::candidate_repo::resolve_connection_base_url,
     shared::{
@@ -53,17 +55,21 @@ fn base_url(provider: &str, data: &Value, nodes: &[ProviderNodeRecord]) -> Optio
 }
 
 /// Each side is `(provider, data)`; `next` data already holds the preserved
-/// secrets. True when a stored secret is kept and its destination moves.
+/// secrets. True when a stored secret is kept and its destination moves, or when
+/// a header reference is added or its destination moves.
 pub(crate) fn connection_update_moves_secret(
     stored: (&str, &Value),
     next: (&str, &Value),
     nodes: &[ProviderNodeRecord],
 ) -> bool {
-    !sensitive_strings(stored.1).is_disjoint(&sensitive_strings(next.1))
-        && destination_moves(
-            base_url(stored.0, stored.1, nodes).as_deref(),
-            base_url(next.0, next.1, nodes).as_deref(),
-        )
+    let moves = destination_moves(
+        base_url(stored.0, stored.1, nodes).as_deref(),
+        base_url(next.0, next.1, nodes).as_deref(),
+    );
+    let refs = header_refs(&next.1["headers"]);
+    let adds_ref = !refs.is_subset(&header_refs(&stored.1["headers"]));
+    let keeps_secret = !sensitive_strings(stored.1).is_disjoint(&sensitive_strings(next.1));
+    adds_ref || (moves && (keeps_secret || !refs.is_empty()))
 }
 
 /// True when changing the node set from `before` to `after` moves the secret of
@@ -74,7 +80,8 @@ pub(crate) fn node_change_moves_secret(
     after: &[ProviderNodeRecord],
 ) -> bool {
     connections.iter().any(|conn| {
-        !sensitive_strings(&conn.data).is_empty()
+        (!sensitive_strings(&conn.data).is_empty()
+            || !header_refs(&conn.data["headers"]).is_empty())
             && destination_moves(
                 base_url(&conn.provider, &conn.data, before).as_deref(),
                 base_url(&conn.provider, &conn.data, after).as_deref(),

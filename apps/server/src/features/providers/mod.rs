@@ -1,4 +1,5 @@
 pub(crate) mod credential_destination;
+pub(crate) mod custom_headers;
 pub(crate) mod env_vars;
 pub(crate) mod handlers;
 pub(crate) mod legacy_9router;
