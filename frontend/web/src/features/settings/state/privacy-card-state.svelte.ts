@@ -1,5 +1,7 @@
+import { untrack } from 'svelte';
 import {
   addRuleActionRow,
+  mergeDraftsOnReload,
   categoriesForMode,
   buildDraftPayload,
   cancelModeChange,
@@ -89,17 +91,51 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     rulesErrorId = null;
   }
 
+  // Last saved policy the drafts were loaded or merged against. Not reactive on purpose.
+  let baseline: PrivacyFirewallConfig | null = null;
+
+  /** Reload: groups the user did not edit follow the new saved policy, edited groups stay. */
+  function mergeDrafts(saved: PrivacyFirewallConfig, previous: PrivacyFirewallConfig) {
+    const merged = mergeDraftsOnReload(previous, saved, {
+      categories: draftCategories,
+      rules: draftRules,
+      controls: draftControls,
+      actionRows: draftActionRows,
+      guard: draftGuard
+    });
+    if (merged.rules !== draftRules) {
+      rulesError = '';
+      rulesErrorId = null;
+    }
+    if (merged.actionRows !== draftActionRows) actionProblem = null;
+    draftCategories = merged.categories;
+    draftRules = merged.rules;
+    draftControls = merged.controls;
+    draftActionRows = merged.actionRows;
+    draftGuard = merged.guard;
+  }
+
   $effect(() => {
     const initialValues = deps.initialValues();
-    loadDrafts(initialValues);
-    modeDialog = {
-      open: false,
-      currentMode: initialValues.mode,
-      pendingMode: null
-    };
-    pendingCategories = null;
-    presetNotice = '';
-    modeDialogNotice = '';
+    untrack(() => {
+      const previous = baseline;
+      baseline = initialValues;
+      if (previous === null) {
+        loadDrafts(initialValues);
+      } else {
+        mergeDrafts(initialValues, previous);
+        // Keep an open dialog and its notices unless the saved mode itself changed.
+        if (previous.mode === initialValues.mode) return;
+      }
+      modeDialog = {
+        open: false,
+        currentMode: initialValues.mode,
+        pendingMode: null
+      };
+      pendingCategories = null;
+      presetNotice = '';
+      modeDialogNotice = '';
+    });
   });
 
   let dialogCopy = $derived(modeDialog.pendingMode ? getModeChangeCopy(modeDialog.pendingMode) : null);
