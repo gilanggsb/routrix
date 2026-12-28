@@ -116,7 +116,9 @@
           busy={false}
           onselect={card.selectMode}
           onrecommended={card.applyRecommendedPreset}
-        />
+        >
+          <PrivacyGuardFailure value={card.draftGuard} busy={false} onchange={card.setGuardFailure} />
+        </PrivacyModePresets>
 
         <PrivacyCategoryGrid categories={card.draftCategories} busy={false} onchange={card.updateCategory} />
 
@@ -136,8 +138,6 @@
             onupdate={card.updateActionRow}
           />
         </PrivacyRuleControls>
-
-        <PrivacyGuardFailure value={card.draftGuard} busy={false} onchange={card.setGuardFailure} />
 
         <NerSection policy={initialValues} {locked} {writeLocked} onsave={onsavequeued} />
       </div>

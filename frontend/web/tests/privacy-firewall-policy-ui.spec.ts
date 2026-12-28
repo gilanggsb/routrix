@@ -57,7 +57,7 @@ test('set a rule action and fail open, save, and reload shows them', async ({ pa
   await card.getByRole('button', { name: 'Add rule action' }).click();
   await card.getByLabel('Rule id 1').fill('catalog-github-pat');
   await card.getByLabel('Action for rule 1').selectOption('block');
-  await card.getByLabel('If a safety check fails').selectOption('fail_open');
+  await card.getByLabel('If checking fails').selectOption('fail_open');
   await expect(card.getByTestId('privacy-fail-open-note')).toContainText('original text goes upstream unchanged');
   await expect(card.getByTestId('privacy-unsaved')).toContainText('2 unsaved changes.');
 
@@ -69,7 +69,7 @@ test('set a rule action and fail open, save, and reload shows them', async ({ pa
   await page.reload();
   await expect(card.getByLabel('Rule id 1')).toHaveValue('catalog-github-pat');
   await expect(card.getByLabel('Action for rule 1')).toHaveValue('block');
-  await expect(card.getByLabel('If a safety check fails')).toHaveValue('fail_open');
+  await expect(card.getByLabel('If checking fails')).toHaveValue('fail_open');
 });
 
 test('saving another setting keeps stored ruleActions and onGuardFailure', async ({ page }) => {
@@ -78,7 +78,7 @@ test('saving another setting keeps stored ruleActions and onGuardFailure', async
   });
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await expect(card.getByLabel('If a safety check fails')).toHaveValue('fail_open');
+  await expect(card.getByLabel('If checking fails')).toHaveValue('fail_open');
 
   await card.getByLabel('Disabled rules', { exact: true }).fill('aws-access-token');
   await card.getByLabel('Disabled rules', { exact: true }).press('Enter');
@@ -126,7 +126,7 @@ test('a save error shows in the save bar, also from the Custom rules tab', async
 test('policy tab has no horizontal overflow at 375 px', async ({ page }) => {
   await mockPolicyApi(page, { initial: { ruleActions: { 'catalog-stripe-live-restricted-secret-key-with-extended-prefix': 'redact' } } });
   await page.goto('/dashboard/privacy');
-  await page.getByLabel('If a safety check fails').selectOption('fail_open');
+  await page.getByLabel('If checking fails').selectOption('fail_open');
   await assertNoHorizontalOverflow(page, 375);
 });
 
@@ -136,9 +136,9 @@ test('mode preset cards ask for confirmation and keep the other settings', async
   });
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  const modes = card.getByRole('group', { name: 'Firewall mode' });
-  await expect(modes.getByRole('button', { name: /^Log only/ })).toHaveAttribute('aria-pressed', 'true');
-  await modes.getByRole('button', { name: /^Redact/ }).click();
+  const modes = card.getByRole('radiogroup', { name: 'Firewall mode' });
+  await expect(modes.getByRole('radio', { name: /^Log only/ })).toHaveAttribute('aria-checked', 'true');
+  await modes.getByRole('radio', { name: /^Redact/ }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Enable Redact mode' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
@@ -175,15 +175,48 @@ test('Recommended saved as log_only shows as Recommended, and the Log only card 
   const state = await mockPolicyApi(page, { initial: { categories: recommended } });
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  const modes = card.getByRole('group', { name: 'Firewall mode' });
+  const modes = card.getByRole('radiogroup', { name: 'Firewall mode' });
   await expect(card.locator('.security-flags .rx-badge')).toHaveText('Mode: Recommended');
-  await expect(modes.getByRole('button', { name: /^Recommended/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(modes.getByRole('button', { name: /^Log only/ })).toHaveAttribute('aria-pressed', 'false');
+  await expect(card.getByText('Recommended actions', { exact: true })).toBeVisible();
+  await expect(modes.getByRole('radio', { name: /^Log only/ })).toHaveAttribute('aria-checked', 'true');
 
-  await modes.getByRole('button', { name: /^Log only/ }).click();
+  await modes.getByRole('radio', { name: /^Log only/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Switch to Log only' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
   const sent = state.patches[0].privacyFirewall;
   expect(sent.mode).toBe('log_only');
   expect(Object.values(sent.categories as Record<string, string>).every((a) => a === 'log_only')).toBe(true);
+});
+
+test('Mode card: four radio cards, Active marker, recommended link and the failure select', async ({ page }) => {
+  await mockPolicyApi(page);
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  const modes = card.getByRole('radiogroup', { name: 'Firewall mode' });
+  await expect(modes.getByRole('radio')).toHaveText([
+    /^\s*Off\s+No scanning/,
+    /^\s*Log only\s+Active\s+Record/,
+    /^\s*Redact\s+Replace/,
+    /^\s*Block\s+Reject/
+  ]);
+  await expect(modes.getByRole('radio', { name: /^Log only/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(modes.getByRole('radio', { name: /^Block/ })).toHaveAttribute('aria-checked', 'false');
+  await expect(modes.getByText('Active', { exact: true })).toHaveCount(1);
+  await expect(card.getByText('Each data type below can still use its own action.')).toBeVisible();
+
+  const guard = card.getByLabel('If checking fails');
+  await expect(guard.locator('option')).toHaveText(['Stop the request (safer)', 'Send it anyway (riskier)']);
+  await expect(guard).toHaveValue('fail_closed');
+
+  await card.getByRole('button', { name: 'Use recommended actions' }).click();
+  await expect(card.getByTestId('privacy-unsaved')).toContainText('unsaved change');
+  await expect(card.getByTestId('privacy-unsaved')).not.toContainText('No unsaved changes.');
+  await expect(card.locator('#privacy-cat-credential')).toHaveValue('block');
+  await expect(card.getByLabel('Email', { exact: true })).toHaveValue('redact');
+});
+
+test('Mode card has no horizontal overflow at 375 px', async ({ page }) => {
+  await mockPolicyApi(page);
+  await page.goto('/dashboard/privacy');
+  await assertNoHorizontalOverflow(page, 375);
 });

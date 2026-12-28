@@ -20,6 +20,8 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - The rules table needs every rule, not only rules with findings: a new read-only endpoint (T2).
 - (revised) Repo conventions since the plan was drafted: every button uses `src/features/dashboard/components/Button.svelte` (`check-no-raw-button` fails a raw `<button>`); saves and async actions go through `src/features/dashboard/logic/action-runner.ts` (`runApiAction`, `isPending(ui, 'save:privacy')`); privacyFirewall writes are serialized (`privacy-write-lock.ts`).
 - (revised) Already over ~300 lines: `privacy-card-state.svelte.ts` 359, `ner-state.svelte.ts` 325, `NerSection.svelte` 316. A task that edits one of them moves the part it touches into a new file, so the file does not grow.
+- Ruling: `fail_open` label is "Send it anyway (riskier)", not the mockup's "Send it with pattern rules applied" - docs say fail_open sends the original except on NER failure - cost if wrong: copy only (2026-12-28).
+- Ruling: "pick a mode -> Save bar counts 1" moves to T8; the kept mode dialog still saves at once (2026-12-28).
 **Out of scope:** Per-key override restyle (next phase). Coachmark / onboarding. Server findings changes.
 **Security:** New endpoint lists rule ids and categories: must sit behind dashboard auth like other `/api/privacy/*` routes: covered by T2 (unauthenticated request test). Allowlist regex input is user text: keeps the server-side validation, covered by T5.
 **Previous phase:** .grimoire/plans/20261228-02-privacy-draft-rebase.md
@@ -53,7 +55,9 @@ Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split
 - Test: includes `pii-email`, a catalog id, a custom rule; `routrix-known-credential` is marked `locked: true`; no session -> 401.
 - Verify: `cargo test -p server privacy` -> pass; `cargo clippy` clean.
 
-### [ ] T3. Policy tab: Mode card
+### [x] T3. Policy tab: Mode card
+
+- Loaded: references/code-rules.md, references/ui-design.md (earlier); skills: none
 
 - CODER: native
 - Waits on: T1
