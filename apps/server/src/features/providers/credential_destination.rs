@@ -82,7 +82,7 @@ pub(crate) fn node_change_moves_secret(
     })
 }
 
-async fn require_reauth(
+pub(crate) async fn require_reauth(
     state: &ProductionState,
     authenticated: &Authenticated,
     headers: &HeaderMap,

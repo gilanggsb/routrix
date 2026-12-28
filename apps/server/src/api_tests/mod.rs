@@ -37,6 +37,7 @@ mod privacy_ner_policy_tests;
 mod privacy_ner_tests;
 mod privacy_policy_tests;
 mod privacy_scan_tests;
+mod provider_env_tests;
 mod provider_models_import_tests;
 mod provider_nodes_ssrf_checks;
 mod provider_nodes_ssrf_tests;

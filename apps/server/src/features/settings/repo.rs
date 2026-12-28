@@ -11,6 +11,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
+use crate::features::providers::env_vars::rotate_env_vars;
 use crate::shared::{
     db_core::{Database, DbError, NEXT_STAGING_ID, SCHEMA_VERSION, sidecar_path},
     keys::{ExternalKeyProvider, KeyMaterial},
@@ -100,6 +101,8 @@ impl Database {
             allow_legacy_plaintext,
         )
         .await?;
+
+        rotated += rotate_env_vars(&mut tx, key_provider, &target_key).await?;
 
         tx.commit().await?;
         self.enforce_sidecar_modes()?;

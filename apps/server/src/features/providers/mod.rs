@@ -1,4 +1,5 @@
 pub(crate) mod credential_destination;
+pub(crate) mod env_vars;
 pub(crate) mod handlers;
 pub(crate) mod legacy_9router;
 pub(crate) mod models_handlers;
@@ -7,6 +8,10 @@ pub(crate) mod node_repo;
 pub(crate) mod repo;
 pub(crate) mod validate_handlers;
 
+pub(crate) use env_vars::{
+    provider_env_delete_route, provider_env_get_route, provider_env_post_route,
+    provider_env_put_route,
+};
 pub(crate) use handlers::validate_outbound_data_urls;
 pub(crate) use handlers::{
     providers_delete_id_route, providers_get_id_route, providers_get_route, providers_post_route,
