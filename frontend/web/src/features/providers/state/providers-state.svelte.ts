@@ -7,12 +7,16 @@ import {
   deleteConnectionAction,
   deleteNodeAction,
   deleteProviderModelAction,
+  deleteEnvVarAction,
   deleteSelectedConnectionsAction,
+  envInUseMessage,
+  envVarKey,
   extractProviderModelRows,
   importProviderModelsAction,
   providerActionKey,
   reorderConnectionsAction,
   saveConnectionAction,
+  saveEnvVarAction,
   saveNodeAction,
   testAllConnectionsAction,
   testConnectionAction,
@@ -30,6 +34,7 @@ import {
   type ProviderConnectionPayload,
   type ProviderNodePayload
 } from '../services/providers-api';
+import { fetchEnvVars, type EnvVar } from '../services/env-api';
 
 /** Reactive state and orchestration for provider connections, custom nodes, and model aliases. */
 export class ProvidersState {
@@ -54,8 +59,24 @@ export class ProvidersState {
   editingNode = $state<ProviderNode | null>(null);
   defaultNodeType = $state<'openai-compatible' | 'anthropic-compatible'>('openai-compatible');
 
+  envVars = $state<EnvVar[]>([]);
+  envLoading = $state(true);
+  envLoadError = $state('');
+  /** Why the last delete was refused. */
+  envInUseMsg = $state('');
+  /** The open variable form. `name` is null for a new variable. */
+  envForm = $state<{ name: string | null } | null>(null);
+  /** A variable delete that waits for the dashboard password. */
+  envDelete = $state<{ name: string; step: ReauthStep } | null>(null);
   /** The open form shows the action error; the page banner sits behind the modal. */
-  formOpen = $derived(this.showConnectionModal || this.showNodeModal);
+  formOpen = $derived(this.showConnectionModal || this.showNodeModal || this.envForm !== null);
+
+  envSaving = $derived(
+    this.envForm !== null && isPending(this.ui, envVarKey(this.envForm.name))
+  );
+  envDeleting = $derived(
+    this.envDelete !== null && isPending(this.ui, envVarKey(this.envDelete.name))
+  );
 
   /** A node delete that waits for the dashboard password. */
   nodeDelete = $state<{ id: string; name?: string; onDeleted?: () => void; step: ReauthStep } | null>(
@@ -289,6 +310,64 @@ export class ProvidersState {
     rows: ProviderModelRow[]
   ): Promise<void> => {
     await importProviderModelsAction(this.ui, providerId, connId, prefix, rows, this.refreshModels);
+  };
+
+  loadEnvVars = async (): Promise<void> => {
+    this.envLoading = true;
+    const res = await fetchEnvVars();
+    this.envLoading = false;
+    if (res.ok) this.envVars = res.data;
+    this.envLoadError = res.ok ? '' : res.error;
+  };
+
+  openEnvForm = (name: string | null): void => {
+    this.ui.errorMsg = '';
+    this.envInUseMsg = '';
+    this.envForm = { name };
+  };
+
+  closeEnvForm = (): void => {
+    this.ui.errorMsg = '';
+    this.envForm = null;
+  };
+
+  saveEnvVar = (name: string, value: string, reauthPassword: string): Promise<ReauthStep | null> => {
+    return saveEnvVarAction(
+      this.ui,
+      this.envForm?.name ?? null,
+      name,
+      value,
+      async () => {
+        this.closeEnvForm();
+        await this.loadEnvVars();
+      },
+      reauthPassword
+    );
+  };
+
+  deleteEnvVar = async (name: string, reauthPassword = ''): Promise<void> => {
+    this.envInUseMsg = '';
+    const { step, inUse } = await deleteEnvVarAction(
+      this.ui,
+      name,
+      this.loadEnvVars,
+      reauthPassword
+    );
+    this.envDelete = step ? { name, step } : null;
+    if (inUse) {
+      // The list may be older than the reference that blocks the delete.
+      await this.loadEnvVars();
+      const usedBy = this.envVars.find((item) => item.name === name)?.usedBy ?? [];
+      this.envInUseMsg = envInUseMessage(name, usedBy);
+    }
+  };
+
+  confirmEnvDelete = async (reauthPassword: string): Promise<void> => {
+    if (this.envDelete) await this.deleteEnvVar(this.envDelete.name, reauthPassword);
+  };
+
+  cancelEnvDelete = (): void => {
+    if (!this.envDeleting) this.envDelete = null;
   };
 
   testModel = (fullModel: string) => {

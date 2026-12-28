@@ -49,7 +49,7 @@ export async function fetchProvidersAndNodes(): Promise<{
  * Options for a write that the server may gate with the dashboard password. A wrong password
  * answers 401, which must not sign the user out.
  */
-function reauthOptions(reauthPassword: string) {
+export function reauthOptions(reauthPassword: string) {
   return reauthPassword
     ? {
         extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },

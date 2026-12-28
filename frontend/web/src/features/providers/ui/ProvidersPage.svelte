@@ -9,6 +9,8 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { resolveProviderModelPrefix } from '../logic/providers';
   import { ProvidersState } from '../state/providers-state.svelte';
+  import EnvironmentView from './EnvironmentView.svelte';
+  import EnvVarForm from './EnvVarForm.svelte';
   import ProviderConnectionForm from './ProviderConnectionForm.svelte';
   import ProviderDetailView from './ProviderDetailView.svelte';
   import ProviderNodeForm from './ProviderNodeForm.svelte';
@@ -16,7 +18,17 @@
   import ReauthPasswordField from './ReauthPasswordField.svelte';
   import './ProvidersPage.css';
 
+  const TABS = [
+    { id: 'providers', label: 'Providers' },
+    { id: 'nodes', label: 'Nodes' },
+    { id: 'environment', label: 'Environment' }
+  ];
+
   const providersState = new ProvidersState();
+
+  let activeTab = $derived(
+    TABS.find((tab) => tab.id === page.url.searchParams.get('tab'))?.id ?? 'providers'
+  );
 
   let selectedProviderId = $derived(page.url.searchParams.get('provider'));
   let selectedCard = $derived(providersState.findCard(selectedProviderId));
@@ -86,6 +98,26 @@
     await providersState.confirmNodeDelete(password);
   }
 
+  // Cleared on submit and cancel.
+  let envDeletePassword = $state('');
+
+  function cancelEnvDelete() {
+    envDeletePassword = '';
+    providersState.cancelEnvDelete();
+  }
+
+  async function submitEnvDelete(event: SubmitEvent) {
+    event.preventDefault();
+    const password = envDeletePassword;
+    envDeletePassword = '';
+    await providersState.confirmEnvDelete(password);
+  }
+
+  function switchTab(tab: string) {
+    const url = tab === 'providers' ? APP_ROUTES.providers : `${APP_ROUTES.providers}?tab=${tab}`;
+    void goto(url);
+  }
+
   function openProvider(id: string) {
     void goto(`${APP_ROUTES.providers}?provider=${encodeURIComponent(id)}`);
   }
@@ -151,8 +183,35 @@
       </section>
     {/if}
   {:else}
+    <div class="providers-tabs" role="tablist" aria-label="Providers page sections">
+      {#each TABS as tab (tab.id)}
+        <Button
+          role="tab"
+          aria-selected={activeTab === tab.id}
+          class={activeTab === tab.id ? 'providers-tab-btn active' : 'providers-tab-btn'}
+          onclick={() => switchTab(tab.id)}
+        >
+          {tab.label}
+        </Button>
+      {/each}
+    </div>
+
+    {#if activeTab === 'environment'}
+      <EnvironmentView
+        vars={providersState.envVars}
+        loading={providersState.envLoading}
+        loadError={providersState.envLoadError}
+        inUseMsg={providersState.envInUseMsg}
+        ui={providersState.ui}
+        onload={() => void providersState.loadEnvVars()}
+        onadd={() => providersState.openEnvForm(null)}
+        onedit={providersState.openEnvForm}
+        ondelete={(name) => void providersState.deleteEnvVar(name)}
+      />
+    {:else}
     <div id="provider-connections-target" class:provider-target-highlight={highlightedTarget === 'provider-connections-target'}>
     <ProvidersCatalogView
+      nodesOnly={activeTab === 'nodes'}
       catalog={providersState.catalog}
       loading={providersState.loading}
       ui={providersState.ui}
@@ -164,6 +223,7 @@
       ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
     />
     </div>
+    {/if}
   {/if}
 
   <ModalDialog
@@ -200,6 +260,55 @@
       onsubmitNode={providersState.saveNode}
       oncancel={providersState.closeNodeModal}
     />
+  </ModalDialog>
+
+  <ModalDialog
+    open={providersState.envForm !== null}
+    title={providersState.envForm?.name
+      ? `Set new value (${providersState.envForm.name})`
+      : 'Add variable'}
+    onclose={providersState.closeEnvForm}
+    closeDisabled={providersState.envSaving}
+  >
+    {#if providersState.envForm}
+      <EnvVarForm
+        editingName={providersState.envForm.name}
+        saving={providersState.envSaving}
+        errorMsg={providersState.ui.errorMsg}
+        onsubmitVar={providersState.saveEnvVar}
+        oncancel={providersState.closeEnvForm}
+      />
+    {/if}
+  </ModalDialog>
+
+  <ModalDialog
+    open={providersState.envDelete !== null}
+    title={`Delete ${providersState.envDelete?.name ?? 'variable'}`}
+    onclose={cancelEnvDelete}
+    closeDisabled={providersState.envDeleting}
+  >
+    {#if providersState.envDelete}
+      <form class="rx-form-grid" onsubmit={submitEnvDelete}>
+        <div class="span-all">
+          <ReauthPasswordField
+            bind:value={envDeletePassword}
+            reason={providersState.envDelete.step.reason}
+            error={providersState.envDelete.step.error}
+            disabled={providersState.envDeleting}
+          />
+        </div>
+        <div class="rx-actions rx-modal-actions span-all">
+          <div class="rx-modal-actions-right">
+            <Button variant="secondary" disabled={providersState.envDeleting} onclick={cancelEnvDelete}>
+              Cancel
+            </Button>
+            <Button variant="danger" type="submit" loading={providersState.envDeleting}>
+              Delete variable
+            </Button>
+          </div>
+        </div>
+      </form>
+    {/if}
   </ModalDialog>
 
   <ModalDialog

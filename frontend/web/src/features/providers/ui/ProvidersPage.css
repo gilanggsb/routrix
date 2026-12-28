@@ -645,3 +645,49 @@
     flex-shrink: 0;
   }
 }
+
+/* Page tabs */
+.providers-page .providers-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.3rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 0.65rem;
+  background: var(--rx-surface-muted);
+  justify-self: start;
+}
+
+.providers-page .providers-tab-btn {
+  min-height: 2.25rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--rx-text-muted);
+  font-size: 0.86rem;
+}
+
+.providers-page .providers-tab-btn:hover {
+  color: #fff;
+}
+
+.providers-page .providers-tab-btn.active {
+  color: var(--rx-accent);
+  background: rgba(120, 212, 255, 0.12);
+  border-color: rgba(120, 212, 255, 0.35);
+}
+
+/* Environment tab */
+.providers-page .env-intro {
+  margin: -0.5rem 0 0;
+}
+
+.providers-page .env-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.providers-page .env-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}

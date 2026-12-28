@@ -15,6 +15,8 @@
 
   interface Props {
     catalog: ProviderCatalog;
+    /** Shows the custom node section only. */
+    nodesOnly?: boolean;
     loading: boolean;
     ui: ActionState;
     showAllApiKey?: boolean;
@@ -27,6 +29,7 @@
 
   let {
     catalog,
+    nodesOnly = false,
     loading,
     ui,
     showAllApiKey = false,
@@ -45,8 +48,9 @@
   let effectiveShowAllApiKey = $derived(showAllApiKey || localShowAllApiKey);
 
   let isFiltering = $derived(searchQuery.trim().length > 0 || statusFilter !== 'all');
+  // The Nodes tab has no search toolbar, so a hidden filter must not apply there.
   let filteredCustomCards = $derived(
-    filterProviderCards(catalog.customCards, searchQuery, statusFilter)
+    nodesOnly ? catalog.customCards : filterProviderCards(catalog.customCards, searchQuery, statusFilter)
   );
   let filteredFreeTierCards = $derived(
     filterProviderCards(catalog.freeTierCards, searchQuery, statusFilter)
@@ -74,31 +78,33 @@
   }
 </script>
 
-<SsrfTargetValidator />
+{#if !nodesOnly}
+  <SsrfTargetValidator />
 
-<div class="providers-toolbar">
-  <SearchInput
-    bind:value={searchQuery}
-    placeholder="Search providers..."
-    ariaLabel="Search providers"
-    className="providers-search-box"
-  />
+  <div class="providers-toolbar">
+    <SearchInput
+      bind:value={searchQuery}
+      placeholder="Search providers..."
+      ariaLabel="Search providers"
+      className="providers-search-box"
+    />
 
-  <div class="toolbar-actions">
-    <select
-      class="toolbar-select"
-      bind:value={statusFilter}
-      aria-label="Filter providers by connection status"
-    >
-      <option value="all">All Status</option>
-      <option value="connected">Connected</option>
-      <option value="disabled">Disabled</option>
-      <option value="empty">No connections</option>
-    </select>
+    <div class="toolbar-actions">
+      <select
+        class="toolbar-select"
+        bind:value={statusFilter}
+        aria-label="Filter providers by connection status"
+      >
+        <option value="all">All Status</option>
+        <option value="connected">Connected</option>
+        <option value="disabled">Disabled</option>
+        <option value="empty">No connections</option>
+      </select>
 
-    <Button size="sm" icon={Plus} onclick={onaddConnection}>Add Connection</Button>
+      <Button size="sm" icon={Plus} onclick={onaddConnection}>Add Connection</Button>
+    </div>
   </div>
-</div>
+{/if}
 
 {#if loading}
   <section class="rx-card">
@@ -141,67 +147,69 @@
     {/if}
   </section>
 
-  <section class="provider-section" aria-labelledby="free-tier-providers-heading">
-    <div class="section-header">
-      <div class="card-header-title">
-        <Sparkles size={17} class="card-header-icon" />
-        <h2 id="free-tier-providers-heading">Free Tier Providers</h2>
-        <span class="rx-badge">{filteredFreeTierCards.length}</span>
+  {#if !nodesOnly}
+    <section class="provider-section" aria-labelledby="free-tier-providers-heading">
+      <div class="section-header">
+        <div class="card-header-title">
+          <Sparkles size={17} class="card-header-icon" />
+          <h2 id="free-tier-providers-heading">Free Tier Providers</h2>
+          <span class="rx-badge">{filteredFreeTierCards.length}</span>
+        </div>
       </div>
-    </div>
 
-    {#if filteredFreeTierCards.length === 0}
-      <div class="empty-dashed-box">
-        <span class="rx-muted">No free tier providers match your search or status filter.</span>
-      </div>
-    {:else}
-      <div class="providers-grid">
-        {#each filteredFreeTierCards as card (card.id)}
-          <ProviderCard
-            {card}
-            busy={isProviderBusy(ui, card.id, card.connections)}
-            onopen={onopenProvider}
-            {ontoggleProvider}
-          />
-        {/each}
-      </div>
-    {/if}
-  </section>
-
-  <section class="provider-section" aria-labelledby="apikey-providers-heading">
-    <div class="section-header">
-      <div class="card-header-title">
-        <KeyRound size={17} class="card-header-icon" />
-        <h2 id="apikey-providers-heading">API Key Providers</h2>
-        <span class="rx-badge">{filteredApiKeyCards.length}</span>
-      </div>
-    </div>
-
-    {#if filteredApiKeyCards.length === 0}
-      <div class="empty-dashed-box">
-        <span class="rx-muted">No API key providers match your search or status filter.</span>
-      </div>
-    {:else}
-      <div class="providers-grid">
-        {#each visibleApiKeyCards as card (card.id)}
-          <ProviderCard
-            {card}
-            busy={isProviderBusy(ui, card.id, card.connections)}
-            onopen={onopenProvider}
-            {ontoggleProvider}
-          />
-        {/each}
-      </div>
-      {#if hiddenApiKeyCount > 0}
-        <Button
-          variant="ghost"
-          class="show-all-providers-btn"
-          icon={ChevronDown}
-          onclick={handleShowAllClick}
-        >
-          Show all {filteredApiKeyCards.length} API key providers
-        </Button>
+      {#if filteredFreeTierCards.length === 0}
+        <div class="empty-dashed-box">
+          <span class="rx-muted">No free tier providers match your search or status filter.</span>
+        </div>
+      {:else}
+        <div class="providers-grid">
+          {#each filteredFreeTierCards as card (card.id)}
+            <ProviderCard
+              {card}
+              busy={isProviderBusy(ui, card.id, card.connections)}
+              onopen={onopenProvider}
+              {ontoggleProvider}
+            />
+          {/each}
+        </div>
       {/if}
-    {/if}
-  </section>
+    </section>
+
+    <section class="provider-section" aria-labelledby="apikey-providers-heading">
+      <div class="section-header">
+        <div class="card-header-title">
+          <KeyRound size={17} class="card-header-icon" />
+          <h2 id="apikey-providers-heading">API Key Providers</h2>
+          <span class="rx-badge">{filteredApiKeyCards.length}</span>
+        </div>
+      </div>
+
+      {#if filteredApiKeyCards.length === 0}
+        <div class="empty-dashed-box">
+          <span class="rx-muted">No API key providers match your search or status filter.</span>
+        </div>
+      {:else}
+        <div class="providers-grid">
+          {#each visibleApiKeyCards as card (card.id)}
+            <ProviderCard
+              {card}
+              busy={isProviderBusy(ui, card.id, card.connections)}
+              onopen={onopenProvider}
+              {ontoggleProvider}
+            />
+          {/each}
+        </div>
+        {#if hiddenApiKeyCount > 0}
+          <Button
+            variant="ghost"
+            class="show-all-providers-btn"
+            icon={ChevronDown}
+            onclick={handleShowAllClick}
+          >
+            Show all {filteredApiKeyCards.length} API key providers
+          </Button>
+        {/if}
+      {/if}
+    </section>
+  {/if}
 {/if}

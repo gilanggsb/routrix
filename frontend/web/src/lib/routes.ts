@@ -34,6 +34,8 @@ export const API_ROUTES = {
   providerNodes: '/api/provider-nodes',
   providerNodeById: (id: string) => `/api/provider-nodes/${encodeURIComponent(id)}`,
   providerNodesValidate: '/api/provider-nodes/validate',
+  providerEnv: '/api/provider-env',
+  providerEnvByName: (name: string) => `/api/provider-env/${encodeURIComponent(name)}`,
   keys: '/api/keys',
   keyById: (id: string) => `/api/keys/${encodeURIComponent(id)}`,
   models: '/api/models',

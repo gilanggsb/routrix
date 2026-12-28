@@ -6,6 +6,11 @@ import type { ProviderConnection } from '../src/lib/api-client.ts';
 import { API_ROUTES } from '../src/lib/routes.ts';
 import {
   deleteConnectionAction,
+  deleteEnvVarAction,
+  envInUseMessage,
+  envVarNameError,
+  envViewState,
+  saveEnvVarAction,
   deleteNodeAction,
   deleteSelectedConnectionsAction,
   importProviderModelsAction,
@@ -184,5 +189,89 @@ describe('provider lock helpers', () => {
     const ui = createActionState();
     ui.pending.push('provider:openai-compatible:toggle');
     assert.equal(isProviderLocked(ui, 'openai'), false);
+  });
+});
+
+describe('environment variables', () => {
+  /** Stub fetch with one fixed API answer and record the API requests. */
+  async function withResponse(status: number, body: unknown, run: () => Promise<void>) {
+    const requests: { url: string; method?: string; body?: unknown; headers: Headers }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === API_ROUTES.auth.csrf) return json({ csrfToken: 'csrf' });
+      if (url === API_ROUTES.auth.session || url === API_ROUTES.auth.refresh) return json({});
+      requests.push({ url, method: init?.method, body: init?.body, headers: new Headers(init?.headers) });
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' }
+      });
+    }) as typeof fetch;
+    try {
+      await run();
+    } finally {
+      globalThis.fetch = original;
+    }
+    return requests;
+  }
+
+  it('validates names like the server does', () => {
+    for (const name of ['A', 'X_1', 'A'.repeat(64)]) assert.equal(envVarNameError(name), '', name);
+    for (const name of ['', '_A', '1A', 'a', 'Ab', 'A-B', 'A B', 'A'.repeat(65)]) {
+      assert.ok(envVarNameError(name) !== '', name);
+    }
+  });
+
+  it('picks the loading, error, empty or list state', () => {
+    assert.equal(envViewState(true, '', 0), 'loading');
+    assert.equal(envViewState(false, 'boom', 0), 'error');
+    assert.equal(envViewState(false, '', 0), 'empty');
+    assert.equal(envViewState(true, 'boom', 2), 'list');
+  });
+
+  it('names the connections that use a variable', () => {
+    assert.equal(
+      envInUseMessage('TOKEN', [{ name: 'One' }, { name: 'Two' }]),
+      'TOKEN is used by One, Two. Remove it there first.'
+    );
+    assert.equal(envInUseMessage('TOKEN', []), 'TOKEN is used by a connection. Remove it there first.');
+  });
+
+  it('asks for the password, then sends it with the new value', async () => {
+    const ui = createActionState();
+    const first = await withResponse(403, { error: 'reauth_required' }, async () => {
+      const step = await saveEnvVarAction(ui, null, 'TOKEN', 'secret', done);
+      assert.equal(step?.error, '');
+    });
+    assert.equal(first[0].url, API_ROUTES.providerEnv);
+    assert.equal(ui.errorMsg, '');
+
+    const retry = await withResponse(200, { name: 'TOKEN' }, async () => {
+      assert.equal(await saveEnvVarAction(ui, 'TOKEN', 'TOKEN', 'next', done, 'pw'), null);
+    });
+    assert.equal(retry[0].url, API_ROUTES.providerEnvByName('TOKEN'));
+    assert.equal(retry[0].method, 'PUT');
+    assert.equal(retry[0].headers.get('x-routrix-reauth-password'), 'pw');
+    assert.equal(ui.notice, 'Updated variable "TOKEN".');
+    assert.deepEqual(ui.pending, []);
+  });
+
+  it('keeps the password step after a wrong password', async () => {
+    const ui = createActionState();
+    await withResponse(401, { error: 'denied' }, async () => {
+      const { step, inUse } = await deleteEnvVarAction(ui, 'TOKEN', done, 'bad');
+      assert.equal(inUse, false);
+      assert.ok(/not accepted/.test(step?.error ?? ''));
+    });
+  });
+
+  it('reports a delete that is refused because the variable is in use', async () => {
+    const ui = createActionState();
+    await withResponse(409, { error: 'environment variable is in use' }, async () => {
+      const result = await deleteEnvVarAction(ui, 'TOKEN', done, 'pw');
+      assert.deepEqual(result, { step: null, inUse: true });
+    });
+    assert.equal(ui.errorMsg, '');
+    assert.equal(ui.notice, '');
   });
 });

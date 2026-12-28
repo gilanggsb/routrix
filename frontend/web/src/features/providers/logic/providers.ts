@@ -22,6 +22,7 @@ import {
   type ProviderConnectionPayload,
   type ProviderNodePayload
 } from '../services/providers-api.ts';
+import { createEnvVar, deleteEnvVar, updateEnvVar } from '../services/env-api.ts';
 import {
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
@@ -347,6 +348,55 @@ export function deleteNodeAction(
     successNotice: `Deleted provider node "${label}".`,
     onSuccess
   });
+}
+
+const ENV_REAUTH_REASON =
+  'Environment variables hold secrets. Confirm your dashboard password.';
+
+/** Pending key for one environment variable. `env:new` stands for one that is not saved yet. */
+export function envVarKey(name: string | null): string {
+  return `env:${name ?? 'new'}`;
+}
+
+/** Create a variable, or set a new value when `editingName` is set. */
+export function saveEnvVarAction(
+  ui: ActionState,
+  editingName: string | null,
+  name: string,
+  value: string,
+  onSuccess: () => Promise<void>,
+  reauthPassword = ''
+) {
+  const run = () =>
+    editingName
+      ? updateEnvVar(editingName, value, reauthPassword)
+      : createEnvVar(name, value, reauthPassword);
+  return runReauthAction(ui, envVarKey(editingName), reauthPassword, ENV_REAUTH_REASON, run, {
+    successNotice: editingName ? `Updated variable "${editingName}".` : `Created variable "${name}".`,
+    onSuccess
+  });
+}
+
+/** Delete a variable. `inUse` is true when the server refuses because a connection refers to it. */
+export async function deleteEnvVarAction(
+  ui: ActionState,
+  name: string,
+  onSuccess: () => Promise<void>,
+  reauthPassword = ''
+): Promise<{ step: ReauthStep | null; inUse: boolean }> {
+  let inUse = false;
+  const run = async () => {
+    const res = await deleteEnvVar(name, reauthPassword);
+    inUse = !res.ok && res.status === 409;
+    return res;
+  };
+  const step = await runReauthAction(ui, envVarKey(name), reauthPassword, ENV_REAUTH_REASON, run, {
+    successNotice: `Deleted variable "${name}".`,
+    onSuccess
+  });
+  if (!inUse) return { step, inUse };
+  ui.errorMsg = '';
+  return { step: null, inUse };
 }
 
 /** Probe all connections for a provider one-by-one and summarize pass/fail count. */

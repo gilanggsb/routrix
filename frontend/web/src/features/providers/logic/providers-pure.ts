@@ -613,3 +613,28 @@ export function computeReorderedConnectionPriorities(
   }
   return updates;
 }
+
+/** The message for an invalid environment variable name, or '' when the name is valid. */
+export function envVarNameError(name: string): string {
+  if (!name) return 'Name is required.';
+  if (name.length > 64) return 'Name must be 64 characters or fewer.';
+  if (!/^[A-Z][A-Z0-9_]*$/.test(name)) {
+    return 'Use A-Z, 0-9 and _ only, and start with a letter.';
+  }
+  return '';
+}
+
+export type EnvViewState = 'loading' | 'error' | 'empty' | 'list';
+
+/** A loaded list stays on screen while it reloads or when a reload fails. */
+export function envViewState(loading: boolean, error: string, count: number): EnvViewState {
+  if (count > 0) return 'list';
+  if (loading) return 'loading';
+  return error ? 'error' : 'empty';
+}
+
+/** Why a variable cannot be deleted, with the names of the connections that use it. */
+export function envInUseMessage(name: string, usedBy: ReadonlyArray<{ name: string }>): string {
+  const users = usedBy.map((user) => user.name).join(', ') || 'a connection';
+  return `${name} is used by ${users}. Remove it there first.`;
+}
