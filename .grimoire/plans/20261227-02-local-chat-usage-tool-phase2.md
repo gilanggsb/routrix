@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 2 of 2
 -->
 # Plan: Local Chat usage tool - follow-ups and raw error on-demand
@@ -59,7 +59,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: flag turned off between pause and resume: reject; user closes pane: token expires unused.
 - Verify: `cargo test ... approval` and `npm run test:unit` -> pass
 
-### [ ] T9. Docs and browser check
+### [x] T9. Docs and browser check
 
 - Waits on: T5, T6, T7, T8
 - Read first: references/ui-design-review.md
@@ -80,3 +80,5 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Ruling: emails in error previews are masked by `mask_text` in every mode; docs follow the code, not the plan text.
 - Ruling: browser check done on the Usage card and the Local Chat attach button (desktop). Chips and the approval card were not seen live: the scratch instance had no model. Narrow width was not checked.
 - Note: the Usage Playwright suite fails on `$app/state` resolution, which was there before this plan.
+- Live check (2026-12-28, real instance, combo "Fast"): toggle persists (`chatUsageAccess` false -> true via GET); attached chat streamed live tool chips (usage_breakdown, usage_stats, usage_request_details) and a correct answer (top model + "no failed requests"). Approval card not seen live because there were no failed requests; it is covered by unit and API tests only. The earlier one-off 502 did not repeat.
+- Fix found during the check: Settings "Advanced JSON" save could reset `chatUsageAccess` from a stale tab (9e545fe).
