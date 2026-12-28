@@ -127,10 +127,12 @@ export function buildSettingsPatch(
   if (advancedJsonText !== undefined && advancedJsonText.trim() !== '') {
     const parsed = parseSettingsObject(advancedJsonText);
     if (!parsed.ok) return parsed;
+    // Owned by the Usage page. The loaded JSON may be stale and would reset it.
+    const { chatUsageAccess: _, ...advanced } = parsed.value;
     return {
       ok: true,
       value: {
-        ...parsed.value,
+        ...advanced,
         fallbackStrategy: values.fallbackStrategy
       }
     };

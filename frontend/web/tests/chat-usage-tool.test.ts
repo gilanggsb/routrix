@@ -10,6 +10,7 @@ import {
 } from '../src/features/dashboard/logic/chat.ts';
 import {
   buildChatUsageAccessPatch,
+  buildSettingsPatch,
   extractChatUsageAccess
 } from '../src/features/settings/logic/settings-pure.ts';
 
@@ -146,5 +147,16 @@ describe('chat usage tool', () => {
     assert.equal(extractChatUsageAccess({ chatUsageAccess: 'yes' }), false);
     assert.equal(extractChatUsageAccess({ chatUsageAccess: true }), true);
     assert.deepEqual(buildChatUsageAccessPatch(true), { chatUsageAccess: true });
+  });
+
+  it('a stale Advanced JSON save does not reset the usage opt-in', () => {
+    const patch = buildSettingsPatch(
+      { fallbackStrategy: 'fallback' },
+      '{"chatUsageAccess":false,"requireApiKey":true}'
+    );
+    assert.deepEqual(patch, {
+      ok: true,
+      value: { requireApiKey: true, fallbackStrategy: 'fallback' }
+    });
   });
 });

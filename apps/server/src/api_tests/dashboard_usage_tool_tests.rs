@@ -610,3 +610,22 @@ async fn approval_is_rejected_after_the_flag_is_turned_off() {
     assert_eq!(hits(&f).len(), 1);
     finish(f).await;
 }
+
+#[tokio::test]
+async fn chat_usage_access_round_trips_over_http() {
+    let f = fixture("usage-tool-http", 128, vec![], false).await;
+    let cookie = cookie_from(&login(&f.router, PASSWORD).await);
+    let csrf = csrf_for(&f.router, &cookie).await;
+    for (method, body) in [
+        (Method::PATCH, r#"{"chatUsageAccess":true}"#),
+        (Method::GET, ""),
+    ] {
+        let request = authed_request(method, routes::SETTINGS, &cookie, &csrf, body);
+        let response = f.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let settings: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(settings["chatUsageAccess"], json!(true));
+    }
+    finish(f).await;
+}
