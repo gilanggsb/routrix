@@ -13,7 +13,7 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 | Setup | Minimum RAM | Recommended | Docker `mem_limit` | CPU |
 | --- | --- | --- | --- | --- |
 | Without NER | 256 MB | 512 MB | `256m` or more | 1 core |
-| With NER | 1.5 GB | 2 GB | `1536m` or more | 2 cores or more (a scan uses up to 4 threads) |
+| With NER | 1 GB | 1.5 GB | `1g` or more | 2 cores or more (a scan uses up to 4 threads) |
 
 - Without NER the server boots at about 14 MB, stays at 60-85 MB under load and peaked
   under 100 MB at more than 5,000 requests/s ([Load test results](#load-test-results)).
@@ -21,7 +21,8 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
   2 KB texts, and a burst of 10 x 20 KB texts at about 500 MB. Real coding-agent traffic
   sends longer chat histories: on the VPS it peaked at about 1.2 GB before the batch dropped
   to 120, so expect up to about 0.8 GB there now (not measured on the VPS yet).
-- A limit under the peak can kill the server (OOM) during a burst, not when it is idle.
+- The NER minimum is the expected peak of about 0.8 GB plus about 25 % room. A limit under
+  the peak can kill the server (OOM) during a burst, not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
 
 ## Load test results
@@ -210,7 +211,7 @@ nothing.
 | `MALLOC_ARENA_MAX` (env, Linux) | `2` in the image | `1`: smallest RSS, more lock contention | `4`+: for many cores and very high concurrency, more RSS after bursts |
 | **Free RAM after idle** (Privacy page, `privacyFirewall.ner.idleUnloadMinutes`) | 5 min | 1-3 min: RAM comes back sooner, more cold loads | 15-60 min: fewer cold loads on busy servers, about 430 MB+ held longer |
 | Pricing sync interval (Settings, `pricingSyncIntervalHours`) | 24 h | 6-12 h: short peak more often | 168 h: fewer peaks; or turn auto-sync off |
-| NER on or off (Privacy page) | off | off: no model, under 100 MB | on: plan for 1.5 GB+ |
+| NER on or off (Privacy page) | off | off: no model, under 100 MB | on: plan for 1 GB+ |
 
 The NER run limit is 1 or 2 (Privacy page "Parallel scans", default 2) and applies live. The
 idle unload setting applies at the next 30 s check, without a restart.
@@ -280,7 +281,7 @@ Tips:
 | RSS stays 50-100 MB above idle after a burst | glibc pools hold freed memory | Check that `MALLOC_ARENA_MAX=2` is set (the image does it; systemd needs it, see [Deploying: Memory](deployment.md#memory)) |
 | RSS stays above the boot value after NER was used | glibc keeps pages the model released | **Settings -> Server -> Restart server**: same PID, RSS back to the boot value ([details](deployment.md#restart-from-the-dashboard)) |
 | RSS jumps once a day | Pricing catalog sync | Normal: it goes back within seconds. Lower the interval or turn auto-sync off if you need flat RAM |
-| Server killed during a burst (exit 137) | Container memory limit under the NER peak | Raise `mem_limit` to 1.5 GB+, or turn NER off |
+| Server killed during a burst (exit 137) | Container memory limit under the NER peak | Raise `mem_limit` to `1g` or more, set Parallel scans to 1, or turn NER off |
 | RSS on macOS looks very different from Linux | Memory compression; no trim on macOS | Read `footprint`, not RSS |
 | A scan returns `nerPartial` | Text too long for the 10 s budget, or the 2 runs are busy | Normal under load: the regex rules still ran. See [NER limits](ner.md#limits) |
 

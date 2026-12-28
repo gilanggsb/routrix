@@ -93,7 +93,7 @@ Dashboard session. Mutations need CSRF.
 ## Performance and RAM
 
 Plan for about 430 MB while the model is loaded.
-The 1.2 GB peak at the 2-run cap was measured on a VPS with real traffic, before the smaller batch (see below).
+The 1.2 GB peak at the 2-run cap was measured on a VPS with real traffic, before the smaller batch; expect up to about 0.8 GB now, so give the server 1 GB or more.
 Parallel scans 2 (default) against 1, measured in Docker on Linux with 4 cores and fresh 2 KB texts: about 15 % more scans per second (1.5 against 1.3), but the median scan takes about 1.3 s instead of 0.74 s and the peak is about 55 MB higher (about 655 MB against 600 MB). Pick 1 when latency or RAM matters more than throughput. Scan time
 grows roughly linear with text size (about 1.3 s for 5 KB, 7.3 s for 30 KB on macOS arm64);
 past about 50 KB the 10 s budget runs out and the scan falls back to regex. After an idle

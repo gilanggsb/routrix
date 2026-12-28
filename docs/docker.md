@@ -362,7 +362,7 @@ services:
 
 The server also returns freed memory to the system (`malloc_trim`) after the pricing
 catalog sync, after each dashboard password check, and after the optional NER model is
-unloaded. Sizing (256 MB without NER, 1.5 GB+ with it), measured peaks and how to measure
+unloaded. Sizing (256 MB without NER, 1 GB+ with it), measured peaks and how to measure
 are in [Performance and RAM](performance.md).
 
 ### Restart from the dashboard
