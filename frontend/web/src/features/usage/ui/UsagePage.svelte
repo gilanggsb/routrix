@@ -124,15 +124,6 @@
 </script>
 
 <div class="usage-page">
-  <ChatUsageAccessCard
-    enabled={usageState.chatUsage.enabled}
-    loading={usageState.chatUsage.loading}
-    busy={usageState.chatUsage.ui.busy}
-    loadError={usageState.chatUsage.loadError}
-    errorMsg={usageState.chatUsage.ui.errorMsg}
-    notice={usageState.chatUsage.ui.notice}
-    onsave={usageState.saveChatUsageAccess}
-  />
   <StatusBanner errorMsg={usageState.ui.errorMsg} notice={usageState.ui.notice} />
   {#each [usageState.statsError, usageState.historyError, usageState.breakdownError] as error}
     {#if error}<div class="rx-banner error" role="alert">{error}</div>{/if}
@@ -208,6 +199,15 @@
       initialDimension={breakdownTarget ? 'models' : undefined}
     />
     </div>
+    <ChatUsageAccessCard
+      enabled={usageState.chatUsage.enabled}
+      loading={usageState.chatUsage.loading}
+      busy={usageState.chatUsage.ui.busy}
+      loadError={usageState.chatUsage.loadError}
+      errorMsg={usageState.chatUsage.ui.errorMsg}
+      notice={usageState.chatUsage.ui.notice}
+      onsave={usageState.saveChatUsageAccess}
+    />
   {:else}
     <div id="request-details" class:usage-target-highlight={focusedTarget === 'request-details'}>
     <RequestDetailsPanel

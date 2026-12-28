@@ -20,6 +20,40 @@
   grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
 }
 
+.usage-access {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.usage-access-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.usage-access-icon {
+  flex-shrink: 0;
+  color: var(--rx-accent);
+}
+
+.usage-access-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.usage-access .usage-access-text h2 {
+  margin: 0;
+}
+
+.usage-access-text p {
+  margin: 0.2rem 0 0;
+  font-size: 0.88rem;
+}
+
+.usage-access-state {
+  font-size: 0.76rem;
+}
+
 .usage-toolbar {
   display: flex;
   flex-wrap: wrap;
