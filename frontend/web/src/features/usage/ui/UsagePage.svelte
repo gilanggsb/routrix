@@ -18,6 +18,7 @@
   let target = $derived(page.url.searchParams.get('target'));
   let breakdownTarget = $derived(page.url.searchParams.get('tab') === 'breakdown' && target === 'models');
   let focusedTarget = $state('');
+  let detailsView = $state<'requests' | 'history'>('requests');
   let highlightGeneration = 0;
   let highlightTimer: number | undefined;
   let navigationKey = $derived(`${page.url.pathname}?${page.url.searchParams.toString()}`);
@@ -209,31 +210,38 @@
       onsave={usageState.saveChatUsageAccess}
     />
   {:else}
-    <div id="request-details" class:usage-target-highlight={focusedTarget === 'request-details'}>
-    <RequestDetailsPanel
-      details={usageState.details}
-      filters={usageState.detailFilters}
-      providerOptions={usageState.detailOptions.providers}
-      modelOptions={usageState.detailOptions.models}
-      optionsLoading={usageState.optionsLoading}
-      optionsError={usageState.optionsError}
-      pagination={usageState.detailsPagination}
-      loading={usageState.detailsLoading}
-      error={usageState.detailsError}
-      onfilter={usageState.changeDetailFilters}
-      onpage={usageState.changeDetailPage}
-      onrefresh={() =>
-        void usageState.refreshDetails(usageState.detailFilters, usageState.detailsPagination?.page ?? 1)}
-      onoptionsrefresh={() => void usageState.refreshDetailOptions()}
-    />
+    <div class="usage-segmented small usage-details-views" role="group" aria-label="Details table">
+      <button type="button" class="usage-seg-btn" class:active={detailsView === 'requests'} aria-pressed={detailsView === 'requests'} onclick={() => (detailsView = 'requests')}>Request details</button>
+      <button type="button" class="usage-seg-btn" class:active={detailsView === 'history'} aria-pressed={detailsView === 'history'} onclick={() => (detailsView = 'history')}>Usage history</button>
     </div>
-    <UsageHistoryTable
-      history={usageState.history}
-      pagination={usageState.pagination}
-      loading={usageState.historyLoading}
-      error={usageState.historyError}
-      onpage={usageState.changePage}
-      onrefresh={() => void usageState.refresh()}
-    />
+    {#if detailsView === 'requests'}
+      <div id="request-details" class:usage-target-highlight={focusedTarget === 'request-details'}>
+        <RequestDetailsPanel
+          details={usageState.details}
+          filters={usageState.detailFilters}
+          providerOptions={usageState.detailOptions.providers}
+          modelOptions={usageState.detailOptions.models}
+          optionsLoading={usageState.optionsLoading}
+          optionsError={usageState.optionsError}
+          pagination={usageState.detailsPagination}
+          loading={usageState.detailsLoading}
+          error={usageState.detailsError}
+          onfilter={usageState.changeDetailFilters}
+          onpage={usageState.changeDetailPage}
+          onrefresh={() =>
+            void usageState.refreshDetails(usageState.detailFilters, usageState.detailsPagination?.page ?? 1)}
+          onoptionsrefresh={() => void usageState.refreshDetailOptions()}
+        />
+      </div>
+    {:else}
+      <UsageHistoryTable
+        history={usageState.history}
+        pagination={usageState.pagination}
+        loading={usageState.historyLoading}
+        error={usageState.historyError}
+        onpage={usageState.changePage}
+        onrefresh={() => void usageState.refresh()}
+      />
+    {/if}
   {/if}
 </div>

@@ -84,8 +84,8 @@
 </script>
 
 <section class="rx-card daily-usage-card" aria-labelledby="daily-usage-heading">
-  <div class="daily-chart-header">
-    <h2 id="daily-usage-heading" class="sr-only">Daily Usage</h2>
+  <div class="daily-chart-header usage-section-heading compact">
+    <h2 id="daily-usage-heading">Daily Usage</h2>
     <div class="usage-segmented" role="tablist" aria-label="Daily usage metric">
       {#each METRIC_TABS as tab}
         <button
@@ -128,8 +128,8 @@
       >
         <defs>
           <linearGradient id="usage-daily-area-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--rx-accent, #78d4ff)" stop-opacity="0.34" />
-            <stop offset="100%" stop-color="var(--rx-accent, #78d4ff)" stop-opacity="0.02" />
+            <stop offset="0%" stop-color="var(--rx-accent)" stop-opacity="0.34" />
+            <stop offset="100%" stop-color="var(--rx-accent)" stop-opacity="0.02" />
           </linearGradient>
         </defs>
 

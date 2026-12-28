@@ -29,8 +29,8 @@
   type BreakdownDim = 'models' | 'providers' | 'accounts' | 'apiKeys';
   type TableMode = 'costs' | 'tokens';
 
-  const PROVIDER_PALETTE = ['#38bdf8', '#818cf8', '#14b8a6', '#f59e0b', '#34d399', '#fb7185'];
-  const MODEL_PALETTE = ['#14b8a6', '#60a5fa', '#f59e0b', '#a78bfa', '#38bdf8', '#fb7185'];
+  const PROVIDER_PALETTE = ['var(--rx-model-0)', 'var(--rx-model-1)', 'var(--rx-model-4)', 'var(--rx-model-3)', 'var(--rx-model-2)', 'var(--rx-model-5)'];
+  const MODEL_PALETTE = ['var(--rx-model-4)', 'var(--rx-model-0)', 'var(--rx-model-3)', 'var(--rx-model-1)', 'var(--rx-model-2)', 'var(--rx-model-5)'];
 
   let providerMetric = $state<ChartMetric>('tokens');
   let modelMetric = $state<ChartMetric>('tokens');
@@ -162,7 +162,9 @@
 </script>
 
 <section class="usage-breakdown-section" aria-labelledby="breakdown-heading">
-  <h2 id="breakdown-heading" class="sr-only">Top Usage Breakdown</h2>
+  <div class="usage-section-heading compact">
+    <h2 id="breakdown-heading">Top Usage Breakdown</h2>
+  </div>
 
   {#if error}
     <p class="rx-muted">Usage breakdown is unavailable.</p>
