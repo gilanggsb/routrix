@@ -535,6 +535,18 @@
   }
 }
 
+/* On small screens the page scrolls past the config card, so a sticky composer
+   would float over the thread. Keep it in flow and give the thread a fixed height. */
+@media (max-width: 820px) {
+  .chat-composer-card {
+    position: static;
+  }
+
+  .chat-pane {
+    height: clamp(22rem, 60dvh, 36rem);
+  }
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
