@@ -47,7 +47,9 @@
   <PrivacyFirewallCard
     initialValues={settings.privacyFirewall}
     loading={settings.loading}
-    busy={settings.ui.busy}
+    busy={isPending(settings.ui, 'save:privacy') || isPending(settings.ui, 'mode:privacy')}
+    locked={settings.exclusiveLabel !== ''}
+    ruleBusy={isPending(settings.ui, 'rule:shortcut')}
     saving={isPending(settings.ui, 'save:privacy')}
     modeSaving={isPending(settings.ui, 'mode:privacy')}
     errorMsg={settings.privacyError}

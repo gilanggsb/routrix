@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import type { RuleShortcutCopy } from '../logic/rule-shortcut';
 
@@ -23,10 +24,10 @@
     <div class="settings-modal-form">
       <p class="copy">{copy.body}</p>
       <div class="rx-actions rx-modal-actions">
-        <button class="rx-btn secondary" type="button" disabled={busy} onclick={onclose}>Cancel</button>
-        <button class="rx-btn" type="button" disabled={busy} onclick={onconfirm}>
+        <Button variant="secondary" disabled={busy} onclick={onclose}>Cancel</Button>
+        <Button disabled={busy} loading={busy} loadingLabel="Saving…" onclick={onconfirm}>
           {copy.confirmLabel}
-        </button>
+        </Button>
       </div>
     </div>
   {/if}

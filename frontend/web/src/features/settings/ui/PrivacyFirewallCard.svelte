@@ -27,8 +27,12 @@
   interface Props {
     initialValues: PrivacyFirewallConfig;
     loading: boolean;
-    /** True while any privacy save runs. Locks the NER and findings parts, not the draft controls. */
+    /** True while any privacy save runs. Locks the save bar, not the draft controls. */
     busy: boolean;
+    /** True while the settings page runs a full-page action (import database, restart). Locks NER. */
+    locked?: boolean;
+    /** True while a findings rule shortcut saves. Locks the findings shortcuts only. */
+    ruleBusy?: boolean;
     /** True while "Save privacy settings" runs. */
     saving?: boolean;
     /** True while the mode change dialog save runs. */
@@ -38,10 +42,13 @@
     ruleCounts?: Record<string, number> | null;
     ontabchange: (id: PrivacyTabId) => void;
     onfindings?: (days: FindingsDays, data: PrivacyFindings | null) => void;
-    onsave: (config: PrivacyFirewallConfig, key?: 'save:privacy' | 'mode:privacy') => Promise<boolean>;
+    onsave: (
+      config: PrivacyFirewallConfig,
+      key?: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut'
+    ) => Promise<boolean>;
   }
 
-  let { initialValues, loading, busy, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
+  let { initialValues, loading, busy, locked = false, ruleBusy = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
 
   // Draft state and actions live in the state module. "Make custom rule" in the Test text
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
@@ -57,7 +64,7 @@
   async function saveRuleShortcut(ruleId: string, kind: RuleShortcutKind): Promise<boolean> {
     const next = applyRuleShortcut(initialValues, ruleId, kind);
     if (!next.config) return false;
-    return onsave(next.config);
+    return onsave(next.config, 'rule:shortcut');
   }
 
   // The editor stays mounted while its tab is hidden, so the dialog opens after the switch.
@@ -118,7 +125,7 @@
 
         <PrivacyGuardFailure value={card.draftGuard} busy={false} onchange={card.setGuardFailure} />
 
-        <NerSection policy={initialValues} {busy} {onsave} />
+        <NerSection policy={initialValues} {locked} onsave={(config) => onsave(config, 'ner')} />
       </div>
 
       <div
@@ -180,7 +187,7 @@
         ongotopolicy={() => ontabchange('policy')}
         onmakerule={(draft) => void makeRule(draft)}
         policy={initialValues}
-        {busy}
+        busy={ruleBusy}
         unsavedCount={card.unsavedCount}
         onruleshortcut={saveRuleShortcut}
       />

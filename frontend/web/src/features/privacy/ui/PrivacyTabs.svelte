@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import {
     PRIVACY_TABS,
     nextPrivacyTab,
@@ -30,9 +31,9 @@
 
 <div class="privacy-tabs" role="tablist" aria-label="Privacy sections">
   {#each PRIVACY_TABS as tab (tab.id)}
-    <button
+    <Button
+      variant="ghost"
       class="privacy-tab"
-      type="button"
       role="tab"
       id={`privacy-tab-${tab.id}`}
       aria-controls={`privacy-panel-${tab.id}`}
@@ -42,7 +43,7 @@
       onkeydown={handleKeydown}
     >
       {tab.label}
-    </button>
+    </Button>
   {/each}
 </div>
 
@@ -56,7 +57,8 @@
     scrollbar-width: thin;
   }
 
-  .privacy-tab {
+  .privacy-tabs :global(.privacy-tab.rx-btn) {
+    display: inline-block;
     flex: none;
     min-height: 2.75rem;
     padding: 0 1rem;
@@ -66,22 +68,24 @@
     background: transparent;
     color: var(--rx-text-muted);
     font-size: 0.9rem;
+    font: revert;
+    font-size: 0.9rem;
     font-weight: 700;
     cursor: pointer;
   }
 
-  .privacy-tab:hover {
+  .privacy-tabs :global(.privacy-tab.rx-btn:hover) {
     color: #fff;
     background: rgba(41, 65, 95, 0.35);
   }
 
-  .privacy-tab[aria-selected='true'] {
+  .privacy-tabs :global(.privacy-tab.rx-btn[aria-selected='true']) {
     color: var(--rx-accent);
     background: rgba(120, 212, 255, 0.1);
     border-color: rgba(120, 212, 255, 0.32);
   }
 
-  .privacy-tab:focus-visible {
+  .privacy-tabs :global(.privacy-tab.rx-btn:focus-visible) {
     outline: 2px solid var(--rx-accent);
     outline-offset: -2px;
   }

@@ -12,6 +12,7 @@ import type { ApiCallResult } from '../../../lib/api-client';
 import {
   buildNerConfirmDetails,
   downloadProgress,
+  nerDownloadLabel,
   isNerPollingState,
   nerStatusBadge,
   type NerStatusResponse
@@ -25,7 +26,8 @@ import {
 
 export interface NerStateDeps {
   policy: () => PrivacyFirewallConfig;
-  busy: () => boolean;
+  /** True only when the settings page runs a full-page action (import database, restart). */
+  locked: () => boolean;
   onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
   pollIntervalMs?: number;
 }
@@ -36,7 +38,8 @@ const DEFAULT_POLL_MS = 750;
 export function createNerState(deps: NerStateDeps) {
   let status = $state<NerStatusResponse | null>(null);
   let loading = $state(true);
-  let actionBusy = $state(false);
+  // Names of running NER actions. All of them share the one key `ner` and lock only each other.
+  let running = $state<string[]>([]);
   let error = $state('');
   let confirmDialogOpen = $state(false);
   let removeDialogOpen = $state(false);
@@ -49,12 +52,14 @@ export function createNerState(deps: NerStateDeps) {
   let destroyed = false;
 
   let savedNer = $derived<PrivacyNerConfig>(clonePrivacyNer(deps.policy().ner));
-  let isBusy = $derived(deps.busy() || actionBusy);
+  let actionBusy = $derived(running.length > 0);
+  let isBusy = $derived(deps.locked() || actionBusy);
   let badge = $derived(
     nerStatusBadge(loading && !status ? 'loading' : (status?.state ?? 'unavailable'))
   );
   let confirmDetails = $derived(buildNerConfirmDetails(status, savedNer.idleUnloadMinutes));
   let progress = $derived(downloadProgress(status?.bytes, status?.total));
+  let downloadLabel = $derived(nerDownloadLabel(status));
   let thresholdsDirty = $derived(thresholdsChanged(savedNer.thresholds, personDraft, addressDraft));
 
   $effect(() => {
@@ -123,17 +128,26 @@ export function createNerState(deps: NerStateDeps) {
     };
   }
 
+  function isRunning(name: string): boolean {
+    return running.includes(name);
+  }
+
+  /** Run one NER action under the shared `ner` lock. The name always clears, even on throw. */
+  async function track<T>(name: string, run: () => Promise<T>): Promise<T> {
+    running.push(name);
+    try {
+      return await run();
+    } finally {
+      const index = running.indexOf(name);
+      if (index >= 0) running.splice(index, 1);
+    }
+  }
+
   async function runNerAction(
     call: () => Promise<ApiCallResult<NerStatusResponse>>
   ): Promise<boolean> {
-    actionBusy = true;
     error = '';
-    let res: ApiCallResult<NerStatusResponse>;
-    try {
-      res = await call();
-    } finally {
-      actionBusy = false;
-    }
+    const res = await call();
     if (destroyed) return false;
     if (!res.ok) {
       error = res.error;
@@ -161,19 +175,21 @@ export function createNerState(deps: NerStateDeps) {
 
   async function confirmDownload(): Promise<void> {
     if (isBusy) return;
-    const ok = await runNerAction(startNerDownload);
-    confirmDialogOpen = false;
-    if (ok && !savedNer.enabled) {
-      await saveNerPolicy({ ...savedNer, enabled: true });
-    }
+    await track('download', async () => {
+      const ok = await runNerAction(startNerDownload);
+      confirmDialogOpen = false;
+      if (ok && !savedNer.enabled) {
+        await saveNerPolicy({ ...savedNer, enabled: true });
+      }
+    });
   }
 
   async function retryDownload(): Promise<void> {
-    if (!isBusy) await runNerAction(startNerDownload);
+    if (!isBusy) await track('retry', () => runNerAction(startNerDownload));
   }
 
   async function cancelDownload(): Promise<void> {
-    if (!actionBusy) await runNerAction(deleteNerModel);
+    if (!isBusy) await track('cancel', () => runNerAction(deleteNerModel));
   }
 
   function openRemoveDialog(): void {
@@ -189,26 +205,28 @@ export function createNerState(deps: NerStateDeps) {
 
   async function confirmRemove(): Promise<void> {
     if (isBusy) return;
-    await runNerAction(deleteNerModel);
-    removeDialogOpen = false;
+    await track('remove', async () => {
+      await runNerAction(deleteNerModel);
+      removeDialogOpen = false;
+    });
   }
 
   async function toggleEnabled(checked: boolean): Promise<void> {
     if (isBusy) return;
     error = '';
-    await saveNerPolicy({ ...savedNer, enabled: checked });
+    await track('toggle', () => saveNerPolicy({ ...savedNer, enabled: checked }));
   }
 
   async function setIdleUnloadMinutes(minutes: number): Promise<void> {
     if (isBusy) return;
     error = '';
-    await saveNerPolicy({ ...savedNer, idleUnloadMinutes: minutes });
+    await track('idle', () => saveNerPolicy({ ...savedNer, idleUnloadMinutes: minutes }));
   }
 
   async function setConcurrency(count: number): Promise<void> {
     if (isBusy) return;
     error = '';
-    await saveNerPolicy({ ...savedNer, concurrency: count });
+    await track('concurrency', () => saveNerPolicy({ ...savedNer, concurrency: count }));
   }
 
   function setPersonDraft(value: string): void {
@@ -227,7 +245,7 @@ export function createNerState(deps: NerStateDeps) {
     const checked = validateNerThresholds(personDraft, addressDraft);
     thresholdErrors = checked.errors;
     if (checked.valid) {
-      await saveNerPolicy({ ...savedNer, thresholds: checked.value });
+      await track('thresholds', () => saveNerPolicy({ ...savedNer, thresholds: checked.value }));
     }
   }
 
@@ -243,6 +261,8 @@ export function createNerState(deps: NerStateDeps) {
     get removeDialogOpen() { return removeDialogOpen; },
     get confirmDetails() { return confirmDetails; },
     get progress() { return progress; },
+    get downloadLabel() { return downloadLabel; },
+    isRunning,
     get personDraft() { return personDraft; },
     get addressDraft() { return addressDraft; },
     get thresholdErrors() { return thresholdErrors; },

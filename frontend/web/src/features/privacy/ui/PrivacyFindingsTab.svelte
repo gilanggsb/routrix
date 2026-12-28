@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import FindingsBars from './FindingsBars.svelte';
   import FindingsRulesCard from './FindingsRulesCard.svelte';
   import FindingsKpis from './FindingsKpis.svelte';
@@ -103,9 +104,14 @@
     </div>
     <div class="seg" role="group" aria-label="Time range">
       {#each FINDINGS_RANGES as range (range)}
-        <button type="button" aria-pressed={days === range} onclick={() => selectRange(range)}>
+        <Button
+          variant="ghost"
+          class="seg-btn"
+          aria-pressed={days === range}
+          onclick={() => selectRange(range)}
+        >
           {range} days
-        </button>
+        </Button>
       {/each}
     </div>
   </div>
@@ -113,7 +119,7 @@
   {#if status === 'error'}
     <div class="rx-banner error" role="alert">
       <span>{errorText}</span>
-      <button type="button" class="rx-btn secondary small" onclick={() => void load()}>Retry</button>
+      <Button variant="secondary" size="sm" onclick={() => void load()}>Retry</Button>
     </div>
   {:else if status !== 'ready'}
     <div class="skel" role="status" aria-busy="true" aria-label="Loading findings">
@@ -127,11 +133,11 @@
         longer range.
       </p>
       <div class="actions">
-        <button type="button" class="rx-btn secondary" onclick={ongotopolicy}>Go to Policy</button>
+        <Button variant="secondary" onclick={ongotopolicy}>Go to Policy</Button>
         {#if days !== 90}
-          <button type="button" class="rx-btn secondary" onclick={() => selectRange(days === 7 ? 30 : 90)}>
+          <Button variant="secondary" onclick={() => selectRange(days === 7 ? 30 : 90)}>
             Show {days === 7 ? 30 : 90} days
-          </button>
+          </Button>
         {/if}
       </div>
     </div>
@@ -207,7 +213,10 @@
     overflow: hidden;
   }
 
-  .seg button {
+  .seg :global(.seg-btn.rx-btn) {
+    display: inline-block;
+    font: revert;
+    border-radius: 0;
     min-height: 2.75rem;
     min-width: 3.5rem;
     padding: 0 0.9rem;
@@ -218,11 +227,11 @@
     cursor: pointer;
   }
 
-  .seg button + button {
+  .seg :global(.seg-btn.rx-btn + .seg-btn.rx-btn) {
     border-left: 1px solid var(--rx-border-strong);
   }
 
-  .seg button[aria-pressed='true'] {
+  .seg :global(.seg-btn.rx-btn[aria-pressed='true']) {
     background: rgba(120, 212, 255, 0.18);
     color: var(--rx-accent);
   }

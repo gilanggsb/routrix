@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import PrivacySection from '../../settings/ui/PrivacySection.svelte';
   import RuleSwitch from '../../settings/ui/RuleSwitch.svelte';
   import type { PrivacyFirewallConfig } from '../../settings/logic/privacy-pure';
@@ -11,15 +12,16 @@
 
   interface Props {
     policy: PrivacyFirewallConfig;
-    busy: boolean;
+    /** True only during a full-page settings action (import database, restart). */
+    locked?: boolean;
     onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
   }
 
-  let { policy, busy, onsave }: Props = $props();
+  let { policy, locked = false, onsave }: Props = $props();
 
   const ner = createNerState({
     policy: () => policy,
-    busy: () => busy,
+    locked: () => locked,
     onsave: (config) => onsave(config)
   });
 
@@ -81,9 +83,9 @@
             </div>
           {/if}
           <div class="rx-actions">
-            <button class="rx-btn" type="button" disabled={ner.isBusy} onclick={ner.openConfirmDialog}>
+            <Button disabled={ner.isBusy} onclick={ner.openConfirmDialog}>
               Enable name and address detection
-            </button>
+            </Button>
           </div>
         </div>
       {:else if ner.status.state === 'downloading' || ner.status.state === 'verifying'}
@@ -110,9 +112,15 @@
             <div class="ner-progress-fill" style:width="{pct}%"></div>
           </div>
           <div class="rx-actions">
-            <button class="rx-btn secondary" type="button" disabled={ner.actionBusy} onclick={() => void ner.cancelDownload()}>
+            <Button
+              variant="secondary"
+              disabled={ner.isBusy}
+              loading={ner.isRunning('cancel')}
+              loadingLabel="Cancelling…"
+              onclick={() => void ner.cancelDownload()}
+            >
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       {:else if ner.status.state === 'update_available'}
@@ -128,21 +136,27 @@
             Model inference pauses until you install the update.
           </p>
           <div class="rx-actions">
-            <button class="rx-btn" type="button" disabled={ner.isBusy} onclick={ner.openConfirmDialog}>
+            <Button disabled={ner.isBusy} onclick={ner.openConfirmDialog}>
               Update model
-            </button>
-            <button class="rx-btn danger" type="button" disabled={ner.isBusy} onclick={ner.openRemoveDialog}>
+            </Button>
+            <Button variant="danger" disabled={ner.isBusy} onclick={ner.openRemoveDialog}>
               Remove model
-            </button>
+            </Button>
           </div>
         </div>
       {:else if ner.status.state === 'failed'}
         <div class="rx-banner error ner-failed-banner" role="alert" data-testid="ner-failed-banner">
           <p class="ner-copy">{nerFailureMessage(ner.status.reason)}</p>
           <div class="rx-actions">
-            <button class="rx-btn secondary" type="button" disabled={ner.isBusy} onclick={() => void ner.retryDownload()}>
+            <Button
+              variant="secondary"
+              disabled={ner.isBusy}
+              loading={ner.isRunning('retry')}
+              loadingLabel="Retrying…"
+              onclick={() => void ner.retryDownload()}
+            >
               Retry
-            </button>
+            </Button>
           </div>
         </div>
       {:else if ner.status.state === 'ready'}
@@ -152,6 +166,7 @@
             license={ner.status.license}
             enabled={ner.savedNer.enabled}
             busy={ner.isBusy}
+            saving={ner.isRunning('thresholds')}
             personDraft={ner.personDraft}
             addressDraft={ner.addressDraft}
             errors={ner.thresholdErrors}
@@ -177,7 +192,9 @@
 <NerConfirmDialog
   open={ner.confirmDialogOpen}
   details={ner.confirmDetails}
-  busy={ner.actionBusy}
+  busy={ner.isBusy}
+  confirming={ner.isRunning('download')}
+  confirmingLabel={ner.downloadLabel}
   onclose={ner.closeConfirmDialog}
   onconfirm={() => void ner.confirmDownload()}
 />
@@ -185,7 +202,8 @@
 <NerRemoveDialog
   open={ner.removeDialogOpen}
   model={ner.confirmDetails.model}
-  busy={ner.actionBusy}
+  busy={ner.isBusy}
+  removing={ner.isRunning('remove')}
   onclose={ner.closeRemoveDialog}
   onconfirm={() => void ner.confirmRemove()}
 />

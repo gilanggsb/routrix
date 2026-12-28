@@ -104,6 +104,15 @@ export function downloadProgress(
   };
 }
 
+/** Button label while a model download starts or runs. */
+export function nerDownloadLabel(status: NerStatusResponse | null): string {
+  if (status?.state === 'verifying') return 'Verifying…';
+  if (status?.state === 'downloading') {
+    return `Downloading… ${downloadProgress(status.bytes, status.total).percent}%`;
+  }
+  return 'Starting download…';
+}
+
 /** Build the metadata shown in the download or update confirmation dialog. */
 export function buildNerConfirmDetails(
   status: NerStatusResponse | null,

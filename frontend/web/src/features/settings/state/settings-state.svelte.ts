@@ -92,7 +92,7 @@ export class SettingsState {
 
   savePrivacyFirewall = async (
     config: PrivacyFirewallConfig,
-    key: 'save:privacy' | 'mode:privacy' = 'save:privacy'
+    key: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut' = 'save:privacy'
   ): Promise<boolean> => {
     this.privacyError = '';
     const nextConfig = buildPrivacyFirewallPatch(config).privacyFirewall;
