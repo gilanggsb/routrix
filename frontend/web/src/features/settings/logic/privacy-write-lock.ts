@@ -5,7 +5,7 @@ import { isPending, type ActionState } from '../../dashboard/logic/action-runner
  * replaces it as one value, so two overlapping writes would lose one update.
  * `ner` is the NER section.
  */
-export const PRIVACY_WRITE_KEYS = ['save:privacy', 'mode:privacy', 'ner'] as const;
+export const PRIVACY_WRITE_KEYS = ['save:privacy', 'ner'] as const;
 
 export type PrivacyWriteKey = (typeof PRIVACY_WRITE_KEYS)[number];
 
@@ -22,8 +22,3 @@ export type PrivacyWriteResult = 'saved' | 'failed' | 'blocked';
 
 export const PRIVACY_WRITE_BLOCKED_NOTICE =
   'Another privacy save is still running. Wait for it to finish, then try again.';
-
-/** Only a real failure resets the draft. A blocked save never started, so the draft stays. */
-export function shouldResetDraftAfterSave(result: PrivacyWriteResult): boolean {
-  return result === 'failed';
-}

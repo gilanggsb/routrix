@@ -67,7 +67,6 @@
     busy={isPrivacyWritePending(settings.ui)}
     locked={settings.exclusiveLabel !== ''}
     saving={isPending(settings.ui, 'save:privacy')}
-    modeSaving={isPending(settings.ui, 'mode:privacy')}
     errorMsg={settings.privacyError}
     {tab}
     {ruleCounts}

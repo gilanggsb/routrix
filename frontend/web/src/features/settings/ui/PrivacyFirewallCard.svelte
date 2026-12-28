@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import PrivacyTryDrawer from '../../privacy/ui/PrivacyTryDrawer.svelte';
+  import PrivacyLeaveGuard from '../../privacy/ui/PrivacyLeaveGuard.svelte';
   import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
   import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
@@ -34,8 +35,6 @@
     locked?: boolean;
     /** True while "Save privacy settings" runs. */
     saving?: boolean;
-    /** True while the mode change dialog save runs. */
-    modeSaving?: boolean;
     errorMsg: string;
     tab: PrivacyTabId;
     ruleCounts?: Record<string, number> | null;
@@ -43,13 +42,10 @@
     ontabchange: (id: PrivacyTabId) => void;
     onclosetry?: () => void;
     onfindings?: (days: FindingsDays, data: PrivacyFindings | null) => void;
-    onsave: (
-      config: PrivacyFirewallConfig,
-      key?: 'save:privacy' | 'mode:privacy' | 'ner'
-    ) => Promise<PrivacyWriteResult>;
+    onsave: (config: PrivacyFirewallConfig) => Promise<PrivacyWriteResult>;
   }
 
-  let { initialValues, loading, busy, locked = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, tryOpen = false, ontabchange, onclosetry = () => {}, onfindings = () => {}, onsave }: Props = $props();
+  let { initialValues, loading, busy, locked = false, saving = false, errorMsg, tab, ruleCounts = null, tryOpen = false, ontabchange, onclosetry = () => {}, onfindings = () => {}, onsave }: Props = $props();
 
   // Show the placeholder only before the first load. A reload keeps the children mounted.
   let hasLoaded = $state(false);
@@ -62,10 +58,10 @@
   let editor = $state<ReturnType<typeof CustomRulesEditor>>();
   const card = createPrivacyCardState({
     initialValues: () => initialValues,
-    busy: () => modeSaving,
+    busy: () => saving,
     writeLocked: () => busy,
     errorMsg: () => errorMsg,
-    onsave: (config, key) => onsave(config, key)
+    onsave: (config) => onsave(config)
   });
 
   // Built-in and catalog rules, loaded once for the Policy counts and the Rules table.
@@ -124,6 +120,7 @@
       >
         <PrivacyModePresets
           mode={initialValues.mode}
+          selected={card.pickedMode ?? initialValues.mode}
           preset={effectivePrivacyPreset(initialValues.mode, initialValues.categories)}
           busy={false}
           onselect={card.selectMode}
@@ -190,6 +187,7 @@
           {busy}
           {saving}
           unsavedCount={card.unsavedCount}
+          changes={card.changeList}
           errorMsg={errorMsg || (card.rulesErrorId === null ? card.rulesError : '')}
           note={card.actionProblem ? 'Fix the rule action to save.' : card.presetNotice}
           ondiscard={card.discardChanges}
@@ -224,10 +222,12 @@
   }}
 />
 
+<PrivacyLeaveGuard dirty={card.unsavedCount > 0} />
+
 <PrivacyModeChangeDialog
   open={card.modeDialogOpen}
   copy={card.dialogCopy}
-  busy={modeSaving}
+  busy={saving}
   confirmDisabled={busy}
   notice={card.modeDialogNotice}
   onclose={card.closeModeDialog}

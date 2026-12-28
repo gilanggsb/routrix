@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   buildHighlightSegments,
   buildPrivacyFirewallPatch,
-  cancelModeChange,
   defaultPrivacyFirewall,
   draftToRule,
   emptyRuleDraft,
@@ -15,7 +14,6 @@ import {
   PRIVACY_CATEGORIES,
   privacyModeLabel,
   recommendedPrivacyPreset,
-  requestModeChange,
   ruleDialogError,
   ruleFormErrors,
   ruleIdFromServerError,
@@ -113,22 +111,7 @@ describe('privacy firewall mode change logic', () => {
     assert.equal(shouldShowPrivacyWarning('block'), true);
   });
 
-  it('opens confirmation on mode change, keeps old mode on cancel, and uses stronger copy for block', () => {
-    const unchanged = requestModeChange('log_only', 'log_only');
-    assert.equal(unchanged.open, false);
-    assert.equal(unchanged.pendingMode, null);
-    assert.equal(unchanged.currentMode, 'log_only');
-
-    const pending = requestModeChange('log_only', 'block');
-    assert.equal(pending.open, true);
-    assert.equal(pending.pendingMode, 'block');
-    assert.equal(pending.currentMode, 'log_only');
-
-    const cancelled = cancelModeChange(pending);
-    assert.equal(cancelled.open, false);
-    assert.equal(cancelled.pendingMode, null);
-    assert.equal(cancelled.currentMode, 'log_only');
-
+  it('uses stronger confirmation copy for block', () => {
     const blockCopy = getModeChangeCopy('block');
     const logCopy = getModeChangeCopy('log_only');
     assert.equal(blockCopy.danger, true);

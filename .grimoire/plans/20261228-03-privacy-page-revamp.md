@@ -119,7 +119,9 @@ Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split
 - Test (unit): chart scale and stacking from `daily` (zero days, one huge day). (e2e): table view shows the same totals.
 - Verify: as T3.
 
-### [ ] T8. Save bar, confirm and leave guard
+### [x] T8. Save bar, confirm and leave guard
+
+- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md (earlier); skills: none
 
 - CODER: native
 - Waits on: T4, T5

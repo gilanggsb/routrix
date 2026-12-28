@@ -11,8 +11,10 @@
   import PrivacySection from './PrivacySection.svelte';
 
   interface Props {
-    /** Saved mode. The checked card and the Active marker follow it. */
+    /** Saved mode. The Active marker follows it. */
     mode: PrivacyMode;
+    /** Mode picked in the draft. The checked card follows it. */
+    selected: PrivacyMode;
     /** Effective preset from the saved categories; decides the badge and the recommended link. */
     preset: PrivacyPresetState;
     busy: boolean;
@@ -22,13 +24,12 @@
     children?: Snippet;
   }
 
-  let { mode, preset, busy, onselect, onrecommended, children }: Props = $props();
+  let { mode, selected, preset, busy, onselect, onrecommended, children }: Props = $props();
 
   let banner = $derived(modeBannerText(mode));
   let group = $state<HTMLElement>();
 
-  // Arrow keys move focus between the cards. Choosing still needs Enter or Space,
-  // because a choice opens the confirm dialog.
+  // Arrow keys move focus between the cards. Choosing needs Enter or Space.
   function onkeydown(event: KeyboardEvent) {
     const step =
       event.key === 'ArrowRight' || event.key === 'ArrowDown'
@@ -52,7 +53,7 @@
 <PrivacySection
   id="privacy-mode-heading"
   title="Mode"
-  hint="What Routrix does when it finds sensitive data in a request. Changing the mode asks for confirmation."
+  hint="What Routrix does when it finds sensitive data in a request. Changing the mode asks for confirmation when you save."
 >
   {#snippet aside()}
     <PrivacyModeBadge state={preset} />
@@ -72,8 +73,8 @@
         class="mode"
         role="radio"
         disabled={busy}
-        aria-checked={mode === card.mode}
-        tabindex={mode === card.mode ? 0 : -1}
+        aria-checked={selected === card.mode}
+        tabindex={selected === card.mode ? 0 : -1}
         onclick={() => onselect(card.mode)}
       >
         <span class="name">

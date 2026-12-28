@@ -3,8 +3,7 @@ import { it as test } from 'node:test';
 import { createActionState, runApiAction } from '../src/features/dashboard/logic/action-runner.ts';
 import {
   PRIVACY_WRITE_KEYS,
-  isPrivacyWritePending,
-  shouldResetDraftAfterSave
+  isPrivacyWritePending
 } from '../src/features/settings/logic/privacy-write-lock.ts';
 
 test('no privacy write is pending on a fresh state', () => {
@@ -51,10 +50,4 @@ test('the lock stays while onSuccess reloads settings', async () => {
   });
   assert.equal(during, true);
   assert.equal(isPrivacyWritePending(state), false);
-});
-
-test('only a failed save resets the draft', () => {
-  assert.equal(shouldResetDraftAfterSave('failed'), true);
-  assert.equal(shouldResetDraftAfterSave('blocked'), false);
-  assert.equal(shouldResetDraftAfterSave('saved'), false);
 });

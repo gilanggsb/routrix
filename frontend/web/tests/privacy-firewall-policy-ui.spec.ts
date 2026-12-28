@@ -120,7 +120,7 @@ test('policy tab has no horizontal overflow at 375 px', async ({ page }) => {
   await assertNoHorizontalOverflow(page, 375);
 });
 
-test('mode preset cards ask for confirmation and keep the other settings', async ({ page }) => {
+test('mode preset cards are a draft, Save asks for confirmation and keeps the other settings', async ({ page }) => {
   const state = await mockPolicyApi(page, {
     initial: { ruleActions: { 'custom-wz-key': 'log_only' }, onGuardFailure: 'fail_open' }
   });
@@ -129,6 +129,10 @@ test('mode preset cards ask for confirmation and keep the other settings', async
   const modes = card.getByRole('radiogroup', { name: 'Firewall mode' });
   await expect(modes.getByRole('radio', { name: /^Log only/ })).toHaveAttribute('aria-checked', 'true');
   await modes.getByRole('radio', { name: /^Redact/ }).click();
+  await expect(modes.getByRole('radio', { name: /^Redact/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(state.patches).toHaveLength(0);
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Enable Redact mode' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
@@ -175,6 +179,7 @@ test('Recommended saved as log_only shows as Recommended, and the Log only card 
   await expect(modes.getByRole('radio', { name: /^Log only/ })).toHaveAttribute('aria-checked', 'true');
 
   await modes.getByRole('radio', { name: /^Log only/ }).click();
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Switch to Log only' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
   const sent = state.patches[0].privacyFirewall;
