@@ -178,6 +178,9 @@ export class ChatState {
       }
       const { approveError: _answer, ...asked } = request;
       pane.approvalRequest = outcome.meta?.approval ? asked : null;
+      // A resend replaces the paused turn: keep the tool chips that turn already showed.
+      const pausedTools = resend ? (pane.turns.at(-1)?.tools ?? []) : [];
+      const tools = [...pausedTools, ...(outcome.meta?.tools ?? [])];
       pane.turns = [
         ...(resend ? pane.turns.slice(0, -2) : pane.turns),
         { role: 'user', content: promptText },
@@ -186,6 +189,7 @@ export class ChatState {
           content: outcome.content,
           ...(outcome.reasoning ? { reasoning: outcome.reasoning } : {}),
           ...(outcome.meta ?? {}),
+          ...(tools.length ? { tools } : {}),
           ...(signal.aborted ? { stopped: true } : {})
         }
       ];
