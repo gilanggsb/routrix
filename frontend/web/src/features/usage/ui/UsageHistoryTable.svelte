@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { RefreshCw } from '@lucide/svelte';
   import type { UsageHistoryItem } from '../../../lib/api-client';
   import { formatUserDateTime, formatUserTimeZoneLabel } from '../../../lib/datetime';
@@ -21,7 +22,8 @@
 <section class="rx-card" aria-labelledby="history-heading">
   <div class="usage-section-heading compact history-heading-row">
     <h2 id="history-heading">Recent Usage History</h2>
-    <button
+    <Button
+      unstyled
       class="rx-icon-btn"
       type="button"
       disabled={loading}
@@ -30,7 +32,7 @@
       title="Refresh"
     >
       <RefreshCw size={15} />
-    </button>
+    </Button>
   </div>
   <div class="rx-table-wrap history-table-wrap">
     <table class="rx-table usage-history-table">
@@ -85,9 +87,9 @@
   </div>
   {#if pagination}
     <nav class="usage-pagination" aria-label="Usage history pagination">
-      <button class="rx-btn secondary small" type="button" disabled={loading || pagination.page <= 1} onclick={() => onpage(pagination!.page - 1)}>Previous</button>
+      <Button variant="secondary" size="sm" type="button" disabled={loading || pagination.page <= 1} onclick={() => onpage(pagination!.page - 1)}>Previous</Button>
       <span aria-live="polite">Page {pagination.totalPages === 0 ? 0 : pagination.page} of {pagination.totalPages} · {pagination.total} requests</span>
-      <button class="rx-btn secondary small" type="button" disabled={loading || pagination.page >= pagination.totalPages} onclick={() => onpage(pagination!.page + 1)}>Next</button>
+      <Button variant="secondary" size="sm" type="button" disabled={loading || pagination.page >= pagination.totalPages} onclick={() => onpage(pagination!.page + 1)}>Next</Button>
     </nav>
   {/if}
 </section>

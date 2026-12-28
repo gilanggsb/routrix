@@ -43,7 +43,7 @@ describe('usage page chat usage access', () => {
     assert.equal(await saveChatUsageAccessSetting(model, true), true);
     assert.deepEqual(api.patches, [{ chatUsageAccess: true }]);
     assert.equal(model.enabled, true);
-    assert.equal(model.ui.busy, false);
+    assert.equal(model.ui.pending.length, 0);
     assert.ok(model.ui.notice);
   });
 

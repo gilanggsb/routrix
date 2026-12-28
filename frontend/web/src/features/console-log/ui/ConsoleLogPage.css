@@ -39,11 +39,12 @@
   background: var(--rx-success);
 }
 
-.cl-live {
+button.cl-live {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
   height: 2rem;
+  min-height: 0;
   padding: 0 0.8rem;
   border: 1px solid var(--rx-success);
   border-radius: 999px;
@@ -63,7 +64,7 @@
   animation: cl-pulse 1.6s infinite;
 }
 
-.cl-live.off {
+button.cl-live.off {
   border-color: var(--rx-border-strong);
   color: var(--rx-text-muted);
   background: none;
@@ -125,7 +126,8 @@
   gap: 0.25rem;
 }
 
-.cl-tab {
+button.cl-tab {
+  min-height: 0;
   padding: 0.4rem 0.7rem;
   border: 0;
   border-radius: 0.4rem;
@@ -137,7 +139,7 @@
   cursor: pointer;
 }
 
-.cl-tab[aria-selected='true'] {
+button.cl-tab[aria-selected='true'] {
   color: var(--rx-text);
   background: color-mix(in srgb, var(--rx-accent) 12%, transparent);
 }
@@ -191,8 +193,9 @@
   overflow-wrap: anywhere;
 }
 
-.cl-chip-x {
+button.cl-chip-x {
   display: inline-flex;
+  min-height: 0;
   padding: 0.15rem;
   border: 0;
   border-radius: 0.25rem;
@@ -303,7 +306,9 @@
   font-size: 0.8rem;
 }
 
-.cl-link {
+button.cl-link {
+  min-height: 0;
+  padding: 1px 6px;
   border: 0;
   color: var(--rx-accent);
   background: none;
@@ -503,12 +508,12 @@
   }
 
   .cl-actions .rx-btn.small,
-  .cl-live {
+  button.cl-live {
     min-height: 2.75rem;
   }
 
-  .cl-tab,
-  .cl-chip-x {
+  button.cl-tab,
+  button.cl-chip-x {
     min-height: 2.75rem;
   }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { untrack } from 'svelte';
   import {
     buildTopologyLayout,
@@ -221,9 +222,9 @@
     </svg>
 
     <div class="topology-controls" role="group" aria-label="Topology zoom controls">
-      <button type="button" onclick={zoomIn} aria-label="Zoom in" title="Zoom in">+</button>
-      <button type="button" onclick={zoomOut} aria-label="Zoom out" title="Zoom out">−</button>
-      <button type="button" onclick={resetView} aria-label="Fit view" title="Fit view">⊡</button>
+      <Button unstyled type="button" onclick={zoomIn} aria-label="Zoom in" title="Zoom in">+</Button>
+      <Button unstyled type="button" onclick={zoomOut} aria-label="Zoom out" title="Zoom out">−</Button>
+      <Button unstyled type="button" onclick={resetView} aria-label="Fit view" title="Fit view">⊡</Button>
     </div>
   {/if}
 </section>

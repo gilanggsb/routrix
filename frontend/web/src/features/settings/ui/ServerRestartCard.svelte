@@ -1,17 +1,20 @@
 <script lang="ts">
   import { KeyRound, Power, Server } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
-  import { createRestartUiState, restartServerAction } from '../logic/server-restart';
+  import { restartServerAction, type RestartUiState } from '../logic/server-restart';
 
   interface Props {
+    ui: RestartUiState;
+    /** True while any full-page action (import database, restart) runs. */
+    exclusive: boolean;
     /** Reload the page data after the server answers again. */
     onrestarted: () => Promise<void>;
   }
 
-  let { onrestarted }: Props = $props();
+  let { ui, exclusive, onrestarted }: Props = $props();
 
-  const ui = $state(createRestartUiState());
   let open = $state(false);
   let password = $state('');
 
@@ -23,7 +26,7 @@
   }
 
   function closeDialog() {
-    if (ui.busy) return;
+    if (ui.exclusive) return;
     open = false;
     password = '';
     ui.errorMsg = '';
@@ -31,7 +34,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (ui.busy) return;
+    if (exclusive) return;
     const typed = password;
     password = '';
     const ok = await restartServerAction(ui, typed, onrestarted);
@@ -58,14 +61,20 @@
   {/if}
 
   <div class="rx-actions">
-    <button class="rx-btn secondary" type="button" onclick={openDialog} disabled={ui.busy}>
-      <Power size={15} />
-      <span>{ui.restarting ? 'Restarting…' : 'Restart server'}</span>
-    </button>
+    <Button
+      variant="secondary"
+      icon={Power}
+      loading={ui.exclusive}
+      loadingLabel="Restarting…"
+      onclick={openDialog}
+      disabled={exclusive}
+    >
+      Restart server
+    </Button>
   </div>
 </section>
 
-<ModalDialog open={open} title="Restart server" onclose={closeDialog}>
+<ModalDialog open={open} title="Restart server" onclose={closeDialog} closeDisabled={ui.exclusive}>
   <form class="settings-modal-form" onsubmit={submit}>
     <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
 
@@ -92,18 +101,21 @@
         autocomplete="current-password"
         placeholder="Enter dashboard password"
         bind:value={password}
-        disabled={ui.busy}
+        disabled={exclusive}
       />
     </div>
 
     <div class="rx-actions rx-modal-actions">
-      <button class="rx-btn secondary" type="button" disabled={ui.busy} onclick={closeDialog}>
-        Cancel
-      </button>
-      <button class="rx-btn" type="submit" disabled={ui.busy}>
-        <Power size={15} />
-        <span>{ui.restarting ? 'Restarting…' : 'Restart server'}</span>
-      </button>
+      <Button variant="secondary" disabled={ui.exclusive} onclick={closeDialog}>Cancel</Button>
+      <Button
+        type="submit"
+        icon={Power}
+        loading={ui.exclusive}
+        loadingLabel="Restarting…"
+        disabled={exclusive}
+      >
+        Restart server
+      </Button>
     </div>
   </form>
 </ModalDialog>

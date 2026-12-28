@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Lock, Plus, X } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import { privacyModeLabel, type PrivacyFirewallConfig } from '../../settings/logic/privacy-pure';
   import {
     GUARD_FAILURE_OPTIONS,
@@ -154,9 +155,13 @@
               {#each draft.disabledRules as id (id)}
                 <li class="pp-chip">
                   <span class="rx-mono">{id}</span>
-                  <button type="button" aria-label={`Enable ${id} again`} onclick={() => enableRule(id)}>
-                    <X size={14} />
-                  </button>
+                  <Button
+                    iconOnly
+                    size="sm"
+                    icon={X}
+                    label={`Enable ${id} again`}
+                    onclick={() => enableRule(id)}
+                  />
                 </li>
               {/each}
             </ul>
@@ -172,9 +177,9 @@
               bind:value={ruleInput}
               onkeydown={handleRuleKeydown}
             />
-            <button class="rx-btn secondary small" type="button" onclick={disableRule}>
-              <Plus size={15} /> <span>Disable rule</span>
-            </button>
+            <Button variant="secondary" size="sm" icon={Plus} onclick={disableRule}>
+              Disable rule
+            </Button>
           </div>
           <span class="rx-field-hint">Credential rules cannot be disabled, only other catalog rules.</span>
           {#if ruleError}

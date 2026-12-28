@@ -1,9 +1,13 @@
 <script lang="ts">
   import { RotateCcw, Save } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import { formatPrivacySaveError, unsavedChangesText } from '../logic/privacy-pure';
 
   interface Props {
+    /** True while any privacy save runs. */
     busy: boolean;
+    /** True while this bar's save runs. */
+    saving?: boolean;
     unsavedCount: number;
     /** Message from the last failed save, or the client check. */
     errorMsg: string;
@@ -11,7 +15,7 @@
     ondiscard: () => void;
   }
 
-  let { busy, unsavedCount, errorMsg, note, ondiscard }: Props = $props();
+  let { busy, saving = false, unsavedCount, errorMsg, note, ondiscard }: Props = $props();
 
   let saveError = $derived(errorMsg ? formatPrivacySaveError(errorMsg) : null);
 </script>
@@ -31,14 +35,23 @@
     {note}
   </p>
   <div class="rx-actions privacy-actions">
-    <button class="rx-btn" type="submit" disabled={busy}>
-      <Save size={15} />
-      <span>Save privacy settings</span>
-    </button>
-    <button class="rx-btn secondary" type="button" disabled={busy || unsavedCount === 0} onclick={ondiscard}>
-      <RotateCcw size={15} />
-      <span>Discard changes</span>
-    </button>
+    <Button
+      type="submit"
+      icon={Save}
+      loading={saving}
+      loadingLabel="Saving…"
+      disabled={busy}
+    >
+      Save privacy settings
+    </Button>
+    <Button
+      variant="secondary"
+      icon={RotateCcw}
+      disabled={unsavedCount === 0}
+      onclick={ondiscard}
+    >
+      Discard changes
+    </Button>
   </div>
 </div>
 
@@ -88,7 +101,7 @@
       margin-left: 0;
     }
 
-    .save-bar .privacy-actions .rx-btn {
+    .save-bar .privacy-actions :global(.rx-btn) {
       width: 100%;
       white-space: normal;
     }

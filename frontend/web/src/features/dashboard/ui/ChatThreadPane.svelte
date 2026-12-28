@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronRight } from '@lucide/svelte';
   import {
@@ -102,7 +103,8 @@
 
 {#snippet reasoningPanel(key: number, text: string)}
   <div class="reply-reasoning">
-    <button
+    <Button
+      unstyled
       type="button"
       class="system-prompt-toggle"
       aria-expanded={openReasoning[key] === true}
@@ -115,7 +117,7 @@
         <ChevronRight size={15} />
       {/if}
       <span>Reasoning</span>
-    </button>
+    </Button>
     <pre id="{uid}-reasoning-{key}" class="reply-body reply-reasoning-body" hidden={!openReasoning[key]}>{text}</pre>
   </div>
 {/snippet}
@@ -170,9 +172,9 @@
         <p class="rx-muted">{emptyText}</p>
         <div class="chat-examples">
           {#each examples as example (example)}
-            <button type="button" class="rx-btn secondary small chat-example" onclick={() => onExample?.(example)}>
+            <Button variant="secondary" size="sm" class="chat-example" onclick={() => onExample?.(example)}>
               {example}
-            </button>
+            </Button>
           {/each}
         </div>
       </div>
@@ -199,12 +201,12 @@
                 (status {turn.approval.status}). Secrets stay hidden.
               </p>
               <div class="usage-approval-actions">
-                <button type="button" class="rx-btn secondary small usage-share" disabled={busy} onclick={() => onApproval?.(true)}>
+                <Button variant="secondary" size="sm" class="usage-share" disabled={busy} onclick={() => onApproval?.(true)}>
                   Share
-                </button>
-                <button type="button" class="rx-btn secondary small" disabled={busy} onclick={() => onApproval?.(false)}>
+                </Button>
+                <Button variant="secondary" size="sm" disabled={busy} onclick={() => onApproval?.(false)}>
                   Don't share
-                </button>
+                </Button>
               </div>
             </div>
           {:else}

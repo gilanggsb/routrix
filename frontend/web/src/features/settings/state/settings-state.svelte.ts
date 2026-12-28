@@ -1,10 +1,16 @@
-import { createActionState, runApiAction } from '../../dashboard/logic/action-runner';
+import { createActionState, runApiAction, runExclusive } from '../../dashboard/logic/action-runner';
 import {
   buildPrivacyFirewallPatch,
   defaultPrivacyFirewall,
   extractPrivacyFirewallConfig,
   type PrivacyFirewallConfig
 } from '../logic/privacy-pure';
+import {
+  isPrivacyWritePending,
+  waitForPrivacyWriteIdle,
+  type PrivacyWriteResult
+} from '../logic/privacy-write-lock';
+import { createRestartUiState } from '../logic/server-restart';
 import {
   DEFAULT_PRICING_SYNC_VALUES,
   exportDatabaseAction,
@@ -41,7 +47,6 @@ export class SettingsState {
   pricingSyncStatus = $state<PricingSyncStatus | null>(null);
   monitoringStatus = $state<MonitoringHistoryStatus | null>(null);
   monitoringError = $state('');
-  syncingPricing = $state(false);
   settingsJsonText = $state('{}');
   exportedJsonText = $state('');
   importJsonText = $state('');
@@ -49,6 +54,16 @@ export class SettingsState {
   loading = $state(true);
   ui = $state(createActionState());
   backupUi = $state(createActionState());
+  restartUi = $state(createRestartUiState());
+
+  /** Text for the page banner while a full-page action runs, or '' when none runs. */
+  exclusiveLabel = $derived(
+    this.restartUi.exclusive
+      ? 'Restarting server…'
+      : this.backupUi.exclusive
+        ? 'Importing database…'
+        : ''
+  );
 
   loadSettings = async (): Promise<void> => {
     this.loading = true;
@@ -80,10 +95,15 @@ export class SettingsState {
     return saveSettingsFormAction(this.ui, values, this.loadSettings, advancedJsonText);
   };
 
-  savePrivacyFirewall = async (config: PrivacyFirewallConfig): Promise<boolean> => {
+  savePrivacyFirewall = async (
+    config: PrivacyFirewallConfig,
+    key: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut' = 'save:privacy'
+  ): Promise<PrivacyWriteResult> => {
+    // One privacyFirewall write at a time: the server replaces the whole object.
+    if (isPrivacyWritePending(this.ui)) return 'blocked';
     this.privacyError = '';
     const nextConfig = buildPrivacyFirewallPatch(config).privacyFirewall;
-    const result = await runApiAction(this.ui, () => patchPrivacyFirewall(nextConfig), {
+    const result = await runApiAction(this.ui, key, () => patchPrivacyFirewall(nextConfig), {
       successNotice: 'Saved privacy firewall settings.',
       onSuccess: async () => {
         this.privacyFirewall = nextConfig;
@@ -95,7 +115,21 @@ export class SettingsState {
       // PrivacyFirewallCard renders privacyError inline; avoid duplicating it in the page ErrorToast.
       this.ui.errorMsg = '';
     }
-    return result.ok;
+    return result.ok ? 'saved' : 'failed';
+  };
+
+  /**
+   * Wait (bounded) for any other privacy write to finish, then save `update` applied to the
+   * fresh saved policy. Used by the NER section, whose follow-up save must not be dropped.
+   * Waits on page-level state, so it survives NerSection unmounting during a reload.
+   */
+  savePrivacyFirewallWhenIdle = async (
+    update: (current: PrivacyFirewallConfig) => PrivacyFirewallConfig,
+    key: 'ner' = 'ner'
+  ): Promise<PrivacyWriteResult> => {
+    const idle = await waitForPrivacyWriteIdle(() => isPrivacyWritePending(this.ui));
+    if (!idle) return 'blocked';
+    return this.savePrivacyFirewall(update(this.privacyFirewall), key);
   };
 
   savePricingSync = async (values: PricingSyncFormValues): Promise<boolean> => {
@@ -103,7 +137,7 @@ export class SettingsState {
   };
 
   saveMonitoringRetention = async (patch: Record<string, number>): Promise<boolean> => {
-    const result = await runApiAction(this.ui, () => patchSettings(patch), {
+    const result = await runApiAction(this.ui, 'save:retention', () => patchSettings(patch), {
       successNotice: 'Saved monitoring retention settings.',
       onSuccess: this.loadSettings
     });
@@ -122,21 +156,11 @@ export class SettingsState {
   };
 
   clearMonitoring = async (): Promise<boolean> => {
-    this.ui.busy = true;
-    this.ui.errorMsg = '';
-    this.ui.notice = '';
-    try {
-      const result = await clearMonitoringHistory();
-      if (!result.ok) {
-        this.ui.errorMsg = result.error;
-        return false;
-      }
-      await this.refreshMonitoring();
-      this.ui.notice = 'Monitoring history cleared.';
-      return true;
-    } finally {
-      this.ui.busy = false;
-    }
+    const result = await runApiAction(this.ui, 'clear:monitoring', () => clearMonitoringHistory(), {
+      successNotice: 'Monitoring history cleared.',
+      onSuccess: this.refreshMonitoring
+    });
+    return result.ok;
   };
 
   resetPricingSyncDefaults = async (): Promise<boolean> => {
@@ -144,19 +168,15 @@ export class SettingsState {
       this.ui,
       DEFAULT_PRICING_SYNC_VALUES,
       this.loadSettings,
-      'Reset pricing catalog sync settings to defaults.'
+      'Reset pricing catalog sync settings to defaults.',
+      'reset:pricing'
     );
   };
 
   syncPricingNow = async (): Promise<void> => {
-    this.syncingPricing = true;
-    try {
-      const status = await triggerPricingSyncAction(this.ui, this.loadSettings);
-      if (status) {
-        this.pricingSyncStatus = status;
-      }
-    } finally {
-      this.syncingPricing = false;
+    const status = await triggerPricingSyncAction(this.ui, this.loadSettings);
+    if (status) {
+      this.pricingSyncStatus = status;
     }
   };
 
@@ -183,7 +203,9 @@ export class SettingsState {
     jsonText: string,
     passphrase: string
   ): Promise<boolean> => {
-    const ok = await importDatabaseAction(this.backupUi, pwd, jsonText, passphrase, this.loadSettings);
+    const ok = await runExclusive(this.backupUi, () =>
+      importDatabaseAction(this.backupUi, pwd, jsonText, passphrase, this.loadSettings)
+    );
     if (ok && this.backupUi.notice) {
       this.ui.notice = this.backupUi.notice;
     }

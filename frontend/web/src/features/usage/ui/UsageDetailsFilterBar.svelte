@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { Calendar } from '@lucide/svelte';
   import type { UsageDetailsFilters } from '../services/usage-api';
 
@@ -64,7 +65,8 @@
   </label>
   <div class="detail-date-field">
     <span class="detail-field-label" id="detail-start-date-label">Start date (UTC)</span>
-    <button
+    <Button
+      unstyled
       type="button"
       class="detail-date-trigger"
       aria-labelledby="detail-start-date-label"
@@ -73,11 +75,12 @@
     >
       <span class:placeholder={!filters.startDate}>{filters.startDate ?? 'YYYY-MM-DD'}</span>
       <Calendar size={15} />
-    </button>
+    </Button>
   </div>
   <div class="detail-date-field">
     <span class="detail-field-label" id="detail-end-date-label">End date (UTC)</span>
-    <button
+    <Button
+      unstyled
       type="button"
       class="detail-date-trigger"
       aria-labelledby="detail-end-date-label"
@@ -86,6 +89,6 @@
     >
       <span class:placeholder={!filters.endDate}>{filters.endDate ?? 'YYYY-MM-DD'}</span>
       <Calendar size={15} />
-    </button>
+    </Button>
   </div>
 </div>

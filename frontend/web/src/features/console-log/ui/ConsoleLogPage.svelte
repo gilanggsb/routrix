@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { Check, Copy, Trash2 } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import { isClearingLog } from '../logic/console-log-actions';
   import { formatEntriesText } from '../logic/console-log-view';
   import { CONSOLE_LOG_CLIENT_CAP } from '../logic/console-log.ts';
   import { ConsoleLogState } from '../state/console-log-state.svelte';
@@ -28,6 +30,7 @@
         : 'Connecting…'
   );
   let statusAnnouncement = $derived(`${connectionLabel}${log.paused ? ', paused' : ''}`);
+  let clearing = $derived(isClearingLog(log.ui));
   let hasFilters = $derived(log.chips.length > 0 || log.input.trim() !== '');
 
   onMount(() => {
@@ -82,19 +85,17 @@
       {connectionLabel}
     </span>
     <div class="cl-actions">
-      <button
-        type="button"
-        class="cl-live"
-        class:off={log.paused}
+      <Button
+        class={log.paused ? 'cl-live off' : 'cl-live'}
         aria-pressed={!log.paused}
         title={log.paused ? 'Resume live updates' : 'Pause live updates'}
         onclick={log.togglePause}
       >
         <i aria-hidden="true"></i>{log.paused ? 'Paused' : 'Live'}
-      </button>
-      <button
-        type="button"
-        class="rx-btn secondary small"
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
         aria-label="Copy visible lines"
         disabled={log.visibleLines.length === 0}
         onclick={copyVisible}
@@ -106,17 +107,17 @@
           <Copy size={15} aria-hidden="true" />
           <span>Copy</span>
         {/if}
-      </button>
-      <button
-        type="button"
-        class="rx-btn danger small"
+      </Button>
+      <Button
+        variant="danger"
+        size="sm"
         aria-label="Clear console log"
-        disabled={log.ui.busy}
+        disabled={clearing}
         onclick={log.requestClear}
       >
         <Trash2 size={15} aria-hidden="true" />
         <span>Clear</span>
-      </button>
+      </Button>
     </div>
   </div>
 
@@ -125,24 +126,22 @@
   <div class="cl-card">
     <div class="cl-bar">
       <div class="cl-tabs" role="tablist" aria-label="Log view">
-        <button
-          type="button"
+        <Button
           class="cl-tab"
           role="tab"
           aria-selected={log.tab === 'requests'}
           onclick={() => log.showTab('requests')}
         >
           Requests <small>{log.requests.length}</small>
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           class="cl-tab"
           role="tab"
           aria-selected={log.tab === 'system'}
           onclick={() => log.showTab('system')}
         >
           System <small>{log.systemLines.length}</small>
-        </button>
+        </Button>
       </div>
       <QueryBar
         chips={log.chips}
@@ -159,16 +158,14 @@
         <span>
           {log.pendingRequestCount} new {log.pendingRequestCount === 1 ? 'request' : 'requests'} waiting
         </span>
-        <button type="button" class="rx-btn secondary small" onclick={log.resume}>
-          Resume &amp; show
-        </button>
+        <Button variant="secondary" size="sm" onclick={log.resume}>Resume &amp; show</Button>
       </div>
     {/if}
 
     {#if log.dropped > 0}
       <div class="cl-dropped">
         <span>{log.dropped} lines were skipped (the stream was too slow).</span>
-        <button type="button" class="cl-link" onclick={log.dismissDropped}>Dismiss</button>
+        <Button class="cl-link" onclick={log.dismissDropped}>Dismiss</Button>
       </div>
     {/if}
 
@@ -227,21 +224,15 @@
   open={log.confirmingClear}
   title="Clear console log?"
   onclose={log.cancelClear}
+  closeDisabled={clearing}
 >
   <p class="cl-confirm-copy">
     This removes all buffered log lines on the server and in this view. It cannot be undone.
   </p>
   <div class="rx-actions rx-modal-actions">
-    <button
-      type="button"
-      class="rx-btn secondary"
-      disabled={log.ui.busy}
-      onclick={log.cancelClear}
-    >
-      Cancel
-    </button>
-    <button type="button" class="rx-btn danger" disabled={log.ui.busy} onclick={log.clear}>
-      {log.ui.busy ? 'Clearing…' : 'Clear log'}
-    </button>
+    <Button variant="secondary" disabled={clearing} onclick={log.cancelClear}>Cancel</Button>
+    <Button variant="danger" loading={clearing} loadingLabel="Clearing…" onclick={log.clear}>
+      Clear log
+    </Button>
   </div>
 </ModalDialog>

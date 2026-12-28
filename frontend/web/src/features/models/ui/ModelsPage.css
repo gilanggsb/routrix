@@ -27,6 +27,7 @@
 }
 
 .models-page .combos-tab-btn {
+  min-height: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
@@ -326,6 +327,7 @@
 }
 
 .models-page .combo-add-model-btn {
+  min-height: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;

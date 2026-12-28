@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, GripVertical, Layers, Plus, X } from '@lucide/svelte';
   import type { ComboItem } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import { buildModelPickerCatalog, type ModelPickerGroup } from '../../dashboard/logic/model-picker';
@@ -16,12 +17,13 @@
   interface Props {
     open: boolean;
     editing: ComboItem | null;
-    busy: boolean;
+    /** This form's own save runs. Locks the form and the dialog close. */
+    saving: boolean;
     onsubmitCombo: (payload: ComboPayload) => Promise<boolean>;
     onclose: () => void;
   }
 
-  let { open, editing, busy, onsubmitCombo, onclose }: Props = $props();
+  let { open, editing, saving, onsubmitCombo, onclose }: Props = $props();
 
   let comboId = $state('');
   let name = $state('');
@@ -52,7 +54,7 @@
   });
 
   let nameError = $derived(touchedName ? validateComboName(name) : '');
-  let canSubmit = $derived(!validateComboName(name) && !busy);
+  let canSubmit = $derived(!validateComboName(name) && !saving);
 
   async function openModelPicker() {
     showPicker = true;
@@ -115,7 +117,7 @@
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
     touchedName = true;
-    if (validateComboName(name) || busy) return;
+    if (validateComboName(name) || saving) return;
     await onsubmitCombo({
       id: comboId,
       name: name.trim(),
@@ -125,7 +127,12 @@
   }
 </script>
 
-<ModalDialog {open} title={editing ? 'Edit Combo' : 'Create Combo'} {onclose}>
+<ModalDialog
+  {open}
+  title={editing ? 'Edit Combo' : 'Create Combo'}
+  {onclose}
+  closeDisabled={saving}
+>
   <form class="combo-modal-form" onsubmit={handleSubmit}>
     <div class="rx-field">
       <label for="combo-name">Combo Name</label>
@@ -179,55 +186,53 @@
               <span class="combo-draft-index">{index + 1}</span>
               <code class="rx-mono combo-draft-model">{model}</code>
               <div class="combo-draft-controls">
-                <button
-                  type="button"
-                  class="rx-icon-btn small"
-                  disabled={index === 0 || busy}
-                  aria-label={`Move ${model} up`}
+                <Button
+                  iconOnly
+                  size="sm"
+                  icon={ArrowUp}
+                  label={`Move ${model} up`}
+                  disabled={index === 0 || saving}
                   onclick={() => moveItem(index, index - 1)}
-                >
-                  <ArrowUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  class="rx-icon-btn small"
-                  disabled={index === models.length - 1 || busy}
-                  aria-label={`Move ${model} down`}
+                />
+                <Button
+                  iconOnly
+                  size="sm"
+                  icon={ArrowDown}
+                  label={`Move ${model} down`}
+                  disabled={index === models.length - 1 || saving}
                   onclick={() => moveItem(index, index + 1)}
-                >
-                  <ArrowDown size={13} />
-                </button>
-                <button
-                  type="button"
-                  class="rx-icon-btn small danger"
-                  disabled={busy}
-                  aria-label={`Remove ${model}`}
+                />
+                <Button
+                  iconOnly
+                  size="sm"
+                  class="danger"
+                  icon={X}
+                  label={`Remove ${model}`}
+                  disabled={saving}
                   onclick={() => removeItem(index)}
-                >
-                  <X size={13} />
-                </button>
+                />
               </div>
             </div>
           {/each}
         </div>
       {/if}
 
-      <button
-        type="button"
+      <Button
         class="combo-add-model-btn"
-        disabled={busy}
+        icon={Plus}
+        loading={loadingCatalog}
+        disabled={saving}
         onclick={() => void openModelPicker()}
       >
-        <Plus size={15} />
-        <span>Add Model</span>
-      </button>
+        Add Model
+      </Button>
     </div>
 
     <div class="rx-modal-actions">
-      <button type="button" class="rx-btn secondary" onclick={onclose}>Cancel</button>
-      <button type="submit" class="rx-btn" disabled={!canSubmit}>
+      <Button variant="secondary" disabled={saving} onclick={onclose}>Cancel</Button>
+      <Button type="submit" loading={saving} loadingLabel="Saving…" disabled={!canSubmit}>
         {editing ? 'Save' : 'Create'}
-      </button>
+      </Button>
     </div>
   </form>
 </ModalDialog>
@@ -238,7 +243,7 @@
   groups={pickerGroups}
   selectedEntries={models}
   {loadingCatalog}
-  {busy}
+  busy={saving}
   customPatternPlaceholder="Add custom model ID (e.g. openai/gpt-4o)"
   ontoggleEntry={toggleModelEntry}
   onselectBatch={selectBatch}

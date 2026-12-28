@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   interface Props {
     checked: boolean;
     disabled?: boolean;
@@ -15,16 +16,16 @@
   }
 </script>
 
-<button
+<Button
+  unstyled
   type="button"
   role="switch"
   aria-checked={checked}
   aria-label={label}
   title={label}
-  class="rx-pill-toggle"
-  class:checked
+  class={`rx-pill-toggle${checked ? ' checked' : ''}`}
   {disabled}
   onclick={handleClick}
 >
   <span class="rx-pill-thumb"></span>
-</button>
+</Button>

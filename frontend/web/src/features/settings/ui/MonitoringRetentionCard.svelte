@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Database, RefreshCw, Save, Trash2 } from '@lucide/svelte';
   import { formatUserDateTime } from '../../../lib/datetime';
+  import Button from '../../dashboard/components/Button.svelte';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
   import {
     DEFAULT_MONITORING_RETENTION,
     buildMonitoringRetentionPatch,
@@ -18,7 +20,8 @@
     status,
     statusError = '',
     loading,
-    busy,
+    ui,
+    exclusive,
     onrefresh,
     onsave,
     onclear
@@ -27,7 +30,9 @@
     status: MonitoringHistoryStatus | null;
     statusError?: string;
     loading: boolean;
-    busy: boolean;
+    ui: ActionState;
+    /** True while a full-page action (import database, restart) runs. */
+    exclusive: boolean;
     onrefresh: () => Promise<void>;
     onsave: (patch: Record<string, number>) => Promise<boolean>;
     onclear: () => Promise<boolean>;
@@ -47,7 +52,10 @@
     confirmOff = false;
   });
 
-  const locked = $derived(busy || loading);
+  const saving = $derived(isPending(ui, 'save:retention'));
+  const clearing = $derived(isPending(ui, 'clear:monitoring'));
+  const locked = $derived(exclusive || loading);
+  const formLocked = $derived(locked || saving || clearing);
   const badgeStatus = $derived(status ? status.status : statusError ? 'unavailable' : null);
   const lastSaved = $derived(
     status?.lastSavedAtMs ? formatUserDateTime(new Date(status.lastSavedAtMs).toISOString()) : 'Never'
@@ -142,7 +150,7 @@
           id="monitoring-flush"
           value={String(flushMinutes)}
           onchange={handleFlushChange}
-          disabled={locked}
+          disabled={formLocked}
         >
           <option value="0">Off — live memory only</option>
           <option value="1">Every 1 minute</option>
@@ -161,7 +169,7 @@
           onchange={(e) => {
             retentionHours = Number((e.currentTarget as HTMLSelectElement).value) as MonitoringRetentionHours;
           }}
-          disabled={locked}
+          disabled={formLocked}
         >
           <option value="1">1 hour</option>
           <option value="6">6 hours</option>
@@ -185,35 +193,44 @@
       {/if}
 
       <div class="rx-actions">
-        <button class="rx-btn" type="submit" disabled={locked}>
-          <Save size={15} />
-          <span>{confirmOff ? 'Confirm Off' : 'Save retention'}</span>
-        </button>
+        <Button
+          type="submit"
+          icon={Save}
+          loading={saving}
+          loadingLabel="Saving…"
+          disabled={locked || clearing}
+        >
+          {confirmOff ? 'Confirm Off' : 'Save retention'}
+        </Button>
         {#if confirmOff}
-          <button
-            class="rx-btn secondary"
-            type="button"
+          <Button
+            variant="secondary"
             onclick={() => {
               confirmOff = false;
               flushMinutes = savedFlushMinutes;
             }}
-            disabled={locked}
+            disabled={exclusive}
           >
             Cancel Off
-          </button>
+          </Button>
         {/if}
-        <button class="rx-btn secondary" type="button" onclick={() => void onrefresh()} disabled={locked}>
-          <RefreshCw size={15} />
-          <span>Refresh</span>
-        </button>
-        <button class="rx-btn danger" type="button" onclick={() => void clear()} disabled={locked}>
-          <Trash2 size={15} />
-          <span>{confirmClear ? 'Confirm clear' : 'Clear history'}</span>
-        </button>
+        <Button variant="secondary" icon={RefreshCw} onclick={() => void onrefresh()} disabled={locked}>
+          Refresh
+        </Button>
+        <Button
+          variant="danger"
+          icon={Trash2}
+          loading={clearing}
+          loadingLabel="Clearing…"
+          onclick={() => void clear()}
+          disabled={locked || saving}
+        >
+          {confirmClear ? 'Confirm clear' : 'Clear history'}
+        </Button>
         {#if confirmClear}
-          <button class="rx-btn secondary" type="button" onclick={() => (confirmClear = false)} disabled={locked}>
+          <Button variant="secondary" onclick={() => (confirmClear = false)} disabled={exclusive}>
             Cancel
-          </button>
+          </Button>
         {/if}
       </div>
     </form>

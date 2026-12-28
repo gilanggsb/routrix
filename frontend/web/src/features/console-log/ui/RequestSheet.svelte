@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Check, Copy, Filter, X } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import type { SheetModel } from '../logic/console-log-sheet';
 
   interface Props {
@@ -13,11 +14,11 @@
 
   let view = $state<'timeline' | 'raw'>('timeline');
   let copied = $state(false);
-  let closeButton: HTMLButtonElement | undefined = $state();
+  let sheetEl: HTMLElement | undefined = $state();
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
   onMount(() => {
-    closeButton?.focus();
+    sheetEl?.querySelector<HTMLElement>('.rx-icon-btn')?.focus();
     return () => {
       if (copyTimer) clearTimeout(copyTimer);
     };
@@ -37,19 +38,11 @@
   }
 </script>
 
-<aside class="cl-sheet" aria-label="Request detail">
+<aside class="cl-sheet" aria-label="Request detail" bind:this={sheetEl}>
   <div class="cl-sh-head">
     <div class="cl-sh-top">
       <span class={`cl-pill ${sheet.tone}`}><i aria-hidden="true"></i>{sheet.statusLabel}</span>
-      <button
-        type="button"
-        class="rx-icon-btn"
-        aria-label="Close detail"
-        bind:this={closeButton}
-        onclick={onclose}
-      >
-        <X size={16} aria-hidden="true" />
-      </button>
+      <Button iconOnly icon={X} label="Close detail" onclick={onclose} />
     </div>
     <h2 class="cl-sh-title">{sheet.title}</h2>
     <p class="cl-sh-meta">{sheet.meta}</p>
@@ -65,24 +58,12 @@
   </dl>
 
   <div class="cl-sh-tabs" role="tablist" aria-label="Detail view">
-    <button
-      type="button"
-      class="cl-tab"
-      role="tab"
-      aria-selected={view === 'timeline'}
-      onclick={() => (view = 'timeline')}
-    >
+    <Button class="cl-tab" role="tab" aria-selected={view === 'timeline'} onclick={() => (view = 'timeline')}>
       Timeline
-    </button>
-    <button
-      type="button"
-      class="cl-tab"
-      role="tab"
-      aria-selected={view === 'raw'}
-      onclick={() => (view = 'raw')}
-    >
+    </Button>
+    <Button class="cl-tab" role="tab" aria-selected={view === 'raw'} onclick={() => (view = 'raw')}>
       Raw JSON
-    </button>
+    </Button>
   </div>
 
   <div class="cl-sh-body" role="tabpanel" aria-label={view === 'timeline' ? 'Timeline' : 'Raw JSON'}>
@@ -112,18 +93,18 @@
   </div>
 
   <div class="cl-sh-foot">
-    <button type="button" class="rx-btn secondary small" onclick={copyJson}>
+    <Button variant="secondary" size="sm" onclick={copyJson}>
       {#if copied}
         <Check size={15} aria-hidden="true" /><span>Copied</span>
       {:else}
         <Copy size={15} aria-hidden="true" /><span>Copy JSON</span>
       {/if}
-    </button>
+    </Button>
     {#if sheet.filterKey}
       {@const apiKey = sheet.filterKey}
-      <button type="button" class="rx-btn small" onclick={() => onfilter(apiKey)}>
+      <Button size="sm" onclick={() => onfilter(apiKey)}>
         <Filter size={15} aria-hidden="true" /><span>Filter this key</span>
-      </button>
+      </Button>
     {/if}
   </div>
 </aside>

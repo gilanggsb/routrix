@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import type { NerConfirmDetails } from '../logic/ner-format';
 
@@ -6,14 +7,17 @@
     open: boolean;
     details: NerConfirmDetails;
     busy: boolean;
+    /** True while the download starts or runs. */
+    confirming?: boolean;
+    confirmingLabel?: string;
     onclose: () => void;
     onconfirm: () => void;
   }
 
-  let { open, details, busy, onclose, onconfirm }: Props = $props();
+  let { open, details, busy, confirming = false, confirmingLabel = 'Starting download…', onclose, onconfirm }: Props = $props();
 </script>
 
-<ModalDialog {open} title={details.title} size="md" {onclose}>
+<ModalDialog {open} title={details.title} size="md" {onclose} closeDisabled={busy}>
   <div class="settings-modal-form ner-confirm">
     <p class="ner-confirm-copy">
       {#if details.isUpdate}
@@ -61,12 +65,12 @@
     </dl>
 
     <div class="rx-actions rx-modal-actions">
-      <button class="rx-btn secondary" type="button" disabled={busy} onclick={onclose}>
+      <Button variant="secondary" disabled={busy} onclick={onclose}>
         Cancel
-      </button>
-      <button class="rx-btn" type="button" disabled={busy} onclick={onconfirm}>
+      </Button>
+      <Button disabled={busy} loading={confirming} loadingLabel={confirmingLabel} onclick={onconfirm}>
         {details.confirmLabel}
-      </button>
+      </Button>
     </div>
   </div>
 </ModalDialog>

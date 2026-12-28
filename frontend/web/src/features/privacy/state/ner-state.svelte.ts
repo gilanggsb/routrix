@@ -1,23 +1,31 @@
+import { untrack } from 'svelte';
 import {
   clonePrivacyNer,
   type PrivacyFirewallConfig,
-  type PrivacyNerConfig
+  type PrivacyNerConfig,
+  type PrivacyNerThresholds
 } from '../../settings/logic/privacy-pure';
 import {
   deleteNerModel,
   fetchNerStatus,
   startNerDownload
 } from '../../settings/services/privacy-ner-api';
+import {
+  PRIVACY_WRITE_BLOCKED_NOTICE,
+  type PrivacyWriteResult
+} from '../../settings/logic/privacy-write-lock';
 import type { ApiCallResult } from '../../../lib/api-client';
 import {
   buildNerConfirmDetails,
   downloadProgress,
+  nerDownloadLabel,
   isNerPollingState,
   nerStatusBadge,
   type NerStatusResponse
 } from '../logic/ner-format';
 import {
   formatThresholdInput,
+  shouldResetThresholdDrafts,
   thresholdsChanged,
   validateNerThresholds,
   type NerThresholdErrors
@@ -25,8 +33,14 @@ import {
 
 export interface NerStateDeps {
   policy: () => PrivacyFirewallConfig;
-  busy: () => boolean;
-  onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
+  /** True only when the settings page runs a full-page action (import database, restart). */
+  locked: () => boolean;
+  /** True while any privacyFirewall write is pending (page-level lock). Survives NerSection remounts. */
+  writeLocked?: () => boolean;
+  /** Saves `update` applied to the fresh saved policy. Waits for other privacy writes first. */
+  onsave: (
+    update: (current: PrivacyFirewallConfig) => PrivacyFirewallConfig
+  ) => Promise<PrivacyWriteResult>;
   pollIntervalMs?: number;
 }
 
@@ -36,7 +50,8 @@ const DEFAULT_POLL_MS = 750;
 export function createNerState(deps: NerStateDeps) {
   let status = $state<NerStatusResponse | null>(null);
   let loading = $state(true);
-  let actionBusy = $state(false);
+  // Names of running NER actions. All of them share the one key `ner` and lock only each other.
+  let running = $state<string[]>([]);
   let error = $state('');
   let confirmDialogOpen = $state(false);
   let removeDialogOpen = $state(false);
@@ -49,19 +64,38 @@ export function createNerState(deps: NerStateDeps) {
   let destroyed = false;
 
   let savedNer = $derived<PrivacyNerConfig>(clonePrivacyNer(deps.policy().ner));
-  let isBusy = $derived(deps.busy() || actionBusy);
+  let actionBusy = $derived(running.length > 0);
+  let isBusy = $derived(deps.locked() || actionBusy);
+  // Actions that PATCH privacyFirewall also wait for every other privacy write.
+  let isWriteBusy = $derived(isBusy || (deps.writeLocked?.() ?? false));
   let badge = $derived(
     nerStatusBadge(loading && !status ? 'loading' : (status?.state ?? 'unavailable'))
   );
   let confirmDetails = $derived(buildNerConfirmDetails(status, savedNer.idleUnloadMinutes));
   let progress = $derived(downloadProgress(status?.bytes, status?.total));
+  let downloadLabel = $derived(nerDownloadLabel(status));
   let thresholdsDirty = $derived(thresholdsChanged(savedNer.thresholds, personDraft, addressDraft));
 
+  // Last saved thresholds seen by the effect. Not reactive on purpose.
+  let seenThresholds: PrivacyNerThresholds | null = null;
+
   $effect(() => {
-    const ner = savedNer;
-    personDraft = formatThresholdInput(ner.thresholds.person);
-    addressDraft = formatThresholdInput(ner.thresholds.address);
-    thresholdErrors = { person: '', address: '' };
+    const { person, address } = savedNer.thresholds;
+    untrack(() => {
+      const next = { person, address };
+      // An unrelated reload must not wipe an unsaved edit. A save of the draft itself
+      // makes the draft equal to the saved values, so it is not dirty and resets cleanly.
+      const reset = shouldResetThresholdDrafts(
+        seenThresholds,
+        next,
+        thresholdsChanged(seenThresholds ?? next, personDraft, addressDraft)
+      );
+      seenThresholds = next;
+      if (!reset) return;
+      personDraft = formatThresholdInput(person);
+      addressDraft = formatThresholdInput(address);
+      thresholdErrors = { person: '', address: '' };
+    });
   });
 
   function stopPolling(): void {
@@ -123,14 +157,27 @@ export function createNerState(deps: NerStateDeps) {
     };
   }
 
+  function isRunning(name: string): boolean {
+    return running.includes(name);
+  }
+
+  /** Run one NER action under the shared `ner` lock. The name always clears, even on throw. */
+  async function track<T>(name: string, run: () => Promise<T>): Promise<T> {
+    running.push(name);
+    try {
+      return await run();
+    } finally {
+      const index = running.indexOf(name);
+      if (index >= 0) running.splice(index, 1);
+    }
+  }
+
   async function runNerAction(
     call: () => Promise<ApiCallResult<NerStatusResponse>>
   ): Promise<boolean> {
-    actionBusy = true;
     error = '';
     const res = await call();
     if (destroyed) return false;
-    actionBusy = false;
     if (!res.ok) {
       error = res.error;
       return false;
@@ -140,8 +187,16 @@ export function createNerState(deps: NerStateDeps) {
     return true;
   }
 
-  async function saveNerPolicy(next: PrivacyNerConfig): Promise<boolean> {
-    return deps.onsave({ ...deps.policy(), ner: next });
+  /** Save a NER patch on top of the freshest saved policy. A write that never ran shows an error. */
+  async function saveNerPolicy(patch: Partial<PrivacyNerConfig>): Promise<boolean> {
+    const result = await deps.onsave((current) => ({
+      ...current,
+      ner: { ...clonePrivacyNer(current.ner), ...patch }
+    }));
+    if (result === 'blocked' && !destroyed) {
+      error = `The NER setting was not saved. ${PRIVACY_WRITE_BLOCKED_NOTICE}`;
+    }
+    return result === 'saved';
   }
 
   function openConfirmDialog(): void {
@@ -156,20 +211,22 @@ export function createNerState(deps: NerStateDeps) {
   }
 
   async function confirmDownload(): Promise<void> {
-    if (isBusy) return;
-    const ok = await runNerAction(startNerDownload);
-    confirmDialogOpen = false;
-    if (ok && !savedNer.enabled) {
-      await saveNerPolicy({ ...savedNer, enabled: true });
-    }
+    if (isWriteBusy) return;
+    await track('download', async () => {
+      const ok = await runNerAction(startNerDownload);
+      confirmDialogOpen = false;
+      if (ok && !savedNer.enabled) {
+        await saveNerPolicy({ enabled: true });
+      }
+    });
   }
 
   async function retryDownload(): Promise<void> {
-    if (!isBusy) await runNerAction(startNerDownload);
+    if (!isBusy) await track('retry', () => runNerAction(startNerDownload));
   }
 
   async function cancelDownload(): Promise<void> {
-    if (!actionBusy) await runNerAction(deleteNerModel);
+    if (!isBusy) await track('cancel', () => runNerAction(deleteNerModel));
   }
 
   function openRemoveDialog(): void {
@@ -185,26 +242,28 @@ export function createNerState(deps: NerStateDeps) {
 
   async function confirmRemove(): Promise<void> {
     if (isBusy) return;
-    await runNerAction(deleteNerModel);
-    removeDialogOpen = false;
+    await track('remove', async () => {
+      await runNerAction(deleteNerModel);
+      removeDialogOpen = false;
+    });
   }
 
   async function toggleEnabled(checked: boolean): Promise<void> {
-    if (isBusy) return;
+    if (isWriteBusy) return;
     error = '';
-    await saveNerPolicy({ ...savedNer, enabled: checked });
+    await track('toggle', () => saveNerPolicy({ enabled: checked }));
   }
 
   async function setIdleUnloadMinutes(minutes: number): Promise<void> {
-    if (isBusy) return;
+    if (isWriteBusy) return;
     error = '';
-    await saveNerPolicy({ ...savedNer, idleUnloadMinutes: minutes });
+    await track('idle', () => saveNerPolicy({ idleUnloadMinutes: minutes }));
   }
 
   async function setConcurrency(count: number): Promise<void> {
-    if (isBusy) return;
+    if (isWriteBusy) return;
     error = '';
-    await saveNerPolicy({ ...savedNer, concurrency: count });
+    await track('concurrency', () => saveNerPolicy({ concurrency: count }));
   }
 
   function setPersonDraft(value: string): void {
@@ -218,12 +277,12 @@ export function createNerState(deps: NerStateDeps) {
   }
 
   async function saveThresholds(): Promise<void> {
-    if (isBusy) return;
+    if (isWriteBusy) return;
     error = '';
     const checked = validateNerThresholds(personDraft, addressDraft);
     thresholdErrors = checked.errors;
     if (checked.valid) {
-      await saveNerPolicy({ ...savedNer, thresholds: checked.value });
+      await track('thresholds', () => saveNerPolicy({ thresholds: checked.value }));
     }
   }
 
@@ -232,6 +291,7 @@ export function createNerState(deps: NerStateDeps) {
     get loading() { return loading; },
     get actionBusy() { return actionBusy; },
     get isBusy() { return isBusy; },
+    get isWriteBusy() { return isWriteBusy; },
     get error() { return error; },
     get savedNer() { return savedNer; },
     get badge() { return badge; },
@@ -239,6 +299,8 @@ export function createNerState(deps: NerStateDeps) {
     get removeDialogOpen() { return removeDialogOpen; },
     get confirmDetails() { return confirmDetails; },
     get progress() { return progress; },
+    get downloadLabel() { return downloadLabel; },
+    isRunning,
     get personDraft() { return personDraft; },
     get addressDraft() { return addressDraft; },
     get thresholdErrors() { return thresholdErrors; },

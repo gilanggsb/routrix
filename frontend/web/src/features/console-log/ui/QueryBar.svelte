@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Search, X } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import { formatQueryToken } from '../logic/console-log-page';
   import type { QueryToken } from '../logic/console-log-view';
 
@@ -27,14 +28,13 @@
   {#each chips as chip, index (`${chip.key}:${chip.value}:${index}`)}
     <span class="cl-chip">
       {formatQueryToken(chip)}
-      <button
-        type="button"
+      <Button
         class="cl-chip-x"
         aria-label={`Remove filter ${formatQueryToken(chip)}`}
         onclick={() => onremove(index)}
       >
         <X size={12} aria-hidden="true" />
-      </button>
+      </Button>
     </span>
   {/each}
   <input

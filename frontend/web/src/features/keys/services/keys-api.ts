@@ -4,13 +4,13 @@ import {
   type ApiCallResult,
   type ApiKeyMeta,
   type ApiKeyPrivacyPolicy
-} from '../../../lib/api-client';
-import { API_ROUTES } from '../../../lib/routes';
+} from '../../../lib/api-client.ts';
+import { API_ROUTES } from '../../../lib/routes.ts';
 import {
   extractPrivacyFirewallConfig,
   type PrivacyFirewallConfig
-} from '../../settings/logic/privacy-pure';
-export { fetchModelPickerCatalog as fetchKeyAccessCatalog } from '../../dashboard/services/model-picker-api';
+} from '../../settings/logic/privacy-pure.ts';
+export { fetchModelPickerCatalog as fetchKeyAccessCatalog } from '../../dashboard/services/model-picker-api.ts';
 
 export interface CreateApiKeyPayload {
   id: string;

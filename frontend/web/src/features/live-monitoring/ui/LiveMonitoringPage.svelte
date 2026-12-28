@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { onMount } from 'svelte';
   import { RefreshCw } from '@lucide/svelte';
   import { MonitoringState } from '../state/monitoring.svelte.ts';
@@ -55,19 +56,21 @@
   <div class="monitor-tabs-row">
     <div class="monitor-tabs" role="tablist" aria-label="Monitoring views">
       {#each TABS as item}
-        <button
+        <Button
+          unstyled
+          class={tab === item.id ? 'active' : ''}
           id={`tab-${item.id}`}
-          class:active={tab === item.id}
           type="button"
           role="tab"
           aria-selected={tab === item.id}
           onclick={() => (tab = item.id)}
         >
           {item.label}
-        </button>
+        </Button>
       {/each}
     </div>
-    <button
+    <Button
+      unstyled
       type="button"
       class="stream-refresh-btn"
       aria-label={monitorState.status === 'reconnecting' || monitorState.status === 'paused' ? 'Reconnect stream' : 'Refresh stream'}
@@ -80,7 +83,7 @@
         aria-hidden="true"
         class={monitorState.status === 'connecting' ? 'spin-icon' : ''}
       />
-    </button>
+    </Button>
   </div>
 
   {#if tab === 'overview'}

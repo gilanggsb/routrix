@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { BarChart3, Send, Square } from '@lucide/svelte';
   import { APP_ROUTES } from '../../../lib/routes';
 
@@ -42,24 +43,24 @@
   {#if usageAccess === true}
     <div class="composer-usage">
       {#each usageToggles as toggle (toggle.pane)}
-        <button
-          type="button"
-          class="rx-btn small usage-toggle"
+        <Button
+          size="sm"
+          class="usage-toggle"
           aria-pressed={toggle.attached}
           disabled={sending}
           onclick={() => ontoggleusage(toggle.pane)}
         >
           <BarChart3 size={14} />
           <span>{toggle.attached ? 'Usage attached' : 'Attach usage'}{toggle.suffix}</span>
-        </button>
+        </Button>
       {/each}
     </div>
   {:else if usageAccess === false}
     <div class="composer-usage">
-      <button type="button" class="rx-btn small usage-toggle" disabled>
+      <Button size="sm" class="usage-toggle" disabled>
         <BarChart3 size={14} />
         <span>Usage off</span>
-      </button>
+      </Button>
       <a class="usage-enable-link" href={APP_ROUTES.usage}>Turn on in Usage</a>
     </div>
   {/if}
@@ -76,15 +77,15 @@
       ></textarea>
     </div>
     {#if sending}
-      <button class="rx-btn secondary composer-send-btn" type="button" onclick={onstop}>
+      <Button variant="secondary" class="composer-send-btn" type="button" onclick={onstop}>
         <Square size={15} />
         <span>Stop</span>
-      </button>
+      </Button>
     {:else}
-      <button class="rx-btn composer-send-btn" type="submit" {disabled}>
+      <Button class="composer-send-btn" type="submit" {disabled}>
         <Send size={15} />
         <span>Send</span>
-      </button>
+      </Button>
     {/if}
   </div>
 </form>

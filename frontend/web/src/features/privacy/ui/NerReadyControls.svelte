@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import RuleSwitch from '../../settings/ui/RuleSwitch.svelte';
   import {
     NER_CONCURRENCY_DEFAULT,
@@ -18,6 +19,10 @@
     license: string;
     enabled: boolean;
     busy: boolean;
+    /** Lock for the remove button, which does not write the policy. Falls back to `busy`. */
+    removeBusy?: boolean;
+    /** True while the thresholds save runs. */
+    saving?: boolean;
     personDraft: string;
     addressDraft: string;
     errors: NerThresholdErrors;
@@ -38,6 +43,8 @@
     license,
     enabled,
     busy,
+    removeBusy,
+    saving = false,
     personDraft,
     addressDraft,
     errors,
@@ -153,17 +160,17 @@
   </div>
 
   <div class="ner-ready-actions">
-    <button
-      class="rx-btn"
-      type="button"
+    <Button
       disabled={busy || !dirty}
+      loading={saving}
+      loadingLabel="Saving…"
       onclick={onsavethresholds}
     >
       Save thresholds
-    </button>
-    <button class="rx-btn danger" type="button" disabled={busy} onclick={onremove}>
+    </Button>
+    <Button variant="danger" disabled={removeBusy ?? busy} onclick={onremove}>
       Remove model
-    </button>
+    </Button>
   </div>
 </div>
 

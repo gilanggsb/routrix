@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { Check, ChevronDown, ChevronRight, Copy } from '@lucide/svelte';
   import type { RequestDetailItem } from '../../../lib/api-client';
   import { formatUserDateTime } from '../../../lib/datetime';
@@ -75,7 +76,7 @@
           <span class="via-badge">via {blocks.requestedModel}</span>
         {/if}
       </div>
-      <button class="rx-btn secondary small" type="button" onclick={() => void copyDetailJson()}>
+      <Button variant="secondary" size="sm" type="button" onclick={() => void copyDetailJson()}>
         {#if copiedJson}
           <Check size={14} />
           <span>Copied</span>
@@ -83,7 +84,7 @@
           <Copy size={14} />
           <span>Copy JSON</span>
         {/if}
-      </button>
+      </Button>
     </div>
 
     <div class="detail-modal-summary-grid">
@@ -130,7 +131,8 @@
 
     <div class="detail-accordions">
       <div class="detail-accordion">
-        <button
+        <Button
+          unstyled
           type="button"
           class="detail-accordion-trigger"
           aria-expanded={openBlocks.provider}
@@ -141,7 +143,7 @@
             <span>Provider</span>
           </span>
           <span class="detail-accordion-summary">{blocks.providerSummary}</span>
-        </button>
+        </Button>
         {#if openBlocks.provider}
           <div class="detail-accordion-body">
             <div class="detail-kv-list">
@@ -163,7 +165,8 @@
       </div>
 
       <div class="detail-accordion">
-        <button
+        <Button
+          unstyled
           type="button"
           class="detail-accordion-trigger"
           aria-expanded={openBlocks.request}
@@ -174,7 +177,7 @@
             <span>Request</span>
           </span>
           <span class="detail-accordion-summary">{blocks.requestSummary}</span>
-        </button>
+        </Button>
         {#if openBlocks.request}
           <div class="detail-accordion-body">
             <div class="detail-kv-list">
@@ -205,7 +208,8 @@
       </div>
 
       <div class="detail-accordion">
-        <button
+        <Button
+          unstyled
           type="button"
           class="detail-accordion-trigger"
           aria-expanded={openBlocks.response}
@@ -216,7 +220,7 @@
             <span>Response</span>
           </span>
           <span class="detail-accordion-summary">{blocks.responseSummary}</span>
-        </button>
+        </Button>
         {#if openBlocks.response}
           <div class="detail-accordion-body">
             {#if blocks.errorBodyText}
@@ -243,7 +247,8 @@
       </div>
 
       <div class="detail-accordion">
-        <button
+        <Button
+          unstyled
           type="button"
           class="detail-accordion-trigger"
           aria-expanded={openBlocks.raw}
@@ -254,7 +259,7 @@
             <span>Raw JSON</span>
           </span>
           <span class="detail-accordion-summary">Full sanitized payload</span>
-        </button>
+        </Button>
         {#if openBlocks.raw}
           <div class="detail-accordion-body">
             <pre class="detail-json modal-detail-json">{formatDetailJson(detail)}</pre>

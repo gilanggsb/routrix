@@ -274,13 +274,14 @@ describe('dashboard action runner and shell logic', () => {
     assert.equal(formatActionError({ status: 500, error: 'Internal failure' }), 'Internal failure');
   });
 
-  it('runApiAction manages busy, notice, errorMsg, and onSuccess across outcomes', async () => {
+  it('runApiAction manages pending keys, notice, errorMsg, and onSuccess across outcomes', async () => {
     const ui = createActionState();
     ui.errorMsg = 'stale error';
     let reloaded = false;
 
     const okResult = await runApiAction(
       ui,
+      'test:action',
       async () => ({ ok: true, status: 200, data: { id: 'conn-1' } }),
       {
         successNotice: (data) => `Saved ${data.id}`,
@@ -292,13 +293,14 @@ describe('dashboard action runner and shell logic', () => {
 
     assert.equal(okResult.ok, true);
     assert.equal(reloaded, true);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
     assert.equal(ui.errorMsg, '');
     assert.equal(ui.notice, 'Saved conn-1');
 
     let calledOnFailure = false;
     const failResult = await runApiAction(
       ui,
+      'test:action',
       async () => ({ ok: false, status: 400, error: 'SSRF blocked' }),
       {
         successNotice: 'Should not appear',
@@ -310,7 +312,7 @@ describe('dashboard action runner and shell logic', () => {
 
     assert.equal(failResult.ok, false);
     assert.equal(calledOnFailure, false);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
     assert.equal(ui.notice, '');
     assert.equal(ui.errorMsg, 'Request rejected (400): SSRF blocked');
   });
@@ -2232,7 +2234,7 @@ describe('provider writes that need the dashboard password', () => {
         assert.ok(asked?.reason.endsWith('Confirm your dashboard password.'));
         assert.equal(asked?.error, '');
         assert.equal(ui.errorMsg, '');
-        assert.equal(ui.busy, false);
+        assert.deepEqual(ui.pending, []);
 
         const rejected = await flow.run(ui, done, 'not-the-password');
         assert.equal(rejected?.error, 'The password was not accepted. Nothing was changed.');

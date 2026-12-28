@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { RefreshCw } from '@lucide/svelte';
   import type { RequestDetailItem } from '../../../lib/api-client';
   import type { UsageDetailsFilters, UsageHistoryPagination } from '../services/usage-api';
@@ -108,15 +109,16 @@
       </p>
     </div>
     <div class="detail-header-actions">
-      <button
-        class="rx-btn secondary small"
+      <Button
+        variant="secondary" size="sm"
         type="button"
         onclick={resetFilters}
         disabled={loading || Object.keys(filters).length === 0}
       >
         Reset filters
-      </button>
-      <button
+      </Button>
+      <Button
+        unstyled
         class="rx-icon-btn"
         type="button"
         onclick={onrefresh}
@@ -125,7 +127,7 @@
         title="Refresh"
       >
         <RefreshCw size={15} />
-      </button>
+      </Button>
     </div>
   </div>
 
@@ -134,7 +136,7 @@
   {:else if optionsError}
     <div class="rx-banner error" role="alert">
       <span>{optionsError}</span>
-      <button class="rx-btn secondary small" type="button" onclick={onoptionsrefresh}>Retry filter options</button>
+      <Button variant="secondary" size="sm" type="button" onclick={onoptionsrefresh}>Retry filter options</Button>
     </div>
   {:else if providerOptions.length === 0 && modelOptions.length === 0}
     <p class="rx-muted">No provider or model options available.</p>
@@ -157,7 +159,7 @@
   {#if error}
     <div class="rx-banner error" role="alert">
       <span>{error}</span>
-      <button class="rx-btn secondary small" type="button" onclick={onrefresh} disabled={loading}>Try again</button>
+      <Button variant="secondary" size="sm" type="button" onclick={onrefresh} disabled={loading}>Try again</Button>
     </div>
   {:else if loading}
     <p class="rx-muted">Loading sanitized request details…</p>
@@ -171,8 +173,8 @@
     <nav class="usage-pagination" aria-label="Request details pages">
       <span class="sr-only" aria-live="polite">Page {pagination.page} of {pagination.totalPages || 1}, {pagination.total} total request details.</span>
       <span class="rx-muted">Page {pagination.page} of {pagination.totalPages || 1} · {pagination.total} total</span>
-      <button class="rx-btn secondary small" type="button" onclick={() => onpage(pagination.page - 1)} disabled={loading || pagination.page <= 1}>Previous</button>
-      <button class="rx-btn secondary small" type="button" onclick={() => onpage(pagination.page + 1)} disabled={loading || pagination.totalPages === 0 || pagination.page >= pagination.totalPages}>Next</button>
+      <Button variant="secondary" size="sm" type="button" onclick={() => onpage(pagination.page - 1)} disabled={loading || pagination.page <= 1}>Previous</Button>
+      <Button variant="secondary" size="sm" type="button" onclick={() => onpage(pagination.page + 1)} disabled={loading || pagination.totalPages === 0 || pagination.page >= pagination.totalPages}>Next</Button>
     </nav>
   {/if}
 </section>

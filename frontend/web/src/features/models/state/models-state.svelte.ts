@@ -1,7 +1,9 @@
 import type { ComboItem } from '../../../lib/api-client';
-import { createActionState } from '../../dashboard/logic/action-runner';
+import { createActionState, isPending } from '../../dashboard/logic/action-runner';
 import {
   aliasEntriesFromRecord,
+  aliasSaveKey,
+  comboSaveKey,
   deleteAliasAction,
   deleteComboAction,
   deleteSelectedAliasesAction,
@@ -27,6 +29,12 @@ export class ModelsState {
   editingAlias = $state<AliasEntry | null>(null);
 
   allAliasEntries = $derived(aliasEntriesFromRecord(this.aliases));
+
+  /** The open alias form is saving. Locks that dialog's close and Save only. */
+  aliasSaving = $derived(isPending(this.ui, aliasSaveKey(this.editingAlias?.alias ?? null)));
+
+  /** The open combo form is saving. Locks that dialog's close and Save only. */
+  comboSaving = $derived(isPending(this.ui, comboSaveKey(this.editingCombo?.id ?? null)));
 
   loadAll = async (): Promise<void> => {
     this.loading = true;
