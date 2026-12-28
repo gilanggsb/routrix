@@ -195,6 +195,28 @@ async fn usage_tool_rejects_bad_args() {
     assert!(matches!(bad_group, Err(ToolError::BadArgs(_))));
     let bad_json = run_usage_tool(&db, "usage_stats", "not json", &mut aliases).await;
     assert!(matches!(bad_json, Err(ToolError::BadArgs(_))));
+    let bad_status = run_usage_tool(
+        &db,
+        "usage_request_details",
+        r#"{"status":"abc"}"#,
+        &mut aliases,
+    )
+    .await;
+    assert!(matches!(bad_status, Err(ToolError::BadArgs(_))));
+}
+
+#[tokio::test]
+async fn usage_tool_accepts_numeric_string_args() {
+    let db = open_db("numstr").await;
+    let mut aliases = AliasMap::new(SECRET);
+    let details = run_usage_tool(
+        &db,
+        "usage_request_details",
+        r#"{"status":"502","page":"1"}"#,
+        &mut aliases,
+    )
+    .await;
+    assert!(details.is_ok(), "numeric strings should parse: {details:?}");
 }
 
 #[tokio::test]

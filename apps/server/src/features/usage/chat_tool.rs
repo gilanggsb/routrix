@@ -237,8 +237,10 @@ fn int_arg(
 ) -> Result<Option<i64>, ToolError> {
     match args.get(name) {
         None | Some(Value::Null) => Ok(None),
+        // Models often send numbers as strings ("502"); accept both forms.
         Some(value) => value
             .as_i64()
+            .or_else(|| value.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
             .filter(|v| (min..=max).contains(v))
             .map(Some)
             .ok_or(ToolError::BadArgs("integer out of range")),
