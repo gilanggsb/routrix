@@ -352,3 +352,55 @@ it('non-error stages keep their provider and warning text', () => {
   assert.equal(formatStageDetail({ stage: 'attempt', provider: 'openai', warning: { upstreamStatus: 429 } }), 'openai · HTTP 429');
   assert.equal(formatStageDetail({ stage: 'fallback', reason: 'transport' }), 'Gateway · transport');
 });
+
+it('manual reconnect cancels pending backoff, resets retry delay, resumes from pause, and ignores disposed streams', async () => {
+  const { stream, sources, timers, view } = streamHarness();
+  sources[0].onerror?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  sources[0].onerror?.();
+  assert.equal(timers.size, 1);
+  assert.equal(view()?.status, 'reconnecting');
+
+  stream.reconnect();
+  assert.equal(timers.size, 0);
+  assert.equal(sources.length, 2);
+  assert.equal(view()?.status, 'connecting');
+  assert.equal(view()?.error, null);
+
+  // Next failure after manual reconnect starts from 1000ms again
+  sources[1].onerror?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal([...timers.values()][0]?.delay, 1000);
+
+  // Works when paused
+  stream.pause();
+  assert.equal(view()?.status, 'paused');
+  stream.reconnect();
+  assert.equal(sources.length, 3);
+  assert.equal(view()?.status, 'connecting');
+  assert.equal(view()?.error, null);
+
+  // No-op after dispose
+  stream.dispose();
+  stream.reconnect();
+  assert.equal(sources.length, 3);
+});
+
+it('manual reconnect ignores a stale pending checkSession from an earlier error', async () => {
+  let resolveSession: ((value: 'authenticated') => void) | undefined;
+  const { stream, sources, timers, view } = streamHarness({
+    checkSession: () => new Promise((resolve) => { resolveSession = resolve; })
+  });
+
+  sources[0].onerror?.();
+  stream.reconnect();
+  assert.equal(view()?.status, 'connecting');
+  assert.equal(view()?.error, null);
+  assert.equal(sources.length, 2);
+
+  resolveSession?.('authenticated');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(view()?.status, 'connecting');
+  assert.equal(timers.size, 0);
+  stream.dispose();
+});
