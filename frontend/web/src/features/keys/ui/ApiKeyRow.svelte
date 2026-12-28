@@ -1,13 +1,16 @@
 <script lang="ts">
   import { Plus, SlidersHorizontal, Trash2, X } from '@lucide/svelte';
   import type { ApiKeyMeta } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
+  import { isKeyLocked, keyActionKey } from '../logic/keys';
   import { formatKeyCreatedDate, parseAllowList } from '../logic/keys-pure';
   import { formatKeyLimitSummary } from '../logic/limits-pure';
 
   interface Props {
     apiKey: ApiKeyMeta;
-    busy?: boolean;
+    ui: ActionState;
     ontoggleActive: (key: ApiKeyMeta, nextActive: boolean) => void;
     ontoggleRestrict: (key: ApiKeyMeta, nextRestricted: boolean) => void;
     onopenAccessPicker: (key: ApiKeyMeta) => void;
@@ -18,7 +21,7 @@
 
   let {
     apiKey,
-    busy = false,
+    ui,
     ontoggleActive,
     ontoggleRestrict,
     onopenAccessPicker,
@@ -29,6 +32,10 @@
 
   let allowEntries = $derived(parseAllowList(apiKey.accessAllow));
   let limitSummary = $derived(formatKeyLimitSummary(apiKey));
+  /** Any action on this key runs. Other keys stay usable. */
+  let busy = $derived(isKeyLocked(ui, apiKey.id));
+  let deleting = $derived(isPending(ui, keyActionKey(apiKey.id, 'delete')));
+  let removingEntries = $derived(isPending(ui, keyActionKey(apiKey.id, 'allow')));
 </script>
 
 <div class="key-row" class:is-paused={!apiKey.isActive} data-key-row={apiKey.name}>
@@ -74,58 +81,55 @@
           {#each allowEntries as entry (entry)}
             <span class="key-allow-chip">
               <code>{entry}</code>
-              <button
-                type="button"
+              <Button
                 class="key-allow-chip-remove"
                 aria-label={`Remove ${entry}`}
+                icon={X}
+                loading={removingEntries}
                 disabled={busy}
                 onclick={() => onremoveAllowEntry(apiKey, entry)}
-              >
-                <X size={12} />
-              </button>
+              />
             </span>
           {/each}
         {/if}
 
-        <button
-          type="button"
+        <Button
           class="key-add-allow-btn"
+          icon={Plus}
           disabled={busy}
           onclick={() => onopenAccessPicker(apiKey)}
         >
-          <Plus size={13} />
-          <span>Add combo or model</span>
-        </button>
+          Add combo or model
+        </Button>
       </div>
     {/if}
   </div>
 
   <div class="key-row-actions">
-    <button
-      type="button"
-      class="rx-btn secondary small"
+    <Button
+      variant="secondary"
+      size="sm"
+      icon={SlidersHorizontal}
       aria-label={`Limits for ${apiKey.name}`}
       disabled={busy}
       onclick={() => onopenLimits(apiKey)}
     >
-      <SlidersHorizontal size={14} />
-      <span>Limits</span>
-    </button>
+      Limits
+    </Button>
     <PillToggle
       checked={apiKey.isActive}
       disabled={busy}
       label={apiKey.isActive ? `Disable ${apiKey.name}` : `Enable ${apiKey.name}`}
       ontoggle={(next) => ontoggleActive(apiKey, next)}
     />
-    <button
-      type="button"
-      class="rx-icon-btn danger"
-      aria-label={`Delete ${apiKey.name}`}
-      title={`Delete ${apiKey.name}`}
+    <Button
+      iconOnly
+      class="danger"
+      icon={Trash2}
+      label={`Delete ${apiKey.name}`}
+      loading={deleting}
       disabled={busy}
       onclick={() => ondelete(apiKey.id)}
-    >
-      <Trash2 size={16} />
-    </button>
+    />
   </div>
 </div>

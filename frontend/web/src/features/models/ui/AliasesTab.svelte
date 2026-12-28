@@ -1,14 +1,24 @@
 <script lang="ts">
   import { Plus, Tag } from '@lucide/svelte';
+  import type { ActionState } from '../../dashboard/logic/action-runner';
+  import { isPending } from '../../dashboard/logic/action-runner';
   import BulkSelectBar from '../../dashboard/components/BulkSelectBar.svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
-  import { filterAliases, type AliasEntry } from '../logic/models-pure';
+  import {
+    BULK_ALIASES_KEY,
+    filterAliases,
+    isAliasListLocked,
+    isAliasRowLocked,
+    aliasDeleteKey,
+    type AliasEntry
+  } from '../logic/models';
   import AliasRow from './AliasRow.svelte';
 
   interface Props {
     entries: ReadonlyArray<AliasEntry>;
     loading: boolean;
-    busy: boolean;
+    ui: ActionState;
     oncreate: () => void;
     onedit: (entry: AliasEntry) => void;
     ondelete: (alias: string) => void;
@@ -19,7 +29,7 @@
   let {
     entries,
     loading,
-    busy,
+    ui,
     oncreate,
     onedit,
     ondelete,
@@ -29,6 +39,9 @@
 
   let searchQuery = $state('');
   let selectedNames: string[] = $state([]);
+
+  let listLocked = $derived(isAliasListLocked(ui));
+  let bulkDeleting = $derived(isPending(ui, BULK_ALIASES_KEY));
 
   let filteredAliases = $derived(filterAliases(entries, searchQuery));
   let visibleSelectedNames = $derived(
@@ -70,15 +83,9 @@
       placeholder="Search aliases..."
       ariaLabel="Search aliases"
     />
-    <button
-      type="button"
-      class="rx-btn small"
-      disabled={busy}
-      onclick={oncreate}
-    >
-      <Plus size={15} />
-      <span>Create Alias</span>
-    </button>
+    <Button size="sm" icon={Plus} disabled={bulkDeleting} onclick={oncreate}>
+      Create Alias
+    </Button>
   </div>
 </div>
 
@@ -100,10 +107,7 @@
         : 'Try clearing or adjusting your search query.'}
     </p>
     {#if entries.length === 0}
-      <button type="button" class="rx-btn small" onclick={oncreate}>
-        <Plus size={15} />
-        <span>Create Alias</span>
-      </button>
+      <Button size="sm" icon={Plus} onclick={oncreate}>Create Alias</Button>
     {/if}
   </section>
 {:else}
@@ -112,7 +116,8 @@
       selectedCount={visibleSelectedNames.length}
       {allSelected}
       label={`Select all (${filteredAliases.length})`}
-      {busy}
+      busy={listLocked}
+      deleting={bulkDeleting}
       ontoggleAll={toggleSelectAll}
       ondeleteSelected={handleDeleteSelected}
     />
@@ -123,7 +128,8 @@
           {entry}
           highlighted={highlightedAlias === entry.alias}
           selected={visibleSelectedNames.includes(entry.alias)}
-          {busy}
+          busy={isAliasRowLocked(ui, entry.alias)}
+          deleting={isPending(ui, aliasDeleteKey(entry.alias))}
           ontoggleSelect={toggleSelectOne}
           {onedit}
           {ondelete}
