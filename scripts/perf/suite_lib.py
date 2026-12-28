@@ -10,9 +10,11 @@ import threading
 import time
 
 import aiohttp
+from yarl import URL
 
 FILLER = "Pelanggan mengeluh paket telat, email budi.fiktif@contoh.test, telp 0812-0000-1111. "
 NO_PROVIDER_MODEL = "perf-suite-no-such-provider/none"
+RELOGIN_SECS = 600
 
 
 def fake_text(kb, salt=None):
@@ -95,8 +97,10 @@ class Sampler:
 class Client:
     """A logged-in dashboard session that runs workloads and records (code, ms, ok) per request."""
 
-    def __init__(self, base, sampler):
+    def __init__(self, base, sampler, origin=None):
         self.base, self.sampler, self.session, self.headers = base.rstrip("/"), sampler, None, {}
+        self.origin = (origin or base).rstrip("/")
+        self.password, self.logged_in_at, self.relogin_lock = None, 0.0, asyncio.Lock()
 
     async def __aenter__(self):
         # unsafe=True keeps cookies for IP hosts such as 127.0.0.1.
@@ -109,22 +113,40 @@ class Client:
         await self.session.close()
 
     async def login(self, password):
-        self.headers = {"content-type": "application/json", "Origin": self.base, "Sec-Fetch-Site": "same-origin"}
-        async with self.session.post(self.base + "/api/auth/login", json={"password": password},
-                                     headers=self.headers) as resp:
-            if resp.status != 200:
-                raise SystemExit(f"login failed: HTTP {resp.status}")
-        async with self.session.get(self.base + "/api/auth/csrf", headers=self.headers) as resp:
-            self.headers["x-csrf-token"] = (await resp.json())["csrfToken"]
+        self.password, self.logged_in_at = password, time.time()
+        # Log in on a side session, then swap cookies and headers in one step (no await between),
+        # so requests in flight during a re-login never mix a new cookie with an old CSRF token.
+        headers = {"content-type": "application/json", "Origin": self.origin, "Sec-Fetch-Site": "same-origin"}
+        async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as side:
+            async with side.post(self.base + "/api/auth/login", json={"password": password},
+                                 headers=headers) as resp:
+                if resp.status != 200:
+                    raise SystemExit(f"login failed: HTTP {resp.status}")
+            async with side.get(self.base + "/api/auth/csrf", headers=headers) as resp:
+                headers["x-csrf-token"] = (await resp.json())["csrfToken"]
+            url = URL(self.base)
+            self.session.cookie_jar.update_cookies(side.cookie_jar.filter_cookies(url), url)
+        self.headers = headers
 
     async def json(self, method, path, body=None):
+        await self.fresh_session()
         async with self.session.request(method, self.base + path, json=body, headers=self.headers) as resp:
             text = await resp.text()
             if resp.status != 200:
                 raise SystemExit(f"{method} {path}: HTTP {resp.status} {text[:200]}")
             return json.loads(text) if text else None
 
+    async def fresh_session(self):
+        # A dashboard session lives 15 minutes by default (no sliding renewal), so log in again
+        # every 10 minutes during long runs.
+        if self.password is None or time.time() - self.logged_in_at < RELOGIN_SECS:
+            return
+        async with self.relogin_lock:
+            if time.time() - self.logged_in_at >= RELOGIN_SECS:
+                await self.login(self.password)
+
     async def one(self, workload, results):
+        await self.fresh_session()
         method, path, body, good = WORKLOADS[workload]
         start = time.perf_counter()
         try:

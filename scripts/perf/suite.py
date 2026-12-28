@@ -32,6 +32,7 @@ NER_CLIENTS = (1, 2, 4, 8)
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--base", required=True, help="server URL, for example http://127.0.0.1:20127")
+    parser.add_argument("--origin", help="dashboard origin when it differs from --base (behind a proxy)")
     parser.add_argument("--pid", type=int, help="server process id, to record RSS and CPU")
     parser.add_argument("--container", help="Docker container name, to record RSS and CPU")
     parser.add_argument("--ner", action="store_true", help="add NER steps (NER files must be installed)")
@@ -126,7 +127,9 @@ class Suite:
 
     async def run(self):
         await self.c.login(self.a.password)
-        self.firewall = (await self.c.json("GET", "/api/settings"))["privacyFirewall"]
+        # A fresh server has no saved policy yet; the server default is log_only with NER off.
+        settings = await self.c.json("GET", "/api/settings")
+        self.firewall = settings.get("privacyFirewall") or {"mode": "log_only", "ner": {"enabled": False}}
         self.out["rss_start"] = self.c.sampler.now()
         try:
             for test in ("smoke", "load", "stress", "spike", "soak"):
@@ -141,7 +144,7 @@ async def main():
     args = parse_args()
     sampler = Sampler(args.pid, args.container).start()
     try:
-        async with Client(args.base, sampler) as client:
+        async with Client(args.base, sampler, args.origin) as client:
             out = await Suite(client, args).run()
     finally:
         sampler.stop()

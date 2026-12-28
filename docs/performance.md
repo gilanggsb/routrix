@@ -121,6 +121,23 @@ Traffic: gateway 50/s, usage list 2/s, cached NER scans 10/s and new NER scans 0
 - Latency did not drift. The max values are the new NER scans.
 - After the idle unload, RSS went back to 88 MB.
 
+### VPS without NER (4 vCPU AMD EPYC 2.0 GHz, 8 GB, shared with other services)
+
+The same suite on 2026-12-28, in a separate test container next to the live instance; the
+client ran on the same VPS. Slower CPU and neighbor load give higher tails than the laptop.
+No server errors.
+
+| Test | Requests/s | p50 | p90 | p99 | RAM peak |
+| --- | --- | --- | --- | --- | --- |
+| Load gateway 150/s | 150 | 19.8 ms | 254 ms | 876 ms | 44 MB |
+| Load privacy scan 150/s | 150 | 9.2 ms | 104 ms | 388 ms | 62 MB |
+| Stress gateway, 32 / 256 clients | 600 / 685 | 40 / 298 ms | 102 / 685 ms | 232 / 1,072 ms | 63 / 75 MB |
+| Stress privacy scan, 32 / 256 clients | 762 / 1,121 | 25 / 193 ms | 83 / 388 ms | 361 / 604 ms | 77 MB |
+| Spike 256 clients | 722 | 313 ms | 530 ms | 867 ms | 84 MB |
+| Soak 20 min, 72/s (gateway 50, scan 20, usage 2) | 72 | 7-18 ms | 17-298 ms | 59-2,751 ms | 73-78 MB, flat |
+
+The live instance used 57 MB at the same time. NER on the VPS is not measured yet.
+
 ### macOS (native release build, 8 cores)
 
 The same suite on macOS gave the same picture: no server errors, regex scans up to about
