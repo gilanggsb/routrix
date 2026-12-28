@@ -1,5 +1,5 @@
 <!-- plan
-status: done
+status: in-progress
 phase: 2 of 2
 -->
 # Plan: Local Chat usage tool - follow-ups and raw error on-demand
@@ -59,7 +59,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: flag turned off between pause and resume: reject; user closes pane: token expires unused.
 - Verify: `cargo test ... approval` and `npm run test:unit` -> pass
 
-### [x] T9. Docs and browser check
+### [ ] T9. Docs and browser check
 
 - Waits on: T5, T6, T7, T8
 - Read first: references/ui-design-review.md
