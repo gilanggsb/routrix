@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 2 of 2
 -->
 # Plan: Privacy page revamp
@@ -29,7 +29,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Security:** New endpoint lists rule ids and categories: must sit behind dashboard auth like other `/api/privacy/*` routes: covered by T2 (unauthenticated request test). Allowlist regex input is user text: keeps the server-side validation, covered by T5.
 **Previous phase:** .grimoire/plans/20261228-02-privacy-draft-rebase.md
 **Created:** 2026-12-28 16:25 (WIB)
-**Updated:** 2026-12-28 17:20 (WIB)
+**Updated:** 2026-12-28 22:30 (WIB)
 
 Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split a component when it would pass that.
 
@@ -131,7 +131,9 @@ Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split
 - Test (e2e): change list text; confirm cancel keeps drafts; Discard clears all.
 - Verify: as T3.
 
-### [ ] T9. Docs and cleanup
+### [x] T9. Docs and cleanup
+
+- Loaded: none (docs only); skills: none
 
 - CODER: native
 - Waits on: T3-T8

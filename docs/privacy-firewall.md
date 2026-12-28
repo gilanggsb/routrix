@@ -243,7 +243,7 @@ Routrix stores the upstream keys of all providers and its own API keys. All thos
 
 ### Custom rules
 
-Status: shipped in phase 3a. For internal formats or vendors that are not in the catalog, admins add their own rules in the Settings card (see Settings card below). Rules live in `privacyFirewall.customRules`:
+Status: shipped in phase 3a. For internal formats or vendors that are not in the catalog, admins add their own rules on the Privacy page (Rules tab). Rules live in `privacyFirewall.customRules`:
 
 ```json
 {"id": "wz-key", "keywords": ["wz_live_", "wz_ult_"], "regex": "wz_(live|ult)_[A-Za-z0-9]{8,}", "category": "secret", "enabled": true}
@@ -298,7 +298,7 @@ Behavior:
 - Rule id `heuristic-key-shape`, category `secret`. There is no keyword prefilter: the regex runs on all text.
 - The action follows the `secret` category. A heuristic finding is never blocked: if the category action is `block`, the finding is redacted instead, because it is a guess. `log_only` and `redact` apply as set.
 - The Recommended preset sets `secret` to `redact`, so heuristic hits are replaced by `<RTX_SECRET_n>`.
-- A heuristic finding in Test text has a Make custom rule button (see Settings card). The heuristic prefix table from the original design is not built yet.
+- A heuristic finding in the Try it drawer has a Make custom rule button (see Rules tab). The heuristic prefix table from the original design is not built yet.
 - A random part with `-` or `_` inside is matched whole (fixed after phase 3a, which stopped at the first separator).
 
 ### Categories `credential` and `secret`
@@ -320,7 +320,7 @@ Several detectors can match the same text. Findings that overlap in one field ar
 
 The winner's range grows to cover the whole merged span, so no fragment of a loser stays in the text.
 
-### Test text endpoint
+### Try it endpoint
 
 `POST /api/privacy/scan` previews what the rules find in pasted text.
 
@@ -334,14 +334,14 @@ The winner's range grows to cover the whole merged span, so no fragment of a los
 
 ### Settings card
 
-The Settings card (phase 1 and 2) now has:
+The Settings card (phase 1 and 2) had:
 
 - A `secret` row in the category table, next to the other categories.
-- A custom rules editor: list of rules, and a form with id, keywords (one per line), regex, category, and enabled. The Recommended preset does not touch custom rules.
-- A Test text box: paste text, press scan, and see the findings with ranges, categories, rule ids, and actions. It sends the unsaved rules from the editor, so a rule can be tested before saving.
-- A rule controls section (phase 3b): lists of disabled catalog rule ids, allowed values, and allowed patterns. `ruleActions` has no UI yet; set it through the settings API.
-- Catalog findings show a source label “Catalog · `<id>`” in Test text only. Usage shows category counts only.
-- A Make custom rule button on heuristic and catalog findings in Test text. It opens the rule form with a draft: the keyword is the short prefix of the finding (up to 24 characters) and the regex is that prefix plus a shape of the rest. The draft never contains the full secret value.
+- A custom rules editor: list of rules, and a form with id, keywords (one per line), regex, category, and enabled. “Use recommended actions” does not touch custom rules.
+- A Try it drawer: paste text, press scan, and see the findings with ranges, categories, rule ids, and actions. It sends the unsaved rules from the editor, so a rule can be tested before saving.
+- A rule controls section (phase 3b): lists of disabled catalog rule ids, allowed values, and allowed patterns. `ruleActions` now has an action select on the Rules tab.
+- Catalog findings show a source label “Catalog · `<id>`” in the Try it drawer only. Usage shows category counts only.
+- A Make custom rule button on heuristic and catalog findings in the Try it drawer. It opens the rule form with a draft: the keyword is the short prefix of the finding (up to 24 characters) and the regex is that prefix plus a shape of the rest. The draft never contains the full secret value.
 - A regex that does not compile shows its error under the regex field.
 
 ### Rule controls
@@ -395,7 +395,7 @@ Download hosts and timeouts, RAM numbers, address cues, quality, troubleshooting
 
 Long hashes (git SHAs, lockfile checksums), UUIDs, and base64 data often look like secrets. Mitigations: the `tokenRatio` filter, known noisy rules (for example `generic-api-key`) set to `log_only` by default, the allowlist of literals or regexes (always global, a key cannot override it), and `disabledRules` or `ruleActions` for one catalog rule.
 
-Noisy-rule shortcut (phase 5): in the Findings tab, each row of "Findings per rule" has an action menu with "Set to log only" (adds `ruleActions[<rule id>] = "log_only"`) and "Disable" (adds the id to `disabledRules`). Both open a confirm dialog and then save the policy through the normal save flow, so unsaved edits on the Policy and Custom rules tabs are discarded (the dialog says so). Credential rules (`routrix-known-credential` and any `credential` category rule) show no menu. There is no automatic tuning: look at the counts and decide per rule.
+Noisy rules: on the Findings tab, a top rule links to the Rules tab, filtered to that rule. There, the action select sets the rule’s action. Off adds the id to `disabledRules`. Log only, Redact, and Block write `ruleActions[<rule id>]`. “Same as type” uses the type’s action. The Routrix credential rule cannot be turned off. There is no automatic tuning: look at the counts and decide per rule.
 
 ## Policy
 
@@ -434,21 +434,22 @@ Status: shipped in phase 4. A key can override part of the global policy.
 
 ### onGuardFailure
 
-`onGuardFailure` is `fail_closed` (default) or `fail_open`. It applies only to runtime guard failures (see Runtime guards). A policy that cannot be read or is invalid is still a 500, whatever this field says. It can be set globally and per key.
-- Default for existing and new installs: `log_only`, which records findings but does not change traffic. The Settings card warns while the mode is not `off`, and a confirmation dialog appears on every mode change. The dashboard offers a “Recommended” preset (phase 1: Routrix credentials block, the rest log\_only; from phase 2: all categories redact, IP log\_only; from phase 3a: credential block, secret redact).
+`onGuardFailure` is `fail_closed` (default) or `fail_open`. It applies only to runtime guard failures (see Runtime guards). A policy that cannot be read or is invalid is still a 500, whatever this field says. It can be set globally and per key. On the Privacy page the two values are labeled “Stop the request (safer)” (`fail_closed`) and “Send it anyway (riskier)” (`fail_open`).
+- Default for existing and new installs: `log_only`, which records findings but does not change traffic. The Policy tab warns while the mode is not `off`. A mode change asks to confirm when you press Save. The Policy tab offers “Use recommended actions” (phase 1: Routrix credentials block, the rest log\_only; from phase 2: all categories redact, IP log\_only; from phase 3a: credential block, secret redact).
 
 ## Logs and dashboard
 
 - `requestDetails.data` gets a `privacy` object with the mode, count per type, block status, and scan time, for example `{"mode": "redact", "findings": {"secret:aws-access-token": 1, "email": 2}, "blocked": false, "scanMs": 2.1}`. No values and no value hashes, because hashes of short values such as phone numbers can be brute-forced.
 - Console Log gets one line per request, for example “privacy: 3 findings redacted (secret 1, email 2)”.
 - The Usage page shows a badge with the finding count per request.
-- Dashboard page **Privacy** (`/dashboard/privacy`, phase 4) with four tabs. The Settings page keeps a link to it. The API key modal only offers “use global” or an override.
-  - **Policy:** presets, mode per category, disabled catalog rules, allowlist, `onGuardFailure`.
-  - **Custom rules:** rule list (id, keywords, regex, category, mode, enabled, finding count over 7 days). The add and edit form validates the regex while typing, rejects rules without keywords or that fail to compile, and has a live test box. Rules can be exported and imported as JSON.
-  - **Test text:** paste text and see the ranges and types of findings from all sources (catalog, Routrix credentials, heuristic, custom, PII). Processed locally, not stored.
-  - **Findings:** charts per type, per rule, and per API key, plus a list of heuristic findings with a “Make custom rule” button.
+- Dashboard page **Privacy** (`/dashboard/privacy`) with three tabs: Policy, Rules, and Findings. The Settings page keeps a link to it. The API key modal only offers “use global” or an override. The header button **Try it** opens a drawer that scans pasted text. The old `#test` link opens Policy with the drawer open.
+  - **Policy:** a Mode card (four modes, “Use recommended actions”, and “If checking fails”). “Stop the request (safer)” is `fail_closed`. “Send it anyway (riskier)” is `fail_open`. Below it, “What to look for” shows a summary, “Customize per type”, and the names and addresses row (NER).
+  - **Rules:** “Always allow” (allowlist), then one table of all rules with a search, a data type filter, and “Changed only”. The action select per rule has “Same as type”, Off (`disabledRules`), Log only, Redact, and Block (`ruleActions`). The Routrix credential rule has no Off. Custom rules: add and edit (the form validates the regex while typing, rejects rules without keywords or that fail to compile, and has a live test box). Import and export as JSON.
+  - **Findings:** a stacked daily chart by action, bars by data type and by API key, and top rules. Each top rule links to Rules, filtered to that rule. Heuristic prefixes have a “Make custom rule” button.
+- All policy edits save through one Save bar: mode, categories, rules, allowlist, NER on or off, sensitivity, memory, and `onGuardFailure`. The bar lists the changes before you save. Unsaved changes warn before you leave the page. Download, cancel, and Remove model act at once.
 - Findings API `GET /api/privacy/findings?days=7|30|90` (default 7, other values return 400). It needs a dashboard session and reads only the aggregate tables. Response fields: `days`, `totals`, `byCategory`, `topRules` (top 10), `ruleCounts`, `byApiKey` (top 20, with `apiKeyId`, `name`, `deleted`), `daily` (one entry per UTC day, oldest first), and `heuristicPrefixes` (`prefix`, `count`, `lastSeenAt`). Each count object has `total`, `blocked`, `redacted`, and `logOnly`. Rows without a key show as “No key / Playground”.
-- Dashboard endpoint `POST /api/privacy/scan` for the Test text box: returns the ranges and types of findings, processed locally, not sent upstream, not stored. Useful to tune the allowlist.
+- Dashboard endpoint `POST /api/privacy/scan` for the Try it drawer: returns the ranges and types of findings, processed locally, not sent upstream, not stored. Useful to tune the allowlist.
+- Rules API `GET /api/privacy/rules` lists every rule for the Rules tab, sorted by id: `{ rules: [{ id, category, source, locked }] }`. `source` is `builtin`, `catalog`, or `custom`. `locked` is `true` for the Routrix credential rule. It needs a dashboard session (401 without one).
 - Optional: response header `X-Routrix-Redactions: 3` to the client for debugging. `x-routrix-*` headers are already never forwarded upstream (`request_builder.rs`).
 
 ## Playground usage tools
@@ -535,7 +536,7 @@ The `onGuardFailure` field (`fail_closed` or `fail_open`) is part of the policy 
 
 | Event | Automatic | Admin action |
 | --- | --- | --- |
-| Request guard fails | Request rejected, nothing sent | Check the trace, reproduce in Test text, fix; meanwhile set the key to `log_only` |
+| Request guard fails | Request rejected, nothing sent | Check the trace, reproduce in the Try it drawer, fix; meanwhile set the key to `log_only` |
 | Provider returns 4xx after redaction | Error forwarded with `redacted=true`, not retried with the original text | Replay through opt-in debug |
 | Restore makes tool arguments invalid | Send the placeholder version | Fix escaping, add a test |
 | Model changes the placeholder | Client sees the placeholder | Allowlist that value or set the key to `log_only`; loose matching (phase 5) already restores case, space and bracket variants of ids in the map |
@@ -546,7 +547,7 @@ General runbook:
 
 1. **Detect:** alert when the rate of `privacy_internal_error`, `unresolved`, or 4xx on redacted requests rises compared with normal requests.
 2. **Contain:** kill switch, or set the affected keys to `log_only`.
-3. **Diagnose:** request details, Test text, debug replay.
+3. **Diagnose:** request details, Try it drawer, debug replay.
 4. **Fix:** rules, allowlist, or code. Every incident becomes a regression test.
 5. **Recover:** turn it back on through shadow mode first, then `redact`.
 
@@ -593,7 +594,7 @@ More on CPU and latency:
 
 Optional NER has its own limits: [ner.md](ner.md#limits). Measurements: [Performance and RAM](performance.md).
 
-- **Concurrency:** at most 2 model runs at the same time (Privacy page "Parallel scans": 1 or 2, applied live), shared by gateway requests and Test text. Other scans wait up to 30 s for a permit.
+- **Concurrency:** at most 2 model runs at the same time (Privacy page, Model settings, Memory: Faster = 2 or Lower memory = 1; applied on Save), shared by gateway requests and the Try it drawer. Other scans wait up to 30 s for a permit.
 - **Second pass:** in `log_only`, the shadow check runs regex rules only, so the model runs once per text. In `redact`, the redacted text is rescanned with the model. A request with all texts in the scan cache does not load the model.
 - **Deadline:** one 10 s budget per request, shared by all its chunks. If it runs out, Routrix keeps the regex result and marks the request `nerPartial` (see Names and addresses).
 - **RAM and latency:** about 0.5 GB while loaded, up to about 0.8 GB under load (see Cost above). About 1.3 s for 5 KB, about 7 s for 30 KB, and 50 KB or more falls back to regex. Measured on macOS arm64 in a release build only, before the smaller batch of T6 (which lowers the peak on macOS).
@@ -640,10 +641,10 @@ Detection ships first, so false-positive data comes from real traffic before any
 | --- | --- | --- |
 | 1. Detection | Parse-once refactor, `privacy` module, EMAIL, PHONE, NIK, CARD, IP patterns, credentials known to Routrix, global policy with `off`, `log_only`, `block`, request detail records, error-preview scrub, Settings card with warning and confirmation dialog, Usage badge, fix for `tool_calls` in the OpenAI Chat stream fallback. Plan: `.grimoire/plans/20261221-01-privacy-firewall-phase1.md` | No planted value in the DB or logs in any mode, `block` sends nothing upstream, existing gateway tests unchanged |
 | 2. Reversible redaction | Placeholders, `RedactionMap`, restorer for JSON and SSE in 3 client formats, runtime guards, `onGuardFailure`, shadow round-trip check in `log_only`, system hint | Round trip for 3 client formats times 3 provider formats, streams split at every byte position, `proptest` round trip |
-| 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and Test text. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
+| 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and the Try it drawer. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
 | 3b. Secret catalog (done) | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken, `FilterExpr` evaluator (Rust subset), per-message cache, rule controls (`disabledRules`, `allowlist`, `ruleActions`), Make custom rule on catalog findings. Plan: `.grimoire/plans/20261222-04-privacy-firewall-phase3b.md` | 1,766-case suite in CI (all Matches found, 24 NoMatch hits left in 10 log-only rules), 100 KB debug budget test, release benchmark |
-| 4. Per-key policy and Privacy page (done) | Schema v9 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job, `onGuardFailure` (`fail_open`) for guard failures, `GET /api/privacy/findings`. Plan: `.grimoire/plans/20261223-02-privacy-firewall-phase4.md` | Migration and import tests, Findings tab reads only aggregate tables |
-| 5. Optional NER and tuning (done) | `Detector` trait, categories `person` and `address`, optional GLiNER NER through `crates/ner-engine` (downloaded model, manifest, thresholds, Indonesian address cues), Privacy page NER section, loose placeholder matching, noisy-rule shortcut in Findings. Plan: `.grimoire/plans/20261224-01-privacy-firewall-phase5.md` | Golden test with the real model (F1 Indonesian 0.90 person, 0.84 address with cues), RAM and latency measured on macOS arm64 only (Linux not measured) |
+| 4. Per-key policy and Privacy page (done) | Schema v9 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there; the revamp later made 3 tabs), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job, `onGuardFailure` (`fail_open`) for guard failures, `GET /api/privacy/findings`. Plan: `.grimoire/plans/20261223-02-privacy-firewall-phase4.md` | Migration and import tests, Findings tab reads only aggregate tables |
+| 5. Optional NER and tuning (done) | `Detector` trait, categories `person` and `address`, optional GLiNER NER through `crates/ner-engine` (downloaded model, manifest, thresholds, Indonesian address cues), Privacy page NER section, loose placeholder matching, noisy-rule shortcut in Findings (removed in the Privacy page revamp). Plan: `.grimoire/plans/20261224-01-privacy-firewall-phase5.md` | Golden test with the real model (F1 Indonesian 0.90 person, 0.84 address with cues), RAM and latency measured on macOS arm64 only (Linux not measured) |
 
 Phase 4 closed these leftovers:
 
@@ -688,7 +689,7 @@ NER options for phase 5:
 Settled on Dec 21, 2026:
 
 - Phase order: detection first (`log_only` and `block`), reversible redaction in phase 2.
-- Default for existing and new installs: `log_only`. The Settings card shows a persistent warning while the mode is not `off`, and a confirmation dialog appears when the mode changes.
+- Default for existing and new installs: `log_only`. The Policy tab shows a persistent warning while the mode is not `off`, and a mode change asks to confirm on Save.
 - Credentials known to Routrix default to `log_only`; the “Recommended” preset sets them to `block`.
 - Phase 1 configuration is a Settings card; the Privacy page came in phase 4 (the Settings page keeps a link).
 
