@@ -17,6 +17,7 @@
   import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
   import PrivacySection from './PrivacySection.svelte';
   import PrivacyTestText from './PrivacyTestText.svelte';
+  import type { PrivacyWriteResult } from '../logic/privacy-write-lock';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
   import {
     effectivePrivacyPreset,
@@ -31,8 +32,10 @@
     busy: boolean;
     /** True while the settings page runs a full-page action (import database, restart). Locks NER. */
     locked?: boolean;
-    /** True while a findings rule shortcut saves. Locks the findings shortcuts only. */
+    /** True while any privacy write runs. Locks the findings shortcuts. */
     ruleBusy?: boolean;
+    /** True while any privacyFirewall write is pending. Locks the NER write controls. */
+    writeLocked?: boolean;
     /** True while "Save privacy settings" runs. */
     saving?: boolean;
     /** True while the mode change dialog save runs. */
@@ -45,10 +48,14 @@
     onsave: (
       config: PrivacyFirewallConfig,
       key?: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut'
-    ) => Promise<boolean>;
+    ) => Promise<PrivacyWriteResult>;
+    /** Waits for other privacy writes, then saves. Used by the NER section. */
+    onsavequeued: (
+      update: (current: PrivacyFirewallConfig) => PrivacyFirewallConfig
+    ) => Promise<PrivacyWriteResult>;
   }
 
-  let { initialValues, loading, busy, locked = false, ruleBusy = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
+  let { initialValues, loading, busy, locked = false, ruleBusy = false, writeLocked = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave, onsavequeued }: Props = $props();
 
   // Draft state and actions live in the state module. "Make custom rule" in the Test text
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
@@ -56,6 +63,7 @@
   const card = createPrivacyCardState({
     initialValues: () => initialValues,
     busy: () => modeSaving,
+    writeLocked: () => busy,
     errorMsg: () => errorMsg,
     onsave: (config, key) => onsave(config, key)
   });
@@ -64,7 +72,7 @@
   async function saveRuleShortcut(ruleId: string, kind: RuleShortcutKind): Promise<boolean> {
     const next = applyRuleShortcut(initialValues, ruleId, kind);
     if (!next.config) return false;
-    return onsave(next.config, 'rule:shortcut');
+    return (await onsave(next.config, 'rule:shortcut')) === 'saved';
   }
 
   // The editor stays mounted while its tab is hidden, so the dialog opens after the switch.
@@ -125,7 +133,7 @@
 
         <PrivacyGuardFailure value={card.draftGuard} busy={false} onchange={card.setGuardFailure} />
 
-        <NerSection policy={initialValues} {locked} onsave={(config) => onsave(config, 'ner')} />
+        <NerSection policy={initialValues} {locked} {writeLocked} onsave={onsavequeued} />
       </div>
 
       <div
@@ -199,6 +207,8 @@
   open={card.modeDialogOpen}
   copy={card.dialogCopy}
   busy={modeSaving}
+  confirmDisabled={busy}
+  notice={card.modeDialogNotice}
   onclose={card.closeModeDialog}
   onconfirm={() => void card.confirmModeChange()}
 />

@@ -31,12 +31,23 @@ import {
   type RuleActionRow
 } from '../logic/privacy-pure';
 
+import {
+  PRIVACY_WRITE_BLOCKED_NOTICE,
+  shouldResetDraftAfterSave,
+  type PrivacyWriteResult
+} from '../logic/privacy-write-lock';
+
 export interface PrivacyCardDeps {
   initialValues: () => PrivacyFirewallConfig;
   /** True while the mode change save runs. Guards the mode dialog only. */
   busy: () => boolean;
+  /** True while any privacyFirewall write is pending. Blocks Confirm, with a visible reason. */
+  writeLocked: () => boolean;
   errorMsg: () => string;
-  onsave: (config: PrivacyFirewallConfig, key?: 'save:privacy' | 'mode:privacy') => Promise<boolean>;
+  onsave: (
+    config: PrivacyFirewallConfig,
+    key?: 'save:privacy' | 'mode:privacy'
+  ) => Promise<PrivacyWriteResult>;
 }
 
 /**
@@ -53,6 +64,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   });
   let pendingCategories = $state<PrivacyCategories | null>(null);
   let presetNotice = $state('');
+  let modeDialogNotice = $state('');
   let draftRules = $state<PrivacyCustomRule[]>([]);
   let rulesError = $state('');
   let rulesErrorId = $state<string | null>(null);
@@ -87,6 +99,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     };
     pendingCategories = null;
     presetNotice = '';
+    modeDialogNotice = '';
   });
 
   let dialogCopy = $derived(modeDialog.pendingMode ? getModeChangeCopy(modeDialog.pendingMode) : null);
@@ -169,6 +182,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     if (!isPrivacyMode(raw) || effectivePrivacyPreset(saved.mode, saved.categories) === raw) return;
     // A card is a preset: every category takes its action (off keeps them).
     pendingCategories = categoriesForMode(raw, draftCategories);
+    modeDialogNotice = '';
     modeDialog = { open: true, currentMode: saved.mode, pendingMode: raw };
   }
 
@@ -180,6 +194,10 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
 
   async function confirmModeChange() {
     if (!modeDialog.pendingMode || deps.busy()) return;
+    if (deps.writeLocked()) {
+      modeDialogNotice = PRIVACY_WRITE_BLOCKED_NOTICE;
+      return;
+    }
     const nextMode = modeDialog.pendingMode;
     if (!checkRules()) {
       modeDialog = cancelModeChange(modeDialog);
@@ -188,14 +206,20 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     }
     const categories = clonePrivacyCategories(pendingCategories ?? draftCategories);
     const payload = buildPayload(nextMode, categories);
-    const ok = await deps.onsave(payload, 'mode:privacy');
-    if (!ok) {
+    const result = await deps.onsave(payload, 'mode:privacy');
+    if (result === 'blocked') {
+      // Never started: keep the dialog and drafts, and tell the user why.
+      modeDialogNotice = PRIVACY_WRITE_BLOCKED_NOTICE;
+      return;
+    }
+    if (shouldResetDraftAfterSave(result)) {
       // Restore the old saved values so the error message pairs with the active state.
       draftCategories = clonePrivacyCategories(deps.initialValues().categories);
     }
     modeDialog = cancelModeChange(modeDialog);
     pendingCategories = null;
     presetNotice = '';
+    modeDialogNotice = '';
   }
 
   function updateCategory(category: PrivacyCategory, value: string) {
@@ -225,8 +249,10 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     if (!checkRules()) return;
     const initialValues = deps.initialValues();
     const payload = buildPayload(initialValues.mode, draftCategories);
-    const ok = await deps.onsave(payload);
-    if (!ok) {
+    const result = await deps.onsave(payload);
+    if (result === 'blocked') {
+      presetNotice = PRIVACY_WRITE_BLOCKED_NOTICE;
+    } else if (shouldResetDraftAfterSave(result)) {
       draftCategories = clonePrivacyCategories(initialValues.categories);
     }
   }
@@ -258,6 +284,9 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     },
     get modeDialogOpen() {
       return modeDialog.open;
+    },
+    get modeDialogNotice() {
+      return modeDialogNotice;
     },
     get presetNotice() {
       return presetNotice;

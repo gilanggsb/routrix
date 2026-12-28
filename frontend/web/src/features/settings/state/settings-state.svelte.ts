@@ -5,6 +5,11 @@ import {
   extractPrivacyFirewallConfig,
   type PrivacyFirewallConfig
 } from '../logic/privacy-pure';
+import {
+  isPrivacyWritePending,
+  waitForPrivacyWriteIdle,
+  type PrivacyWriteResult
+} from '../logic/privacy-write-lock';
 import { createRestartUiState } from '../logic/server-restart';
 import {
   DEFAULT_PRICING_SYNC_VALUES,
@@ -93,7 +98,9 @@ export class SettingsState {
   savePrivacyFirewall = async (
     config: PrivacyFirewallConfig,
     key: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut' = 'save:privacy'
-  ): Promise<boolean> => {
+  ): Promise<PrivacyWriteResult> => {
+    // One privacyFirewall write at a time: the server replaces the whole object.
+    if (isPrivacyWritePending(this.ui)) return 'blocked';
     this.privacyError = '';
     const nextConfig = buildPrivacyFirewallPatch(config).privacyFirewall;
     const result = await runApiAction(this.ui, key, () => patchPrivacyFirewall(nextConfig), {
@@ -108,7 +115,21 @@ export class SettingsState {
       // PrivacyFirewallCard renders privacyError inline; avoid duplicating it in the page ErrorToast.
       this.ui.errorMsg = '';
     }
-    return result.ok;
+    return result.ok ? 'saved' : 'failed';
+  };
+
+  /**
+   * Wait (bounded) for any other privacy write to finish, then save `update` applied to the
+   * fresh saved policy. Used by the NER section, whose follow-up save must not be dropped.
+   * Waits on page-level state, so it survives NerSection unmounting during a reload.
+   */
+  savePrivacyFirewallWhenIdle = async (
+    update: (current: PrivacyFirewallConfig) => PrivacyFirewallConfig,
+    key: 'ner' = 'ner'
+  ): Promise<PrivacyWriteResult> => {
+    const idle = await waitForPrivacyWriteIdle(() => isPrivacyWritePending(this.ui));
+    if (!idle) return 'blocked';
+    return this.savePrivacyFirewall(update(this.privacyFirewall), key);
   };
 
   savePricingSync = async (values: PricingSyncFormValues): Promise<boolean> => {

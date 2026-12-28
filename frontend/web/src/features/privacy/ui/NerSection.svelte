@@ -4,6 +4,7 @@
   import PrivacySection from '../../settings/ui/PrivacySection.svelte';
   import RuleSwitch from '../../settings/ui/RuleSwitch.svelte';
   import type { PrivacyFirewallConfig } from '../../settings/logic/privacy-pure';
+  import type { PrivacyWriteResult } from '../../settings/logic/privacy-write-lock';
   import { NER_ADDRESS_CUES_NOTE, NER_MODEL_MISSING_STATUS, nerFailureMessage } from '../logic/ner-format';
   import { createNerState } from '../state/ner-state.svelte';
   import NerConfirmDialog from './NerConfirmDialog.svelte';
@@ -14,15 +15,20 @@
     policy: PrivacyFirewallConfig;
     /** True only during a full-page settings action (import database, restart). */
     locked?: boolean;
-    onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
+    /** True while any privacyFirewall write is pending (page-level lock). */
+    writeLocked?: boolean;
+    onsave: (
+      update: (current: PrivacyFirewallConfig) => PrivacyFirewallConfig
+    ) => Promise<PrivacyWriteResult>;
   }
 
-  let { policy, locked = false, onsave }: Props = $props();
+  let { policy, locked = false, writeLocked = false, onsave }: Props = $props();
 
   const ner = createNerState({
     policy: () => policy,
     locked: () => locked,
-    onsave: (config) => onsave(config)
+    writeLocked: () => writeLocked,
+    onsave: (update) => onsave(update)
   });
 
   onMount(() => ner.mount());
@@ -76,7 +82,7 @@
               </div>
               <RuleSwitch
                 checked={ner.savedNer.enabled}
-                disabled={ner.isBusy}
+                disabled={ner.isWriteBusy}
                 label="Toggle name and address detection"
                 onchange={(checked) => void ner.toggleEnabled(checked)}
               />
@@ -165,7 +171,8 @@
             model={ner.status.model}
             license={ner.status.license}
             enabled={ner.savedNer.enabled}
-            busy={ner.isBusy}
+            busy={ner.isWriteBusy}
+            removeBusy={ner.isBusy}
             saving={ner.isRunning('thresholds')}
             personDraft={ner.personDraft}
             addressDraft={ner.addressDraft}
@@ -192,7 +199,7 @@
 <NerConfirmDialog
   open={ner.confirmDialogOpen}
   details={ner.confirmDetails}
-  busy={ner.isBusy}
+  busy={ner.isWriteBusy}
   confirming={ner.isRunning('download')}
   confirmingLabel={ner.downloadLabel}
   onclose={ner.closeConfirmDialog}

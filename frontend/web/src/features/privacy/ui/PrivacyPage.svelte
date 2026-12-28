@@ -4,6 +4,7 @@
   import PrivacyFirewallCard from '../../settings/ui/PrivacyFirewallCard.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { isPending } from '../../dashboard/logic/action-runner';
+  import { isPrivacyWritePending } from '../../settings/logic/privacy-write-lock';
   import { SettingsState } from '../../settings/state/settings-state.svelte';
   import '../../settings/ui/SettingsPage.css';
   import type { PrivacyFindings } from '../../settings/services/privacy-findings-api';
@@ -47,9 +48,10 @@
   <PrivacyFirewallCard
     initialValues={settings.privacyFirewall}
     loading={settings.loading}
-    busy={isPending(settings.ui, 'save:privacy') || isPending(settings.ui, 'mode:privacy')}
+    busy={isPrivacyWritePending(settings.ui)}
     locked={settings.exclusiveLabel !== ''}
-    ruleBusy={isPending(settings.ui, 'rule:shortcut')}
+    ruleBusy={isPrivacyWritePending(settings.ui)}
+    writeLocked={isPrivacyWritePending(settings.ui)}
     saving={isPending(settings.ui, 'save:privacy')}
     modeSaving={isPending(settings.ui, 'mode:privacy')}
     errorMsg={settings.privacyError}
@@ -58,5 +60,6 @@
     ontabchange={selectTab}
     onfindings={onFindings}
     onsave={settings.savePrivacyFirewall}
+    onsavequeued={settings.savePrivacyFirewallWhenIdle}
   />
 </div>

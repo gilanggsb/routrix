@@ -19,6 +19,8 @@
     license: string;
     enabled: boolean;
     busy: boolean;
+    /** Lock for the remove button, which does not write the policy. Falls back to `busy`. */
+    removeBusy?: boolean;
     /** True while the thresholds save runs. */
     saving?: boolean;
     personDraft: string;
@@ -41,6 +43,7 @@
     license,
     enabled,
     busy,
+    removeBusy,
     saving = false,
     personDraft,
     addressDraft,
@@ -165,7 +168,7 @@
     >
       Save thresholds
     </Button>
-    <Button variant="danger" disabled={busy} onclick={onremove}>
+    <Button variant="danger" disabled={removeBusy ?? busy} onclick={onremove}>
       Remove model
     </Button>
   </div>
