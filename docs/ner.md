@@ -142,7 +142,7 @@ What happens next depends on the effective policy of the request (key override, 
 - **Best effort:** every NER rule id (`ner-person`, `ner-address`, `ner-address-cue`) resolves to `log_only` or off. The request continues with the regex result.
 - **Strict:** a NER rule resolves to `redact` or `block`. `onGuardFailure` decides. `fail_closed` rejects the request (`privacy_internal_error`, `guardError` `scan/detector_failed`). `fail_open` sends the body already protected by the regex detectors, never the original. A regex `block` finding (for example a credential) still blocks in both cases.
 
-Test text (preview) never falls back silently. Without a free permit it returns `429` with code `ner_busy`. If the model cannot scan, it returns `502` with code `ner_failed`. Neither means "no findings". Try again.
+Test text (preview) falls back like the gateway, but never silently. If the model fails or the 10 s budget runs out, it returns the regex result with `nerPartial: true`, and the dashboard shows "Names and addresses were not checked". Without a free permit it returns `429` with code `ner_busy` (nothing was checked; retry). Only if the regex scan fails too, it returns `502` with code `ner_failed`.
 
 ## Troubleshooting
 
@@ -155,7 +155,8 @@ Test text (preview) never falls back silently. Without a free permit it returns 
 | State `update_available` | Routrix was upgraded with a new model manifest | Accept the confirm dialog again. NER does nothing until then |
 | Many "NER partial" badges | Large texts hit the 10 s budget, or all permits are busy | Expect it for texts of about 50 KB and more. Regex still protects |
 | Test text returns 429 `ner_busy` | Both permits are in use | Retry in a moment |
-| Test text returns 502 `ner_failed` | Model load or scan error | Check Console Log. Retry. A failed load is remembered for 30 s |
+| Test text says names and addresses were not checked (`nerPartial`) | Model load error, or the text is too long for the 10 s budget | Check Console Log. Retry, or scan a shorter text. A failed load is remembered for 30 s |
+| Test text returns 502 `ner_failed` | The scan failed even without the model | Check Console Log. Retry |
 | High RAM after a burst | The model stays loaded until the idle time passes | Lower "Free RAM after idle" (default 5 min). On macOS read the footprint, not RSS |
 | Names or addresses missed | Threshold too high, or the model misses them | Lower the slider. Check that the action is not `log_only` if you expect redaction |
 
