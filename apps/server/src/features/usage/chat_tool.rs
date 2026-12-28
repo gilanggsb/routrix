@@ -224,6 +224,8 @@ fn str_arg<'a>(
 ) -> Result<Option<&'a str>, ToolError> {
     match args.get(name) {
         None | Some(Value::Null) => Ok(None),
+        // Models often fill optional filters with "" meaning "no filter".
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.as_str())),
         Some(_) => Err(ToolError::BadArgs("expected a string")),
     }
@@ -237,6 +239,7 @@ fn int_arg(
 ) -> Result<Option<i64>, ToolError> {
     match args.get(name) {
         None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
         // Models often send numbers as strings ("502"); accept both forms.
         Some(value) => value
             .as_i64()

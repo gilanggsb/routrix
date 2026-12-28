@@ -220,6 +220,22 @@ async fn usage_tool_accepts_numeric_string_args() {
 }
 
 #[tokio::test]
+async fn usage_tool_treats_empty_strings_as_no_filter() {
+    let db = open_db("emptystr").await;
+    record(&db, "e-1", 502, Value::Null, "k", "c").await;
+    let mut aliases = AliasMap::new(SECRET);
+    let details = run_usage_tool(
+        &db,
+        "usage_request_details",
+        r#"{"period":"all","provider":"","model":" ","status":""}"#,
+        &mut aliases,
+    )
+    .await
+    .unwrap();
+    assert_eq!(details["total"], 1, "empty strings should mean no filter");
+}
+
+#[tokio::test]
 async fn usage_tool_empty_db_and_definitions() {
     let db = open_db("empty").await;
     let mut aliases = AliasMap::new(SECRET);
