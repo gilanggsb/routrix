@@ -5,7 +5,10 @@ use serde_json::{Map, Value};
 use crate::{
     features::{
         models::insert_combo_row,
-        providers::{insert_provider_node_row_with_data, validate_outbound_urls_in_json},
+        providers::{
+            env_vars::{replace_env_vars, validate_env_var_rows},
+            insert_provider_node_row_with_data, validate_outbound_urls_in_json,
+        },
         proxy_pools::insert_proxy_pool_row_with_data,
         usage::{
             insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row,
@@ -35,6 +38,8 @@ struct ValidatedImport<'a> {
     connections: Vec<(&'a Map<String, Value>, Value)>,
     provider_nodes: Vec<(&'a Map<String, Value>, Value)>,
     proxy_pools: Vec<(&'a Map<String, Value>, Value)>,
+    /// `None` when the bundle predates the env store; the stored values then stay.
+    env_vars: Option<Vec<[String; 4]>>,
     api_keys: Vec<(&'a Map<String, Value>, String)>,
     combos: &'a [Value],
     kv: &'a [Value],
@@ -178,12 +183,24 @@ fn validate_import_bundle<'a>(
         allow_legacy_plaintext,
     )?;
     let api_keys = validate_api_key_rows(raw_api_keys, key_provider, allow_legacy_plaintext)?;
+    let env_vars = object
+        .get("providerEnvVars")
+        .map(|_| {
+            validate_env_var_rows(
+                require_array(object, "providerEnvVars")?,
+                key_provider,
+                &active_key,
+                allow_legacy_plaintext,
+            )
+        })
+        .transpose()?;
 
     Ok(ValidatedImport {
         settings,
         connections,
         provider_nodes: sealed_nodes,
         proxy_pools,
+        env_vars,
         api_keys,
         combos: require_array(object, "combos")?,
         kv,
@@ -305,6 +322,9 @@ async fn insert_validated_entities(
     validated: &ValidatedImport<'_>,
 ) -> Result<(), DbError> {
     insert_validated_connections_and_keys(tx, validated).await?;
+    if let Some(env_vars) = &validated.env_vars {
+        replace_env_vars(tx, env_vars).await?;
+    }
     for (obj, sealed_data) in &validated.provider_nodes {
         insert_provider_node_row_with_data(tx, obj, sealed_data).await?;
     }

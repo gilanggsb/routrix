@@ -95,6 +95,19 @@ test('a secret header refers to a variable and its value never comes back', asyn
   await expect(variableRow).toBeVisible();
   await expectNotInDom(page, secret);
 
+  // Arrow keys move between the tabs, and the refusal does not follow.
+  const environmentTab = page.getByRole('tab', { name: 'Environment' });
+  await environmentTab.focus();
+  await environmentTab.press('ArrowRight');
+  const providersTab = page.getByRole('tab', { name: 'Providers' });
+  await expect(providersTab).toHaveAttribute('aria-selected', 'true');
+  await expect(providersTab).toBeFocused();
+  await expect(page.getByRole('tabpanel', { name: 'Providers' })).toBeVisible();
+  await providersTab.press('ArrowLeft');
+  await expect(environmentTab).toHaveAttribute('aria-selected', 'true');
+  await expect(variableRow).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
   const captured = await Promise.all(responses);
   expect(captured.filter((res) => res.body.includes(secret))).toEqual([]);
   // The capture saw the bodies that could carry the value.
@@ -105,7 +118,9 @@ test('a secret header refers to a variable and its value never comes back', asyn
     ['/api/providers', 201],
     [`/api/provider-env/${variable}`, 409]
   ] as const) {
-    expect(captured.find((res) => res.path === path && res.status === status)?.body).toBeTruthy();
+    // A page load can drop the body of an earlier response, so any one of them will do.
+    const seen = captured.some((res) => res.path === path && res.status === status && res.body !== '');
+    expect(seen, `${path} ${status}`).toBe(true);
   }
 });
 
@@ -160,6 +175,9 @@ test('the models panel filters by all picked capabilities and Test all reports e
       }
     })
   );
+  await page.route('**/api/provider-prefix/openrouter', (route) =>
+    route.fulfill({ json: { provider: 'openrouter', prefix: 'openrouter' } })
+  );
   await page.route('**/api/dashboard/chat/completions', (route) => {
     waiting.set(route.request().postDataJSON().model, route);
   });
@@ -187,6 +205,20 @@ test('the models panel filters by all picked capabilities and Test all reports e
   await reasoning.click();
   await expect(rows).toHaveCount(4);
 
+  // Saving the prefix reloads the page data, and the search and filters stay.
+  const search = page.getByRole('searchbox', { name: 'Search models' });
+  await search.fill('char');
+  await vision.click();
+  await page.getByRole('button', { name: 'Model prefix openrouter/, edit' }).click();
+  await page.getByRole('button', { name: 'Save prefix' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(search).toHaveValue('char');
+  await expect(vision).toHaveAttribute('aria-pressed', 'true');
+  await expect(rows).toHaveCount(1);
+  await search.fill('');
+  await vision.click();
+  await expect(rows).toHaveCount(4);
+
   const progress = page.getByRole('progressbar', { name: 'Test all progress' });
   const summary = page.locator('.models-progress [role="status"]');
   await page.getByRole('button', { name: 'Test all' }).click();
@@ -210,4 +242,29 @@ test('the models panel filters by all picked capabilities and Test all reports e
   await expect(progress).toHaveCount(0);
   for (const name of ['alpha', 'charlie', 'delta']) await expect(row(name)).toContainText('Passed just now');
   await expect(row('bravo')).toContainText('HTTP 500');
+});
+
+test('a passing connection test keeps the dashboard password for the save', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/providers/validate', (route) =>
+    route.fulfill(
+      route.request().headers()['x-routrix-reauth-password']
+        ? { json: { valid: true, status: 200 } }
+        : { status: 403, json: { error: 'reauth_required' } }
+    )
+  );
+  await page.goto('/dashboard/providers?provider=openrouter');
+  await page.getByRole('button', { name: 'Add Connection' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await page.locator('#conn-name').fill('E2E Reauth');
+  await page.locator('#conn-api-key').fill('sk-e2e-reauth');
+  const run = dialog.getByRole('button', { name: 'Run test' });
+  await run.click();
+  const field = dialog.getByLabel('Dashboard Password');
+  await field.fill('typed-password');
+  const passed = page.waitForResponse((res) => res.url().endsWith('/api/providers/validate'));
+  await run.click();
+  await passed;
+  await expect(run).toBeEnabled();
+  await expect(field).toHaveValue('typed-password');
 });

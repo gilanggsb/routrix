@@ -189,6 +189,51 @@ async fn value_is_stored_sealed_and_survives_key_rotation() {
 }
 
 #[tokio::test]
+async fn backup_export_and_import_restore_variables() {
+    let f = Fixture::new("env-backup").await;
+    f.create("TOKEN_A", SECRET).await;
+    let keys = f.keys.as_ref();
+
+    let local = f.db.export_database(keys).await.unwrap();
+    let exported = local["providerEnvVars"][0]["value"].as_str().unwrap();
+    assert!(exported.starts_with("rtxe:"));
+    assert!(!local.to_string().contains(SECRET));
+    let portable = f.db.export_database_portable(keys).await.unwrap();
+
+    for (bundle, is_portable) in [(&local, false), (&portable, true)] {
+        let (status, _) = f
+            .send(Method::DELETE, "/api/provider-env/TOKEN_A", json!({}))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        f.create("EXTRA", SECRET).await;
+        if is_portable {
+            f.db.import_database_portable(keys, bundle).await.unwrap();
+        } else {
+            f.db.import_database(keys, bundle).await.unwrap();
+        }
+        assert!(f.stored_value("TOKEN_A").await.starts_with("rtxe:"));
+        assert_eq!(
+            resolve_env_var(&f.db, keys, "TOKEN_A").await.unwrap(),
+            SECRET
+        );
+        assert!(matches!(
+            resolve_env_var(&f.db, keys, "EXTRA").await,
+            Err(EnvVarError::Missing(_))
+        ));
+    }
+
+    // A bundle made before the env store leaves the stored values alone.
+    let mut older = local.clone();
+    older.as_object_mut().unwrap().remove("providerEnvVars");
+    f.db.import_database(keys, &older).await.unwrap();
+    assert_eq!(
+        resolve_env_var(&f.db, keys, "TOKEN_A").await.unwrap(),
+        SECRET
+    );
+    f.finish().await;
+}
+
+#[tokio::test]
 async fn delete_in_use_returns_409() {
     let f = Fixture::new("env-in-use").await;
     f.create("TOKEN_A", SECRET).await;

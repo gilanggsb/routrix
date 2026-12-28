@@ -164,8 +164,14 @@
 
   async function handleTestConnection() {
     const password = reauthPassword;
-    reauthPassword = '';
-    reauth = await testConnectionDraftAction(testUi, editing, draft, draft.apiKey, password);
+    const step = await testConnectionDraftAction(testUi, editing, draft, draft.apiKey, password);
+    if (step) {
+      reauth = step;
+      reauthPassword = '';
+    } else if (reauth) {
+      // The password passed; Save needs it too, so the field and its value stay.
+      reauth = { ...reauth, error: '' };
+    }
   }
 </script>
 

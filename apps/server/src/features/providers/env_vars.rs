@@ -80,6 +80,86 @@ pub(crate) async fn rotate_env_vars(
     Ok(rows.len())
 }
 
+/// Rows for a backup. A portable bundle carries the plaintext, because its
+/// passphrase envelope seals it; a local one stays sealed with `active_key`.
+pub(crate) async fn export_env_vars(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+    active_key: &KeyMaterial,
+    portable: bool,
+) -> Result<Vec<Value>, DbError> {
+    let rows =
+        sqlx::query("SELECT name, value, createdAt, updatedAt FROM providerEnvVars ORDER BY name")
+            .fetch_all(&mut **tx)
+            .await?;
+    let mut exported = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let sealed: String = row.get("value");
+        let (mut value, _) = open_string(key_provider, &sealed, false)?;
+        if !portable {
+            value = seal_string(active_key, &value)?;
+        }
+        exported.push(json!({
+            "name": row.get::<String, _>("name"),
+            "value": value,
+            "createdAt": row.get::<String, _>("createdAt"),
+            "updatedAt": row.get::<String, _>("updatedAt"),
+        }));
+    }
+    Ok(exported)
+}
+
+/// Checks the rows of a bundle and seals their values with `active_key`.
+pub(crate) fn validate_env_var_rows(
+    items: &[Value],
+    key_provider: &dyn ExternalKeyProvider,
+    active_key: &KeyMaterial,
+    allow_legacy_plaintext: bool,
+) -> Result<Vec<[String; 4]>, DbError> {
+    items
+        .iter()
+        .map(|item| {
+            let text = |field: &str| item[field].as_str().ok_or(DbError::InvalidInput);
+            let name = text("name")?;
+            if !is_valid_name(name) {
+                return Err(DbError::InvalidInput);
+            }
+            let (value, _) = open_string(key_provider, text("value")?, allow_legacy_plaintext)?;
+            if value.is_empty() || value.len() > MAX_VALUE_BYTES {
+                return Err(DbError::InvalidInput);
+            }
+            Ok([
+                name.to_owned(),
+                seal_string(active_key, &value)?,
+                text("createdAt")?.to_owned(),
+                text("updatedAt")?.to_owned(),
+            ])
+        })
+        .collect()
+}
+
+/// Replaces the store with rows made by [`validate_env_var_rows`].
+pub(crate) async fn replace_env_vars(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    rows: &[[String; 4]],
+) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM providerEnvVars")
+        .execute(&mut **tx)
+        .await?;
+    for [name, sealed, created_at, updated_at] in rows {
+        sqlx::query(
+            "INSERT INTO providerEnvVars (name, value, createdAt, updatedAt) VALUES (?, ?, ?, ?)",
+        )
+        .bind(name)
+        .bind(sealed)
+        .bind(created_at)
+        .bind(updated_at)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Connections with a header value that refers to `name`.
 fn used_by(connections: &[ProviderConnectionRecord], name: &str) -> Vec<Value> {
     let reference = format!("{{{{{name}}}}}");

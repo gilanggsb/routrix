@@ -84,6 +84,12 @@
     void providersState.loadAll();
   });
 
+  // The refusal belongs to the tab it happened on.
+  $effect(() => {
+    void activeTab;
+    providersState.envInUseMsg = '';
+  });
+
   // Cleared on submit and cancel.
   let deletePassword = $state('');
 
@@ -116,7 +122,17 @@
 
   function switchTab(tab: string) {
     const url = tab === 'providers' ? APP_ROUTES.providers : `${APP_ROUTES.providers}?tab=${tab}`;
-    void goto(url);
+    void goto(url, { reset: false });
+  }
+
+  function handleTabKeydown(event: KeyboardEvent) {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const index = TABS.findIndex((tab) => tab.id === activeTab);
+    const next = TABS[(index + step + TABS.length) % TABS.length].id;
+    document.getElementById(`providers-tab-${next}`)?.focus();
+    switchTab(next);
   }
 
   function openProvider(id: string) {
@@ -205,7 +221,11 @@
       {#each TABS as tab (tab.id)}
         <Button
           role="tab"
+          id={`providers-tab-${tab.id}`}
+          aria-controls="providers-tabpanel"
           aria-selected={activeTab === tab.id}
+          tabindex={activeTab === tab.id ? 0 : -1}
+          onkeydown={handleTabKeydown}
           class={activeTab === tab.id ? 'providers-tab-btn active' : 'providers-tab-btn'}
           onclick={() => switchTab(tab.id)}
         >
@@ -214,34 +234,41 @@
       {/each}
     </div>
 
-    {#if activeTab === 'environment'}
-      <EnvironmentView
-        vars={providersState.envVars}
-        loading={providersState.envLoading}
-        loadError={providersState.envLoadError}
-        inUseMsg={providersState.envInUseMsg}
-        ui={providersState.ui}
-        onload={() => void providersState.loadEnvVars()}
-        onadd={() => providersState.openEnvForm(null)}
-        onedit={providersState.openEnvForm}
-        ondelete={(name) => void providersState.deleteEnvVar(name)}
+    <div
+      class="providers-tabpanel"
+      id="providers-tabpanel"
+      role="tabpanel"
+      aria-labelledby={`providers-tab-${activeTab}`}
+    >
+      {#if activeTab === 'environment'}
+        <EnvironmentView
+          vars={providersState.envVars}
+          loading={providersState.envLoading}
+          loadError={providersState.envLoadError}
+          inUseMsg={providersState.envInUseMsg}
+          ui={providersState.ui}
+          onload={() => void providersState.loadEnvVars()}
+          onadd={() => providersState.openEnvForm(null)}
+          onedit={providersState.openEnvForm}
+          ondelete={(name) => void providersState.deleteEnvVar(name)}
+        />
+      {:else}
+      <div id="provider-connections-target" class:provider-target-highlight={highlightedTarget === 'provider-connections-target'}>
+      <ProvidersCatalogView
+        nodesOnly={activeTab === 'nodes'}
+        catalog={providersState.catalog}
+        loading={providersState.loading}
+        testResults={providersState.testResults}
+        modelCount={(card) => providersState.modelRowsFor(card).length}
+        showAllApiKey={providersState.showAllApiKey}
+        onopenProvider={openProvider}
+        onaddConnection={(card) => providersState.openAddConnectionModal(card)}
+        onaddNode={providersState.openAddNodeModal}
+        ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
       />
-    {:else}
-    <div id="provider-connections-target" class:provider-target-highlight={highlightedTarget === 'provider-connections-target'}>
-    <ProvidersCatalogView
-      nodesOnly={activeTab === 'nodes'}
-      catalog={providersState.catalog}
-      loading={providersState.loading}
-      testResults={providersState.testResults}
-      modelCount={(card) => providersState.modelRowsFor(card).length}
-      showAllApiKey={providersState.showAllApiKey}
-      onopenProvider={openProvider}
-      onaddConnection={(card) => providersState.openAddConnectionModal(card)}
-      onaddNode={providersState.openAddNodeModal}
-      ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
-    />
+      </div>
+      {/if}
     </div>
-    {/if}
   {/if}
 
   <ModalDialog

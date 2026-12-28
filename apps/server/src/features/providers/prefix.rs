@@ -214,6 +214,13 @@ pub(crate) async fn rename_model_prefix(
                 };
                 (next_key.unwrap_or_else(|| key.clone()), next_value)
             }
+            // Test results and capabilities follow the routed name.
+            "model_meta" => {
+                let Some(next) = renamed(key, old, new) else {
+                    continue;
+                };
+                (next, value.clone())
+            }
             _ => continue,
         };
         if next_key != *key && !used.insert((scope.as_str(), next_key.clone())) {
@@ -229,19 +236,6 @@ pub(crate) async fn rename_model_prefix(
             .bind(key)
             .execute(&mut **tx)
             .await?;
-    }
-    // Test results and capabilities follow the routed name; an entry left at the
-    // new name belongs to no saved model.
-    for (scope, key, _) in &rows {
-        if scope == "model_meta"
-            && let Some(next) = renamed(key, old, new)
-        {
-            sqlx::query("UPDATE OR REPLACE kv SET key = ? WHERE scope = 'model_meta' AND key = ?")
-                .bind(next)
-                .bind(key)
-                .execute(&mut **tx)
-                .await?;
-        }
     }
     Ok(true)
 }
@@ -295,16 +289,18 @@ pub(crate) async fn provider_prefix_put_route(
         if !exists {
             return Err(ApiError::NotFound);
         }
-        if db.prefix_taken(&id, prefix).await.map_err(map_db_error)? {
-            return Ok(prefix_conflict());
-        }
         let old = db.effective_prefix(&id).await.map_err(map_db_error)?;
-        if !db
-            .change_provider_prefix(&id, &old, prefix)
-            .await
-            .map_err(map_db_error)?
-        {
-            return Ok(rename_conflict());
+        if old != prefix {
+            if db.prefix_taken(&id, prefix).await.map_err(map_db_error)? {
+                return Ok(prefix_conflict());
+            }
+            if !db
+                .change_provider_prefix(&id, &old, prefix)
+                .await
+                .map_err(map_db_error)?
+            {
+                return Ok(rename_conflict());
+            }
         }
         Ok::<Response, ApiError>(
             (

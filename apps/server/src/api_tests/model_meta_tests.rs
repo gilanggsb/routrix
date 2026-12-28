@@ -321,6 +321,45 @@ async fn prefix_rename_never_overwrites_and_covers_custom_models() {
 }
 
 #[tokio::test]
+async fn prefix_rename_keeps_model_meta_and_an_unchanged_prefix_writes_nothing() {
+    let (root, db, router, cookie, csrf) = setup("api-prefix-meta", 0x78, vec![9]).await;
+    let call = async |method: Method, uri: &str, body: Value| {
+        send(&router, &cookie, &csrf, method, uri, body, false).await
+    };
+    let (status, _) = call(Method::POST, "/api/provider-nodes", node("pre", "a")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = call(Method::PUT, "/api/models", entry("pre/m")).await;
+    assert_eq!(status, StatusCode::OK);
+    for (key, value) in [("pre/m", "old"), ("new/m", "kept")] {
+        sqlx::query("INSERT OR REPLACE INTO kv (scope, key, value) VALUES ('model_meta', ?, ?)")
+            .bind(key)
+            .bind(value)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    let stored = async || {
+        sqlx::query_as::<_, (String, String, String)>(
+            "SELECT scope, key, value FROM kv ORDER BY scope, key",
+        )
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+    };
+    let before = stored().await;
+
+    let uri = "/api/provider-prefix/n1";
+    for (prefix, expected) in [("new", StatusCode::CONFLICT), ("pre", StatusCode::OK)] {
+        let (status, _) = call(Method::PUT, uri, json!({ "prefix": prefix })).await;
+        assert_eq!(status, expected, "{prefix}");
+        assert_eq!(stored().await, before, "{prefix}");
+    }
+
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn model_test_outcome_survives_a_failed_save() {
     let completion = json!({
         "id": "up_1", "object": "chat.completion", "model": "m",
