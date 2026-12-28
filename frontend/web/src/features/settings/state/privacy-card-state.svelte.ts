@@ -33,6 +33,7 @@ import {
   type RuleActionRow
 } from '../logic/privacy-pure';
 
+import { createNerDraft } from '../../privacy/state/ner-draft.svelte';
 import {
   PRIVACY_WRITE_BLOCKED_NOTICE,
   shouldResetDraftAfterSave,
@@ -77,6 +78,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   let draftActionRows = $state<RuleActionRow[]>([]);
   let actionProblem = $state<RuleActionProblem | null>(null);
   let draftGuard = $state<PrivacyGuardFailure>('fail_closed');
+  const nerDraft = createNerDraft();
 
   /** Put every draft back to the given saved values and clear draft errors. */
   function loadDrafts(saved: PrivacyFirewallConfig) {
@@ -86,6 +88,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftControls = drafts.controls;
     draftActionRows = drafts.actionRows;
     draftGuard = drafts.guard;
+    nerDraft.reset(saved.ner);
     actionProblem = null;
     rulesError = '';
     rulesErrorId = null;
@@ -113,6 +116,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftControls = merged.controls;
     draftActionRows = merged.actionRows;
     draftGuard = merged.guard;
+    nerDraft.merge(previous.ner, saved.ner);
   }
 
   $effect(() => {
@@ -152,7 +156,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
       controls: draftControls,
       actionRows: draftActionRows,
       guard: draftGuard,
-      ner: deps.initialValues().ner
+      ner: nerDraft.value
     });
   }
 
@@ -294,54 +298,23 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   }
 
   return {
-    get draftCategories() {
-      return draftCategories;
-    },
-    get draftActionRows() {
-      return draftActionRows;
-    },
-    get actionProblem() {
-      return actionProblem;
-    },
-    get draftGuard() {
-      return draftGuard;
-    },
-    get unsavedCount() {
-      return unsavedCount;
-    },
-    get draftControls() {
-      return draftControls;
-    },
-    get controlError() {
-      return controlError;
-    },
-    get draftRules() {
-      return draftRules;
-    },
-    get modeDialogOpen() {
-      return modeDialog.open;
-    },
-    get modeDialogNotice() {
-      return modeDialogNotice;
-    },
-    get presetNotice() {
-      return presetNotice;
-    },
-    get rulesError() {
-      return rulesError;
-    },
-    get rulesErrorId() {
-      return rulesErrorId;
-    },
-    get dialogCopy() {
-      return dialogCopy;
-    },
-    get shownRuleId() {
-      return shownRuleId;
-    },
-    get shownRuleError() {
-      return shownRuleError;
-    },
+    get draftCategories() { return draftCategories; },
+    get draftActionRows() { return draftActionRows; },
+    get actionProblem() { return actionProblem; },
+    get draftGuard() { return draftGuard; },
+    get unsavedCount() { return unsavedCount; },
+    get draftControls() { return draftControls; },
+    get controlError() { return controlError; },
+    get draftRules() { return draftRules; },
+    get modeDialogOpen() { return modeDialog.open; },
+    get modeDialogNotice() { return modeDialogNotice; },
+    get presetNotice() { return presetNotice; },
+    get rulesError() { return rulesError; },
+    get rulesErrorId() { return rulesErrorId; },
+    get dialogCopy() { return dialogCopy; },
+    get shownRuleId() { return shownRuleId; },
+    get shownRuleError() { return shownRuleError; },
+    nerDraft,
     addActionRow,
     removeActionRow,
     updateActionRow,

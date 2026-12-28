@@ -132,6 +132,13 @@ export async function mockApi(
         }
       },
       '/api/privacy/findings': { days: 7, ruleCounts: {} },
+      '/api/privacy/rules': {
+        rules: [
+          { id: 'catalog-github-pat', category: 'secret', source: 'catalog', locked: false },
+          { id: 'pii-email', category: 'email', source: 'builtin', locked: false },
+          { id: 'routrix-known-credential', category: 'credential', source: 'builtin', locked: true }
+        ]
+      },
       '/api/privacy/ner': options.nerStatus ?? DEFAULT_NER_STATUS,
       '/api/monitoring/history': MONITORING_HISTORY,
       '/api/pricing/sync': PRICING_SYNC,

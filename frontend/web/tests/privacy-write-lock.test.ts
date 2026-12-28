@@ -4,8 +4,7 @@ import { createActionState, runApiAction } from '../src/features/dashboard/logic
 import {
   PRIVACY_WRITE_KEYS,
   isPrivacyWritePending,
-  shouldResetDraftAfterSave,
-  waitForPrivacyWriteIdle
+  shouldResetDraftAfterSave
 } from '../src/features/settings/logic/privacy-write-lock.ts';
 
 test('no privacy write is pending on a fresh state', () => {
@@ -58,19 +57,4 @@ test('only a failed save resets the draft', () => {
   assert.equal(shouldResetDraftAfterSave('failed'), true);
   assert.equal(shouldResetDraftAfterSave('blocked'), false);
   assert.equal(shouldResetDraftAfterSave('saved'), false);
-});
-
-test('waitForPrivacyWriteIdle returns at once when free', async () => {
-  assert.equal(await waitForPrivacyWriteIdle(() => false, { intervalMs: 1 }), true);
-});
-
-test('waitForPrivacyWriteIdle waits until the lock clears', async () => {
-  let locked = true;
-  setTimeout(() => (locked = false), 20);
-  assert.equal(await waitForPrivacyWriteIdle(() => locked, { intervalMs: 2, timeoutMs: 1000 }), true);
-  assert.equal(locked, false);
-});
-
-test('waitForPrivacyWriteIdle gives up after the timeout', async () => {
-  assert.equal(await waitForPrivacyWriteIdle(() => true, { intervalMs: 2, timeoutMs: 30 }), false);
 });

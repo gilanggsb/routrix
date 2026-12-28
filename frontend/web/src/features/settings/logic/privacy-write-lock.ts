@@ -27,26 +27,3 @@ export const PRIVACY_WRITE_BLOCKED_NOTICE =
 export function shouldResetDraftAfterSave(result: PrivacyWriteResult): boolean {
   return result === 'failed';
 }
-
-export interface WaitForIdleOptions {
-  timeoutMs?: number;
-  intervalMs?: number;
-}
-
-/**
- * Wait until `isLocked()` turns false. Resolves true when it is free, false after `timeoutMs`.
- * Pass a getter that reads page-level state: component props go stale when the component unmounts.
- */
-export async function waitForPrivacyWriteIdle(
-  isLocked: () => boolean,
-  options: WaitForIdleOptions = {}
-): Promise<boolean> {
-  const timeoutMs = options.timeoutMs ?? 15000;
-  const intervalMs = options.intervalMs ?? 50;
-  const deadline = Date.now() + timeoutMs;
-  while (isLocked()) {
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-  return true;
-}

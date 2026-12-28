@@ -51,7 +51,6 @@
     busy={isPrivacyWritePending(settings.ui)}
     locked={settings.exclusiveLabel !== ''}
     ruleBusy={isPrivacyWritePending(settings.ui)}
-    writeLocked={isPrivacyWritePending(settings.ui)}
     saving={isPending(settings.ui, 'save:privacy')}
     modeSaving={isPending(settings.ui, 'mode:privacy')}
     errorMsg={settings.privacyError}
@@ -60,6 +59,5 @@
     ontabchange={selectTab}
     onfindings={onFindings}
     onsave={settings.savePrivacyFirewall}
-    onsavequeued={settings.savePrivacyFirewallWhenIdle}
   />
 </div>

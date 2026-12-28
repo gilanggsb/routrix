@@ -8,7 +8,7 @@ test('custom rule: add, test text highlights it, save, reload shows it', async (
   const state = await mockRuleApi(page);
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await expect(card.getByLabel('Secret')).toBeVisible();
+  await expect(card.getByRole('heading', { name: 'What to look for' })).toBeVisible();
 
   await openTab(page, 'Custom rules');
   await addAcmeRule(page);

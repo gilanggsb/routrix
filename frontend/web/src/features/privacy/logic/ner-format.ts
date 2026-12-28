@@ -33,13 +33,6 @@ export interface NerConfirmDetails {
   isUpdate: boolean;
 }
 
-export type NerBadgeTone = 'neutral' | 'info' | 'ok' | 'warn' | 'danger';
-
-export interface NerBadgeInfo {
-  label: string;
-  tone: NerBadgeTone;
-}
-
 export const NER_DEFAULT_MODEL = 'knowledgator/gliner-pii-base-v1.0 (int8)';
 export const NER_DEFAULT_LICENSE = 'Apache-2.0';
 
@@ -141,28 +134,6 @@ export function buildNerConfirmDetails(
     license: status?.license || NER_DEFAULT_LICENSE,
     isUpdate
   };
-}
-
-/** Status badge copy and semantic tone for the section header. */
-export function nerStatusBadge(state: NerModelState | 'loading'): NerBadgeInfo {
-  switch (state) {
-    case 'loading':
-      return { label: 'Checking…', tone: 'neutral' };
-    case 'not_installed':
-      return { label: 'Not installed', tone: 'neutral' };
-    case 'downloading':
-      return { label: 'Downloading', tone: 'info' };
-    case 'verifying':
-      return { label: 'Verifying', tone: 'info' };
-    case 'ready':
-      return { label: 'Ready', tone: 'ok' };
-    case 'update_available':
-      return { label: 'Update available', tone: 'warn' };
-    case 'failed':
-      return { label: 'Failed', tone: 'danger' };
-    case 'unavailable':
-      return { label: 'Unavailable', tone: 'neutral' };
-  }
 }
 
 /** Plain-word error message for failed installs. */

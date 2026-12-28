@@ -2,7 +2,6 @@
   import { tick } from 'svelte';
   import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
   import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
-  import NerSection from '../../privacy/ui/NerSection.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
   import type { FindingsDays } from '../../privacy/logic/findings';
   import { applyRuleShortcut, type RuleShortcutKind } from '../../privacy/logic/rule-shortcut';
@@ -19,7 +18,9 @@
   import PrivacyTestText from './PrivacyTestText.svelte';
   import type { PrivacyWriteResult } from '../logic/privacy-write-lock';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
+  import { ownActionRuleIds } from '../../privacy/logic/privacy-summary';
   import {
+    clonePrivacyNer,
     effectivePrivacyPreset,
     type CustomRuleDraft,
     type PrivacyFirewallConfig
@@ -34,8 +35,6 @@
     locked?: boolean;
     /** True while any privacy write runs. Locks the findings shortcuts. */
     ruleBusy?: boolean;
-    /** True while any privacyFirewall write is pending. Locks the NER write controls. */
-    writeLocked?: boolean;
     /** True while "Save privacy settings" runs. */
     saving?: boolean;
     /** True while the mode change dialog save runs. */
@@ -49,13 +48,9 @@
       config: PrivacyFirewallConfig,
       key?: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut'
     ) => Promise<PrivacyWriteResult>;
-    /** Waits for other privacy writes, then saves. Used by the NER section. */
-    onsavequeued: (
-      update: (current: PrivacyFirewallConfig) => PrivacyFirewallConfig
-    ) => Promise<PrivacyWriteResult>;
   }
 
-  let { initialValues, loading, busy, locked = false, ruleBusy = false, writeLocked = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave, onsavequeued }: Props = $props();
+  let { initialValues, loading, busy, locked = false, ruleBusy = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
 
   // Show the placeholder only before the first load. A reload keeps the children mounted.
   let hasLoaded = $state(false);
@@ -120,7 +115,21 @@
           <PrivacyGuardFailure value={card.draftGuard} busy={false} onchange={card.setGuardFailure} />
         </PrivacyModePresets>
 
-        <PrivacyCategoryGrid categories={card.draftCategories} busy={false} onchange={card.updateCategory} />
+        <PrivacyCategoryGrid
+          categories={card.draftCategories}
+          saved={initialValues.categories}
+          mode={initialValues.mode}
+          nerDraft={card.nerDraft}
+          savedNer={clonePrivacyNer(initialValues.ner)}
+          {locked}
+          ruleIds={ownActionRuleIds(
+            card.draftActionRows.map((row) => row.id),
+            card.draftControls.disabledRules
+          )}
+          customRules={card.draftRules}
+          onchange={card.updateCategory}
+          onseerules={() => ontabchange('rules')}
+        />
 
         <PrivacyRuleControls
           controls={card.draftControls}
@@ -138,8 +147,6 @@
             onupdate={card.updateActionRow}
           />
         </PrivacyRuleControls>
-
-        <NerSection policy={initialValues} {locked} {writeLocked} onsave={onsavequeued} />
       </div>
 
       <div

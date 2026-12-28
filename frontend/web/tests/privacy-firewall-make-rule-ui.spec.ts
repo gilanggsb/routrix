@@ -23,7 +23,7 @@ test('Make custom rule from a finding opens the dialog prefilled and saves', asy
   });
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await expect(card.getByLabel('Secret')).toBeVisible();
+  await expect(card.getByRole('heading', { name: 'What to look for' })).toBeVisible();
 
   await openTab(page, 'Test text');
   await card.getByRole('textbox', { name: 'Test text' }).fill(`key ${VALUE} end`);

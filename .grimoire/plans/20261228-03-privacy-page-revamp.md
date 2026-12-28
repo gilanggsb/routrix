@@ -22,6 +22,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - (revised) Already over ~300 lines: `privacy-card-state.svelte.ts` 359, `ner-state.svelte.ts` 325, `NerSection.svelte` 316. A task that edits one of them moves the part it touches into a new file, so the file does not grow.
 - Ruling: `fail_open` label is "Send it anyway (riskier)", not the mockup's "Send it with pattern rules applied" - docs say fail_open sends the original except on NER failure - cost if wrong: copy only (2026-12-28).
 - Ruling: "pick a mode -> Save bar counts 1" moves to T8; the kept mode dialog still saves at once (2026-12-28).
+- Ruling: the NER row stays visible when Mode is Off (as in the mockup) - the model can be set up before turning scanning on - cost if wrong: one hidden row (2026-12-28).
 **Out of scope:** Per-key override restyle (next phase). Coachmark / onboarding. Server findings changes.
 **Security:** New endpoint lists rule ids and categories: must sit behind dashboard auth like other `/api/privacy/*` routes: covered by T2 (unauthenticated request test). Allowlist regex input is user text: keeps the server-side validation, covered by T5.
 **Previous phase:** .grimoire/plans/20261228-02-privacy-draft-rebase.md
@@ -67,7 +68,9 @@ Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split
 - Test (e2e): pick a mode -> Save bar counts 1; recommended link sets the categories.
 - Verify: `make check`, `make test-unit`, privacy e2e specs pass.
 
-### [ ] T4. Policy tab: "What to look for" card
+### [x] T4. Policy tab: "What to look for" card
+
+- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md (earlier); skills: none
 
 - CODER: native
 - Waits on: T2, T3
