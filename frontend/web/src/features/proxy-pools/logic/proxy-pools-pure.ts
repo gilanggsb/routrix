@@ -1,6 +1,11 @@
 import type { ProxyPool } from '../../../lib/api-client';
 import type { ProxyPoolPayload } from '../services/proxy-pools-api';
 
+/** Pending-action key for one pool's Test run. Used by the runner and the table. */
+export function proxyPoolTestKey(id: string): string {
+  return `test:pool:${id}`;
+}
+
 export const DEFAULT_PROXY_URL = 'https://proxy.example.com:8443';
 
 export interface ProxyPoolDraft {

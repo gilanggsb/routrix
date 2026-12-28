@@ -227,6 +227,7 @@
   open={log.confirmingClear}
   title="Clear console log?"
   onclose={log.cancelClear}
+  closeDisabled={log.ui.busy}
 >
   <p class="cl-confirm-copy">
     This removes all buffered log lines on the server and in this view. It cannot be undone.

@@ -65,7 +65,7 @@
   </div>
 </section>
 
-<ModalDialog open={open} title="Restart server" onclose={closeDialog}>
+<ModalDialog open={open} title="Restart server" onclose={closeDialog} closeDisabled={ui.busy}>
   <form class="settings-modal-form" onsubmit={submit}>
     <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
 

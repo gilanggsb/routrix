@@ -1,4 +1,5 @@
 import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
+import { proxyPoolTestKey } from './proxy-pools-pure';
 import {
   deleteProxyPool,
   saveProxyPool,
@@ -42,7 +43,7 @@ export function testProxyPoolAction(
   id: string,
   onSuccess: () => Promise<void>
 ) {
-  return runApiAction(ui, () => testProxyPool(id), {
+  return runApiAction(ui, proxyPoolTestKey(id), () => testProxyPool(id), {
     successNotice: (data) =>
       `Proxy pool "${id}" probe: ${data.valid ? 'reachable' : data.testStatus}.`,
     onSuccess

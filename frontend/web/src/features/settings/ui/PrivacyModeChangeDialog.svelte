@@ -18,6 +18,7 @@
   title={copy?.title ?? 'Confirm mode change'}
   size="md"
   {onclose}
+  closeDisabled={busy}
 >
   {#if copy}
     <div class="settings-modal-form">

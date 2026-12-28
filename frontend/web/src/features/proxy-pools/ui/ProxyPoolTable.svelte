@@ -1,16 +1,19 @@
 <script lang="ts">
   import type { ProxyPool } from '../../../lib/api-client';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
+  import { proxyPoolTestKey } from '../logic/proxy-pools-pure';
 
   interface Props {
     pools: ProxyPool[];
     loading: boolean;
     busy?: boolean;
+    ui?: ActionState;
     ontest: (id: string) => void;
     onedit: (item: ProxyPool) => void;
     ondelete: (id: string) => void;
   }
 
-  let { pools, loading, busy = false, ontest, onedit, ondelete }: Props = $props();
+  let { pools, loading, busy = false, ui, ontest, onedit, ondelete }: Props = $props();
 </script>
 
 <section class="rx-card" aria-labelledby="pool-list-heading">
@@ -34,6 +37,7 @@
         </thead>
         <tbody>
           {#each pools as item}
+            {@const rowTesting = ui ? isPending(ui, proxyPoolTestKey(item.id)) : false}
             <tr>
               <td class="rx-mono">{item.id}</td>
               <td class="rx-mono">{item.data.proxyUrl ?? '-'}</td>
@@ -66,10 +70,20 @@
                   >
                     Test
                   </button>
-                  <button class="rx-btn secondary small" type="button" onclick={() => onedit(item)}>
+                  <button
+                    class="rx-btn secondary small"
+                    type="button"
+                    disabled={rowTesting}
+                    onclick={() => onedit(item)}
+                  >
                     Edit
                   </button>
-                  <button class="rx-btn danger small" type="button" onclick={() => ondelete(item.id)}>
+                  <button
+                    class="rx-btn danger small"
+                    type="button"
+                    disabled={rowTesting}
+                    onclick={() => ondelete(item.id)}
+                  >
                     Delete
                   </button>
                 </div>

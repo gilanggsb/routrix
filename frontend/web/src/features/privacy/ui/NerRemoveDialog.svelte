@@ -12,7 +12,7 @@
   let { open, model, busy, onclose, onconfirm }: Props = $props();
 </script>
 
-<ModalDialog {open} title="Remove name and address model" size="md" {onclose}>
+<ModalDialog {open} title="Remove name and address model" size="md" {onclose} closeDisabled={busy}>
   <div class="settings-modal-form">
     <p class="ner-remove-copy">
       Remove the downloaded model files (<span class="rx-mono">{model}</span>) and runtime library

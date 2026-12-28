@@ -34,6 +34,7 @@
     pools={state.pools}
     loading={state.loading}
     busy={state.ui.busy}
+    ui={state.ui}
     ontest={state.test}
     onedit={state.startEdit}
     ondelete={(id) => void state.remove(id)}

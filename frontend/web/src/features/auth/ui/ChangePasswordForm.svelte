@@ -21,8 +21,12 @@
     busy = true;
     errorMsg = '';
     notice = '';
-    const result = await submitPasswordChange({ current, next, confirm });
-    busy = false;
+    let result: Awaited<ReturnType<typeof submitPasswordChange>>;
+    try {
+      result = await submitPasswordChange({ current, next, confirm });
+    } finally {
+      busy = false;
+    }
     if (!result.ok) {
       errorMsg = result.error;
       return;

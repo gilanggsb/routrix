@@ -153,6 +153,7 @@
   title="Download Backup"
   size={showRawExport ? 'lg' : 'md'}
   onclose={closeModal}
+  closeDisabled={busy}
 >
   <form class="settings-modal-form" onsubmit={handleExportSubmit}>
     <StatusBanner errorMsg={modalError} notice={modalNotice} />
@@ -268,6 +269,7 @@
   title="Import Backup"
   size="lg"
   onclose={closeModal}
+  closeDisabled={busy}
 >
   <form class="settings-modal-form" onsubmit={handleImportSubmit}>
     <StatusBanner errorMsg={modalError} notice={modalNotice} />

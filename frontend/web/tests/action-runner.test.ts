@@ -8,6 +8,7 @@ import {
   runBatchMutation,
   runExclusive
 } from '../src/features/dashboard/logic/action-runner.ts';
+import { proxyPoolTestKey } from '../src/features/proxy-pools/logic/proxy-pools-pure.ts';
 
 const ok = <T>(data: T) => ({ ok: true as const, status: 200, data });
 
@@ -200,5 +201,40 @@ describe('runExclusive', () => {
     gate.resolve();
     await keyed;
     assert.equal(ui.busy, false);
+  });
+});
+
+describe('proxy pool row test key', () => {
+  it('marks only the tested row as pending and clears it after a throw', async () => {
+    const ui = createActionState();
+    const gate = deferred();
+    const running = runApiAction(
+      ui,
+      proxyPoolTestKey('a'),
+      async () => {
+        await gate.promise;
+        return ok({});
+      },
+      { successNotice: 'done' }
+    );
+    assert.equal(isPending(ui, proxyPoolTestKey('a')), true);
+    assert.equal(isPending(ui, proxyPoolTestKey('b')), false);
+    gate.resolve();
+    await running;
+    assert.equal(isPending(ui, proxyPoolTestKey('a')), false);
+
+    try {
+      await runApiAction(
+        ui,
+        proxyPoolTestKey('a'),
+        async () => {
+          throw new Error('boom');
+        },
+        { successNotice: 'done' }
+      );
+    } catch {
+      // expected
+    }
+    assert.equal(isPending(ui, proxyPoolTestKey('a')), false);
   });
 });

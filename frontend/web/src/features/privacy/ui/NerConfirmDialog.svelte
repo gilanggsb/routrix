@@ -13,7 +13,7 @@
   let { open, details, busy, onclose, onconfirm }: Props = $props();
 </script>
 
-<ModalDialog {open} title={details.title} size="md" {onclose}>
+<ModalDialog {open} title={details.title} size="md" {onclose} closeDisabled={busy}>
   <div class="settings-modal-form ner-confirm">
     <p class="ner-confirm-copy">
       {#if details.isUpdate}

@@ -128,9 +128,13 @@ export function createNerState(deps: NerStateDeps) {
   ): Promise<boolean> {
     actionBusy = true;
     error = '';
-    const res = await call();
+    let res: ApiCallResult<NerStatusResponse>;
+    try {
+      res = await call();
+    } finally {
+      actionBusy = false;
+    }
     if (destroyed) return false;
-    actionBusy = false;
     if (!res.ok) {
       error = res.error;
       return false;

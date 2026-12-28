@@ -7,15 +7,17 @@
     title: string;
     size?: 'md' | 'lg';
     onclose: () => void;
+    /** Ignore Esc while true. Pass the same flag that disables the dialog's Cancel button. */
+    closeDisabled?: boolean;
     children: Snippet;
   }
 
-  let { open, title, size = 'md', onclose, children }: Props = $props();
+  let { open, title, size = 'md', onclose, closeDisabled = false, children }: Props = $props();
 
   function handleKeydown(event: KeyboardEvent) {
     if (open && event.key === 'Escape') {
       event.preventDefault();
-      onclose();
+      if (!closeDisabled) onclose();
     }
   }
 

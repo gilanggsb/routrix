@@ -12,7 +12,13 @@
   let { copy, busy, onclose, onconfirm }: Props = $props();
 </script>
 
-<ModalDialog open={copy !== null} title={copy?.title ?? 'Confirm rule change'} size="md" {onclose}>
+<ModalDialog
+  open={copy !== null}
+  title={copy?.title ?? 'Confirm rule change'}
+  size="md"
+  {onclose}
+  closeDisabled={busy}
+>
   {#if copy}
     <div class="settings-modal-form">
       <p class="copy">{copy.body}</p>
