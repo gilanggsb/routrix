@@ -50,7 +50,7 @@ Patterns:
 
 Facts from the current code:
 
-- All inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, the `/api/v1/*` aliases, and the dashboard Local Chat) end in `execute_gateway_chat` (`features/gateway/executor.rs`).
+- All inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/responses/compact`, the `/api/v1/*` aliases, and the dashboard Playground) end in `execute_gateway_chat` (`features/gateway/executor.rs`).
 - `build_upstream_request` (`executor_io.rs`) calls `translate_request` for each candidate. That function always runs `parse_request` and then `render_request`, even when the client format matches the provider format. So all outgoing text comes from `NormalizedChatRequest` fields: `system`, `messages[].content`, `reasoning_content`, `tool_calls[].arguments`, and `tools[].description` / `parameters`.
 - Non-streaming responses go through `decode_non_streaming_response`, which calls `translate_response`, or `aggregate_sse_to_client_json` when upstream sends SSE.
 - Streaming responses go through `stream_gateway_response`, then `relay_upstream_chunks`, `emit_translated_sse_frames`, and `translate_sse_event`. When the upstream format matches the client, frames pass through unchanged. When upstream does not send SSE but the client asked for a stream, `finalize_stream_tail` renders the JSON as frames through `render_json_as_sse_frames`.
@@ -417,7 +417,7 @@ Policy shape (JSON):
 - `mode` is `off`, `log_only`, `redact`, or `block`, and can be overridden per category.
 - Global settings are stored as JSON in the `settings` table under the `privacyFirewall` key, with no migration.
 - Per-key overrides are stored in the `apiKeys.privacyPolicy` column (schema v9). NULL means use global.
-- The dashboard Local Chat has no key and uses the global settings.
+- The dashboard Playground has no key and uses the global settings.
 
 ### Per-key policy
 
@@ -427,7 +427,7 @@ Status: shipped in phase 4. A key can override part of the global policy.
 - `allowlist` and `customRules` always come from the global policy. A key cannot override them.
 - Credential rules always block. A key override that sets a credential rule to another action, or disables it, returns 400 on write.
 - Per-key `mode: "off"` is a kill switch for that key. Traffic of the key is not scanned.
-- Local Chat and requests without a key use the global policy.
+- Playground and requests without a key use the global policy.
 - API: `GET /api/keys` includes `privacyPolicy` for each key (`null` means use global). `PUT /api/keys/:id` with a `privacyPolicy` object sets the override. `privacyPolicy: null` clears it. The override is validated like the global policy, and a bad value returns the same 400 shape.
 - The API key modal offers “Use global policy” or an override of these fields.
 - `systemHint` stays always on. It is not a per-key field.
@@ -447,9 +447,51 @@ Status: shipped in phase 4. A key can override part of the global policy.
   - **Custom rules:** rule list (id, keywords, regex, category, mode, enabled, finding count over 7 days). The add and edit form validates the regex while typing, rejects rules without keywords or that fail to compile, and has a live test box. Rules can be exported and imported as JSON.
   - **Test text:** paste text and see the ranges and types of findings from all sources (catalog, Routrix credentials, heuristic, custom, PII). Processed locally, not stored.
   - **Findings:** charts per type, per rule, and per API key, plus a list of heuristic findings with a “Make custom rule” button.
-- Findings API `GET /api/privacy/findings?days=7|30|90` (default 7, other values return 400). It needs a dashboard session and reads only the aggregate tables. Response fields: `days`, `totals`, `byCategory`, `topRules` (top 10), `ruleCounts`, `byApiKey` (top 20, with `apiKeyId`, `name`, `deleted`), `daily` (one entry per UTC day, oldest first), and `heuristicPrefixes` (`prefix`, `count`, `lastSeenAt`). Each count object has `total`, `blocked`, `redacted`, and `logOnly`. Rows without a key show as “No key / Local Chat”.
+- Findings API `GET /api/privacy/findings?days=7|30|90` (default 7, other values return 400). It needs a dashboard session and reads only the aggregate tables. Response fields: `days`, `totals`, `byCategory`, `topRules` (top 10), `ruleCounts`, `byApiKey` (top 20, with `apiKeyId`, `name`, `deleted`), `daily` (one entry per UTC day, oldest first), and `heuristicPrefixes` (`prefix`, `count`, `lastSeenAt`). Each count object has `total`, `blocked`, `redacted`, and `logOnly`. Rows without a key show as “No key / Playground”.
 - Dashboard endpoint `POST /api/privacy/scan` for the Test text box: returns the ranges and types of findings, processed locally, not sent upstream, not stored. Useful to tune the allowlist.
 - Optional: response header `X-Routrix-Redactions: 3` to the client for debugging. `x-routrix-*` headers are already never forwarded upstream (`request_builder.rs`).
+
+## Playground usage tools
+
+Playground can let the model read your usage data. This is off by default. It has two opt-in layers:
+
+1. **Global setting:** `chatUsageAccess`, on the Usage page (card "Playground access", `features/usage/ui/ChatUsageAccessCard.svelte`). Default is off. The server enforces it. A client that asks for usage tools while the setting is off gets a normal chat without tools.
+2. **Per pane:** when the setting is on, Playground shows an attach button. Only panes where you attach Usage get the tools.
+
+Tools (read-only):
+
+- `usage_stats`: totals for requests, tokens, and cost, plus a per-day list. Arg: `period`.
+- `usage_breakdown`: usage grouped by `group` (`providers`, `models`, `accounts`, `apiKeys`). Args: `period`, `group` (required), `limit` (1 to 50, default 10).
+- `usage_request_details`: recent requests with `requestRef`, status, and an error category. Args: `period`, `provider`, `model`, `status`, `page`. Each page has at most 50 rows.
+- `usage_error_detail`: the stored error body of one failed request. Arg: `requestRef` (required). You must allow it first (see Error body approval).
+
+`period` is `all` (default), `today`, `24h`, `7d`, `30d`, or `60d`.
+
+What the upstream model provider receives when you attach Usage: usage stats, breakdowns, and request details (`requestRef`, timestamp, provider, model, status, error category, connection alias). If you allow it, the provider also gets one masked error body. This data leaves your machine, so turn it on only if you accept that.
+
+Safeguards:
+
+- Key and connection IDs become aliases: `key_` or `conn_` plus 6 hex characters (longer if two IDs collide). The UI maps aliases back to names. The model never sees the real IDs.
+- An alias is an HMAC of the ID, with a key derived from the master key. It stays the same across turns. It changes if you rotate the master key.
+- Request IDs become `requestRef`: `req_` plus 12 hex characters, made the same way.
+- Request details carry no error body. Each error becomes a category: `quota`, `rate_limit`, `auth`, `timeout`, `upstream`, or `unknown`.
+- A turn runs at most 4 tool rounds. After that, the model must answer without tools, and a notice says the answer may be incomplete.
+- Every round goes through the normal gateway path, so the privacy firewall scans tool results like any other message.
+- If the upstream rejects `tools`, Routrix retries the plain question without tools and shows a notice.
+
+### Streaming
+
+The final answer and the tool status frames stream live. If the first round fails, the client gets that error status. If a later round fails, the `200` stream has already started, so the failure arrives as an error frame in the stream.
+
+### Error body approval
+
+1. The model calls `usage_error_detail`. The turn pauses, and Playground shows **Allow** and **Deny**.
+2. The approval token is HMAC-signed, bound to your dashboard session and to that request, single-use, and valid for 5 minutes.
+3. **Allow** sends the stored error preview to the model. Routrix never fetches it again from the upstream. **Deny** tells the model that you refused.
+
+The preview was masked when it was stored. Routrix masks it again with the current rules before it sends it. This masking does not depend on the policy mode, so emails are masked under the default policy too. Sample domains such as `example.com` are not masked. Masking is pattern-based and can miss values, so read the question before you allow it.
+
+Code: `apps/server/src/features/usage/chat_tool.rs`, `apps/server/src/features/usage/chat_approval.rs`, and `apps/server/src/features/gateway/dashboard_tools.rs`.
 
 ## Validation, tracing, and incident handling
 

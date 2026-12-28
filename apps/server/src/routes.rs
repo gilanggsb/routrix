@@ -97,6 +97,7 @@ pub const V1_ADVERTISED_ENDPOINTS: &[&str] = &[
 pub const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
     ("/dashboard", "dashboard.html"),
     ("/dashboard/chat", "dashboard/chat.html"),
+    ("/dashboard/playground", "dashboard/playground.html"),
     ("/dashboard/login", "dashboard/login.html"),
     ("/dashboard/fixture", "dashboard/fixture.html"),
     ("/dashboard/providers", "dashboard/providers.html"),

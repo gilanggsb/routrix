@@ -17,6 +17,13 @@
   let { initialSessionState = 'authenticated' }: Props = $props();
 
   const state = new ChatState();
+  let usageToggles = $derived(
+    (state.compareMode ? (['A', 'B'] as const) : (['A'] as const)).map((pane) => ({
+      pane,
+      suffix: state.compareMode ? ` (${pane})` : '',
+      attached: (pane === 'A' ? state.paneA : state.paneB).usageAttached
+    }))
+  );
   let sessionState = $derived(state.sessionOverride ?? initialSessionState);
 
   onMount(() => {
@@ -27,7 +34,7 @@
 <div class="chat-playground">
   <div class="playground-topbar">
     <div class="playground-topbar-left">
-      <h2 id="playground-heading" class="playground-section-title">Gateway Chat Playground</h2>
+      <h2 id="playground-heading" class="sr-only">Chat controls</h2>
       <div class="playground-session-pill rx-badge" role="status" aria-live="polite">
         {#if sessionState === 'checking'}
           Checking session…
@@ -181,6 +188,12 @@
       failedPrompt={state.paneA.failedPrompt}
       errorMsg={state.paneA.errorMsg}
       usage={state.paneA.usage}
+      usageReading={state.paneA.usageReading}
+      liveMeta={state.paneA.liveMeta}
+      busy={state.sending}
+      onApproval={(allow) => state.answerApproval('A', allow)}
+      usageAttached={state.chatUsageAccess === true && state.paneA.usageAttached}
+      onExample={(prompt) => (state.userPrompt = prompt)}
     />
 
     {#if state.compareMode}
@@ -195,13 +208,21 @@
         failedPrompt={state.paneB.failedPrompt}
         errorMsg={state.paneB.errorMsg}
         usage={state.paneB.usage}
+        usageReading={state.paneB.usageReading}
+        liveMeta={state.paneB.liveMeta}
+        busy={state.sending}
+        onApproval={(allow) => state.answerApproval('B', allow)}
+        usageAttached={state.chatUsageAccess === true && state.paneB.usageAttached}
+        onExample={(prompt) => (state.userPrompt = prompt)}
       />
     {/if}
   </div>
 
   <ChatComposer
     bind:value={state.userPrompt}
-    streamEnabled={state.streamEnabled}
+    usageAccess={state.chatUsageAccess}
+    {usageToggles}
+    ontoggleusage={state.toggleUsage}
     disabled={state.sending || sessionState === 'submitting'}
     sending={state.sending}
     onsubmit={state.sendMessage}

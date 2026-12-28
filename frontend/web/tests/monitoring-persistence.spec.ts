@@ -45,7 +45,7 @@ async function login(page: Page) {
   await page.goto(`${baseURL}/dashboard/settings`);
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   await safePasswordSubmit(page, password);
-  await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
 }
 
 test('monitoring persistence phase verifies retention UI, SSE, restart, clear, Off, CSP, and viewports', async ({ page }) => {

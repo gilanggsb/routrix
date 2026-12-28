@@ -55,7 +55,7 @@
 <section class="rx-card overview-gateway" class:offline={gatewayLabel === 'Offline'} class:checking={gatewayLabel === 'Checking'} aria-labelledby="gateway-heading">
   <div class="overview-gateway-status" role="status"><span class:offline={gatewayLabel === 'Offline'} class:checking={gatewayLabel === 'Checking'} class="overview-gateway-dot" aria-hidden="true"></span><h2 id="gateway-heading">Gateway {gatewayLabel}</h2></div>
   <div class="overview-endpoint"><span class="overview-endpoint-label">{endpoint.label}</span><code>{endpoint.value}</code><Button type="button" variant="secondary" size="sm" onclick={copyPath}>Copy</Button>{#if copyStatus}<span role="status" class:error={copyFailed} class="overview-copy-status">{copyStatus}</span>{/if}</div>
-  <a class="rx-btn small" href={APP_ROUTES.chat}>Test Chat</a>
+  <a class="rx-btn small" href={APP_ROUTES.playground}>Test Chat</a>
 </section>
 
 <StatusBanner errorMsg={overview.errorMsg} />
@@ -67,7 +67,7 @@
     <ul>
       {#if checklist.providers}<li><a href={`${APP_ROUTES.providers}?target=connections`}>Add a provider connection</a></li>{/if}
       {#if checklist.keys}<li><a href={`${APP_ROUTES.keys}?target=list`}>Create a client API key</a></li>{/if}
-      <li><a href={APP_ROUTES.chat}>Try a request in Local Chat</a></li>
+      <li><a href={APP_ROUTES.playground}>Try a request in Playground</a></li>
     </ul>
   </section>
 {/if}

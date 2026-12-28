@@ -1101,7 +1101,8 @@ describe('centralized route and endpoint constants', () => {
     const appValues = Object.values(APP_ROUTES);
     assert.equal(new Set(appValues).size, appValues.length);
     assert.equal(APP_ROUTES.login, '/dashboard/login');
-    assert.equal(APP_ROUTES.chat, '/dashboard/chat');
+    assert.equal(APP_ROUTES.playground, '/dashboard/playground');
+    assert.equal(APP_ROUTES.legacyChat, '/dashboard/chat');
 
     assert.equal(API_ROUTES.auth.login, '/api/auth/login');
     assert.equal(API_ROUTES.auth.refresh, '/api/auth/refresh');

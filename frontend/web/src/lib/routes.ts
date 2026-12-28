@@ -1,7 +1,8 @@
 export const APP_ROUTES = {
   home: '/',
   dashboard: '/dashboard',
-  chat: '/dashboard/chat',
+  playground: '/dashboard/playground',
+  legacyChat: '/dashboard/chat',
   login: '/dashboard/login',
   fixture: '/dashboard/fixture',
   providers: '/dashboard/providers',

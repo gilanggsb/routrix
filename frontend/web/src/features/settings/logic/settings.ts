@@ -8,6 +8,7 @@ import {
 } from '../services/settings-api.ts';
 import {
   buildExportSummary,
+  buildChatUsageAccessPatch,
   buildPricingSyncPatch,
   buildSettingsPatch,
   detectImportBundleFormat,
@@ -152,6 +153,21 @@ export async function savePricingSyncAction(
 ): Promise<boolean> {
   const result = await runApiAction(ui, key, () => patchSettings(buildPricingSyncPatch(values)), {
     successNotice,
+    onSuccess
+  });
+  return result.ok;
+}
+
+/** Save the Playground usage tool opt-in and refresh state. */
+export async function saveChatUsageAccessAction(
+  ui: ActionState,
+  enabled: boolean,
+  onSuccess: () => Promise<void>
+): Promise<boolean> {
+  const result = await runApiAction(ui, 'save:chat-usage', () => patchSettings(buildChatUsageAccessPatch(enabled)), {
+    successNotice: enabled
+      ? 'Playground can now read usage when you attach it.'
+      : 'Playground usage access is off.',
     onSuccess
   });
   return result.ok;

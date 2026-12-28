@@ -98,7 +98,7 @@ async function login(page: Page) {
   await page.getByRole('button', { name: 'Sign in' }).waitFor({ state: 'visible' }).catch(() => { throw new Error('safe login form unavailable'); });
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled().catch(() => { throw new Error('safe login form unavailable'); });
   await safePasswordSubmit(page, password);
-  await expect(page).toHaveURL(/\/dashboard\/chat$/).catch(async () => {
+  await expect(page).toHaveURL(/\/dashboard$/).catch(async () => {
     const status = await page.getByRole('status').innerText().catch(() => 'missing');
     throw new Error(status.includes('denied') ? 'safe login denied' : status.includes('unavailable') ? 'safe login unavailable' : 'safe login result failed');
   });
@@ -222,7 +222,7 @@ test('production same-origin session flow stays cookie-backed and redacts auth m
   });
 
   requireStatus(await rawLoopbackRequest('/api/auth/session', 'GET', []), 401, 'anonymous session was not denied');
-  await page.goto('/dashboard/chat');
+  await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   if ((await page.locator('body').innerText()).includes(password)) throw new Error('password appeared in UI');
@@ -232,6 +232,7 @@ test('production same-origin session flow stays cookie-backed and redacts auth m
   if ((await page.locator('body').innerText()).includes(wrongPassword)) throw new Error('invalid password appeared in UI');
 
   await login(page);
+  await page.goto('/dashboard/playground');
   await expect(page.getByRole('status')).toContainText('Authenticated');
   const session = (await page.context().cookies()).find((cookie) => cookie.name === 'routrix_session');
   if (session === undefined) throw new Error('owned browser session setup failed');
@@ -253,7 +254,7 @@ test('production same-origin session flow stays cookie-backed and redacts auth m
 
   await page.reload();
   await expect(page.getByRole('status')).toContainText('Authenticated');
-  await expect(page.getByRole('heading', { name: 'Gateway Chat Playground' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Playground' })).toBeVisible();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'routrix_session')).toBe(false);
@@ -389,14 +390,14 @@ test('tampering, owned restart, and owned key rotation deny existing sessions', 
   const restartSession = (await page.context().cookies()).find((cookie) => cookie.name === 'routrix_session');
   if (restartSession === undefined) throw new Error('owned restart session setup failed');
   await control('restart');
-  await page.goto('/dashboard/chat');
+  await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
 
   await login(page);
   const rotationSession = (await page.context().cookies()).find((cookie) => cookie.name === 'routrix_session');
   if (rotationSession === undefined) throw new Error('owned rotation session setup failed');
   await control('rotate');
-  await page.goto('/dashboard/chat');
+  await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
 });
 

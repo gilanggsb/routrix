@@ -10,7 +10,7 @@
     { href: APP_ROUTES.keys, label: 'API Keys' },
     { href: APP_ROUTES.models, label: 'Combos & Aliases' },
     { href: APP_ROUTES.usage, label: 'Usage' },
-    { href: APP_ROUTES.chat, label: 'Local Chat' }
+    { href: APP_ROUTES.playground, label: 'Playground' }
   ] as const;
 </script>
 

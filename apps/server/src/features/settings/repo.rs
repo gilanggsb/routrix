@@ -192,6 +192,12 @@ pub(crate) fn validate_monitoring_settings_patch(
     }) {
         return Err(DbError::InvalidInput);
     }
+    if patch
+        .get("chatUsageAccess")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(DbError::InvalidInput);
+    }
     validate_monitoring_enum(
         patch,
         "monitoringFlushIntervalMinutes",

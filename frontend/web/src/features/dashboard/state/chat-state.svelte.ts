@@ -2,12 +2,17 @@ import type { ApiKeyMeta } from '../../../lib/api-client';
 import type { DashboardState } from '../../auth/logic/session';
 import type { SearchableSelectOption } from '../components/SearchableSelect.svelte';
 import {
+  buildApprovalResend,
   buildChatCompletionRequest,
   loadChatApiKeys,
   loadChatModels,
+  loadChatUsageAccess,
+  pendingApproval,
   selectableModelCategory,
   sendGatewayChatAction,
+  type ChatCompletionRequest,
   type ChatTurn,
+  type ChatUsageMeta,
   type ChatUsageSummary,
   type SelectableModelOption
 } from '../logic/chat';
@@ -23,6 +28,14 @@ export interface ChatPaneState {
   errorMsg: string;
   replyModel: string | null;
   usage: ChatUsageSummary | null;
+  /** Usage is attached to this pane's requests. Needs the global opt-in. */
+  usageAttached: boolean;
+  /** A usage-attached request is pending. */
+  usageReading: boolean;
+  /** Usage tool data of the pending request. */
+  liveMeta: ChatUsageMeta;
+  /** The request that paused for an approval, to send it again with the answer. */
+  approvalRequest: ChatCompletionRequest | null;
 }
 
 export function createPaneState(): ChatPaneState {
@@ -34,7 +47,11 @@ export function createPaneState(): ChatPaneState {
     failedReply: null,
     errorMsg: '',
     replyModel: null,
-    usage: null
+    usage: null,
+    usageAttached: false,
+    usageReading: false,
+    liveMeta: {},
+    approvalRequest: null
   };
 }
 
@@ -52,6 +69,8 @@ export class ChatState {
   systemPrompt = $state('');
   userPrompt = $state('');
   streamEnabled = $state(true);
+  /** Global opt-in from Settings. Null until loaded. The attach chip is disabled when off. */
+  chatUsageAccess = $state<boolean | null>(null);
   sending = $state(false);
   pendingPrompt = $state('');
   private abortController: AbortController | null = null;
@@ -77,9 +96,14 @@ export class ChatState {
   );
 
   init = async (): Promise<void> => {
-    const [loadedModels, loadedKeys] = await Promise.all([loadChatModels(), loadChatApiKeys()]);
+    const [loadedModels, loadedKeys, usageAccess] = await Promise.all([
+      loadChatModels(),
+      loadChatApiKeys(),
+      loadChatUsageAccess()
+    ]);
     this.modelOptions = loadedModels.options;
     this.apiKeys = loadedKeys;
+    this.chatUsageAccess = usageAccess;
 
     if (loadedModels.options.length > 0 && !this.modelInput.trim()) {
       this.modelInput = loadedModels.options[0].value;
@@ -91,9 +115,19 @@ export class ChatState {
     }
   };
 
+  /** Toggle the usage attach for one pane. */
+  toggleUsage = (pane: 'A' | 'B'): void => {
+    const target = pane === 'A' ? this.paneA : this.paneB;
+    target.usageAttached = !target.usageAttached;
+  };
+
   clearConversation = (): void => {
+    const attachedA = this.paneA.usageAttached;
+    const attachedB = this.paneB.usageAttached;
     this.paneA = createPaneState();
     this.paneB = createPaneState();
+    this.paneA.usageAttached = attachedA;
+    this.paneB.usageAttached = attachedB;
     this.pendingPrompt = '';
   };
 
@@ -101,22 +135,31 @@ export class ChatState {
     pane: ChatPaneState,
     targetModel: string,
     promptText: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    /** Set when the turn is sent again with an approval answer. It replaces the paused turn. */
+    resend?: ChatCompletionRequest
   ): Promise<'signed-out' | 'stopped' | 'done'> {
-    const request = buildChatCompletionRequest(
-      targetModel,
-      promptText,
-      this.systemPrompt,
-      pane.turns,
-      this.streamEnabled,
-      this.selectedApiKeyId
-    );
+    const request =
+      resend ??
+      buildChatCompletionRequest(
+        targetModel,
+        promptText,
+        this.systemPrompt,
+        pane.turns,
+        this.streamEnabled,
+        this.selectedApiKeyId,
+        // The server also checks the opt-in. Here a flag turned off disables the chip and sends false.
+        this.chatUsageAccess === true && pane.usageAttached
+      );
     if (!request) {
       pane.errorMsg = 'Select a target model/combo/alias and enter a prompt message.';
       return 'done';
     }
+    pane.liveMeta = {};
+    pane.usageReading = request.attachUsage === true;
     try {
       const outcome = await sendGatewayChatAction(request, (delta) => {
+        if (delta.meta) pane.liveMeta = delta.meta;
         pane.streamingDraft = delta.content;
         pane.streamingReasoning = delta.reasoning ?? '';
         if (delta.model) pane.replyModel = delta.model;
@@ -127,18 +170,26 @@ export class ChatState {
       if (outcome.kind === 'error') {
         pane.streamingDraft = '';
         pane.streamingReasoning = '';
-        pane.failedPrompt = promptText;
+        // A failed resend keeps the paused turn, so its prompt is already shown.
+        pane.failedPrompt = resend ? '' : promptText;
         pane.failedReply = outcome.partial ?? null;
         pane.errorMsg = `Gateway error (${outcome.status}): ${outcome.error}`;
         return 'done';
       }
+      const { approveError: _answer, ...asked } = request;
+      pane.approvalRequest = outcome.meta?.approval ? asked : null;
+      // A resend replaces the paused turn: keep the tool chips that turn already showed.
+      const pausedTools = resend ? (pane.turns.at(-1)?.tools ?? []) : [];
+      const tools = [...pausedTools, ...(outcome.meta?.tools ?? [])];
       pane.turns = [
-        ...pane.turns,
+        ...(resend ? pane.turns.slice(0, -2) : pane.turns),
         { role: 'user', content: promptText },
         {
           role: 'assistant',
           content: outcome.content,
           ...(outcome.reasoning ? { reasoning: outcome.reasoning } : {}),
+          ...(outcome.meta ?? {}),
+          ...(tools.length ? { tools } : {}),
           ...(signal.aborted ? { stopped: true } : {})
         }
       ];
@@ -153,17 +204,46 @@ export class ChatState {
       }
       pane.streamingDraft = '';
       pane.streamingReasoning = '';
-      pane.failedPrompt = promptText;
+      pane.failedPrompt = resend ? '' : promptText;
       pane.errorMsg =
         error instanceof Error && error.message
           ? `Gateway error: ${error.message}`
           : 'Gateway request failed unexpectedly.';
       return 'done';
+    } finally {
+      pane.usageReading = false;
+      pane.liveMeta = {};
     }
   }
 
   stop = (): void => {
     this.abortController?.abort();
+  };
+
+  /** Answer the approval card of a pane: send its turn again with the decision. */
+  answerApproval = async (pane: 'A' | 'B', allow: boolean): Promise<void> => {
+    const target = pane === 'A' ? this.paneA : this.paneB;
+    const approval = pendingApproval(target.turns);
+    const request = target.approvalRequest;
+    const prompt = request?.messages.at(-1)?.content;
+    if (this.sending || !approval || !request || !prompt) return;
+
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.sending = true;
+    target.errorMsg = '';
+    target.failedReply = null;
+    try {
+      const resend = buildApprovalResend(request, approval.token, allow);
+      const result = await this.executePaneTurn(target, request.model, prompt, controller.signal, resend);
+      if (result === 'signed-out') {
+        this.sessionOverride = 'signed-out';
+        dashboardSession.markSignedOut();
+      }
+    } finally {
+      this.sending = false;
+      this.abortController = null;
+    }
   };
 
   sendMessage = async (): Promise<void> => {

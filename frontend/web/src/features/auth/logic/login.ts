@@ -5,12 +5,12 @@ export type LoginState = 'checking' | 'submitting' | 'unauthenticated' | 'invali
 
 export async function initialLoginState(): Promise<LoginState> {
   const session = await getSession();
-  if (session === 'authenticated') window.location.replace(APP_ROUTES.chat);
+  if (session === 'authenticated') window.location.replace(APP_ROUTES.dashboard);
   return session === 'unavailable' ? 'unavailable' : 'unauthenticated';
 }
 
 export async function submitLogin(password: string): Promise<LoginState> {
   const result = await login(password);
-  if (result === 'authenticated') window.location.replace(APP_ROUTES.chat);
+  if (result === 'authenticated') window.location.replace(APP_ROUTES.dashboard);
   return result === 'unavailable' ? 'unavailable' : 'invalid';
 }

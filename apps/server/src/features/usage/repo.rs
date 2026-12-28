@@ -248,6 +248,25 @@ impl Database {
         ))
     }
 
+    pub(crate) async fn list_request_detail_ids(&self) -> Result<Vec<String>, DbError> {
+        Ok(sqlx::query_scalar("SELECT id FROM requestDetails")
+            .fetch_all(&self.pool)
+            .await?)
+    }
+
+    pub(crate) async fn get_request_detail_sanitized(
+        &self,
+        id: &str,
+    ) -> Result<Option<RequestDetailRecord>, DbError> {
+        let row = sqlx::query(
+            "SELECT id, timestamp, provider, model, connectionId, status, data FROM requestDetails WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(request_detail_from_row).transpose()
+    }
+
     pub(crate) async fn list_request_details_sanitized_page(
         &self,
         filters: &RequestDetailFilters,

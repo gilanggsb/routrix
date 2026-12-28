@@ -139,7 +139,7 @@
     >
       <defs>
         <pattern id="topo-dots" width="24" height="24" patternUnits="userSpaceOnUse">
-          <circle cx="1.5" cy="1.5" r="1" fill="rgba(148, 163, 184, 0.14)" />
+          <circle cx="1.5" cy="1.5" r="1" fill="color-mix(in srgb, var(--rx-text-muted) 14%, transparent)" />
         </pattern>
       </defs>
 
@@ -154,11 +154,11 @@
       {#each layout.edges as edge (edge.id)}
         {#if edge.state === 'active'}
           <g class="topology-edge-active">
-            <path d={edge.path} fill="none" stroke="#22d3ee" stroke-width="7" stroke-opacity="0.28" stroke-linecap="round" />
-            <path d={edge.path} fill="none" stroke="#4ade80" stroke-width="3" stroke-opacity="0.85" stroke-linecap="round" />
-            <path d={edge.path} fill="none" stroke="#f8fafc" stroke-width="1.4" stroke-linecap="round" />
+            <path d={edge.path} fill="none" stroke="var(--rx-accent)" stroke-width="7" stroke-opacity="0.28" stroke-linecap="round" />
+            <path d={edge.path} fill="none" stroke="var(--rx-success)" stroke-width="3" stroke-opacity="0.85" stroke-linecap="round" />
+            <path d={edge.path} fill="none" stroke="var(--rx-text)" stroke-width="1.4" stroke-linecap="round" />
             {#each PARTICLE_DURATIONS as dur, idx}
-              <circle r={idx === 0 ? 3.5 : 2.4} fill={idx === 1 ? '#fde047' : '#67e8f9'} opacity="0.95">
+              <circle r={idx === 0 ? 3.5 : 2.4} fill={idx === 1 ? 'var(--rx-warning)' : 'var(--rx-accent)'} opacity="0.95">
                 <animateMotion {dur} repeatCount="indefinite" path={edge.path} begin={`${idx * 0.18}s`} />
               </circle>
             {/each}
@@ -181,16 +181,16 @@
           width={layout.hub.width}
           height={layout.hub.height}
           rx="12"
-          fill={layout.hub.activeCount > 0 ? 'rgba(234, 179, 8, 0.14)' : 'rgba(15, 31, 54, 0.96)'}
-          stroke={layout.hub.activeCount > 0 ? '#fde047' : '#78d4ff'}
+          fill={layout.hub.activeCount > 0 ? 'color-mix(in srgb, var(--rx-warning) 14%, transparent)' : 'var(--rx-surface-solid)'}
+          stroke={layout.hub.activeCount > 0 ? 'var(--rx-warning)' : 'var(--rx-accent)'}
           stroke-width={layout.hub.activeCount > 0 ? 2 : 1.5}
         />
-        <rect x="14" y="10" width="24" height="24" rx="6" fill="rgba(249, 115, 22, 0.22)" stroke="#fb923c" stroke-width="1" />
-        <text x="26" y="26" text-anchor="middle" fill="#fdba74" font-size="11" font-weight="700">R</text>
-        <text x="46" y="27" fill={layout.hub.activeCount > 0 ? '#fde047' : '#e6edf6'} font-size="13" font-weight="700">Routrix</text>
+        <rect x="14" y="10" width="24" height="24" rx="6" fill="var(--rx-warning-bg)" stroke="var(--rx-warning)" stroke-width="1" />
+        <text x="26" y="26" text-anchor="middle" fill="var(--rx-warning)" font-size="11" font-weight="700">R</text>
+        <text x="46" y="27" fill={layout.hub.activeCount > 0 ? 'var(--rx-warning)' : 'var(--rx-text)'} font-size="13" font-weight="700">Routrix</text>
         {#if layout.hub.activeCount > 0}
-          <circle cx={layout.hub.width - 18} cy="22" r="9.5" fill="#facc15" />
-          <text x={layout.hub.width - 18} y="26" text-anchor="middle" fill="#06111d" font-size="11" font-weight="800">
+          <circle cx={layout.hub.width - 18} cy="22" r="9.5" fill="var(--rx-warning)" />
+          <text x={layout.hub.width - 18} y="26" text-anchor="middle" fill="var(--rx-accent-ink)" font-size="11" font-weight="800">
             {layout.hub.activeCount}
           </text>
         {/if}
@@ -203,15 +203,15 @@
             width={node.width}
             height={node.height}
             rx="10"
-            fill="#0b1728"
-            stroke={node.active ? node.color : node.error ? '#f87171' : node.last ? '#f59e0b' : '#29415f'}
+            fill="var(--rx-surface-muted)"
+            stroke={node.active ? node.color : node.error ? 'var(--rx-danger)' : node.last ? 'var(--rx-warning)' : 'var(--rx-border)'}
             stroke-width={node.active || node.error ? 2 : 1.25}
           />
-          <rect x="10" y="9" width="26" height="26" rx="6" fill={`${node.color}24`} />
+          <rect x="10" y="9" width="26" height="26" rx="6" fill={`color-mix(in srgb, ${node.color} 14%, transparent)`} />
           <text x="23" y="26" text-anchor="middle" fill={node.color} font-size="10.5" font-weight="700">
             {node.shortCode}
           </text>
-          <text x="44" y="26" fill={node.active ? node.color : '#e6edf6'} font-size="12.5" font-weight="600">
+          <text x="44" y="26" fill={node.active ? node.color : 'var(--rx-text)'} font-size="12.5" font-weight="600">
             {node.label.length > 15 ? `${node.label.slice(0, 14)}…` : node.label}
           </text>
           {#if node.active}

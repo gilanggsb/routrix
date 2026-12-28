@@ -55,6 +55,16 @@ export function buildPricingSyncPatch(values: PricingSyncFormValues): Record<str
   };
 }
 
+/** Read the opt-in flag for the Playground usage tool. Anything but `true` is off. */
+export function extractChatUsageAccess(settingsBody: Record<string, unknown>): boolean {
+  return settingsBody.chatUsageAccess === true;
+}
+
+/** Build a settings PATCH payload for the Playground usage tool opt-in. */
+export function buildChatUsageAccessPatch(enabled: boolean): Record<string, unknown> {
+  return { chatUsageAccess: enabled };
+}
+
 export type ImportFormatKind = 'routrix-v1' | 'routrix-v2' | 'legacy-9router' | 'unknown';
 
 export interface ImportPreviewSummary {
@@ -117,10 +127,12 @@ export function buildSettingsPatch(
   if (advancedJsonText !== undefined && advancedJsonText.trim() !== '') {
     const parsed = parseSettingsObject(advancedJsonText);
     if (!parsed.ok) return parsed;
+    // Owned by the Usage page. The loaded JSON may be stale and would reset it.
+    const { chatUsageAccess: _, ...advanced } = parsed.value;
     return {
       ok: true,
       value: {
-        ...parsed.value,
+        ...advanced,
         fallbackStrategy: values.fallbackStrategy
       }
     };

@@ -5,6 +5,7 @@
   import { Activity, FileText } from '@lucide/svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { USAGE_PERIOD_OPTIONS, UsageState } from '../state/usage-state.svelte';
+  import ChatUsageAccessCard from './ChatUsageAccessCard.svelte';
   import UsageStatsCards from './UsageStatsCards.svelte';
   import ProviderTopology from './ProviderTopology.svelte';
   import RecentRequestsFeed from './RecentRequestsFeed.svelte';
@@ -18,6 +19,7 @@
   let target = $derived(page.url.searchParams.get('target'));
   let breakdownTarget = $derived(page.url.searchParams.get('tab') === 'breakdown' && target === 'models');
   let focusedTarget = $state('');
+  let detailsView = $state<'requests' | 'history'>('requests');
   let highlightGeneration = 0;
   let highlightTimer: number | undefined;
   let navigationKey = $derived(`${page.url.pathname}?${page.url.searchParams.toString()}`);
@@ -199,32 +201,48 @@
       initialDimension={breakdownTarget ? 'models' : undefined}
     />
     </div>
+    <ChatUsageAccessCard
+      enabled={usageState.chatUsage.enabled}
+      loading={usageState.chatUsage.loading}
+      busy={usageState.chatUsage.ui.pending.length > 0}
+      loadError={usageState.chatUsage.loadError}
+      errorMsg={usageState.chatUsage.ui.errorMsg}
+      notice={usageState.chatUsage.ui.notice}
+      onsave={usageState.saveChatUsageAccess}
+    />
   {:else}
-    <div id="request-details" class:usage-target-highlight={focusedTarget === 'request-details'}>
-    <RequestDetailsPanel
-      details={usageState.details}
-      filters={usageState.detailFilters}
-      providerOptions={usageState.detailOptions.providers}
-      modelOptions={usageState.detailOptions.models}
-      optionsLoading={usageState.optionsLoading}
-      optionsError={usageState.optionsError}
-      pagination={usageState.detailsPagination}
-      loading={usageState.detailsLoading}
-      error={usageState.detailsError}
-      onfilter={usageState.changeDetailFilters}
-      onpage={usageState.changeDetailPage}
-      onrefresh={() =>
-        void usageState.refreshDetails(usageState.detailFilters, usageState.detailsPagination?.page ?? 1)}
-      onoptionsrefresh={() => void usageState.refreshDetailOptions()}
-    />
+    <div class="usage-segmented small usage-details-views" role="group" aria-label="Details table">
+      <Button unstyled class={detailsView === 'requests' ? 'usage-seg-btn active' : 'usage-seg-btn'} aria-pressed={detailsView === 'requests'} onclick={() => (detailsView = 'requests')}>Request details</Button>
+      <Button unstyled class={detailsView === 'history' ? 'usage-seg-btn active' : 'usage-seg-btn'} aria-pressed={detailsView === 'history'} onclick={() => (detailsView = 'history')}>Usage history</Button>
     </div>
-    <UsageHistoryTable
-      history={usageState.history}
-      pagination={usageState.pagination}
-      loading={usageState.historyLoading}
-      error={usageState.historyError}
-      onpage={usageState.changePage}
-      onrefresh={() => void usageState.refresh()}
-    />
+    {#if detailsView === 'requests'}
+      <div id="request-details" class:usage-target-highlight={focusedTarget === 'request-details'}>
+        <RequestDetailsPanel
+          details={usageState.details}
+          filters={usageState.detailFilters}
+          providerOptions={usageState.detailOptions.providers}
+          modelOptions={usageState.detailOptions.models}
+          optionsLoading={usageState.optionsLoading}
+          optionsError={usageState.optionsError}
+          pagination={usageState.detailsPagination}
+          loading={usageState.detailsLoading}
+          error={usageState.detailsError}
+          onfilter={usageState.changeDetailFilters}
+          onpage={usageState.changeDetailPage}
+          onrefresh={() =>
+            void usageState.refreshDetails(usageState.detailFilters, usageState.detailsPagination?.page ?? 1)}
+          onoptionsrefresh={() => void usageState.refreshDetailOptions()}
+        />
+      </div>
+    {:else}
+      <UsageHistoryTable
+        history={usageState.history}
+        pagination={usageState.pagination}
+        loading={usageState.historyLoading}
+        error={usageState.historyError}
+        onpage={usageState.changePage}
+        onrefresh={() => void usageState.refresh()}
+      />
+    {/if}
   {/if}
 </div>

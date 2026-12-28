@@ -136,6 +136,17 @@ fn mask_value_strings(value: &mut Value, rules: &RuleSet, known: &KnownCredentia
     }
 }
 
+/// Runs the preview masking again on a stored body, with today's rules.
+pub(crate) fn remask_preview(value: &mut Value, rules: &RuleSet, known: &KnownCredentials) {
+    match value {
+        Value::String(text) => *text = mask_text(&scrub_inline_error_secrets(text), rules, known),
+        other => {
+            scrub_inline_secrets_in_value(other);
+            mask_value_strings(other, rules, known);
+        }
+    }
+}
+
 /// Largest char boundary of `text` that is at most `max` bytes.
 fn floor_char_boundary(text: &str, max: usize) -> usize {
     let mut end = max.min(text.len());

@@ -1,4 +1,4 @@
-//! Request-side redaction: recommended preset, mixed policies, local chat.
+//! Request-side redaction: recommended preset, mixed policies, Playground.
 
 use super::request_fixtures::*;
 use super::*;

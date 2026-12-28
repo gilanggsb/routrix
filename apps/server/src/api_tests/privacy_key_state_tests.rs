@@ -56,7 +56,7 @@ async fn no_key_uses_global_and_global_changes_reach_keys_with_an_override() {
     };
     set_global(json!({"mode": "block", "categories": {"email": "log_only"}})).await;
 
-    // Local Chat and other requests without a key: the global policy.
+    // Playground and other requests without a key: the global policy.
     let none = state.privacy_active_for(None).await.unwrap();
     assert_eq!(none.policy.mode, Mode::Block);
 

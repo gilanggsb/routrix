@@ -4,7 +4,7 @@ import { escapeRegex, idFromPrefix, type CustomRuleDraft } from '../../settings/
 export type FindingsDays = 7 | 30 | 90;
 export const FINDINGS_RANGES: readonly FindingsDays[] = [7, 30, 90];
 export const TOP_RULES_SHOWN = 8;
-export const NO_KEY_LABEL = 'No key / Local Chat';
+export const NO_KEY_LABEL = 'No key / Playground';
 
 /** Counts split by action. Loose input: any field may be missing. */
 export interface SplitInput {
@@ -141,7 +141,7 @@ function keyLabel(item: { apiKeyId?: string | null; name?: string; deleted?: boo
   return item.deleted && !/deleted/i.test(name) ? `${name} (deleted)` : name;
 }
 
-/** API keys, highest first. A null key id gets the Local Chat label. */
+/** API keys, highest first. A null key id gets the Playground label. */
 export function apiKeyRows(
   byApiKey:
     | ReadonlyArray<SplitInput & { apiKeyId?: string | null; name?: string; deleted?: boolean }>

@@ -91,7 +91,7 @@ test('authenticated live monitoring matches mockup interactions and stays usable
   await page.goto('/dashboard/live-monitoring');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   await safePasswordSubmit(page, password);
-  await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
   // The session check before sign-in answers 401, and the browser logs it.
   const signedOut = 'Failed to load resource: the server responded with a status of 401';
   expect(consoleErrors.filter((text) => !text.startsWith(signedOut))).toEqual([]);

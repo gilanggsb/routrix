@@ -43,6 +43,7 @@ async function fixture(page: Page, options: Options = {}) {
     const manyCombos = options.manyRouting ? Array.from({ length: 8 }, (_, i) => ({ id: `combo-${i}`, name: `combo-${i}`, kind: 'fallback', models: ['openai/model-a', 'openai/model-b'] })) : [{ id: 'fixture-combo', name: 'fixture-combo', kind: 'fallback', models: ['openai/model-a', 'openai/model-b'] }];
     const payloads: Record<string, unknown> = {
       '/api/auth/session': options.sessionOrigin ? { authenticated: true, origin: options.sessionOrigin } : {}, '/api/settings/require-login': { requireLogin: false, isDefaultPassword: false },
+      '/api/settings': { chatUsageAccess: false },
       '/api/providers': { connections: (options.providers ?? connections).map((item, index) => ({ ...item, id: `connection-${index}`, name: `Connection ${index}`, priority: index, data: {} })) }, '/api/provider-nodes': { nodes: options.nodes ?? [] },
       '/api/keys': { apiKeys: options.noKeys ? [] : [{ id: 'fixture' }] }, '/api/models': { aliases: manyAliases }, '/api/combos': { combos: manyCombos },
       '/api/proxy-pools': { proxyPools: [{ id: 'fixture-pool', testStatus: 'timeout' }] },

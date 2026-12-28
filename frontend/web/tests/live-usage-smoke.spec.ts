@@ -34,7 +34,7 @@ test('authenticated real dashboard reads isolated imported usage', async () => {
     await page.goto('/dashboard/login');
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
     await safePasswordSubmit(page, password);
-    await expect(page).toHaveURL(/\/dashboard\/chat$/);
+    await expect(page).toHaveURL(/\/dashboard$/);
 
     mark('csrf');
     const csrfResponse = await page.request.get('/api/auth/csrf');
