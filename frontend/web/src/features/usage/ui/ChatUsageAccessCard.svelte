@@ -1,14 +1,19 @@
 <script lang="ts">
   import { BarChart3, Save } from '@lucide/svelte';
+  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import '../../settings/ui/SettingsPage.css';
 
   interface Props {
     enabled: boolean;
     loading: boolean;
     busy: boolean;
+    loadError: string;
+    errorMsg: string;
+    notice: string;
     onsave: (enabled: boolean) => Promise<boolean>;
   }
 
-  let { enabled: savedEnabled, loading, busy, onsave }: Props = $props();
+  let { enabled: savedEnabled, loading, busy, loadError, errorMsg, notice, onsave }: Props = $props();
 
   let enabled = $state(false);
 
@@ -36,10 +41,12 @@
 
     <div class="security-flags" aria-label="Chat usage access status">
       <span class="rx-badge" class:ok={savedEnabled} class:off={!savedEnabled}>
-        <span>Usage access: {savedEnabled ? 'On' : 'Off'}</span>
+        <span>Usage access: {loading || loadError ? 'Unknown' : savedEnabled ? 'On' : 'Off'}</span>
       </span>
     </div>
   </div>
+
+  <StatusBanner errorMsg={loadError || errorMsg} {notice} />
 
   {#if loading}
     <p class="rx-muted">Loading settings…</p>
@@ -51,18 +58,18 @@
           id="chat-usage-access"
           value={enabled ? 'enabled' : 'disabled'}
           onchange={(e) => (enabled = (e.currentTarget as HTMLSelectElement).value === 'enabled')}
-          disabled={busy}
+          disabled={busy || loadError !== ''}
         >
           <option value="disabled">Disabled (Default) — chat cannot read usage</option>
           <option value="enabled">Enabled — allow an attach button in Local Chat</option>
         </select>
         <span class="rx-field-hint">
-          Key and connection IDs are replaced by aliases, and error bodies are never sent. Usage summaries still go to the model provider you chat with.
+          Key and connection IDs are replaced by aliases, and an error body is sent only after you click Allow in the chat. Usage summaries still go to the model provider you chat with.
         </span>
       </div>
 
       <div class="rx-actions">
-        <button class="rx-btn" type="submit" disabled={busy}>
+        <button class="rx-btn" type="submit" disabled={busy || loadError !== ''}>
           <Save size={15} />
           <span>Save Usage Access</span>
         </button>

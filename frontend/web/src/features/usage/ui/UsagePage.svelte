@@ -4,6 +4,7 @@
   import { Activity, FileText } from '@lucide/svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { USAGE_PERIOD_OPTIONS, UsageState } from '../state/usage-state.svelte';
+  import ChatUsageAccessCard from './ChatUsageAccessCard.svelte';
   import UsageStatsCards from './UsageStatsCards.svelte';
   import ProviderTopology from './ProviderTopology.svelte';
   import RecentRequestsFeed from './RecentRequestsFeed.svelte';
@@ -123,6 +124,15 @@
 </script>
 
 <div class="usage-page">
+  <ChatUsageAccessCard
+    enabled={usageState.chatUsage.enabled}
+    loading={usageState.chatUsage.loading}
+    busy={usageState.chatUsage.ui.busy}
+    loadError={usageState.chatUsage.loadError}
+    errorMsg={usageState.chatUsage.ui.errorMsg}
+    notice={usageState.chatUsage.ui.notice}
+    onsave={usageState.saveChatUsageAccess}
+  />
   <StatusBanner errorMsg={usageState.ui.errorMsg} notice={usageState.ui.notice} />
   {#each [usageState.statsError, usageState.historyError, usageState.breakdownError] as error}
     {#if error}<div class="rx-banner error" role="alert">{error}</div>{/if}

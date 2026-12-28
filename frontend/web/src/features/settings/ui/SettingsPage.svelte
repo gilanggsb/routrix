@@ -7,7 +7,6 @@
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
   import PrivacyLinkCard from './PrivacyLinkCard.svelte';
-  import ChatUsageAccessCard from './ChatUsageAccessCard.svelte';
   import PricingSyncCard from './PricingSyncCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import MonitoringRetentionCard from './MonitoringRetentionCard.svelte';
@@ -60,12 +59,6 @@
     onsave={state.savePricingSync}
     onreset={state.resetPricingSyncDefaults}
     onsync={state.syncPricingNow}
-  />
-  <ChatUsageAccessCard
-    enabled={state.chatUsageAccess}
-    loading={state.loading}
-    {busy}
-    onsave={state.saveChatUsageAccess}
   />
   <section class="rx-card" aria-labelledby="settings-password-heading">
     <div class="settings-card-header">
