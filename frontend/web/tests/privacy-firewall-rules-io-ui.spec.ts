@@ -53,7 +53,7 @@ test('import shows per-rule errors, then saves valid rules and shows server erro
     buffer: Buffer.from(JSON.stringify({ customRules: [RULE, { ...RULE, id: 'Bad Id' }] }))
   });
   await expect(page.getByTestId('rules-import-errors')).toContainText('Rule 2:');
-  await expect(card.locator('[data-rule-id]')).toHaveCount(0);
+  await expect(card.locator('[data-source="custom"]')).toHaveCount(0);
 
   await input.setInputFiles({
     name: 'rules.json',
@@ -61,17 +61,17 @@ test('import shows per-rule errors, then saves valid rules and shows server erro
     buffer: Buffer.from(JSON.stringify([RULE, { ...RULE, id: 'bad-regex' }]))
   });
   await expect(page.getByTestId('rules-import-notice')).toContainText('Imported 2 rules');
-  await expect(card.locator('[data-rule-id]')).toHaveCount(2);
+  await expect(card.locator('[data-source="custom"]')).toHaveCount(2);
   expect(state.patches).toHaveLength(0);
 
   await card.getByRole('button', { name: 'Save privacy settings' }).click();
   await expect(card.locator('[data-rule-id="bad-regex"]').getByRole('alert')).toContainText('regex does not compile');
 });
 
-test('custom rules tab has no horizontal overflow at 375 px', async ({ page }) => {
+test('rules tab has no horizontal overflow at 375 px', async ({ page }) => {
   const state = await mockRuleApi(page);
   state.rules = [{ ...RULE, id: 'a-very-long-rule-id-for-the-narrow-screen-check' }];
   await page.goto('/dashboard/privacy');
-  await openTab(page, 'Custom rules');
+  await openTab(page, 'Rules');
   await assertNoHorizontalOverflow(page, 375);
 });

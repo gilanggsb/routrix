@@ -81,7 +81,9 @@ Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split
 - Edge cases: mode Off hides the list; model not downloaded/downloading/failed rows; NER off hides names and addresses.
 - Verify: as T3.
 
-### [ ] T5. Rules tab
+### [x] T5. Rules tab
+
+- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md (earlier); skills: none
 
 - CODER: native
 - Waits on: T2

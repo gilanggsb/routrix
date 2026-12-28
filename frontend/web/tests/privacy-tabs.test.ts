@@ -11,7 +11,7 @@ describe('privacy tabs', () => {
   it('has the four tabs in order', () => {
     assert.deepEqual(
       PRIVACY_TABS.map((t) => t.label),
-      ['Policy', 'Custom rules', 'Test text', 'Findings']
+      ['Policy', 'Rules', 'Test text', 'Findings']
     );
   });
 

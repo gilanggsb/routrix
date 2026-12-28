@@ -10,9 +10,9 @@ test('Privacy page tabs follow the URL hash and the nav links to the page', asyn
   await expect(page.getByRole('tab', { name: 'Policy', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByLabel('Firewall mode')).toBeVisible();
 
-  await openTab(page, 'Custom rules');
+  await openTab(page, 'Rules');
   await expect.poll(() => new URL(page.url()).hash).toBe('#rules');
-  await expect(page.getByRole('button', { name: 'Add rule' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add custom rule' })).toBeVisible();
   await expect(page.getByLabel('Firewall mode')).toBeHidden();
 
   await page.goto('/dashboard/privacy#findings');

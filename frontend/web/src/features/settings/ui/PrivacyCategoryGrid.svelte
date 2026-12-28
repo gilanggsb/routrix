@@ -7,9 +7,10 @@
   import NerRemoveDialog from '../../privacy/ui/NerRemoveDialog.svelte';
   import NerRow from '../../privacy/ui/NerRow.svelte';
   import { ruleDiffByCategory } from '../../privacy/logic/privacy-summary';
+  import type { ServerRule } from '../../privacy/logic/rules-table';
+  import { customRuleFindingKey } from '../logic/privacy-rules-io';
   import type { createNerDraft } from '../../privacy/state/ner-draft.svelte';
   import { createNerModelState } from '../../privacy/state/ner-model-state.svelte';
-  import { listPrivacyRules } from '../services/settings-api';
   import {
     PRIVACY_CATEGORIES,
     type PrivacyCategories,
@@ -33,9 +34,12 @@
     locked?: boolean;
     /** Ids of rules with their own action or switched off, from the drafts. */
     ruleIds: string[];
+    /** Built-in and catalog rules, to find the type of a rule with its own action. */
+    serverRules: ServerRule[];
     customRules: PrivacyCustomRule[];
     onchange: (category: PrivacyCategory, value: string) => void;
-    onseerules: () => void;
+    /** Open the Rules tab with Changed only on, for one type or for all. */
+    onseerules: (category?: string) => void;
   }
 
   let {
@@ -46,6 +50,7 @@
     savedNer,
     locked = false,
     ruleIds,
+    serverRules,
     customRules,
     onchange,
     onseerules
@@ -59,20 +64,15 @@
 
   let customize = $state(false);
   // Type of each built-in and catalog rule. Stays empty when the list cannot load.
-  let ruleTypes = $state<Record<string, string>>({});
+  let ruleTypes = $derived(new Map(serverRules.map((rule) => [rule.id, rule.category])));
 
-  onMount(() => {
-    void listPrivacyRules().then((res) => {
-      if (res.ok) ruleTypes = Object.fromEntries(res.data.rules.map((rule) => [rule.id, rule.category]));
-    });
-    return model.mount();
-  });
+  onMount(() => model.mount());
 
   let off = $derived(mode === 'off');
   let nerOn = $derived(model.status?.state === 'ready' && nerDraft.value.enabled);
   let changed = $derived(PRIVACY_CATEGORIES.some((key) => categories[key] !== saved[key]));
   let ruleDiff = $derived(
-    ruleDiffByCategory(ruleIds, (id) => customRules.find((rule) => rule.id === id)?.category ?? ruleTypes[id])
+    ruleDiffByCategory(ruleIds, (id) => customRules.find((rule) => customRuleFindingKey(rule.id) === id)?.category ?? ruleTypes.get(id))
   );
 </script>
 
@@ -95,7 +95,7 @@
     {#if customize}
       <CategorySegmentList {categories} {saved} {nerOn} {ruleDiff} {onchange} {onseerules} />
     {:else}
-      <CategorySummary {categories} {nerOn} ruleCount={ruleIds.length} {changed} {onseerules} />
+      <CategorySummary {categories} {nerOn} ruleCount={ruleIds.length} {changed} onseerules={() => onseerules()} />
     {/if}
   {/if}
 

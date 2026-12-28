@@ -54,9 +54,9 @@ test('set a rule action and fail open, save, and reload shows them', async ({ pa
   await expect(card.getByTestId('privacy-unsaved')).toContainText('No unsaved changes.');
   await expect(card.getByTestId('privacy-fail-open-note')).toHaveCount(0);
 
-  await card.getByRole('button', { name: 'Add rule action' }).click();
-  await card.getByLabel('Rule id 1').fill('catalog-github-pat');
-  await card.getByLabel('Action for rule 1').selectOption('block');
+  await openTab(page, 'Rules');
+  await card.getByLabel('Action for catalog-github-pat').selectOption('block');
+  await openTab(page, 'Policy');
   await card.getByLabel('If checking fails').selectOption('fail_open');
   await expect(card.getByTestId('privacy-fail-open-note')).toContainText('original text goes upstream unchanged');
   await expect(card.getByTestId('privacy-unsaved')).toContainText('2 unsaved changes.');
@@ -67,9 +67,9 @@ test('set a rule action and fail open, save, and reload shows them', async ({ pa
   expect(state.onGuardFailure).toBe('fail_open');
 
   await page.reload();
-  await expect(card.getByLabel('Rule id 1')).toHaveValue('catalog-github-pat');
-  await expect(card.getByLabel('Action for rule 1')).toHaveValue('block');
   await expect(card.getByLabel('If checking fails')).toHaveValue('fail_open');
+  await openTab(page, 'Rules');
+  await expect(card.getByLabel('Action for catalog-github-pat')).toHaveValue('block');
 });
 
 test('saving another setting keeps stored ruleActions and onGuardFailure', async ({ page }) => {
@@ -80,47 +80,37 @@ test('saving another setting keeps stored ruleActions and onGuardFailure', async
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
   await expect(card.getByLabel('If checking fails')).toHaveValue('fail_open');
 
-  await card.getByLabel('Disabled rules', { exact: true }).fill('aws-access-token');
-  await card.getByLabel('Disabled rules', { exact: true }).press('Enter');
+  await openTab(page, 'Rules');
+  await card.getByLabel('Action for pii-email').selectOption('off');
   await card.getByRole('button', { name: 'Save privacy settings' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
+  expect(state.patches[0].privacyFirewall.disabledRules).toEqual(['pii-email']);
   expect(state.patches[0].privacyFirewall.ruleActions).toEqual({ 'custom-wz-key': 'log_only' });
   expect(state.patches[0].privacyFirewall.onGuardFailure).toBe('fail_open');
 });
 
-test('remove a row and discard changes', async ({ page }) => {
+test('clear a rule action and discard changes', async ({ page }) => {
   const state = await mockPolicyApi(page, { initial: { ruleActions: { 'custom-wz-key': 'log_only' } } });
-  await page.goto('/dashboard/privacy');
+  await page.goto('/dashboard/privacy#rules');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await card.getByRole('button', { name: 'Remove rule action 1' }).click();
-  await expect(card.getByLabel('Rule id 1')).toHaveCount(0);
+  await card.getByLabel('Action for custom-wz-key').selectOption('default');
+  await expect(card.locator('[data-rule-key="custom-wz-key"]')).toHaveCount(0);
   await expect(card.getByTestId('privacy-unsaved')).toContainText('1 unsaved change.');
   await card.getByRole('button', { name: 'Discard changes' }).click();
-  await expect(card.getByLabel('Rule id 1')).toHaveValue('custom-wz-key');
+  await expect(card.getByLabel('Action for custom-wz-key')).toHaveValue('log_only');
   expect(state.patches).toHaveLength(0);
 });
 
-test('a blank rule id is blocked before saving', async ({ page }) => {
-  const state = await mockPolicyApi(page);
-  await page.goto('/dashboard/privacy');
-  const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await card.getByRole('button', { name: 'Add rule action' }).click();
-  await card.getByRole('button', { name: 'Save privacy settings' }).click();
-  await expect(card.locator('#rule-actions-error-0')).toHaveText('Enter a rule id.');
-  expect(state.patches).toHaveLength(0);
-});
-
-test('a save error shows in the save bar, also from the Custom rules tab', async ({ page }) => {
+test('a save error shows in the save bar, also from the Rules tab', async ({ page }) => {
   await mockPolicyApi(page, { rejectActions: true });
-  await page.goto('/dashboard/privacy');
+  await page.goto('/dashboard/privacy#rules');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await card.getByRole('button', { name: 'Add rule action' }).click();
-  await card.getByLabel('Rule id 1').fill('catalog-github-pat');
-  await openTab(page, 'Custom rules');
+  await card.getByLabel('Action for catalog-github-pat').selectOption('block');
   await card.getByRole('button', { name: 'Save privacy settings' }).click();
   const error = card.getByTestId('privacy-save-error');
   await expect(error).toBeVisible();
   await expect(error).toContainText('Field "ruleActions": unknown action');
+  await expect(card.getByTestId('custom-rules').getByRole('alert')).toHaveText('unknown action');
 });
 
 test('policy tab has no horizontal overflow at 375 px', async ({ page }) => {
@@ -241,7 +231,11 @@ test('What to look for: summary groups by action and shows rule exceptions', asy
   await card.getByRole('button', { name: 'Customize per type' }).click();
   await expect(card.getByRole('button', { name: '1 rule differs' })).toHaveCount(2);
   await card.getByRole('button', { name: '1 rule differs' }).first().click();
-  await expect(page.getByRole('tab', { name: 'Custom rules', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Rules', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(card.getByLabel('Data type')).toHaveValue('email');
+  await expect(card.getByRole('checkbox', { name: /Changed only/ })).toBeChecked();
+  await expect(card.locator('[data-rule-key]')).toHaveCount(1);
+  await expect(card.locator('[data-rule-key="pii-email"]')).toBeVisible();
 });
 
 test('Customize per type: segmented change, keys, changed marker, Save sends it', async ({ page }) => {

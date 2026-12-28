@@ -1,6 +1,5 @@
 import { untrack } from 'svelte';
 import {
-  addRuleActionRow,
   mergeDraftsOnReload,
   categoriesForMode,
   buildDraftPayload,
@@ -16,10 +15,8 @@ import {
   isPrivacyAction,
   isPrivacyMode,
   recommendedPrivacyPreset,
-  removeRuleActionRow,
   requestModeChange,
   ruleIdFromServerError,
-  updateRuleActionRow,
   validateCustomRuleList,
   validateRuleActionRows,
   type ModeChangeDialogState,
@@ -34,6 +31,7 @@ import {
 } from '../logic/privacy-pure';
 
 import { createNerDraft } from '../../privacy/state/ner-draft.svelte';
+import { applyRuleChoice, type RuleChoice } from '../../privacy/logic/rules-table';
 import {
   PRIVACY_WRITE_BLOCKED_NOTICE,
   shouldResetDraftAfterSave,
@@ -167,22 +165,13 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     )
   );
 
-  function handleActionRowsChange(next: RuleActionRow[]) {
+  /** Set one rule from the Rules table: Off, its own action, or back to its type. */
+  function setRuleChoice(key: string, choice: RuleChoice) {
+    const next = applyRuleChoice(draftControls, draftActionRows, key, choice);
     presetNotice = '';
     actionProblem = null;
-    draftActionRows = next;
-  }
-
-  function addActionRow() {
-    handleActionRowsChange(addRuleActionRow(draftActionRows));
-  }
-
-  function removeActionRow(index: number) {
-    handleActionRowsChange(removeRuleActionRow(draftActionRows, index));
-  }
-
-  function updateActionRow(index: number, patch: Partial<RuleActionRow>) {
-    handleActionRowsChange(updateRuleActionRow(draftActionRows, index, patch));
+    draftControls = next.controls;
+    draftActionRows = next.rows;
   }
 
   function setGuardFailure(value: string) {
@@ -315,9 +304,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     get shownRuleId() { return shownRuleId; },
     get shownRuleError() { return shownRuleError; },
     nerDraft,
-    addActionRow,
-    removeActionRow,
-    updateActionRow,
+    setRuleChoice,
     setGuardFailure,
     discardChanges,
     handleRulesChange,

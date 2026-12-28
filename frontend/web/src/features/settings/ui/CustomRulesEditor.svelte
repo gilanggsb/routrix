@@ -3,8 +3,18 @@
   import { Plus } from '@lucide/svelte';
   import CustomRuleForm from './CustomRuleForm.svelte';
   import CustomRulesIo from './CustomRulesIo.svelte';
-  import CustomRulesTable from './CustomRulesTable.svelte';
   import PrivacySection from './PrivacySection.svelte';
+  import RulesTable from '../../privacy/ui/RulesTable.svelte';
+  import RulesToolbar from '../../privacy/ui/RulesToolbar.svelte';
+  import {
+    choiceOf,
+    countChanged,
+    filterRules,
+    mergeRuleList,
+    type RuleChoice,
+    type RuleFilter,
+    type ServerRule
+  } from '../../privacy/logic/rules-table';
   import { scanPrivacyText } from '../services/settings-api';
   import {
     CUSTOM_RULE_LIMITS,
@@ -13,6 +23,7 @@
     ruleToDraft,
     prepareDraftRule,
     type CustomRuleDraft,
+    type PrivacyAction,
     type PrivacyCategories,
     type RuleFormErrors,
     type PrivacyCustomRule
@@ -28,10 +39,45 @@
     errorText: string;
     /** 7-day findings per rule key, or null when the findings fetch failed. */
     counts?: Record<string, number> | null;
+    /** Built-in and catalog rules from the server. Empty until loaded. */
+    serverRules: ServerRule[];
+    listFailed: boolean;
+    /** Draft rule ids switched off, and draft rows with their own action. */
+    disabledRules: string[];
+    actionRows: { id: string; action: PrivacyAction }[];
+    /** Message about the per-rule actions: client check or server reason. */
+    actionProblem: string;
+    filter: RuleFilter;
     onchange: (rules: PrivacyCustomRule[]) => void;
+    onchoice: (key: string, choice: RuleChoice) => void;
   }
 
-  let { rules, categories, busy, errorRuleId, errorText, counts = null, onchange }: Props = $props();
+  let {
+    rules,
+    categories,
+    busy,
+    errorRuleId,
+    errorText,
+    counts = null,
+    serverRules,
+    listFailed,
+    disabledRules,
+    actionRows,
+    actionProblem,
+    filter = $bindable(),
+    onchange,
+    onchoice
+  }: Props = $props();
+
+  // Lookups are built once per change, so a row costs O(1) and 500 rules stay cheap.
+  let disabledSet = $derived(new Set(disabledRules));
+  let actionMap = $derived(new Map(actionRows.map((row) => [row.id.trim(), row.action])));
+  let choice = $derived((key: string) => choiceOf(key, disabledSet, actionMap));
+  let items = $derived(
+    mergeRuleList(serverRules, rules, [...new Set([...disabledRules, ...actionMap.keys()])].filter(Boolean))
+  );
+  let changedCount = $derived(countChanged(items, choice));
+  let filtered = $derived(filterRules(items, filter, choice));
 
   let dialogOpen = $state(false);
   let editingId = $state<string | null>(null);
@@ -95,17 +141,13 @@
   function removeRule(id: string) {
     onchange(rules.filter((r) => r.id !== id));
   }
-
-  function toggleRule(id: string, enabled: boolean) {
-    onchange(rules.map((r) => (r.id === id ? { ...r, enabled } : r)));
-  }
 </script>
 
 <div data-testid="custom-rules">
   <PrivacySection
     id="privacy-custom-rules-heading"
-    title="Custom rules"
-    hint="A rule runs its regex only on text that holds one of its keywords. Matches follow the action of the rule category. Findings count covers the last 7 days."
+    title="Rules"
+    hint="Each rule follows its data type by default. Change one here to turn it off or give it its own action. A custom rule runs its regex only on text that holds one of its keywords."
   >
     {#snippet aside()}
       <div class="custom-rules-actions">
@@ -122,7 +164,7 @@
             disabled={busy || rules.length >= CUSTOM_RULE_LIMITS.maxRules}
             onclick={openAdd}
           >
-            Add rule
+            Add custom rule
           </Button>
         </CustomRulesIo>
       </div>
@@ -141,23 +183,29 @@
       <p class="rx-muted import-notice" role="status" data-testid="rules-import-notice">{importNotice}</p>
     {/if}
 
-    {#if rules.length === 0}
-      <p class="rx-muted custom-rules-empty">
-        No custom rules. Add one, or import a JSON file.
+    {#if listFailed}
+      <p class="rx-muted import-notice" role="status">
+        The list of built-in and catalog rules did not load. Reload the page to try again.
       </p>
-    {:else}
-      <CustomRulesTable
-        {rules}
-        {categories}
-        {busy}
-        {errorRuleId}
-        {errorText}
-        {counts}
-        onedit={openEdit}
-        onremove={removeRule}
-        ontoggle={toggleRule}
-      />
     {/if}
+    {#if actionProblem}
+      <p class="rule-problem" role="alert">{actionProblem}</p>
+    {/if}
+
+    <RulesToolbar bind:filter {changedCount} />
+    <RulesTable
+      items={filtered}
+      {categories}
+      {choice}
+      {counts}
+      {busy}
+      resetKey={`${filter.query}|${filter.category}|${filter.changedOnly}`}
+      {errorRuleId}
+      {errorText}
+      {onchoice}
+      onedit={openEdit}
+      onremove={removeRule}
+    />
   </PrivacySection>
 </div>
 
@@ -192,11 +240,11 @@
     font-size: 0.82rem;
   }
 
-  .custom-rules-empty {
+  .rule-problem {
     margin: 0;
-    padding: 1rem;
-    border: 1px dashed var(--rx-border-strong);
-    border-radius: 0.7rem;
+    font-size: 0.82rem;
+    color: var(--rx-danger);
+    overflow-wrap: anywhere;
   }
 
   @media (max-width: 640px) {

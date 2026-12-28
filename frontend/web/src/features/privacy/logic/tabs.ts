@@ -7,7 +7,7 @@ export interface PrivacyTab {
 
 export const PRIVACY_TABS: ReadonlyArray<PrivacyTab> = [
   { id: 'policy', label: 'Policy' },
-  { id: 'rules', label: 'Custom rules' },
+  { id: 'rules', label: 'Rules' },
   { id: 'test', label: 'Test text' },
   { id: 'findings', label: 'Findings' }
 ];

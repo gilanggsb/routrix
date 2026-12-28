@@ -41,8 +41,8 @@ test('Make custom rule from a finding opens the dialog prefilled and saves', asy
 
   await dialog.getByRole('button', { name: 'Add rule' }).click();
   await expect(dialog).toHaveCount(0);
-  // Make custom rule switches to the Custom rules tab.
-  await expect(page.getByRole('tab', { name: 'Custom rules' })).toHaveAttribute('aria-selected', 'true');
+  // Make custom rule switches to the Rules tab.
+  await expect(page.getByRole('tab', { name: 'Rules', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(card.locator('[data-rule-id="wz-live-key"]')).toBeVisible();
 
   await card.getByRole('button', { name: 'Save privacy settings' }).click();

@@ -18,7 +18,8 @@
     /** Rules with their own action, per type. */
     ruleDiff: Record<string, number>;
     onchange: (category: PrivacyCategory, action: PrivacyAction) => void;
-    onseerules: () => void;
+    /** Open Rules with Changed only on and this type filtered. */
+    onseerules: (category: PrivacyCategory) => void;
   }
 
   let { categories, saved, nerOn, ruleDiff, onchange, onseerules }: Props = $props();
@@ -40,7 +41,7 @@
         <span class="desc">
           {meta.description}
           {#if diff > 0}
-            <Button unstyled class="rx-badge rules-differ" onclick={onseerules}>
+            <Button unstyled class="rx-badge rules-differ" onclick={() => onseerules(meta.id)}>
               {diff} {diff === 1 ? 'rule differs' : 'rules differ'}
             </Button>
           {/if}

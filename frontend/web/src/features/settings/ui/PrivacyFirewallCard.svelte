@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
   import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
@@ -9,7 +9,6 @@
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
   import PrivacyGuardFailure from './PrivacyGuardFailure.svelte';
-  import PrivacyRuleActions from './PrivacyRuleActions.svelte';
   import PrivacySaveBar from './PrivacySaveBar.svelte';
   import PrivacyRuleControls from './PrivacyRuleControls.svelte';
   import PrivacyModePresets from './PrivacyModePresets.svelte';
@@ -19,6 +18,8 @@
   import type { PrivacyWriteResult } from '../logic/privacy-write-lock';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
   import { ownActionRuleIds } from '../../privacy/logic/privacy-summary';
+  import { EMPTY_RULE_FILTER, type RuleFilter, type ServerRule } from '../../privacy/logic/rules-table';
+  import { listPrivacyRules } from '../services/settings-api';
   import {
     clonePrivacyNer,
     effectivePrivacyPreset,
@@ -68,6 +69,23 @@
     errorMsg: () => errorMsg,
     onsave: (config, key) => onsave(config, key)
   });
+
+  // Built-in and catalog rules, loaded once for the Policy counts and the Rules table.
+  let serverRules = $state<ServerRule[]>([]);
+  let listFailed = $state(false);
+  onMount(() => {
+    void listPrivacyRules().then((res) => {
+      if (res.ok) serverRules = res.data.rules;
+      else listFailed = true;
+    });
+  });
+
+  // Rules table filters. "See in Rules" links set them from the Policy tab.
+  let ruleFilter = $state<RuleFilter>({ ...EMPTY_RULE_FILTER });
+  function seeRules(category = '') {
+    ruleFilter = { query: '', category, changedOnly: true };
+    ontabchange('rules');
+  }
 
   // Findings shortcut: add one ruleActions or disabledRules entry to the saved policy and save.
   async function saveRuleShortcut(ruleId: string, kind: RuleShortcutKind): Promise<boolean> {
@@ -126,27 +144,11 @@
             card.draftActionRows.map((row) => row.id),
             card.draftControls.disabledRules
           )}
+          {serverRules}
           customRules={card.draftRules}
           onchange={card.updateCategory}
-          onseerules={() => ontabchange('rules')}
+          onseerules={seeRules}
         />
-
-        <PrivacyRuleControls
-          controls={card.draftControls}
-          busy={false}
-          serverError={card.controlError}
-          onchange={card.handleControlsChange}
-        >
-          <PrivacyRuleActions
-            rows={card.draftActionRows}
-            busy={false}
-            problem={card.actionProblem}
-            serverReason={card.controlError?.field === 'ruleActions' ? card.controlError.reason : ''}
-            onadd={card.addActionRow}
-            onremove={card.removeActionRow}
-            onupdate={card.updateActionRow}
-          />
-        </PrivacyRuleControls>
       </div>
 
       <div
@@ -156,6 +158,12 @@
         aria-labelledby="privacy-tab-rules"
         hidden={tab !== 'rules'}
       >
+        <PrivacyRuleControls
+          controls={card.draftControls}
+          busy={false}
+          serverError={card.controlError}
+          onchange={card.handleControlsChange}
+        />
         <CustomRulesEditor
           bind:this={editor}
           rules={card.draftRules}
@@ -164,7 +172,17 @@
           errorRuleId={card.shownRuleId}
           errorText={card.shownRuleError}
           counts={ruleCounts}
+          {serverRules}
+          {listFailed}
+          disabledRules={card.draftControls.disabledRules}
+          actionRows={card.draftActionRows}
+          actionProblem={card.actionProblem?.message ??
+            (card.controlError?.field === 'ruleActions' || card.controlError?.field === 'disabledRules'
+              ? card.controlError.reason
+              : '')}
+          bind:filter={ruleFilter}
           onchange={card.handleRulesChange}
+          onchoice={card.setRuleChoice}
         />
       </div>
 

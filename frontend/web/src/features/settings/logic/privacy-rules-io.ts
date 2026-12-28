@@ -104,13 +104,3 @@ export function parseRulesImport(text: string): RulesImportResult {
 export function customRuleFindingKey(ruleId: string): string {
   return `custom-${ruleId}`;
 }
-
-/** 7-day count text for one rule. `counts` is null when the findings fetch failed. */
-export function ruleFindingCountText(
-  counts: Readonly<Record<string, number>> | null,
-  ruleId: string
-): string {
-  if (counts === null) return '—';
-  const count = counts[customRuleFindingKey(ruleId)];
-  return typeof count === 'number' && Number.isFinite(count) ? String(count) : '0';
-}

@@ -23,22 +23,6 @@ export function rowsToRuleActions(rows: readonly RuleActionRow[]): Record<string
   return out;
 }
 
-export function addRuleActionRow(rows: readonly RuleActionRow[]): RuleActionRow[] {
-  return [...rows, { id: '', action: 'redact' }];
-}
-
-export function updateRuleActionRow(
-  rows: readonly RuleActionRow[],
-  index: number,
-  patch: Partial<RuleActionRow>
-): RuleActionRow[] {
-  return rows.map((row, i) => (i === index ? { ...row, ...patch } : { ...row }));
-}
-
-export function removeRuleActionRow(rows: readonly RuleActionRow[], index: number): RuleActionRow[] {
-  return rows.filter((_, i) => i !== index).map((row) => ({ ...row }));
-}
-
 export interface RuleActionProblem {
   index: number;
   message: string;
