@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { onMount } from 'svelte';
   import type { UsageBreakdownItem, UsageBreakdownResponse } from '../../../lib/api-client';
   import { formatUserDateTime } from '../../../lib/datetime';
@@ -179,20 +180,20 @@
             {/if}
           </div>
           <div class="usage-segmented small" role="group" aria-label="By Provider metric">
-            <button
+            <Button
+              unstyled
               type="button"
-              class="usage-seg-btn"
-              class:active={providerMetric === 'tokens'}
+              class={`usage-seg-btn${providerMetric === 'tokens' ? ' active' : ''}`}
               aria-pressed={providerMetric === 'tokens'}
               onclick={() => (providerMetric = 'tokens')}
-            >Tokens</button>
-            <button
+            >Tokens</Button>
+            <Button
+              unstyled
               type="button"
-              class="usage-seg-btn"
-              class:active={providerMetric === 'requests'}
+              class={`usage-seg-btn${providerMetric === 'requests' ? ' active' : ''}`}
               aria-pressed={providerMetric === 'requests'}
               onclick={() => (providerMetric = 'requests')}
-            >Requests</button>
+            >Requests</Button>
           </div>
         </div>
         {#if providerBars.items.length === 0}
@@ -238,20 +239,20 @@
             {/if}
           </div>
           <div class="usage-segmented small" role="group" aria-label="Top Models metric">
-            <button
+            <Button
+              unstyled
               type="button"
-              class="usage-seg-btn"
-              class:active={modelMetric === 'tokens'}
+              class={`usage-seg-btn${modelMetric === 'tokens' ? ' active' : ''}`}
               aria-pressed={modelMetric === 'tokens'}
               onclick={() => (modelMetric = 'tokens')}
-            >Tokens</button>
-            <button
+            >Tokens</Button>
+            <Button
+              unstyled
               type="button"
-              class="usage-seg-btn"
-              class:active={modelMetric === 'requests'}
+              class={`usage-seg-btn${modelMetric === 'requests' ? ' active' : ''}`}
               aria-pressed={modelMetric === 'requests'}
               onclick={() => (modelMetric = 'requests')}
-            >Requests</button>
+            >Requests</Button>
           </div>
         </div>
         {#if modelBars.items.length === 0}
@@ -299,22 +300,22 @@
             <span class="rx-muted">Showing top {breakdown?.limit}</span>
           {/if}
           <div class="usage-segmented small" role="tablist" aria-label="Breakdown table mode">
-            <button
+            <Button
+              unstyled
               type="button"
               role="tab"
-              class="usage-seg-btn"
-              class:active={tableMode === 'costs'}
+              class={`usage-seg-btn${tableMode === 'costs' ? ' active' : ''}`}
               aria-selected={tableMode === 'costs'}
               onclick={() => (tableMode = 'costs')}
-            >Costs</button>
-            <button
+            >Costs</Button>
+            <Button
+              unstyled
               type="button"
               role="tab"
-              class="usage-seg-btn"
-              class:active={tableMode === 'tokens'}
+              class={`usage-seg-btn${tableMode === 'tokens' ? ' active' : ''}`}
               aria-selected={tableMode === 'tokens'}
               onclick={() => (tableMode = 'tokens')}
-            >Tokens</button>
+            >Tokens</Button>
           </div>
         </div>
       </div>
@@ -355,7 +356,8 @@
                     <th scope="row" class="breakdown-cell-primary">
                       <div class="breakdown-model-cell">
                         {#if group.children.length > 0}
-                          <button
+                          <Button
+                            unstyled
                             type="button"
                             class="breakdown-expand-btn"
                             aria-expanded={expanded}
@@ -364,7 +366,7 @@
                           >
                             <span class="breakdown-chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                             <span class="rx-mono breakdown-model-name" title={group.summary.label}>{group.summary.label}</span>
-                          </button>
+                          </Button>
                         {:else}
                           <span class="rx-mono breakdown-model-name" title={group.summary.label}>{group.summary.label}</span>
                         {/if}

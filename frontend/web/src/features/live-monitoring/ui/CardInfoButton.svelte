@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { Info } from '@lucide/svelte';
 
   let { text }: { text: string } = $props();
@@ -24,7 +25,8 @@
 </script>
 
 <span class="info-wrap" class:is-open={open} bind:this={wrapEl}>
-  <button
+  <Button
+    unstyled
     class="info-button"
     type="button"
     aria-label="More information"
@@ -33,7 +35,7 @@
     onkeydown={keydown}
   >
     <Info size={15} aria-hidden="true" />
-  </button>
+  </Button>
   {#if open}
     <span class="info-popover" role="status">{text}</span>
   {/if}

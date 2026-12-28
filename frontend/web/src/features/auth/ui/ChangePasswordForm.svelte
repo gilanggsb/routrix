@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { submitPasswordChange } from '../logic/password';
 
@@ -85,8 +86,8 @@
   <StatusBanner {errorMsg} {notice} />
 
   <div class="rx-actions">
-    <button class="rx-btn" type="submit" disabled={busy}>
+    <Button type="submit" disabled={busy}>
       {busy ? 'Updating…' : 'Update Password'}
-    </button>
+    </Button>
   </div>
 </form>

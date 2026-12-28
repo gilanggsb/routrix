@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { ChevronLeft, ChevronRight } from '@lucide/svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import {
@@ -77,14 +78,15 @@
     </div>
 
     <div class="utc-calendar-nav">
-      <button
+      <Button
+        unstyled
         type="button"
         class="rx-icon-btn"
         aria-label="Previous month"
         onclick={() => (calMonth = shiftUtcMonth(calMonth.year, calMonth.month, -1))}
       >
         <ChevronLeft size={16} />
-      </button>
+      </Button>
       <div class="utc-calendar-selects">
         <select
           class="utc-calendar-select"
@@ -111,14 +113,15 @@
           {/each}
         </select>
       </div>
-      <button
+      <Button
+        unstyled
         type="button"
         class="rx-icon-btn"
         aria-label="Next month"
         onclick={() => (calMonth = shiftUtcMonth(calMonth.year, calMonth.month, 1))}
       >
         <ChevronRight size={16} />
-      </button>
+      </Button>
     </div>
 
     <div class="utc-calendar-grid" role="grid" aria-label={gridTitle}>
@@ -128,27 +131,25 @@
       {#each calendarDays as cell (cell.dateKey)}
         {@const isEdge = cell.dateKey === draftStart || cell.dateKey === draftEnd}
         {@const inRange = isDateInRange(cell.dateKey, draftStart, draftEnd)}
-        <button
+        <Button
+          unstyled
           type="button"
-          class="utc-day-btn"
-          class:outside={!cell.inMonth}
-          class:in-range={inRange}
-          class:selected={isEdge}
+          class={`utc-day-btn${!cell.inMonth ? ' outside' : ''}${inRange ? ' in-range' : ''}${isEdge ? ' selected' : ''}`}
           data-date={cell.dateKey}
           aria-label={cell.dateKey}
           aria-pressed={isEdge}
           onclick={() => selectCalendarDay(cell.dateKey)}
         >
           {cell.day}
-        </button>
+        </Button>
       {/each}
     </div>
 
     <div class="utc-calendar-actions">
-      <button type="button" class="rx-btn secondary small" onclick={onclear}>Clear</button>
+      <Button type="button" variant="secondary" size="sm" onclick={onclear}>Clear</Button>
       <div class="utc-calendar-actions-right">
-        <button type="button" class="rx-btn secondary small" onclick={onclose}>Cancel</button>
-        <button type="button" class="rx-btn small" onclick={() => onapply(draftStart, draftEnd)}>Apply</button>
+        <Button type="button" variant="secondary" size="sm" onclick={onclose}>Cancel</Button>
+        <Button type="button" size="sm" onclick={() => onapply(draftStart, draftEnd)}>Apply</Button>
       </div>
     </div>
   </div>

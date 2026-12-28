@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { MonitoringRequest, MonitoringSnapshot } from '../logic/types.ts';
   import {
     applyBucketGaps,
@@ -222,15 +223,15 @@
   <div class="window-group" role="group" aria-label="Time window">
     <span>Window</span>
     {#each [1, 5, 15] as size}
-      <button
-        class="window-btn"
-        class:chosen={windowSize === size}
+      <Button
+        unstyled
+        class={`window-btn${windowSize === size ? ' chosen' : ''}`}
         type="button"
         aria-pressed={windowSize === size}
         onclick={() => { windowSize = size; clearPinned(); }}
       >
         {size}m
-      </button>
+      </Button>
     {/each}
   </div>
 </div>
@@ -259,8 +260,8 @@
       {/each}
       {#if activeData.isPinned}
         <span class="readout-actions">
-          <button class="text-button" type="button" onclick={() => onInspect?.(pinnedRequestId)}>Inspect</button>
-          <button class="filter-reset-btn" type="button" onclick={clearPinned}>Clear</button>
+          <Button unstyled class="text-button" type="button" onclick={() => onInspect?.(pinnedRequestId)}>Inspect</Button>
+          <Button unstyled class="filter-reset-btn" type="button" onclick={clearPinned}>Clear</Button>
         </span>
       {/if}
     {:else}
@@ -369,7 +370,8 @@
     {#if rawSeries.length > 0}
       <div class="model-legend" role="group" aria-label="Model visibility">
         {#each rawSeries as item}
-          <button
+          <Button
+            unstyled
             type="button"
             class="legend-toggle"
             aria-pressed={!hiddenModels[item.model]}
@@ -377,7 +379,7 @@
           >
             <i class={`legend-swatch model-${item.colorIndex}`} aria-hidden="true"></i>
             <span>{item.model}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     {/if}
@@ -391,8 +393,8 @@
             <span>{activeData.total} active</span>
           </div>
           <div class="readout-actions">
-            <button type="button" class="text-button" onclick={() => onInspect?.(pinnedRequestId)}>Inspect</button>
-            <button type="button" class="filter-reset-btn" onclick={clearPinned}>Clear</button>
+            <Button unstyled type="button" class="text-button" onclick={() => onInspect?.(pinnedRequestId)}>Inspect</Button>
+            <Button unstyled type="button" class="filter-reset-btn" onclick={clearPinned}>Clear</Button>
           </div>
         </div>
         <div class="chart-detail-grid">
@@ -414,7 +416,7 @@
                         <span>#{req.id} · {req.apiKeyLabel}</span>
                         <small>{req.provider ?? 'Unknown'} · TTFT {formatDuration(req.ttftMs)}</small>
                       </span>
-                      <button type="button" class="text-button" onclick={() => onInspect?.(req.id)}>Inspect</button>
+                      <Button unstyled type="button" class="text-button" onclick={() => onInspect?.(req.id)}>Inspect</Button>
                     </li>
                   {/each}
                 </ul>

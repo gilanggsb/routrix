@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../features/dashboard/components/Button.svelte';
   interface TargetNode {
     id: string;
     title: string;
@@ -80,15 +81,15 @@
   <div class="route-stage-top">
     <div class="route-tabs" role="group" aria-label="Routing scenarios">
       {#each SCENARIOS as scenario (scenario.id)}
-        <button
+        <Button
+          unstyled
           type="button"
-          class="route-tab"
-          class:is-active={scenario.id === activeId}
+          class={`route-tab${scenario.id === activeId ? ' is-active' : ''}`}
           aria-pressed={scenario.id === activeId}
           onclick={() => (activeId = scenario.id)}
         >
           {scenario.label}
-        </button>
+        </Button>
       {/each}
     </div>
     <span class="route-badge">{activeScenario.badge}</span>

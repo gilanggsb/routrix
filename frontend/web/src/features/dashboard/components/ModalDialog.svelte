@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   import type { Snippet } from 'svelte';
   import { X } from '@lucide/svelte';
 
@@ -41,7 +42,8 @@
     >
       <div class="rx-modal-header">
         <h2>{title}</h2>
-        <button
+        <Button
+          unstyled
           type="button"
           class="rx-icon-btn"
           aria-label="Close modal"
@@ -49,7 +51,7 @@
           onclick={onclose}
         >
           <X size={18} />
-        </button>
+        </Button>
       </div>
       <div class="rx-modal-body">
         {@render children()}

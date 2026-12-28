@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { onMount } from 'svelte';
   import { APP_ROUTES } from '../../../lib/routes';
   import { clientBaseUrl, configurationChecklist, copyApiPath, overviewCost, topModels } from '../logic/overview-pure';
@@ -53,7 +54,7 @@
 
 <section class="rx-card overview-gateway" class:offline={gatewayLabel === 'Offline'} class:checking={gatewayLabel === 'Checking'} aria-labelledby="gateway-heading">
   <div class="overview-gateway-status" role="status"><span class:offline={gatewayLabel === 'Offline'} class:checking={gatewayLabel === 'Checking'} class="overview-gateway-dot" aria-hidden="true"></span><h2 id="gateway-heading">Gateway {gatewayLabel}</h2></div>
-  <div class="overview-endpoint"><span class="overview-endpoint-label">{endpoint.label}</span><code>{endpoint.value}</code><button type="button" class="rx-btn secondary small" onclick={copyPath}>Copy</button>{#if copyStatus}<span role="status" class:error={copyFailed} class="overview-copy-status">{copyStatus}</span>{/if}</div>
+  <div class="overview-endpoint"><span class="overview-endpoint-label">{endpoint.label}</span><code>{endpoint.value}</code><Button type="button" variant="secondary" size="sm" onclick={copyPath}>Copy</Button>{#if copyStatus}<span role="status" class:error={copyFailed} class="overview-copy-status">{copyStatus}</span>{/if}</div>
   <a class="rx-btn small" href={APP_ROUTES.chat}>Test Chat</a>
 </section>
 

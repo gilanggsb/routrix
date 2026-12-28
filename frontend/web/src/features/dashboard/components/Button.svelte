@@ -10,6 +10,8 @@
     size?: 'sm' | 'md';
     icon?: Component<{ size?: number | string; class?: string }>;
     iconOnly?: boolean;
+    /** Drops the rx-btn base class. For buttons that carry their own styling class. */
+    unstyled?: boolean;
     /** Required with `iconOnly`. Used for aria-label and tooltip. */
     label?: string;
     class?: string;
@@ -24,6 +26,7 @@
     size = 'md',
     icon,
     iconOnly = false,
+    unstyled = false,
     label,
     type = 'button',
     onclick,
@@ -40,8 +43,8 @@
   {...rest}
   {type}
   class={[
-    iconOnly ? 'rx-icon-btn' : 'rx-btn',
-    !iconOnly && variant !== 'primary' && variant,
+    !unstyled && (iconOnly ? 'rx-icon-btn' : 'rx-btn'),
+    !unstyled && !iconOnly && variant !== 'primary' && variant,
     size === 'sm' && 'small',
     className
   ]}
