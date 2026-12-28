@@ -63,6 +63,7 @@ export const API_ROUTES = {
   systemRestart: '/api/system/restart',
   privacyScan: '/api/privacy/scan',
   privacyFindings: '/api/privacy/findings',
+  privacyRules: '/api/privacy/rules',
   privacyNer: '/api/privacy/ner'
 } as const;
 

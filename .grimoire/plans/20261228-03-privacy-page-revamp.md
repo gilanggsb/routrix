@@ -41,7 +41,9 @@ Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split
 - Interface: documents segmented control (radiogroup, arrow keys), summary list, side drawer, warning badge, stacked bar and horizontal bar charts (colors above, 2px gaps, legend, table view), "(changed)" marker.
 - Verify: each new pattern has tokens, states and a11y notes; no new color outside the chart palette.
 
-### [ ] T2. Server: list all privacy rules
+### [x] T2. Server: list all privacy rules
+
+- Loaded: references/code-rules.md (earlier); skills: none
 
 - CODER: native
 - Waits on: none

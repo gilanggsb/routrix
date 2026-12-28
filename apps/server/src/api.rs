@@ -46,6 +46,7 @@ use crate::{
             findings_api::privacy_findings_route,
             handlers::privacy_scan_route,
             ner_api::{privacy_ner_delete_route, privacy_ner_get_route, privacy_ner_post_route},
+            rules_api::privacy_rules_route,
         },
         providers::{
             provider_nodes_delete_id_route, provider_nodes_get_route, provider_nodes_post_route,
@@ -134,6 +135,7 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::SYSTEM_RESTART, post(system_restart_route))
         .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
         .route(routes::PRIVACY_FINDINGS, get(privacy_findings_route))
+        .route(routes::PRIVACY_RULES, get(privacy_rules_route))
         .route(
             routes::PRIVACY_NER,
             get(privacy_ner_get_route)

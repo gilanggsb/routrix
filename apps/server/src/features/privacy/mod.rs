@@ -27,6 +27,7 @@ pub mod retention;
 pub(crate) mod rollup;
 pub mod rule_controls;
 pub mod rules;
+pub(crate) mod rules_api;
 mod scan;
 mod stream_adapters;
 pub mod stream_restore;
