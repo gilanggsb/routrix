@@ -302,12 +302,13 @@ describe('connection custom headers', () => {
   });
 
   it('forces a variable for a sensitive name', () => {
-    for (const name of ['x-token', 'Client-Secret', 'x-password', 'api-key', 'Cookie', 'x-key']) {
+    for (const name of ['x-token', 'Client-Secret', 'x-password', 'api-key', 'Cookie', 'X-ApiKey']) {
       assert.equal(isSensitiveHeaderName(name), true, name);
       assert.ok(headerRowError([row(name, 'literal')], 0) !== '', name);
       assert.equal(headerRowError([row(name, 'Bearer {{A}}')], 0), '', name);
     }
     assert.equal(headerRowError([row('x-team', 'blue')], 0), '');
+    assert.equal(isSensitiveHeaderName('x-partition-key'), false);
   });
 
   it('rejects reserved, invalid, duplicate and incomplete rows', () => {
