@@ -1,5 +1,5 @@
-import { apiRequest, formatApiError, type ApiCallResult, type ProxyPool } from '../../../lib/api-client';
-import { API_ROUTES } from '../../../lib/routes';
+import { apiRequest, formatApiError, type ApiCallResult, type ProxyPool } from '../../../lib/api-client.ts';
+import { API_ROUTES } from '../../../lib/routes.ts';
 
 export interface ProxyPoolPayload {
   id: string;

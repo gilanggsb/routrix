@@ -55,7 +55,7 @@ describe('restart server flow', () => {
     assert.equal(ok, false);
     assert.equal(ui.errorMsg, 'The password is incorrect.');
     assert.equal(pings, 0);
-    assert.equal(ui.busy, false);
+    assert.equal(ui.exclusive, false);
     assert.equal(ui.exclusive, false);
     assert.equal(ui.restarting, false);
   });
@@ -118,13 +118,13 @@ describe('restart server flow', () => {
     const during: boolean[] = [];
     await restartServerAction(ui, 'pw', async () => {}, deps({
       ping: async () => {
-        during.push(ui.exclusive && ui.busy);
+        during.push(ui.exclusive);
         return true;
       }
     }));
     assert.deepEqual(during.every(Boolean), true);
     assert.equal(ui.exclusive, false);
-    assert.equal(ui.busy, false);
+    assert.equal(ui.exclusive, false);
 
     const failing = createRestartUiState();
     let caught = '';
@@ -139,7 +139,7 @@ describe('restart server flow', () => {
     }
     assert.equal(caught, 'boom');
     assert.equal(failing.exclusive, false);
-    assert.equal(failing.busy, false);
+    assert.equal(failing.exclusive, false);
   });
 
   it('gives up with an error after the timeout and does not reload', async () => {
@@ -156,6 +156,6 @@ describe('restart server flow', () => {
     assert.equal(ok, false);
     assert.ok(/did not answer within 60 seconds/.test(ui.errorMsg));
     assert.equal(reloaded, 0);
-    assert.equal(ui.busy, false);
+    assert.equal(ui.exclusive, false);
   });
 });

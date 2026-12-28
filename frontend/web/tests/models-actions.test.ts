@@ -44,7 +44,7 @@ async function pendingDuringRequest(
     globalThis.fetch = original;
   }
   assert.deepEqual(ui.pending, []);
-  assert.equal(ui.busy, false);
+  assert.equal(ui.exclusive, false);
   return [...seen];
 }
 

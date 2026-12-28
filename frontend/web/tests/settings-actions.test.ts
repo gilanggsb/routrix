@@ -36,7 +36,7 @@ async function pendingDuringRequest(run: (ui: ReturnType<typeof createActionStat
     restore();
   }
   assert.deepEqual(ui.pending, []);
-  assert.equal(ui.busy, false);
+  assert.equal(ui.exclusive, false);
   return seen;
 }
 

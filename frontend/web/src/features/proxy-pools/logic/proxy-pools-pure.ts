@@ -1,9 +1,22 @@
-import type { ProxyPool } from '../../../lib/api-client';
-import type { ProxyPoolPayload } from '../services/proxy-pools-api';
+import type { ProxyPool } from '../../../lib/api-client.ts';
+import type { ProxyPoolPayload } from '../services/proxy-pools-api.ts';
 
-/** Pending-action key for one pool's Test run. Used by the runner and the table. */
+/** Pending key for the pool form save (create or update). */
+export const SAVE_POOL_KEY = 'save:pool';
+
+/** Pending key for one proxy pool row. */
+export function proxyPoolKey(id: string): string {
+  return `pool:${id}`;
+}
+
+/** Pending key for one pool's Test run. A sub-key of the row key, so it locks the row and shows a spinner on Test only. */
 export function proxyPoolTestKey(id: string): string {
-  return `test:pool:${id}`;
+  return `${proxyPoolKey(id)}:test`;
+}
+
+/** Pending key for deleting one pool. A sub-key of the row key, so it locks the row and shows a spinner on Delete only. */
+export function proxyPoolDeleteKey(id: string): string {
+  return `${proxyPoolKey(id)}:delete`;
 }
 
 export const DEFAULT_PROXY_URL = 'https://proxy.example.com:8443';

@@ -167,7 +167,7 @@ async function runReauthAction<T>(
   reauthPassword: string,
   reason: string,
   run: () => Promise<ApiCallResult<T>>,
-  options: Parameters<typeof runApiAction<T>>[2]
+  options: Parameters<typeof runApiAction<T>>[3]
 ): Promise<ReauthStep | null> {
   let step = null as ReauthStep | null;
   await runApiAction(ui, key, run, {

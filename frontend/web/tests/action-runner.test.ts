@@ -45,13 +45,13 @@ describe('action-runner pending keys', () => {
     );
     assert.equal(isPending(ui, 'save:config'), true);
     assert.equal(isPending(ui, 'save:retention'), false);
-    assert.equal(ui.busy, true);
+    assert.deepEqual(ui.pending, ['save:config']);
     gate.resolve();
     const result = await task;
     assert.equal(result.ok, true);
     assert.equal(ui.notice, 'saved');
     assert.equal(isPending(ui, 'save:config'), false);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
   });
 
   it('matches by prefix at a colon boundary only', async () => {
@@ -90,7 +90,6 @@ describe('action-runner pending keys', () => {
       'x'
     );
     assert.equal(isPending(ui, 'boom'), false);
-    assert.equal(ui.busy, false);
     assert.deepEqual(ui.pending, []);
   });
 
@@ -104,7 +103,7 @@ describe('action-runner pending keys', () => {
     );
     assert.equal(result.ok, false);
     assert.equal(ui.errorMsg, 'bad');
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
   });
 
   it('keeps independent keys independent and a doubled key until both finish', async () => {
@@ -122,25 +121,7 @@ describe('action-runner pending keys', () => {
     b.resolve();
     await t2;
     assert.equal(isPending(ui, 'a'), false);
-    assert.equal(ui.busy, false);
-  });
-
-  it('keeps legacy two-argument form working', async () => {
-    const ui = createActionState();
-    const gate = deferred();
-    const task = runApiAction(
-      ui,
-      async () => {
-        await gate.promise;
-        return ok(1);
-      },
-      { successNotice: 'done' }
-    );
-    assert.equal(ui.busy, true);
-    gate.resolve();
-    await task;
-    assert.equal(ui.busy, false);
-    assert.equal(ui.notice, 'done');
+    assert.deepEqual(ui.pending, []);
   });
 
   it('batch mutation tracks its key and clears on throw', async () => {
@@ -157,12 +138,12 @@ describe('action-runner pending keys', () => {
       'y'
     );
     assert.equal(isPending(ui, 'bulk'), false);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
   });
 });
 
 describe('runExclusive', () => {
-  it('sets exclusive and busy, then clears', async () => {
+  it('sets exclusive, then clears', async () => {
     const ui = createActionState();
     const gate = deferred();
     const task = runExclusive(ui, async () => {
@@ -170,12 +151,11 @@ describe('runExclusive', () => {
       return 7;
     });
     assert.equal(ui.exclusive, true);
-    assert.equal(ui.busy, true);
     assert.equal(ui.pending.length, 0);
     gate.resolve();
     assert.equal(await task, 7);
     assert.equal(ui.exclusive, false);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
   });
 
   it('clears when the action throws', async () => {
@@ -187,20 +167,21 @@ describe('runExclusive', () => {
       'z'
     );
     assert.equal(ui.exclusive, false);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
   });
 
-  it('keeps busy while a keyed action is still pending', async () => {
+  it('leaves a keyed action pending after an exclusive run', async () => {
     const ui = createActionState();
     const gate = deferred();
     const keyed = runApiAction(ui, 'k', async () => (await gate.promise, ok(1)), {
       successNotice: ''
     });
     await runExclusive(ui, async () => {});
-    assert.equal(ui.busy, true);
+    assert.equal(ui.exclusive, false);
+    assert.deepEqual(ui.pending, ['k']);
     gate.resolve();
     await keyed;
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
   });
 });
 
