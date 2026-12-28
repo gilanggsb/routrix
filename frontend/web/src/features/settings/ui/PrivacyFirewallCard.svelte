@@ -5,7 +5,6 @@
   import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
   import type { FindingsDays } from '../../privacy/logic/findings';
-  import { applyRuleShortcut, type RuleShortcutKind } from '../../privacy/logic/rule-shortcut';
   import type { PrivacyFindings } from '../services/privacy-findings-api';
   import CustomRulesEditor from './CustomRulesEditor.svelte';
   import PrivacyCategoryGrid from './PrivacyCategoryGrid.svelte';
@@ -33,8 +32,6 @@
     busy: boolean;
     /** True while the settings page runs a full-page action (import database, restart). Locks NER. */
     locked?: boolean;
-    /** True while any privacy write runs. Locks the findings shortcuts. */
-    ruleBusy?: boolean;
     /** True while "Save privacy settings" runs. */
     saving?: boolean;
     /** True while the mode change dialog save runs. */
@@ -48,11 +45,11 @@
     onfindings?: (days: FindingsDays, data: PrivacyFindings | null) => void;
     onsave: (
       config: PrivacyFirewallConfig,
-      key?: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut'
+      key?: 'save:privacy' | 'mode:privacy' | 'ner'
     ) => Promise<PrivacyWriteResult>;
   }
 
-  let { initialValues, loading, busy, locked = false, ruleBusy = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, tryOpen = false, ontabchange, onclosetry = () => {}, onfindings = () => {}, onsave }: Props = $props();
+  let { initialValues, loading, busy, locked = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, tryOpen = false, ontabchange, onclosetry = () => {}, onfindings = () => {}, onsave }: Props = $props();
 
   // Show the placeholder only before the first load. A reload keeps the children mounted.
   let hasLoaded = $state(false);
@@ -88,11 +85,12 @@
     ontabchange('rules');
   }
 
-  // Findings shortcut: add one ruleActions or disabledRules entry to the saved policy and save.
-  async function saveRuleShortcut(ruleId: string, kind: RuleShortcutKind): Promise<boolean> {
-    const next = applyRuleShortcut(initialValues, ruleId, kind);
-    if (!next.config) return false;
-    return (await onsave(next.config, 'rule:shortcut')) === 'saved';
+  // A Top rules link opens Rules with the search set to that rule. A custom rule shows its own
+  // id in the table, but its findings key is `custom-<id>`.
+  function seeRule(ruleId: string) {
+    const name = ruleId.startsWith('custom-') ? ruleId.slice('custom-'.length) : ruleId;
+    ruleFilter = { query: name, category: '', changedOnly: false };
+    ontabchange('rules');
   }
 
   // The editor stays mounted while its tab is hidden, so the dialog opens after the switch.
@@ -210,10 +208,7 @@
         onloaded={onfindings}
         ongotopolicy={() => ontabchange('policy')}
         onmakerule={(draft) => void makeRule(draft)}
-        policy={initialValues}
-        busy={ruleBusy}
-        unsavedCount={card.unsavedCount}
-        onruleshortcut={saveRuleShortcut}
+        ongotorule={seeRule}
       />
     </div>
   {/if}

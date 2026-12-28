@@ -3,9 +3,9 @@ import { isPending, type ActionState } from '../../dashboard/logic/action-runner
 /**
  * Resource keys of every action that PATCHes the whole `privacyFirewall` object. The server
  * replaces it as one value, so two overlapping writes would lose one update.
- * `ner` is the NER section, `rule:shortcut` is the findings shortcut.
+ * `ner` is the NER section.
  */
-export const PRIVACY_WRITE_KEYS = ['save:privacy', 'mode:privacy', 'ner', 'rule:shortcut'] as const;
+export const PRIVACY_WRITE_KEYS = ['save:privacy', 'mode:privacy', 'ner'] as const;
 
 export type PrivacyWriteKey = (typeof PRIVACY_WRITE_KEYS)[number];
 

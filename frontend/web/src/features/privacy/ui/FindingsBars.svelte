@@ -1,7 +1,6 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { formatCount, type BarRow } from '../logic/findings';
-  import RuleActionMenu from './RuleActionMenu.svelte';
-  import type { RuleShortcutKind, RuleShortcutState } from '../logic/rule-shortcut';
 
   interface Props {
     rows: BarRow[];
@@ -9,33 +8,29 @@
     /** Stacked layout: name and value on one line, bar below. Used for long names. */
     stacked?: boolean;
     mono?: boolean;
-    /** Rule rows only: state of the row's rule when it can have a shortcut, else null. */
-    shortcutState?: (row: BarRow) => RuleShortcutState | null;
-    menuDisabled?: boolean;
-    onshortcut?: (ruleId: string, kind: RuleShortcutKind) => void;
+    /** When set, each name is a button that calls this with the row key. */
+    onpick?: (key: string) => void;
+    pickLabel?: (row: BarRow) => string;
+    /** Muted line shown when there are no rows. */
+    empty?: string;
   }
 
-  let {
-    rows,
-    label,
-    stacked = false,
-    mono = false,
-    shortcutState,
-    menuDisabled = false,
-    onshortcut = () => {}
-  }: Props = $props();
+  let { rows, label, stacked = false, mono = false, onpick, pickLabel, empty = 'No findings in this range.' }: Props = $props();
 </script>
 
+{#if rows.length === 0}
+  <p class="none">{empty}</p>
+{:else}
 <ul class="bars" aria-label={label}>
   {#each rows as row (row.key)}
     <li class="bar-row" class:stacked>
       <span class="name" class:rx-mono={mono}>
-        {row.label}
-        {#if shortcutState}
-          {@const menu = shortcutState(row)}
-          {#if menu}
-            <RuleActionMenu ruleId={row.key} status={menu} disabled={menuDisabled} onpick={onshortcut} />
-          {/if}
+        {#if onpick}
+          <Button unstyled class="pick" aria-label={pickLabel?.(row)} onclick={() => onpick(row.key)}>
+            {row.label}
+          </Button>
+        {:else}
+          {row.label}
         {/if}
       </span>
       <div class="track" role="img" aria-label={row.summary}>
@@ -49,8 +44,15 @@
     </li>
   {/each}
 </ul>
+{/if}
 
 <style>
+  .none {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--rx-text-muted);
+  }
+
   .bars {
     list-style: none;
     margin: 0;
@@ -102,7 +104,28 @@
 
   .fill {
     display: flex;
+    gap: 2px;
     height: 100%;
+    border-radius: 0 4px 4px 0;
+    overflow: hidden;
+  }
+
+  .name :global(.pick) {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--rx-accent);
+    font: inherit;
+    text-align: left;
+    text-decoration: underline;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .name :global(.pick:focus-visible) {
+    outline: 2px solid var(--rx-accent);
+    outline-offset: 2px;
   }
 
   .fill i {
@@ -111,15 +134,15 @@
   }
 
   .b {
-    background: var(--rx-danger);
+    background: var(--viz-block);
   }
 
   .r {
-    background: var(--rx-accent);
+    background: var(--viz-redact);
   }
 
   .l {
-    background: var(--rx-slate-bar);
+    background: var(--viz-log);
   }
 
   @media (max-width: 640px) {

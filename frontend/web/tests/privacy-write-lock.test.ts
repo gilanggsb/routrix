@@ -43,7 +43,7 @@ test('the lock holds during a pending write and clears after, even on failure', 
 test('the lock stays while onSuccess reloads settings', async () => {
   const state = createActionState();
   let during = false;
-  await runApiAction(state, 'rule:shortcut', async () => ({ ok: true as const, status: 200, data: 1 }), {
+  await runApiAction(state, 'ner', async () => ({ ok: true as const, status: 200, data: 1 }), {
     successNotice: 'ok',
     onSuccess: async () => {
       during = isPrivacyWritePending(state);

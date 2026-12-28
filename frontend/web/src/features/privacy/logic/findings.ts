@@ -161,29 +161,18 @@ export function apiKeyRows(
   return buildRows(items);
 }
 
-export interface DayColumn {
+export interface DayRow {
   day: string;
   split: Split;
-  /** Column height as percent of the busiest day. */
-  heightPct: number;
-  segments: Segments;
-  summary: string;
 }
 
-/** One column per day of the window, in order. Missing split fields are zero. */
-export function dailyColumns(
+/** One row per day of the window, in order. Missing split fields are zero. */
+export function dailyRows(
   daily: ReadonlyArray<SplitInput & { day?: string }> | null | undefined
-): DayColumn[] {
-  const days = (daily ?? []).filter((d) => !!d.day);
-  const splits = days.map((d) => toSplit(d));
-  const max = splits.reduce((m, s) => Math.max(m, s.total), 0);
-  return days.map((d, i) => ({
-    day: d.day as string,
-    split: splits[i],
-    heightPct: scalePct(splits[i].total, max),
-    segments: segmentsOf(splits[i]),
-    summary: summarizeSplit(d.day as string, splits[i])
-  }));
+): DayRow[] {
+  return (daily ?? [])
+    .filter((d) => !!d.day)
+    .map((d) => ({ day: d.day as string, split: toSplit(d) }));
 }
 
 /** True when the window holds no findings at all. */

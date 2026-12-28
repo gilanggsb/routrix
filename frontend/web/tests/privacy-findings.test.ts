@@ -4,7 +4,7 @@ import {
   NO_KEY_LABEL,
   apiKeyRows,
   categoryRows,
-  dailyColumns,
+  dailyRows,
   draftRuleFromPrefix,
   isFindingsEmpty,
   relativeTime,
@@ -70,14 +70,15 @@ describe('findings shaping', () => {
     assert.equal(rows[1].label, 'Old CI (deleted)');
   });
 
-  it('builds day columns scaled to the busiest day', () => {
-    const cols = dailyColumns([
+  it('builds one row per day and fills missing counts with zero', () => {
+    const rows = dailyRows([
       { day: '2026-12-21', total: 0 },
       { day: '2026-12-22', total: 4, redacted: 4 },
-      { day: '2026-12-23', total: 8, blocked: 8 }
+      { total: 9 }
     ]);
-    assert.deepEqual(cols.map((c) => c.heightPct), [0, 50, 100]);
-    assert.deepEqual(dailyColumns(undefined), []);
+    assert.deepEqual(rows.map((r) => r.day), ['2026-12-21', '2026-12-22']);
+    assert.deepEqual(rows[1].split, { total: 4, blocked: 0, redacted: 4, logOnly: 0 });
+    assert.deepEqual(dailyRows(undefined), []);
   });
 
   it('detects empty windows', () => {

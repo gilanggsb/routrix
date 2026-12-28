@@ -2,24 +2,20 @@
   import { onMount } from 'svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import FindingsBars from './FindingsBars.svelte';
-  import FindingsRulesCard from './FindingsRulesCard.svelte';
   import FindingsKpis from './FindingsKpis.svelte';
   import FindingsDaily from './FindingsDaily.svelte';
   import FindingsPrefixes from './FindingsPrefixes.svelte';
-  import type { RuleShortcutKind } from '../logic/rule-shortcut';
   import {
     FINDINGS_RANGES,
     apiKeyRows,
     categoryRows,
-    dailyColumns,
-    formatCount,
+    dailyRows,
     isFindingsEmpty,
     ruleRows,
     toSplit,
     type FindingsDays
   } from '../logic/findings';
   import type { CustomRuleDraft } from '../../settings/logic/privacy-rules';
-  import type { PrivacyFirewallConfig } from '../../settings/logic/privacy-types';
   import {
     fetchPrivacyFindings,
     type PrivacyFindings
@@ -30,24 +26,11 @@
     onloaded: (days: FindingsDays, data: PrivacyFindings | null) => void;
     ongotopolicy: () => void;
     onmakerule: (draft: CustomRuleDraft) => void;
-    /** Saved policy. The rule shortcuts read it to show what a rule already does. */
-    policy: PrivacyFirewallConfig;
-    busy: boolean;
-    /** Unsaved edits on other tabs. A shortcut save discards them. */
-    unsavedCount: number;
-    /** Save one rule shortcut through the normal save flow. */
-    onruleshortcut: (ruleId: string, kind: RuleShortcutKind) => Promise<boolean>;
+    /** Jump to the Rules tab with the search set to this rule id. */
+    ongotorule: (ruleId: string) => void;
   }
 
-  let {
-    onloaded,
-    ongotopolicy,
-    onmakerule,
-    policy,
-    busy,
-    unsavedCount,
-    onruleshortcut
-  }: Props = $props();
+  let { onloaded, ongotopolicy, onmakerule, ongotorule }: Props = $props();
 
   let days = $state<FindingsDays>(7);
   let status = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -93,7 +76,7 @@
   let categories = $derived(categoryRows(data?.byCategory));
   let rules = $derived(ruleRows(data?.topRules));
   let keys = $derived(apiKeyRows(data?.byApiKey));
-  let columns = $derived(dailyColumns(data?.daily));
+  let dayRows = $derived(dailyRows(data?.daily));
 </script>
 
 <div class="findings">
@@ -146,28 +129,32 @@
 
     <section class="rx-card" aria-labelledby="findings-daily-heading">
       <h3 id="findings-daily-heading">Findings per day</h3>
-      <FindingsDaily {columns} />
+      <FindingsDaily days={dayRows} />
     </section>
 
     <section class="rx-card" aria-labelledby="findings-cat-heading">
-      <h3 id="findings-cat-heading">By category</h3>
+      <h3 id="findings-cat-heading">By data type</h3>
       <FindingsBars rows={categories} label="Findings per category" />
     </section>
 
     <div class="two">
       <section class="rx-card" aria-labelledby="findings-rules-heading">
         <h3 id="findings-rules-heading">Top rules <span class="rx-muted">(top 8)</span></h3>
-        <FindingsRulesCard
+        <FindingsBars
           rows={rules}
-          {policy}
-          {busy}
-          {unsavedCount}
-          {onruleshortcut}
+          label="Findings per rule"
+          empty="No rules matched in this range."
+          stacked
+          mono
+          onpick={ongotorule}
+          pickLabel={(row) => `Show rule ${row.label} in Rules`}
         />
       </section>
       <section class="rx-card" aria-labelledby="findings-keys-heading">
         <h3 id="findings-keys-heading">By API key</h3>
-        <FindingsBars rows={keys} label="Findings per API key" stacked />
+        <FindingsBars rows={keys} label="Findings per API key"
+          empty="No findings from API keys in this range."
+          stacked />
       </section>
     </div>
 
@@ -177,6 +164,9 @@
 
 <style>
   .findings {
+    --viz-log: #5f7a99;
+    --viz-redact: #3b9fd6;
+    --viz-block: #e0607a;
     display: grid;
     gap: 1rem;
     min-width: 0;

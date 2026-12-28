@@ -93,7 +93,7 @@ export class SettingsState {
 
   savePrivacyFirewall = async (
     config: PrivacyFirewallConfig,
-    key: 'save:privacy' | 'mode:privacy' | 'ner' | 'rule:shortcut' = 'save:privacy'
+    key: 'save:privacy' | 'mode:privacy' | 'ner' = 'save:privacy'
   ): Promise<PrivacyWriteResult> => {
     // One privacyFirewall write at a time: the server replaces the whole object.
     if (isPrivacyWritePending(this.ui)) return 'blocked';

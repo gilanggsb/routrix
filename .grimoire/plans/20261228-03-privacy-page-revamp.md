@@ -24,6 +24,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Ruling: "pick a mode -> Save bar counts 1" moves to T8; the kept mode dialog still saves at once (2026-12-28).
 - Ruling: the NER row stays visible when Mode is Off (as in the mockup) - the model can be set up before turning scanning on - cost if wrong: one hidden row (2026-12-28).
 - Ruling: the 375 px tab test now asserts the 3 tabs fit (no scroll) instead of overflow; the page overflow check stays - the old expectation only held with 4 tabs - cost if wrong: a long tab label could scroll unnoticed (2026-12-28).
+- Ruling: the Findings "noisy rule" shortcut dialog is removed; a top rule now opens Rules filtered to it, where Off and actions live (as in the mockup) - cost if wrong: one extra click to turn a rule off (2026-12-28).
 **Out of scope:** Per-key override restyle (next phase). Coachmark / onboarding. Server findings changes.
 **Security:** New endpoint lists rule ids and categories: must sit behind dashboard auth like other `/api/privacy/*` routes: covered by T2 (unauthenticated request test). Allowlist regex input is user text: keeps the server-side validation, covered by T5.
 **Previous phase:** .grimoire/plans/20261228-02-privacy-draft-rebase.md
@@ -106,7 +107,9 @@ Each UI task updates the e2e specs it breaks. Files stay under ~300 lines; split
 - Test: tabs unit test for `#test`; e2e for partial and busy banners still pass.
 - Verify: as T3.
 
-### [ ] T7. Findings charts
+### [x] T7. Findings charts
+
+- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md (earlier); skills: dataviz (earlier, palette)
 
 - CODER: native
 - Waits on: T1
