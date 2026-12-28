@@ -455,29 +455,43 @@ Status: shipped in phase 4. A key can override part of the global policy.
 
 Local Chat can let the model read your usage data. This is off by default. It has two opt-in layers:
 
-1. **Global setting:** `chatUsageAccess` on the Settings page (card "Chat usage access"). Default is off. The server enforces it. A client that asks for usage tools while the setting is off gets a normal chat without tools.
+1. **Global setting:** `chatUsageAccess`, on the Usage page (card "Local Chat Usage Access", `features/usage/ui/ChatUsageAccessCard.svelte`). Default is off. The server enforces it. A client that asks for usage tools while the setting is off gets a normal chat without tools.
 2. **Per pane:** when the setting is on, Local Chat shows an attach button. Only panes where you attach Usage get the tools.
 
 Tools (read-only):
 
 - `usage_stats`: totals for requests, tokens, and cost, plus a per-day list. Arg: `period`.
 - `usage_breakdown`: usage grouped by `group` (`providers`, `models`, `accounts`, `apiKeys`). Args: `period`, `group` (required), `limit` (1 to 50, default 10).
-- `usage_request_details`: recent requests with status and an error category. Args: `period`, `provider`, `model`, `status`, `page`. Each page has at most 50 rows.
+- `usage_request_details`: recent requests with `requestRef`, status, and an error category. Args: `period`, `provider`, `model`, `status`, `page`. Each page has at most 50 rows.
+- `usage_error_detail`: the stored error body of one failed request. Arg: `requestRef` (required). You must allow it first (see Error body approval).
 
 `period` is `all` (default), `today`, `24h`, `7d`, `30d`, or `60d`.
 
-What the upstream model provider receives when you attach Usage: usage stats, breakdowns, and request details (timestamp, provider, model, status, error category, connection alias). This data leaves your machine, so turn it on only if you accept that.
+What the upstream model provider receives when you attach Usage: usage stats, breakdowns, and request details (`requestRef`, timestamp, provider, model, status, error category, connection alias). If you allow it, the provider also gets one masked error body. This data leaves your machine, so turn it on only if you accept that.
 
 Safeguards:
 
-- Key and connection IDs become aliases such as `key_A` and `conn_B`. The UI maps aliases back to names. The model never sees the real IDs.
-- Upstream error bodies are not sent. Each error becomes a category: `quota`, `rate_limit`, `auth`, `timeout`, `upstream`, or `unknown`.
+- Key and connection IDs become aliases: `key_` or `conn_` plus 6 hex characters (longer if two IDs collide). The UI maps aliases back to names. The model never sees the real IDs.
+- An alias is an HMAC of the ID, with a key derived from the master key. It stays the same across turns. It changes if you rotate the master key.
+- Request IDs become `requestRef`: `req_` plus 12 hex characters, made the same way.
+- Request details carry no error body. Each error becomes a category: `quota`, `rate_limit`, `auth`, `timeout`, `upstream`, or `unknown`.
 - A turn runs at most 4 tool rounds. After that, the model must answer without tools, and a notice says the answer may be incomplete.
 - Every round goes through the normal gateway path, so the privacy firewall scans tool results like any other message.
-- With Usage attached, the answer is not streamed live. Tool rounds run non-streamed upstream, and the final answer arrives at the end.
 - If the upstream rejects `tools`, Routrix retries the plain question without tools and shows a notice.
 
-Code: `apps/server/src/features/usage/chat_tool.rs` and `apps/server/src/features/gateway/dashboard_tools.rs`.
+### Streaming
+
+The final answer and the tool status frames stream live. If the first round fails, the client gets that error status. If a later round fails, the `200` stream has already started, so the failure arrives as an error frame in the stream.
+
+### Error body approval
+
+1. The model calls `usage_error_detail`. The turn pauses, and Local Chat shows **Allow** and **Deny**.
+2. The approval token is HMAC-signed, bound to your dashboard session and to that request, single-use, and valid for 5 minutes.
+3. **Allow** sends the stored error preview to the model. Routrix never fetches it again from the upstream. **Deny** tells the model that you refused.
+
+The preview was masked when it was stored. Routrix masks it again with the current rules before it sends it. This masking does not depend on the policy mode, so emails are masked under the default policy too. Sample domains such as `example.com` are not masked. Masking is pattern-based and can miss values, so read the question before you allow it.
+
+Code: `apps/server/src/features/usage/chat_tool.rs`, `apps/server/src/features/usage/chat_approval.rs`, and `apps/server/src/features/gateway/dashboard_tools.rs`.
 
 ## Validation, tracing, and incident handling
 
