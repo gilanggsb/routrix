@@ -17,6 +17,10 @@ ORIGIN ?= http://127.0.0.1:20127
 # Port the Playwright e2e suites bind. Override when the dev server holds 20127.
 ROUTRIX_E2E_PORT ?= 20127
 export ROUTRIX_E2E_PORT
+# Ports for make dev. Empty = first free port from 20127 (backend) / 5173 (Vite).
+# Set one to force it; make dev then fails if that port is busy.
+DEV_BACKEND_PORT ?=
+DEV_WEB_PORT ?=
 
 DOCKER_SH := ./scripts/docker.sh
 
@@ -78,15 +82,18 @@ dev-backend: provision ## Run Rust backend only on http://127.0.0.1:20127
 dev-frontend: ## Run the Vite HMR dev server on port 5173, all interfaces (proxies API to :20127)
 	npm --prefix frontend/web run dev
 
-dev: build-server provision ## Run Rust backend (:20127) and Vite HMR frontend (:5173) together
+dev: build-server provision ## Run Rust backend and Vite HMR together; picks free ports (from :20127 and :5173)
 	@mkdir -p "$(DATA_DIR)"
-	@echo "Starting Routrix backend (http://127.0.0.1:20127) and Vite HMR frontend (http://127.0.0.1:5173)..."
-	@echo "Default password on new install: $(DEFAULT_DEV_PASSWORD) (reset with 'make reset-password')"
 	@sh -c ' \
-		./target/debug/server --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)" & \
+		set -e; \
+		back=$$(./scripts/dev-free-port.sh backend 20127 "$(DEV_BACKEND_PORT)"); \
+		web=$$(./scripts/dev-free-port.sh "web (Vite)" 5173 "$(DEV_WEB_PORT)"); \
+		echo "Starting Routrix backend (http://127.0.0.1:$$back) and Vite HMR frontend (http://127.0.0.1:$$web)..."; \
+		echo "Default password on new install: $(DEFAULT_DEV_PASSWORD) (reset with '"'"'make reset-password'"'"')"; \
+		ROUTRIX_ORIGIN="http://127.0.0.1:$$back" ./target/debug/server --bind "127.0.0.1:$$back" --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)" & \
 		BACK_PID=$$!; \
 		trap "kill $$BACK_PID 2>/dev/null || true" EXIT INT TERM; \
-		npm --prefix frontend/web run dev \
+		ROUTRIX_DEV_BACKEND_PORT="$$back" ROUTRIX_DEV_WEB_PORT="$$web" npm --prefix frontend/web run dev \
 	'
 
 check: ## Run cargo fmt --check, cargo check and the Svelte typecheck

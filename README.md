@@ -166,7 +166,7 @@ Run `make` or `make help` for the full list.
 | Target | What it does |
 | --- | --- |
 | `make run` | Build the dashboard, provision `.routrix/` and run the server |
-| `make dev` | Backend on `:20127` plus Vite hot reload on `:5173` |
+| `make dev` | Backend on `:20127` plus Vite hot reload on `:5173` (next free ports when busy, see [Local development](docs/local-development.md#ports-and-a-second-checkout)) |
 | `make provision` | Create `.routrix/auth.json`, `master.key` and `cli-token` |
 | `make reset-password` | Set the dashboard password back to the default, keep data |
 | `make check` | `cargo fmt --check`, `cargo check` and the Svelte typecheck |
