@@ -5,8 +5,14 @@ import { createActionState } from '../src/features/dashboard/logic/action-runner
 import type { ProviderConnection } from '../src/lib/api-client.ts';
 import { API_ROUTES } from '../src/lib/routes.ts';
 import {
+  buildConnectionPayload,
+  buildDraftConnectionValidationPayload,
+  connectionDraftFromModel,
   deleteConnectionAction,
   deleteEnvVarAction,
+  headerRowError,
+  isSensitiveHeaderName,
+  testConnectionDraftAction,
   envInUseMessage,
   envVarNameError,
   envViewState,
@@ -273,5 +279,93 @@ describe('environment variables', () => {
     });
     assert.equal(ui.errorMsg, '');
     assert.equal(ui.notice, '');
+  });
+});
+
+describe('connection custom headers', () => {
+  const stored = [
+    { name: 'x-team', value: 'blue' },
+    { name: 'x-team-token', value: '{{TEAM_TOKEN}}' }
+  ];
+  const editing = {
+    ...connection('c1', 1),
+    data: { baseUrl: 'https://api.example.test/v1', headers: stored }
+  } as ProviderConnection;
+  const row = (name: string, value = '', secret = false) => ({ name, value, secret });
+
+  it('keeps stored headers through a draft and drops blank rows', () => {
+    const draft = connectionDraftFromModel(editing);
+    assert.deepEqual(draft.headers.map((header) => header.secret), [false, true]);
+    draft.headers.push(row(''), row('', '', true));
+    assert.deepEqual(buildConnectionPayload(draft, '').data.headers, stored);
+    assert.equal('headers' in buildConnectionPayload(connectionDraftFromModel(null), '').data, false);
+  });
+
+  it('forces a variable for a sensitive name', () => {
+    for (const name of ['x-token', 'Client-Secret', 'x-password', 'api-key', 'Cookie', 'x-key']) {
+      assert.equal(isSensitiveHeaderName(name), true, name);
+      assert.ok(headerRowError([row(name, 'literal')], 0) !== '', name);
+      assert.equal(headerRowError([row(name, 'Bearer {{A}}')], 0), '', name);
+    }
+    assert.equal(headerRowError([row('x-team', 'blue')], 0), '');
+  });
+
+  it('rejects reserved, invalid, duplicate and incomplete rows', () => {
+    for (const name of ['Authorization', 'x-api-key', 'anthropic-version', 'HOST', 'Content-Length', 'content-type', 'Transfer-Encoding']) {
+      assert.ok(/reserved/.test(headerRowError([row(name, '{{A}}')], 0)), name);
+    }
+    assert.ok(headerRowError([row('a b', 'v')], 0) !== '');
+    assert.ok(headerRowError([row('x-a', '1'), row('X-A', '2')], 1) !== '');
+    assert.ok(headerRowError([row('x-a')], 0) !== '');
+    assert.ok(headerRowError([row('', 'v')], 0) !== '');
+    assert.equal(headerRowError([row('')], 0), '');
+  });
+
+  it('sends draft headers to a test only when they replace the stored ones', () => {
+    const draft = connectionDraftFromModel(editing);
+    assert.deepEqual(buildDraftConnectionValidationPayload(editing, draft, ''), { connectionId: 'c1' });
+    draft.headers = [];
+    assert.deepEqual(buildDraftConnectionValidationPayload(editing, draft, ''), {
+      connectionId: 'c1',
+      headers: []
+    });
+    draft.headers = [row('x-team', 'red')];
+    assert.deepEqual(buildDraftConnectionValidationPayload(null, draft, '').headers, [
+      { name: 'x-team', value: 'red' }
+    ]);
+  });
+
+  it('asks for the password on create and draft test, then sends it', async () => {
+    const draft = { ...connectionDraftFromModel(editing), id: 'c2', name: 'New' };
+    const payload = buildConnectionPayload(draft, 'sk-unit');
+    const sent: (string | null)[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === API_ROUTES.auth.csrf) return json({ csrfToken: 'csrf' });
+      if (url === API_ROUTES.auth.session || url === API_ROUTES.auth.refresh) return json({});
+      const password = new Headers(init?.headers).get('x-routrix-reauth-password');
+      sent.push(password);
+      if (password) return json({ valid: false, status: 503, connection: saved.connection });
+      return new Response(JSON.stringify({ error: 'reauth_required' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' }
+      });
+    }) as typeof fetch;
+    try {
+      const ui = createActionState();
+      for (const run of [
+        (password: string) => saveConnectionAction(ui, null, payload, done, password),
+        (password: string) => testConnectionDraftAction(ui, null, draft, 'sk-unit', password)
+      ]) {
+        assert.ok(/secret in a header/.test((await run(''))?.reason ?? ''));
+        assert.equal(await run('pw'), null);
+      }
+      // A failed probe after the password goes to the banner, not to the password step.
+      assert.ok(/check failed.*503/.test(ui.errorMsg));
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual(sent, [null, 'pw', null, 'pw']);
   });
 });

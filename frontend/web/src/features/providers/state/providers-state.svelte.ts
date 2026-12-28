@@ -147,6 +147,7 @@ export class ProvidersState {
     this.connectionDefaultBaseUrl = card?.defaultBaseUrl;
     this.ui.errorMsg = '';
     this.showConnectionModal = true;
+    void this.loadEnvVars();
   };
 
   openEditConnectionModal = (conn: ProviderConnection): void => {
@@ -155,6 +156,7 @@ export class ProvidersState {
     this.connectionDefaultBaseUrl = undefined;
     this.ui.errorMsg = '';
     this.showConnectionModal = true;
+    void this.loadEnvVars();
   };
 
   closeConnectionModal = (): void => {

@@ -9,9 +9,12 @@
     BUILTIN_PROVIDER_DEFS,
     buildConnectionPayload,
     connectionDraftFromModel,
+    headerRowError,
     resolveBaseUrlForProviderChange
   } from '../logic/providers-pure';
+  import type { EnvVar } from '../services/env-api';
   import type { ProviderConnectionPayload } from '../services/providers-api';
+  import HeadersEditor from './HeadersEditor.svelte';
   import ReauthPasswordField from './ReauthPasswordField.svelte';
 
   interface ProviderOption {
@@ -28,6 +31,9 @@
     /** The save request runs. Locks the form and the dialog close. */
     saving: boolean;
     errorMsg: string;
+    envVars: EnvVar[];
+    envLoading: boolean;
+    envLoadError: string;
     onsubmitConnection: (
       payload: ProviderConnectionPayload,
       reauthPassword: string
@@ -46,6 +52,9 @@
     })),
     saving,
     errorMsg,
+    envVars,
+    envLoading,
+    envLoadError,
     onsubmitConnection,
     oncancel
   }: Props = $props();
@@ -56,6 +65,7 @@
   let testing = $derived(isPending(testUi, 'test:draft'));
   let reauth = $state<ReauthStep | null>(null);
   let reauthPassword = $state('');
+  let headersInvalid = $derived(draft.headers.some((_, i) => headerRowError(draft.headers, i)));
 
   $effect(() => {
     draft = connectionDraftFromModel(editing, {
@@ -98,6 +108,7 @@
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
+    if (headersInvalid) return;
     const payload = buildConnectionPayload(draft, draft.apiKey);
     const password = reauthPassword;
     reauthPassword = '';
@@ -107,7 +118,9 @@
   }
 
   async function handleTestConnection() {
-    await testConnectionDraftAction(testUi, editing, draft, draft.apiKey);
+    const password = reauthPassword;
+    reauthPassword = '';
+    reauth = await testConnectionDraftAction(testUi, editing, draft, draft.apiKey, password);
   }
 </script>
 
@@ -148,13 +161,24 @@
     <span class="rx-field-hint">Stored encrypted, never echoed.</span>
   </div>
 
+  <div class="span-all">
+    <HeadersEditor
+      bind:rows={draft.headers}
+      {envVars}
+      {envLoading}
+      {envLoadError}
+      disabled={saving}
+      onleave={oncancel}
+    />
+  </div>
+
   {#if reauth}
     <div class="span-all">
       <ReauthPasswordField
         bind:value={reauthPassword}
         reason={reauth.reason}
         error={reauth.error}
-        disabled={saving}
+        disabled={saving || testing}
       />
     </div>
   {/if}
@@ -177,14 +201,14 @@
       icon={Activity}
       loading={testing}
       loadingLabel="Testing…"
-      disabled={saving}
+      disabled={saving || headersInvalid}
       onclick={() => void handleTestConnection()}
     >
       Test Connection
     </Button>
     <div class="rx-modal-actions-right">
       <Button variant="secondary" disabled={saving} onclick={oncancel}>Cancel</Button>
-      <Button type="submit" loading={saving} disabled={testing}>
+      <Button type="submit" loading={saving} disabled={testing || headersInvalid}>
         {editing ? 'Save Connection' : 'Create Connection'}
       </Button>
     </div>

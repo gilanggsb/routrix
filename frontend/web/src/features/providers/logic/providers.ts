@@ -30,9 +30,11 @@ import {
   connectionDraftFromModel,
   findNewImportedModelIds,
   formatProviderEntityName,
+  hasHeaderRef,
   normalizeProviderModelIds,
   parseFetchedModelIds,
   type ConnectionDraft,
+  type ConnectionHeader,
   type ProviderModelRow
 } from './providers-pure.ts';
 
@@ -80,30 +82,26 @@ export function validateTargetAction(ui: ActionState, rawUrl: string) {
 /** Probe response; `fallback` is set when the bare base URL failed and `/models` was probed. */
 type ProbeResult = { valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null };
 
-/** Run a probe action and treat `valid === false` as an error rather than success. */
-function runProbeAction(
-  ui: ActionState,
-  key: string,
-  probeFn: () => Promise<{ ok: true; status: number; data: ProbeResult } | { ok: false; status: number; error: string }>,
-  label: string
-) {
-  return runApiAction(
-    ui,
-    key,
-    async (): Promise<ApiCallResult<string>> => {
-      const res = await probeFn();
-      if (!res.ok) return res;
-      const via =
-        res.data.fallback === 'models'
-          ? ` via /models fallback (base URL returned HTTP ${res.data.baseStatus})`
-          : '';
-      if (res.data.valid) {
-        return { ok: true, status: res.status, data: `${label} verified${via} (HTTP ${res.data.status}).` };
-      }
-      return { ok: false, status: 200, error: `${label} check failed${via} (HTTP ${res.data.status}).` };
-    },
-    { successNotice: (message) => message }
-  );
+type ProbeFn = () => Promise<ApiCallResult<ProbeResult>>;
+
+/** Run a probe and treat `valid === false` as an error rather than success. */
+async function probe(probeFn: ProbeFn, label: string): Promise<ApiCallResult<string>> {
+  const res = await probeFn();
+  if (!res.ok) return res;
+  const via =
+    res.data.fallback === 'models'
+      ? ` via /models fallback (base URL returned HTTP ${res.data.baseStatus})`
+      : '';
+  if (res.data.valid) {
+    return { ok: true, status: res.status, data: `${label} verified${via} (HTTP ${res.data.status}).` };
+  }
+  return { ok: false, status: 200, error: `${label} check failed${via} (HTTP ${res.data.status}).` };
+}
+
+function runProbeAction(ui: ActionState, key: string, probeFn: ProbeFn, label: string) {
+  return runApiAction(ui, key, () => probe(probeFn, label), {
+    successNotice: (message) => message
+  });
 }
 
 /** Probe a saved provider connection using its stored URL and decrypted credentials. */
@@ -121,19 +119,23 @@ export function testConnectionAction(ui: ActionState, connectionId: string, conn
 export async function testConnectionDraftAction(
   ui: ActionState,
   editing: ProviderConnection | null,
-  draft: Pick<ConnectionDraft, 'baseUrl'> & { name?: string },
-  secretApiKey: string
-) {
+  draft: Pick<ConnectionDraft, 'baseUrl'> & Partial<Pick<ConnectionDraft, 'name' | 'headers'>>,
+  secretApiKey: string,
+  reauthPassword = ''
+): Promise<ReauthStep | null> {
   const payload = buildDraftConnectionValidationPayload(editing, draft, secretApiKey);
   if (!payload.connectionId && !payload.baseUrl) {
     ui.errorMsg = 'Upstream Base URL is required to test connection.';
     ui.notice = '';
-    return { ok: false as const, status: 400, error: ui.errorMsg };
+    return null;
   }
 
   const trimmedName = draft.name?.trim() || editing?.name?.trim();
   const label = trimmedName ? `Connection "${trimmedName}"` : 'Connection';
-  return runProbeAction(ui, 'test:draft', () => validateConnectionDraft(payload), label);
+  const run = () => probe(() => validateConnectionDraft(payload, reauthPassword), label);
+  return runReauthAction(ui, 'test:draft', reauthPassword, HEADER_REAUTH_REASON, run, {
+    successNotice: (message) => message
+  });
 }
 
 /** Probe a saved provider node URL using SSRF-guarded validation. */
@@ -155,6 +157,8 @@ export interface ReauthStep {
 
 const SAVE_REAUTH_REASON =
   'This change sends a saved API key to a new address. Confirm your dashboard password.';
+const HEADER_REAUTH_REASON =
+  'This connection sends a saved secret in a header. Confirm your dashboard password.';
 const DELETE_REAUTH_REASON =
   'Deleting this node sends a saved API key to a new address. Confirm your dashboard password.';
 
@@ -176,7 +180,7 @@ async function runReauthAction<T>(
     formatError: (result) => {
       if (result.status === 403 && result.error === 'reauth_required') {
         step = { reason, error: '' };
-      } else if (reauthPassword) {
+      } else if (reauthPassword && result.status !== 200) {
         step = {
           reason,
           error:
@@ -202,7 +206,11 @@ export function saveConnectionAction(
   reauthPassword = ''
 ) {
   const run = () => saveProviderConnection(editingId, payload, reauthPassword);
-  return runReauthAction(ui, connectionKey(editingId), reauthPassword, SAVE_REAUTH_REASON, run, {
+  const headers = (payload.data?.headers ?? []) as ConnectionHeader[];
+  const reason = headers.some((header) => hasHeaderRef(header.value))
+    ? HEADER_REAUTH_REASON
+    : SAVE_REAUTH_REASON;
+  return runReauthAction(ui, connectionKey(editingId), reauthPassword, reason, run, {
     successNotice: (data) => {
       const label = formatProviderEntityName(data.connection.id, data.connection.name);
       return editingId

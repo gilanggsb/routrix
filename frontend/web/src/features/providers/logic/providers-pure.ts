@@ -18,6 +18,18 @@ export interface ConnectionDraft {
   apiKey: string;
   priority: number;
   isActive: boolean;
+  headers: HeaderRow[];
+}
+
+/** A custom upstream header. The value may refer to a variable as `{{NAME}}`. */
+export interface ConnectionHeader {
+  name: string;
+  value: string;
+}
+
+/** One row of the headers editor. `secret` rows pick a variable instead of typing a value. */
+export interface HeaderRow extends ConnectionHeader {
+  secret: boolean;
 }
 
 export interface NodeDraft {
@@ -91,7 +103,8 @@ export function connectionDraftFromModel(
       proxyUrl: '',
       apiKey: '',
       priority: 1,
-      isActive: true
+      isActive: true,
+      headers: []
     };
   }
   return {
@@ -103,29 +116,97 @@ export function connectionDraftFromModel(
     proxyUrl: typeof editing.data.proxyUrl === 'string' ? editing.data.proxyUrl : '',
     apiKey: '',
     priority: editing.priority,
-    isActive: editing.isActive
+    isActive: editing.isActive,
+    headers: storedHeaders(editing.data).map((header) => ({
+      ...header,
+      secret: /^\{\{[A-Z][A-Z0-9_]{0,63}\}\}$/.test(header.value)
+    }))
   };
 }
 
 /** Build validation payload for testing a connection draft in the modal before or after saving. */
 export function buildDraftConnectionValidationPayload(
   editing: ProviderConnection | null,
-  draft: Pick<ConnectionDraft, 'baseUrl'>,
+  draft: Pick<ConnectionDraft, 'baseUrl'> & { headers?: HeaderRow[] },
   secretApiKey: string
-): { connectionId?: string; baseUrl?: string; apiKey?: string } {
+): { connectionId?: string; baseUrl?: string; apiKey?: string; headers?: ConnectionHeader[] } {
   const secret = secretApiKey.trim();
   const baseUrl = draft.baseUrl.trim();
   const existingBaseUrl =
     editing && typeof editing.data.baseUrl === 'string' ? editing.data.baseUrl.trim() : '';
 
   if (editing && !secret && baseUrl === existingBaseUrl) {
-    return { connectionId: editing.id };
+    // Unchanged headers stay out, so the server uses the stored ones without a password.
+    const headers = draft.headers && buildHeaders(draft.headers);
+    const changed =
+      headers && JSON.stringify(headers) !== JSON.stringify(storedHeaders(editing.data));
+    return { connectionId: editing.id, ...(changed ? { headers } : {}) };
   }
+  const headers = buildHeaders(draft.headers ?? []);
 
   return {
     baseUrl,
-    ...(secret ? { apiKey: secret } : {})
+    ...(secret ? { apiKey: secret } : {}),
+    ...(headers.length ? { headers } : {})
   };
+}
+
+export const MAX_CONNECTION_HEADERS = 20;
+
+/** Headers that Routrix or the HTTP client sets itself. */
+const RESERVED_HEADER_NAMES = [
+  'authorization',
+  'x-api-key',
+  'anthropic-version',
+  'host',
+  'content-length',
+  'content-type',
+  'transfer-encoding'
+];
+
+/** True when the name looks like it carries a secret, so the value must be a variable. */
+export function isSensitiveHeaderName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return (
+    lower.startsWith('x-routrix-') || /token|secret|password|api-key|apikey|authorization|cookie/.test(lower)
+  );
+}
+
+export function hasHeaderRef(value: string): boolean {
+  return /\{\{[A-Z][A-Z0-9_]{0,63}\}\}/.test(value);
+}
+
+function storedHeaders(data: Record<string, unknown>): ConnectionHeader[] {
+  if (!Array.isArray(data.headers)) return [];
+  return data.headers
+    .filter((item) => typeof item?.name === 'string' && typeof item?.value === 'string')
+    .map(({ name, value }) => ({ name, value }));
+}
+
+/** The headers to send. Rows that are fully blank are dropped. */
+export function buildHeaders(rows: ReadonlyArray<HeaderRow>): ConnectionHeader[] {
+  return rows
+    .map(({ name, value }) => ({ name: name.trim(), value }))
+    .filter((header) => header.name || header.value);
+}
+
+/** The field error of one header row, or '' when the row is valid or still blank. */
+export function headerRowError(rows: ReadonlyArray<HeaderRow>, index: number): string {
+  const name = rows[index].name.trim();
+  const { value } = rows[index];
+  if (!name && !value) return '';
+  if (!name) return 'Enter a header name.';
+  const lower = name.toLowerCase();
+  if (RESERVED_HEADER_NAMES.includes(lower)) return `${name} is reserved and cannot be set.`;
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) return 'This is not a valid header name.';
+  if (rows.some((row, i) => i < index && row.name.trim().toLowerCase() === lower)) {
+    return `${name} is already in the list.`;
+  }
+  if (isSensitiveHeaderName(name) && !hasHeaderRef(value)) {
+    return 'This name looks sensitive. Pick a variable.';
+  }
+  if (!value) return rows[index].secret ? 'Pick a variable.' : 'Enter a value.';
+  return '';
 }
 
 /** Build trimmed API payload for provider connection create/update, passing captured secret explicitly. */
@@ -138,6 +219,8 @@ export function buildConnectionPayload(
   if (proxyUrl) data.proxyUrl = proxyUrl;
   const secret = secretApiKey.trim();
   if (secret) data.apiKey = secret;
+  const headers = buildHeaders(draft.headers);
+  if (headers.length) data.headers = headers;
 
   return {
     id: draft.id.trim(),

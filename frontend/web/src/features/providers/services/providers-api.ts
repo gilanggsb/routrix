@@ -70,7 +70,8 @@ export async function saveProviderConnection(
       )
     : apiRequest<{ connection: ProviderConnection }>(API_ROUTES.providers, {
         method: 'POST',
-        body: payload
+        body: payload,
+        ...reauthOptions(reauthPassword)
       });
 }
 
@@ -123,14 +124,19 @@ export async function validateProviderConnection(
   });
 }
 
-export async function validateConnectionDraft(payload: {
-  connectionId?: string;
-  baseUrl?: string;
-  apiKey?: string;
-}): Promise<ApiCallResult<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>> {
+export async function validateConnectionDraft(
+  payload: {
+    connectionId?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    headers?: { name: string; value: string }[];
+  },
+  reauthPassword = ''
+): Promise<ApiCallResult<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>> {
   return apiRequest<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>(API_ROUTES.providersValidate, {
     method: 'POST',
-    body: payload
+    body: payload,
+    ...reauthOptions(reauthPassword)
   });
 }
 

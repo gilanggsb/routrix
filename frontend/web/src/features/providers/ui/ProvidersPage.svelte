@@ -241,6 +241,9 @@
       providerOptions={providersState.providerFormOptions}
       saving={providersState.connectionSaving}
       errorMsg={providersState.ui.errorMsg}
+      envVars={providersState.envVars}
+      envLoading={providersState.envLoading}
+      envLoadError={providersState.envLoadError}
       onsubmitConnection={providersState.saveConnection}
       oncancel={providersState.closeConnectionModal}
     />
