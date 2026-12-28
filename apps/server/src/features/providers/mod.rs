@@ -6,6 +6,7 @@ pub(crate) mod legacy_9router;
 pub(crate) mod models_handlers;
 pub(crate) mod node_handlers;
 pub(crate) mod node_repo;
+pub(crate) mod prefix;
 pub(crate) mod repo;
 pub(crate) mod validate_handlers;
 
@@ -25,6 +26,7 @@ pub(crate) use node_handlers::{
     provider_nodes_put_id_route,
 };
 pub(crate) use node_repo::{insert_provider_node_row, insert_provider_node_row_with_data};
+pub(crate) use prefix::provider_prefix_put_route;
 pub(crate) use repo::validate_outbound_urls_in_json;
 pub use repo::{OUTBOUND_URL_KEYS, collect_outbound_url_strings};
 pub(crate) use validate_handlers::{provider_nodes_validate_route, providers_validate_route};

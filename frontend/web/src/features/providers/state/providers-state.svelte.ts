@@ -12,6 +12,7 @@ import {
   envInUseMessage,
   envVarKey,
   extractProviderModelRows,
+  fetchImportableModelsAction,
   importProviderModelsAction,
   providerActionKey,
   reorderConnectionsAction,
@@ -25,6 +26,8 @@ import {
   toggleConnectionActiveAction,
   toggleProviderActiveAction,
   type ConnectionTestResult,
+  type ImportableModel,
+  type ModelMeta,
   type ProviderCardItem,
   type ProviderModelRow,
   type ReauthStep
@@ -32,6 +35,8 @@ import {
 import {
   fetchProviderModelCatalog,
   fetchProvidersAndNodes,
+  saveProviderPrefix,
+  testProviderModel,
   type ProviderConnectionPayload,
   type ProviderNodePayload
 } from '../services/providers-api';
@@ -43,6 +48,8 @@ export class ProvidersState {
   nodes = $state<ProviderNode[]>([]);
   modelAliases = $state<Record<string, string>>({});
   availableModels = $state<string[]>([]);
+  modelMeta = $state<Record<string, ModelMeta>>({});
+  providerPrefixes = $state<Record<string, string>>({});
   loading = $state(true);
   ui = $state(createActionState());
   showAllApiKey = $state(false);
@@ -106,7 +113,9 @@ export class ProvidersState {
       isPending(this.ui, providerActionKey(this.nodeDelete.id, 'delete-node'))
   );
 
-  catalog = $derived(buildProviderCatalog(this.connections, this.nodes));
+  catalog = $derived(
+    buildProviderCatalog(this.connections, this.nodes, this.providerPrefixes)
+  );
   allCards = $derived([...this.catalog.customCards, ...this.catalog.builtinCards]);
   providerFormOptions = $derived(
     this.allCards.map((card) => ({
@@ -133,18 +142,24 @@ export class ProvidersState {
     this.loading = false;
     this.connections = result.connections;
     this.nodes = result.nodes;
-    this.modelAliases = modelsResult.aliases;
-    this.availableModels = modelsResult.models;
+    this.applyModels(modelsResult);
     if (result.error) this.ui.errorMsg = result.error;
     else if (modelsResult.error) this.ui.errorMsg = modelsResult.error;
   };
 
   refreshModels = async (): Promise<void> => {
     const modelsResult = await fetchProviderModelCatalog();
-    this.modelAliases = modelsResult.aliases;
-    this.availableModels = modelsResult.models;
+    // A failed reload keeps the list on screen.
     if (modelsResult.error) this.ui.errorMsg = modelsResult.error;
+    else this.applyModels(modelsResult);
   };
+
+  private applyModels(result: Awaited<ReturnType<typeof fetchProviderModelCatalog>>): void {
+    this.modelAliases = result.aliases;
+    this.availableModels = result.models;
+    this.modelMeta = result.meta;
+    this.providerPrefixes = result.prefixes;
+  }
 
   openAddConnectionModal = (card?: ProviderCardItem | null): void => {
     this.editingConn = null;
@@ -329,13 +344,31 @@ export class ProvidersState {
     await deleteProviderModelAction(this.ui, aliasKey, this.refreshModels);
   };
 
-  importModels = async (
+  fetchImportable = (
     providerId: string,
     connId: string,
     prefix: string,
     rows: ProviderModelRow[]
-  ): Promise<void> => {
-    await importProviderModelsAction(this.ui, providerId, connId, prefix, rows, this.refreshModels);
+  ) => fetchImportableModelsAction(this.ui, providerId, connId, prefix, rows);
+
+  importModels = async (providerId: string, items: ImportableModel[]): Promise<void> => {
+    await importProviderModelsAction(this.ui, providerId, items, this.refreshModels);
+  };
+
+  /** A test without banners, for a run over many models. */
+  probeModel = async (fullModel: string): Promise<boolean> => (await testProviderModel(fullModel)).ok;
+
+  /** Returns why the prefix was refused, or '' when it is saved. */
+  savePrefix = async (providerId: string, prefix: string): Promise<string> => {
+    const res = await saveProviderPrefix(providerId, prefix);
+    if (!res.ok) {
+      return res.status === 400
+        ? 'Use letters, digits, dot, dash or underscore, starting with a letter or digit.'
+        : res.error;
+    }
+    await this.loadAll();
+    this.ui.notice = `Model prefix is now "${res.data.prefix}/".`;
+    return '';
   };
 
   loadEnvVars = async (): Promise<void> => {
@@ -396,7 +429,14 @@ export class ProvidersState {
     if (!this.envDeleting) this.envDelete = null;
   };
 
-  testModel = (fullModel: string) => {
-    return testProviderModelAction(this.ui, fullModel);
+  testModel = async (fullModel: string) => {
+    const outcome = await testProviderModelAction(this.ui, fullModel);
+    // The server stored the result; read it back.
+    const notice = this.ui.notice;
+    const errorMsg = this.ui.errorMsg;
+    await this.refreshModels();
+    this.ui.notice = notice;
+    this.ui.errorMsg = errorMsg || this.ui.errorMsg;
+    return outcome;
   };
 }

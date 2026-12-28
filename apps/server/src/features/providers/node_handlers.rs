@@ -20,6 +20,7 @@ use crate::shared::{
 use super::{
     credential_destination::{lock_destination, node_change_moves_secret},
     handlers::validate_outbound_data_urls,
+    prefix::{data_prefix, prefix_conflict, rename_conflict},
 };
 
 fn provider_node_json(record: ProviderNodeRecord) -> Value {
@@ -72,7 +73,7 @@ async fn upsert_provider_node_request(
     key_provider: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
     value: Value,
-) -> Result<Value, ApiError> {
+) -> Result<Result<Value, Response>, ApiError> {
     let object = value.as_object().ok_or(ApiError::InvalidInput)?;
     let id = match path_id {
         Some(id) => id.to_owned(),
@@ -116,15 +117,38 @@ async fn upsert_provider_node_request(
         write_moves_secret(db, &input.id, Some(&input))
     })
     .await?;
-    db.upsert_provider_node(key_provider, &input)
+    // Only a changed prefix is checked, so older duplicates can still be edited.
+    let old_prefix = db.effective_prefix(&id).await.map_err(map_db_error)?;
+    let new_prefix = data_prefix(&input.data);
+    let changed = new_prefix.filter(|prefix| !prefix.eq_ignore_ascii_case(&old_prefix));
+    if let Some(prefix) = changed
+        && db.prefix_taken(&id, prefix).await.map_err(map_db_error)?
+    {
+        return Ok(Err(prefix_conflict()));
+    }
+    // Saved models move only when this update changes the node's own prefix.
+    let prefix_changed = match db.get_provider_node(&id).await.map_err(map_db_error)? {
+        Some(current) => {
+            let lower = |data: &Value| data_prefix(data).map(str::to_ascii_lowercase);
+            path_id.is_some() && lower(&current.data) != lower(&input.data)
+        }
+        None => false,
+    };
+    let old = [old_prefix.as_str(), id.as_str()];
+    let rename = prefix_changed.then(|| (&old[..], new_prefix.unwrap_or(&id)));
+    if !db
+        .upsert_provider_node_renaming(key_provider, &input, rename)
         .await
-        .map_err(map_db_error)?;
+        .map_err(map_db_error)?
+    {
+        return Ok(Err(rename_conflict()));
+    }
     let saved = db
         .get_provider_node(&id)
         .await
         .map_err(map_db_error)?
         .ok_or(ApiError::NotFound)?;
-    Ok(provider_node_json(saved))
+    Ok(Ok(provider_node_json(saved)))
 }
 
 pub(crate) async fn provider_nodes_get_route(
@@ -172,9 +196,10 @@ pub(crate) async fn provider_nodes_post_route(
             value,
         )
         .await?;
-        Ok::<Response, ApiError>(
-            (StatusCode::CREATED, Json(json!({ "node": node }))).into_response(),
-        )
+        Ok::<Response, ApiError>(match node {
+            Ok(node) => (StatusCode::CREATED, Json(json!({ "node": node }))).into_response(),
+            Err(conflict) => conflict,
+        })
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
@@ -206,7 +231,10 @@ pub(crate) async fn provider_nodes_put_id_route(
             value,
         )
         .await?;
-        Ok::<Response, ApiError>((StatusCode::OK, Json(json!({ "node": node }))).into_response())
+        Ok::<Response, ApiError>(match node {
+            Ok(node) => (StatusCode::OK, Json(json!({ "node": node }))).into_response(),
+            Err(conflict) => conflict,
+        })
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)

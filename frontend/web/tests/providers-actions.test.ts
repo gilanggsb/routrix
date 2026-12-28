@@ -7,6 +7,11 @@ import { API_ROUTES } from '../src/lib/routes.ts';
 import {
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
+  buildProviderCatalog,
+  filterModelRows,
+  lastTestStatus,
+  modelCapabilities,
+  runModelTests,
   connectionDraftFromModel,
   deleteConnectionAction,
   deleteEnvVarAction,
@@ -118,9 +123,16 @@ describe('provider action keys', () => {
       ['provider:openai:test-all']
     );
     assert.deepEqual(
-      await pendingDuringRequest((ui) => importProviderModelsAction(ui, 'openai', 'c1', 'oa', [], done), {
-        data: []
-      }),
+      await pendingDuringRequest(
+        (ui) =>
+          importProviderModelsAction(
+            ui,
+            'openai',
+            [{ modelId: 'm', fullModel: 'oa/m', capabilities: ['chat'] }],
+            done
+          ),
+        {}
+      ),
       ['provider:openai:import']
     );
   });
@@ -392,5 +404,66 @@ describe('test all connections results', () => {
       globalThis.fetch = original;
     }
     assert.deepEqual(results, [['a', true], ['b', false]]);
+  });
+});
+
+describe('models panel', () => {
+  const row = (id: string) => ({
+    id,
+    fullModel: 'oa/' + id,
+    aliasKey: 'oa/' + id,
+    aliasBadge: null,
+    source: 'alias' as const
+  });
+  const meta = (family: string, capabilities: string[]) => ({ family, capabilities, lastTest: null });
+  const rows = [row('gpt-4o'), row('o3'), row('plain')];
+  const known = {
+    'oa/gpt-4o': meta('GPT-4o', ['chat', 'vision']),
+    'oa/o3': meta('o-series', ['chat', 'reasoning', 'vision'])
+  };
+  const ids = (filter: { query?: string; family?: string; capabilities?: string[] }) =>
+    filterModelRows(rows, known, { query: '', family: '', capabilities: [], ...filter }).map((r) => r.id);
+
+  it('needs every picked capability', () => {
+    assert.deepEqual(ids({ capabilities: ['vision'] }), ['gpt-4o', 'o3']);
+    assert.deepEqual(ids({ capabilities: ['vision', 'reasoning'] }), ['o3']);
+    assert.deepEqual(ids({ capabilities: ['chat'], family: 'Other' }), ['plain']);
+    assert.deepEqual(ids({ query: 'GPT' }), ['gpt-4o']);
+  });
+
+  it('shows unknown capabilities as chat only', () => {
+    assert.deepEqual(modelCapabilities(['magic']).map((cap) => cap.id), ['chat']);
+    assert.deepEqual(modelCapabilities(undefined).map((cap) => cap.id), ['chat']);
+  });
+
+  it('runs three tests at a time and starts none after a stop', async () => {
+    const started: string[] = [];
+    const release: Array<() => void> = [];
+    const results: string[] = [];
+    let stopped = false;
+    const run = runModelTests(['a', 'b', 'c', 'd', 'e'], {
+      test: () => new Promise<boolean>((resolve) => release.push(() => resolve(true))),
+      stopped: () => stopped,
+      onStart: (model) => started.push(model),
+      onResult: (model) => results.push(model)
+    });
+    assert.deepEqual(started, ['a', 'b', 'c']);
+    stopped = true;
+    for (const done of release) done();
+    await run;
+    assert.deepEqual(started, ['a', 'b', 'c']);
+    assert.deepEqual(results, ['a', 'b', 'c']);
+  });
+
+  it('describes the last test', () => {
+    const now = Date.parse('2026-12-28T12:00:00Z');
+    assert.equal(lastTestStatus(null, now).text, 'Not tested');
+    assert.equal(lastTestStatus({ ok: true, at: '2026-12-28T11:58:00Z', error: '' }, now).text, 'Passed 2 min ago');
+    assert.equal(lastTestStatus({ ok: false, at: '', error: '404 not found' }, now).text, '404 not found');
+  });
+
+  it('takes a saved prefix for a provider', () => {
+    const catalog = buildProviderCatalog([connection('c1', 1)], [], { openai: 'oa' });
+    assert.equal(catalog.builtinCards.find((card) => card.id === 'openai')?.prefix, 'oa');
   });
 });

@@ -135,14 +135,21 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(showAllBtn).toHaveCount(0);
 
   const providerSecret = 'sk-e2e-upstream-provider-secret';
+  // A tile opens the add drawer on the details step, and Change keeps the typed input.
   await page.locator('[data-provider-card="openai"]').click();
-  await expect(page).toHaveURL(/\/dashboard\/providers\?provider=openai$/);
+  await expect(page.locator('#conn-prefix')).toHaveValue('openai/');
+  await page.locator('#conn-name').fill('Typed first');
+  await page.getByRole('dialog').getByRole('button', { name: 'Change', exact: true }).click();
+  await page.locator('[data-provider-pick="openai"]').click();
+  await expect(page.locator('#conn-name')).toHaveValue('Typed first');
+  await page.getByRole('dialog').getByRole('button', { name: 'Close modal' }).click();
+  await page.goto('/dashboard/providers?provider=openai');
   await page.getByRole('button', { name: 'Add Connection' }).first().click();
 
   // Verify drawer layout: no manual ID input, picked provider, folded Advanced fields, and test button.
   await expect(page.locator('#conn-id')).toHaveCount(0);
   const drawer = page.locator('.rx-modal');
-  await expect(drawer.getByRole('button', { name: 'Change' })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
   await expect(page.locator('#conn-base-url')).toBeHidden();
   await drawer.getByText('Advanced', { exact: true }).click();
   // The drawer slides in, so wait until it rests against the right edge.
@@ -238,12 +245,14 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
 
-  // Available Models card: manual Add + Delete model under provider prefix and Import button availability.
-  await expect(page.getByRole('button', { name: 'Import from /models' })).toBeEnabled();
+  // Models panel: manual add and remove under the provider prefix, and Import availability.
+  await expect(page.getByRole('button', { name: 'Import', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Add ID' }).click();
   await page.locator('#provider-model-input').fill('gpt-4o-mini');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'Add model' }).click();
   const addedModelRow = page.locator('[data-model-row="openai/gpt-4o-mini"]');
-  await expect(addedModelRow).toBeVisible();
+  await expect(addedModelRow).toContainText('Not tested');
+  await expect(addedModelRow.getByTitle('Vision')).toBeVisible();
   await addedModelRow.getByRole('button', { name: 'Remove gpt-4o-mini' }).click();
   await expect(addedModelRow).toHaveCount(0);
 
@@ -261,7 +270,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await nodeCard.click();
   await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Test Node' })).toBeVisible();
-  await expect(page.getByText('prefix: uinode')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Model prefix uinode/, edit' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.locator('#node-base-url').fill('https://missing.invalid/v1');
@@ -288,7 +297,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(dialog.getByRole('alert')).toContainText('password was not accepted');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText('prefix: uinode')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Model prefix uinode/, edit' })).toBeVisible();
   await page.unroute('**/api/provider-nodes/*');
 
   // API Keys: endpoint card, generated key modal (shown once), restrict access picker modal, toggle, and delete.

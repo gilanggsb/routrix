@@ -11,10 +11,11 @@ use serde_json::{Value, json};
 use crate::{
     outbound::OutboundRequest,
     routes,
+    shared::console_log::{LogEntry, console_log},
     shared::http::{
-        ApiError, ProductionState, authenticate_v1_api_key, authorize_mutation, gateway_body_bytes,
-        gateway_request_json, map_db_error, map_outbound_error, req_json_str, request_json,
-        require_json,
+        ApiError, ProductionState, authenticate_v1_api_key, authorize_mutation, format_epoch_utc,
+        gateway_body_bytes, gateway_request_json, map_db_error, map_outbound_error, req_json_str,
+        request_json, require_json,
     },
 };
 
@@ -23,6 +24,9 @@ use super::{
     executor::execute_gateway_chat,
     translate::FormatLabel,
 };
+
+/// Marks a dashboard chat request as a model test.
+const MODEL_TEST_HEADER: &str = "x-routrix-model-test";
 
 pub(crate) async fn production_chat_route(
     State(state): State<ProductionState>,
@@ -101,7 +105,17 @@ pub(crate) async fn production_chat_route(
         )
             .into_response();
     }
-    execute_gateway_chat(
+    // A model test from the providers page keeps its result with the model.
+    let tested = headers
+        .contains_key(MODEL_TEST_HEADER)
+        .then(|| {
+            value
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .flatten();
+    let response = execute_gateway_chat(
         &state,
         &db,
         keys.as_ref(),
@@ -112,7 +126,24 @@ pub(crate) async fn production_chat_route(
         value,
         routes::DASHBOARD_CHAT_COMPLETIONS,
     )
-    .await
+    .await;
+    if let Some(model) = tested {
+        // Only the status is kept: an upstream error body may echo a secret.
+        let status = response.status();
+        let error = (!status.is_success()).then(|| {
+            let reason = status.canonical_reason().unwrap_or("error");
+            format!("{} {}", status.as_u16(), reason.to_ascii_lowercase())
+        });
+        let (_, now) = format_epoch_utc(state.clock.now());
+        if let Err(error) = db.record_model_test(&model, &now, error.as_deref()).await {
+            // The test itself ran; only keeping its result failed.
+            console_log().push_stderr(LogEntry::warn(
+                "gateway",
+                format!("model test result was not saved: {error}"),
+            ));
+        }
+    }
+    response
 }
 
 pub(crate) async fn v1_chat_completions_route(

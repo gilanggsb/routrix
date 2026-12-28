@@ -32,6 +32,7 @@ import {
   formatProviderEntityName,
   hasHeaderRef,
   normalizeProviderModelIds,
+  parseFetchedCapabilities,
   parseFetchedModelIds,
   type ConnectionDraft,
   type ConnectionHeader,
@@ -502,45 +503,75 @@ export function deleteProviderModelAction(
   });
 }
 
-/** Fetch upstream `/models` via backend endpoint and register any new models. */
-export async function importProviderModelsAction(
+/** An upstream model the provider does not have yet. */
+export interface ImportableModel {
+  modelId: string;
+  fullModel: string;
+  capabilities: string[] | undefined;
+}
+
+/** Fetch upstream `/models` and keep the new ones. Null when the fetch failed. */
+export async function fetchImportableModelsAction(
   ui: ActionState,
   providerId: string,
   connectionId: string,
   prefix: string,
-  existingRows: ReadonlyArray<ProviderModelRow>,
-  onSuccess: () => Promise<void>
-) {
-  return runApiAction(
+  existingRows: ReadonlyArray<ProviderModelRow>
+): Promise<{ items: ImportableModel[]; total: number } | null> {
+  const res = await runApiAction(
     ui,
     providerActionKey(providerId, 'import'),
-    async (): Promise<ApiCallResult<string>> => {
+    async (): Promise<ApiCallResult<{ items: ImportableModel[]; total: number }>> => {
       const res = await fetchProviderUpstreamModels(connectionId);
       if (!res.ok) {
         if (res.status === 404 || res.status === 405 || res.status === 501) {
           return {
             ok: false,
             status: 200,
-            error: 'Upstream /models import is not enabled on this server yet. Add models manually below.'
+            error: 'Upstream /models import is not enabled on this server yet. Add models manually.'
           };
         }
         return res;
       }
-
       const fetchedIds = parseFetchedModelIds(res.data);
-      if (fetchedIds.length === 0) {
-        return { ok: true, status: 200, data: 'Upstream /models returned no models.' };
+      const capabilities = parseFetchedCapabilities(res.data);
+      const byFullModel = new Map(
+        fetchedIds.map((id) => [
+          normalizeProviderModelIds(prefix, id).fullModel,
+          capabilities.get(id.toLowerCase())
+        ])
+      );
+      const items = findNewImportedModelIds(existingRows, fetchedIds, prefix).map((item) => ({
+        ...item,
+        capabilities: byFullModel.get(item.fullModel)
+      }));
+      return { ok: true, status: 200, data: { items, total: fetchedIds.length } };
+    },
+    {
+      successNotice: ({ items, total }) => {
+        if (total === 0) return 'Upstream /models returned no models.';
+        return items.length === 0 ? 'All upstream models are already added.' : '';
       }
+    }
+  );
+  return res.ok ? (res.data ?? null) : null;
+}
 
-      const additions = findNewImportedModelIds(existingRows, fetchedIds, prefix);
-      if (additions.length === 0) {
-        return { ok: true, status: 200, data: 'All upstream models are already added.' };
-      }
-
+/** Register the picked upstream models. */
+export async function importProviderModelsAction(
+  ui: ActionState,
+  providerId: string,
+  items: ReadonlyArray<ImportableModel>,
+  onSuccess: () => Promise<void>
+) {
+  return runApiAction(
+    ui,
+    providerActionKey(providerId, 'import'),
+    async (): Promise<ApiCallResult<string>> => {
       let imported = 0;
       let failure = '';
-      for (const item of additions) {
-        const saveRes = await saveProviderModel(item.fullModel);
+      for (const item of items) {
+        const saveRes = await saveProviderModel(item.fullModel, item.capabilities);
         if (!saveRes.ok) {
           failure = formatActionError(saveRes);
           break;

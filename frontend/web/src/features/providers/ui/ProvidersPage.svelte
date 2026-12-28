@@ -123,6 +123,16 @@
     void goto(`${APP_ROUTES.providers}?provider=${encodeURIComponent(id)}`);
   }
 
+  function prefixFor(providerId: string): string {
+    const card = providersState.findCard(providerId);
+    return card ? resolveProviderModelPrefix(card) : providerId;
+  }
+
+  function changePrefix(providerId: string) {
+    providersState.closeConnectionModal();
+    openProvider(providerId);
+  }
+
   function backToGrid() {
     void goto(APP_ROUTES.providers);
   }
@@ -173,9 +183,14 @@
           })}
         onaddModel={(modelInput) => providersState.addModel(selectedPrefix, modelInput, selectedModelRows)}
         ondeleteModel={(aliasKey) => void providersState.deleteModel(aliasKey)}
-        onimportModels={(connId) =>
-          void providersState.importModels(selectedCard.id, connId, selectedPrefix, selectedModelRows)}
+        modelMeta={providersState.modelMeta}
+        onfetchModels={(connId) =>
+          providersState.fetchImportable(selectedCard.id, connId, selectedPrefix, selectedModelRows)}
+        onimportModels={(items) => providersState.importModels(selectedCard.id, items)}
         ontestModel={providersState.testModel}
+        onprobeModel={providersState.probeModel}
+        onrefreshModels={providersState.refreshModels}
+        onsavePrefix={(prefix) => providersState.savePrefix(selectedCard.id, prefix)}
       />
       </div>
     {:else}
@@ -221,7 +236,7 @@
       modelCount={(card) => providersState.modelRowsFor(card).length}
       showAllApiKey={providersState.showAllApiKey}
       onopenProvider={openProvider}
-      onaddConnection={() => providersState.openAddConnectionModal(null)}
+      onaddConnection={(card) => providersState.openAddConnectionModal(card)}
       onaddNode={providersState.openAddNodeModal}
       ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
     />
@@ -255,7 +270,10 @@
           providersState.openAddNodeModal(type);
         }}
       />
-    {:else}
+    {/if}
+    <!-- Stays mounted behind the provider step, so Back and Change keep the typed input. -->
+    {#if providersState.connectionStep === 'details' || providersState.connectionDefaultProvider}
+      <div class="drawer-form-host" hidden={providersState.connectionStep === 'pick'}>
       <ProviderConnectionForm
         editing={providersState.editingConn}
         defaultProvider={providersState.connectionDefaultProvider}
@@ -271,7 +289,10 @@
         onback={providersState.backToProviderPick}
         onsubmitConnection={providersState.saveConnection}
         oncancel={providersState.closeConnectionModal}
+        {prefixFor}
+        onchangePrefix={changePrefix}
       />
+      </div>
     {/if}
   </ModalDialog>
 

@@ -22,7 +22,8 @@
     modelCount: (card: ProviderCardItem) => number;
     showAllApiKey?: boolean;
     onopenProvider: (id: string) => void;
-    onaddConnection: () => void;
+    /** With a card, the drawer opens with that provider picked. */
+    onaddConnection: (card?: ProviderCardItem) => void;
     onaddNode: (nodeType: 'openai-compatible' | 'anthropic-compatible') => void;
     ontoggleShowAllApiKey?: () => void;
   }
@@ -91,10 +92,6 @@
     }
   }
 
-  function openTile(event: MouseEvent, id: string) {
-    event.preventDefault();
-    onopenProvider(id);
-  }
 </script>
 
 {#snippet nodeTiles()}
@@ -137,7 +134,7 @@
         <option value="empty">No connections</option>
       </select>
 
-      <Button size="sm" icon={Plus} onclick={onaddConnection}>Add Connection</Button>
+      <Button size="sm" icon={Plus} onclick={() => onaddConnection()}>Add Connection</Button>
     </div>
   </div>
 {/if}
@@ -194,11 +191,11 @@
     <div class="provider-tiles">
       {#if !nodesOnly}
         {#each availableCards as card (card.id)}
-          <a
+          <Button
+            unstyled
             class="provider-tile"
-            href={`/dashboard/providers?provider=${encodeURIComponent(card.id)}`}
             data-provider-card={card.id}
-            onclick={(event) => openTile(event, card.id)}
+            onclick={() => onaddConnection(card)}
           >
             <ProviderIcon
               providerId={card.iconId}
@@ -208,7 +205,7 @@
             />
             <span class="provider-tile-name">{card.name}</span>
             {#if card.category === 'free-tier'}<small>free tier</small>{/if}
-          </a>
+          </Button>
         {/each}
       {/if}
       {@render nodeTiles()}

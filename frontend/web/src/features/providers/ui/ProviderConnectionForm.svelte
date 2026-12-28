@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Activity, ChevronDown } from '@lucide/svelte';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { ProviderConnection } from '../../../lib/api-client';
   import Button from '../../dashboard/components/Button.svelte';
   import { createActionState, isPending } from '../../dashboard/logic/action-runner';
@@ -47,6 +47,9 @@
       reauthPassword: string
     ) => Promise<ReauthStep | null>;
     oncancel: () => void;
+    prefixFor: (providerId: string) => string;
+    /** Leaves the form for the page where the prefix is edited. */
+    onchangePrefix: (providerId: string) => void;
   }
 
   let {
@@ -67,7 +70,9 @@
     onback,
     pickedCard = null,
     onsubmitConnection,
-    oncancel
+    oncancel,
+    prefixFor,
+    onchangePrefix
   }: Props = $props();
 
   let draft = $state(connectionDraftFromModel(null));
@@ -84,15 +89,32 @@
     if (headersInvalid) advancedOpen = true;
   });
 
+  /** The add draft exists. Another pick then keeps the typed input. */
+  let started = false;
+
   $effect(() => {
-    draft = connectionDraftFromModel(editing, {
-      provider: defaultProvider,
-      baseUrl: defaultBaseUrl
+    const target = editing;
+    const provider = defaultProvider;
+    const baseUrl = defaultBaseUrl;
+    untrack(() => {
+      if (!target && started && provider) {
+        if (provider === draft.provider) return;
+        draft.baseUrl = resolveBaseUrlForProviderChange(
+          draft.provider,
+          provider,
+          draft.baseUrl,
+          optionBaseUrls
+        );
+        draft.provider = provider;
+      } else {
+        draft = connectionDraftFromModel(target, { provider, baseUrl });
+        started = !target;
+      }
+      previousProvider = draft.provider;
+      testUi = createActionState();
+      reauth = null;
+      reauthPassword = '';
     });
-    previousProvider = draft.provider;
-    testUi = createActionState();
-    reauth = null;
-    reauthPassword = '';
   });
 
   let optionBaseUrls = $derived(
@@ -146,6 +168,19 @@
     reauth = await testConnectionDraftAction(testUi, editing, draft, draft.apiKey, password);
   }
 </script>
+
+{#snippet prefixField()}
+  <div class="rx-field">
+    <label for="conn-prefix">Model prefix</label>
+    <input id="conn-prefix" type="text" class="rx-mono" value={`${prefixFor(draft.provider)}/`} readonly />
+    <span class="rx-field-hint">
+      Shared by all connections of this provider.
+      <Button unstyled class="link-btn" disabled={saving} onclick={() => onchangePrefix(draft.provider)}>
+        Change on the provider page
+      </Button>
+    </span>
+  </div>
+{/snippet}
 
 {#snippet baseUrlField()}
   <div class="rx-field">
@@ -204,6 +239,10 @@
     </div>
   {/if}
 
+  {#if !editing}
+    {@render prefixField()}
+  {/if}
+
   <div class="name-order-row">
     <div class="rx-field">
       <label for="conn-name">Name</label>
@@ -224,6 +263,7 @@
         {/each}
       </select>
     </div>
+    {@render prefixField()}
     {@render baseUrlField()}
     {@render apiKeyField()}
     {@render proxyField()}

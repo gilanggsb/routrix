@@ -51,9 +51,9 @@ use crate::{
             provider_env_delete_route, provider_env_get_route, provider_env_post_route,
             provider_env_put_route, provider_nodes_delete_id_route, provider_nodes_get_route,
             provider_nodes_post_route, provider_nodes_put_id_route, provider_nodes_validate_route,
-            providers_delete_id_route, providers_get_id_route, providers_get_route,
-            providers_models_get_id_route, providers_post_route, providers_put_id_route,
-            providers_validate_route,
+            provider_prefix_put_route, providers_delete_id_route, providers_get_id_route,
+            providers_get_route, providers_models_get_id_route, providers_post_route,
+            providers_put_id_route, providers_validate_route,
         },
         proxy_pools::{
             proxy_pools_delete_id_route, proxy_pools_get_id_route, proxy_pools_get_route,
@@ -157,6 +157,10 @@ fn provider_and_pool_routes() -> Router<ProductionState> {
         .route(
             routes::PROVIDER_MODELS_BY_ID,
             get(providers_models_get_id_route),
+        )
+        .route(
+            routes::PROVIDER_PREFIX_BY_ID,
+            put(provider_prefix_put_route),
         )
         .route(
             routes::PROVIDER_ENV,

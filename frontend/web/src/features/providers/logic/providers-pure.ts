@@ -378,7 +378,8 @@ function sortProviderCards(cards: ReadonlyArray<ProviderCardItem>): ProviderCard
 /** Group provider connections and custom nodes into 9router-style Custom + Free Tier + API Key provider cards. */
 export function buildProviderCatalog(
   connections: ReadonlyArray<ProviderConnection>,
-  nodes: ReadonlyArray<ProviderNode>
+  nodes: ReadonlyArray<ProviderNode>,
+  prefixes: Readonly<Record<string, string>> = {}
 ): ProviderCatalog {
   const nodeIds = new Set(nodes.map((node) => node.id));
   const byProvider = new Map<string, ProviderConnection[]>();
@@ -435,7 +436,7 @@ export function buildProviderCatalog(
       iconId: def.iconId,
       color: def.color,
       priority: def.priority,
-      prefix: extractConnectionPrefix(providerConns),
+      prefix: prefixes[def.id] ?? extractConnectionPrefix(providerConns),
       defaultBaseUrl: def.defaultBaseUrl,
       node: null,
       connections: providerConns,
@@ -458,7 +459,7 @@ export function buildProviderCatalog(
       iconId: providerId,
       color: '',
       priority: 999,
-      prefix: extractConnectionPrefix(providerConns),
+      prefix: prefixes[providerId] ?? extractConnectionPrefix(providerConns),
       defaultBaseUrl: typeof firstUrl === 'string' ? firstUrl : 'https://api.openai.com/v1',
       node: null,
       connections: providerConns,
@@ -778,4 +779,124 @@ export function providerHostLabel(
   } catch {
     return url;
   }
+}
+
+export interface ModelLastTest {
+  ok: boolean;
+  at: string;
+  error: string;
+}
+
+/** What the server keeps about one routed model ID. */
+export interface ModelMeta {
+  capabilities: string[];
+  family: string;
+  lastTest: ModelLastTest | null;
+}
+
+export type ModelMetaMap = Readonly<Record<string, ModelMeta>>;
+
+export const MODEL_CAPABILITIES = [
+  { id: 'chat', label: 'Chat' },
+  { id: 'reasoning', label: 'Reasoning' },
+  { id: 'vision', label: 'Vision' },
+  { id: 'audio', label: 'Audio' },
+  { id: 'embedding', label: 'Embedding' }
+] as const;
+
+/** Known capabilities in display order. A model with none is shown as Chat. */
+export function modelCapabilities(capabilities?: ReadonlyArray<string>) {
+  const known = MODEL_CAPABILITIES.filter((item) => capabilities?.includes(item.id));
+  return known.length ? known : [MODEL_CAPABILITIES[0]];
+}
+
+export interface ModelFilter {
+  query: string;
+  /** '' shows every family. */
+  family: string;
+  /** A row must have all of these. */
+  capabilities: ReadonlyArray<string>;
+}
+
+export function filterModelRows(
+  rows: ReadonlyArray<ProviderModelRow>,
+  meta: ModelMetaMap,
+  filter: ModelFilter
+): ProviderModelRow[] {
+  const needle = filter.query.trim().toLowerCase();
+  return rows.filter((row) => {
+    const item = meta[row.fullModel];
+    if (filter.family && (item?.family ?? 'Other') !== filter.family) return false;
+    const owned: string[] = modelCapabilities(item?.capabilities).map((cap) => cap.id);
+    if (!filter.capabilities.every((cap) => owned.includes(cap))) return false;
+    return !needle || row.fullModel.toLowerCase().includes(needle);
+  });
+}
+
+/** Families of the rows with their sizes, by name, "Other" last. */
+export function modelFamilies(
+  rows: ReadonlyArray<ProviderModelRow>,
+  meta: ModelMetaMap
+): Array<{ family: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const family = meta[row.fullModel]?.family ?? 'Other';
+    counts.set(family, (counts.get(family) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([family, count]) => ({ family, count }))
+    .sort(
+      (a, b) =>
+        Number(a.family === 'Other') - Number(b.family === 'Other') ||
+        a.family.localeCompare(b.family)
+    );
+}
+
+export function lastTestStatus(
+  test: ModelLastTest | null | undefined,
+  now: number
+): { tone: 'idle' | 'ok' | 'err'; text: string } {
+  if (!test) return { tone: 'idle', text: 'Not tested' };
+  if (!test.ok) return { tone: 'err', text: test.error || 'Failed' };
+  const minutes = Math.floor((now - Date.parse(test.at)) / 60_000);
+  if (!(minutes >= 1)) return { tone: 'ok', text: 'Passed just now' };
+  if (minutes < 60) return { tone: 'ok', text: `Passed ${minutes} min ago` };
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return { tone: 'ok', text: `Passed ${hours} h ago` };
+  return { tone: 'ok', text: `Passed ${Math.floor(hours / 24)} d ago` };
+}
+
+/** Test the models with a few in flight. After a stop, no further test starts. */
+export async function runModelTests(
+  models: ReadonlyArray<string>,
+  options: {
+    test: (model: string) => Promise<boolean>;
+    stopped: () => boolean;
+    onStart: (model: string) => void;
+    onResult: (model: string, ok: boolean) => void;
+    concurrency?: number;
+  }
+): Promise<void> {
+  let next = 0;
+  async function worker() {
+    while (next < models.length && !options.stopped()) {
+      const model = models[next++];
+      options.onStart(model);
+      options.onResult(model, await options.test(model).catch(() => false));
+    }
+  }
+  await Promise.all(Array.from({ length: options.concurrency ?? 3 }, worker));
+}
+
+/** Capabilities of an upstream `/models` answer, keyed by lowercase model ID. */
+export function parseFetchedCapabilities(payload: unknown): Map<string, string[]> {
+  const list = (payload as { models?: unknown } | null)?.models;
+  const found = new Map<string, string[]>();
+  if (!Array.isArray(list)) return found;
+  for (const item of list) {
+    if (typeof item?.id === 'string' && Array.isArray(item.capabilities)) {
+      found.set(item.id.trim().toLowerCase(), item.capabilities);
+    }
+  }
+  return found;
 }

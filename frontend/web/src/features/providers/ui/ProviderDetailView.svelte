@@ -3,6 +3,7 @@
   import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
   import type {
     ConnectionTestResults,
+    ModelMetaMap,
     ProviderCardItem,
     ProviderModelRow
   } from '../logic/providers-pure';
@@ -14,9 +15,12 @@
     isConnectionLocked,
     isProviderBusy,
     isProviderLocked,
-    providerActionKey
+    providerActionKey,
+    type ImportableModel
   } from '../logic/providers';
-  import AvailableModelsCard from './AvailableModelsCard.svelte';
+  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
+  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import ModelsPanel from './ModelsPanel.svelte';
   import ConnectionRow from './ConnectionRow.svelte';
   import ProviderIcon from './ProviderIcon.svelte';
 
@@ -41,8 +45,13 @@
     ondeleteNode: (id: string) => void;
     onaddModel: (modelInput: string) => Promise<boolean>;
     ondeleteModel: (aliasKey: string) => void;
-    onimportModels: (connectionId: string) => void;
+    modelMeta: ModelMetaMap;
+    onfetchModels: (connectionId: string) => Promise<{ items: ImportableModel[]; total: number } | null>;
+    onimportModels: (items: ImportableModel[]) => Promise<void>;
     ontestModel: (fullModel: string) => Promise<'ok' | 'error'>;
+    onprobeModel: (fullModel: string) => Promise<boolean>;
+    onrefreshModels: () => Promise<void>;
+    onsavePrefix: (prefix: string) => Promise<string>;
   }
 
   let {
@@ -66,9 +75,32 @@
     ondeleteNode,
     onaddModel,
     ondeleteModel,
+    modelMeta,
+    onfetchModels,
     onimportModels,
-    ontestModel
+    ontestModel,
+    onprobeModel,
+    onrefreshModels,
+    onsavePrefix
   }: Props = $props();
+
+  /** The prefix dialog. Null while it is closed. */
+  let prefixDraft = $state<string | null>(null);
+  let prefixError = $state('');
+  let prefixSaving = $state(false);
+
+  function editPrefix() {
+    prefixError = '';
+    prefixDraft = prefix;
+  }
+
+  async function submitPrefix(event: SubmitEvent) {
+    event.preventDefault();
+    prefixSaving = true;
+    prefixError = await onsavePrefix((prefixDraft ?? '').trim());
+    prefixSaving = false;
+    if (!prefixError) prefixDraft = null;
+  }
 
   let selectedIds: string[] = $state([]);
 
@@ -114,6 +146,16 @@
         custom={card.kind === 'custom'}
       />
       <h2 class="detail-title" title={card.name}>{card.name}</h2>
+      <Button
+        unstyled
+        class="prefix-btn rx-mono"
+        label={`Model prefix ${prefix}/, edit`}
+        disabled={locked}
+        onclick={editPrefix}
+      >
+        <span>{prefix}/</span>
+        <Pencil size={12} aria-hidden="true" />
+      </Button>
     </div>
     <div class="node-actions">
       {#if card.connections.length > 0}
@@ -247,16 +289,48 @@
     </div>
   </section>
 
-  <!-- Card 3: Available Models -->
-  <AvailableModelsCard
-    {card}
-    {prefix}
-    {modelRows}
-    connections={card.connections}
-    {ui}
-    {onaddModel}
-    {ondeleteModel}
-    {onimportModels}
-    {ontestModel}
-  />
+  {#key card.id}
+    <ModelsPanel
+      {card}
+      {modelRows}
+      {modelMeta}
+      {ui}
+      {onaddModel}
+      {ondeleteModel}
+      {onfetchModels}
+      {onimportModels}
+      {ontestModel}
+      {onprobeModel}
+      {onrefreshModels}
+    />
+  {/key}
+
+  <ModalDialog
+    open={prefixDraft !== null}
+    title="Model prefix"
+    onclose={() => (prefixDraft = null)}
+    closeDisabled={prefixSaving}
+  >
+    <form class="rx-form-grid" onsubmit={submitPrefix}>
+      <div class="rx-field span-all">
+        <label for="provider-prefix">Prefix</label>
+        <input id="provider-prefix" type="text" class="rx-mono" bind:value={prefixDraft} required />
+        <span class="rx-field-hint">
+          Shared by all connections of {card.name}. Saved models are renamed; combos and API key
+          restrictions keep the old names.
+        </span>
+      </div>
+      {#if prefixError}
+        <div class="span-all"><StatusBanner errorMsg={prefixError} /></div>
+      {/if}
+      <div class="rx-actions rx-modal-actions span-all">
+        <div class="rx-modal-actions-right">
+          <Button variant="secondary" disabled={prefixSaving} onclick={() => (prefixDraft = null)}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={prefixSaving}>Save prefix</Button>
+        </div>
+      </div>
+    </form>
+  </ModalDialog>
 </div>
