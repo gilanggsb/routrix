@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { Bot, CheckCircle2, Download, FlaskConical, LoaderCircle, Plus, Trash2, XCircle } from '@lucide/svelte';
+  import { Bot, CheckCircle2, Download, FlaskConical, Plus, Trash2, XCircle } from '@lucide/svelte';
   import type { ProviderConnection } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
+  import { isProviderLocked, providerActionKey } from '../logic/providers';
   import type { ProviderCardItem, ProviderModelRow } from '../logic/providers-pure';
 
   interface Props {
@@ -9,7 +12,7 @@
     prefix: string;
     modelRows: ProviderModelRow[];
     connections: ProviderConnection[];
-    busy: boolean;
+    ui: ActionState;
     onaddModel: (modelInput: string) => Promise<boolean>;
     ondeleteModel: (aliasKey: string) => void;
     onimportModels: (connectionId: string) => void;
@@ -21,7 +24,7 @@
     prefix,
     modelRows,
     connections,
-    busy,
+    ui,
     onaddModel,
     ondeleteModel,
     onimportModels,
@@ -29,27 +32,25 @@
   }: Props = $props();
 
   let newModelInput = $state('');
-  let testingModel: string | null = $state(null);
   let testStatuses: Record<string, 'ok' | 'error'> = $state({});
 
   let activeConnection = $derived(connections.find((c) => c.isActive) ?? null);
+  // Import and delete lock the provider; a model test only locks its own row.
+  let locked = $derived(isProviderLocked(ui, card.id));
+  let adding = $derived(isPending(ui, 'add:model'));
+  let importing = $derived(isPending(ui, providerActionKey(card.id, 'import')));
 
   async function handleAddSubmit(event: SubmitEvent) {
     event.preventDefault();
-    if (!newModelInput.trim() || busy) return;
+    if (!newModelInput.trim() || locked || adding) return;
     const ok = await onaddModel(newModelInput);
     if (ok) newModelInput = '';
   }
 
   async function handleTest(fullModel: string) {
-    if (testingModel || busy) return;
-    testingModel = fullModel;
-    try {
-      const outcome = await ontestModel(fullModel);
-      testStatuses = { ...testStatuses, [fullModel]: outcome };
-    } finally {
-      testingModel = null;
-    }
+    if (isPending(ui, `test:model:${fullModel}`) || !activeConnection) return;
+    const outcome = await ontestModel(fullModel);
+    testStatuses = { ...testStatuses, [fullModel]: outcome };
   }
 </script>
 
@@ -78,23 +79,25 @@
       />
     </div>
     <div class="models-input-buttons">
-      <button
+      <Button
         type="submit"
-        class="rx-btn small"
-        disabled={!newModelInput.trim() || busy}
+        size="sm"
+        icon={Plus}
+        loading={adding}
+        disabled={!newModelInput.trim() || locked}
       >
-        <Plus size={15} />
-        <span>Add</span>
-      </button>
-      <button
-        type="button"
-        class="rx-btn secondary small"
-        disabled={!activeConnection || busy}
+        Add
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={Download}
+        loading={importing}
+        disabled={!activeConnection || locked}
         onclick={() => activeConnection && onimportModels(activeConnection.id)}
       >
-        <Download size={15} />
-        <span>Import from /models</span>
-      </button>
+        Import from /models
+      </Button>
     </div>
   </form>
 
@@ -108,7 +111,8 @@
     <div class="model-rows-list">
       {#each modelRows as row (row.fullModel)}
         {@const status = testStatuses[row.fullModel]}
-        {@const isTesting = testingModel === row.fullModel}
+        {@const isTesting = isPending(ui, `test:model:${row.fullModel}`)}
+        {@const isDeleting = row.aliasKey ? isPending(ui, `delete:model:${row.aliasKey}`) : false}
         <div
           class="model-row"
           class:status-ok={status === 'ok'}
@@ -140,36 +144,30 @@
                   title="Copy routed model ID"
                   ariaLabel={`Copy ${row.fullModel}`}
                 />
-                <button
-                  type="button"
-                  class="rx-icon-btn small"
-                  title={isTesting ? `Testing ${row.fullModel}...` : 'Test model'}
-                  aria-label={isTesting ? `Testing ${row.fullModel}` : `Test ${row.fullModel}`}
-                  aria-busy={isTesting}
-                  disabled={busy || testingModel !== null || !activeConnection}
+                <Button
+                  iconOnly
+                  size="sm"
+                  icon={FlaskConical}
+                  loading={isTesting}
+                  label={isTesting ? `Testing ${row.fullModel}` : `Test ${row.fullModel}`}
+                  disabled={!activeConnection}
                   onclick={() => void handleTest(row.fullModel)}
-                >
-                  {#if isTesting}
-                    <LoaderCircle size={14} class="rx-spin" aria-hidden="true" />
-                  {:else}
-                    <FlaskConical size={14} aria-hidden="true" />
-                  {/if}
-                </button>
+                />
               </div>
             </div>
           </div>
 
           <div class="model-row-actions">
             {#if row.aliasKey}
-              <button
-                type="button"
-                class="rx-btn danger small"
-                aria-label={`Remove ${row.id}`}
-                disabled={busy}
+              <Button
+                variant="danger"
+                size="sm"
+                icon={Trash2}
+                loading={isDeleting}
+                label={`Remove ${row.id}`}
+                disabled={locked}
                 onclick={() => row.aliasKey && ondeleteModel(row.aliasKey)}
-              >
-                <Trash2 size={14} />
-              </button>
+              />
             {:else}
               <span class="rx-badge">Imported</span>
             {/if}

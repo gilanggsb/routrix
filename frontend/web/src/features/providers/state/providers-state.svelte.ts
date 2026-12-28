@@ -1,14 +1,16 @@
 import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
-import { createActionState } from '../../dashboard/logic/action-runner';
+import { createActionState, isPending } from '../../dashboard/logic/action-runner';
 import {
   addProviderModelAction,
   buildProviderCatalog,
+  connectionKey,
   deleteConnectionAction,
   deleteNodeAction,
   deleteProviderModelAction,
   deleteSelectedConnectionsAction,
   extractProviderModelRows,
   importProviderModelsAction,
+  providerActionKey,
   reorderConnectionsAction,
   saveConnectionAction,
   saveNodeAction,
@@ -58,6 +60,24 @@ export class ProvidersState {
   /** A node delete that waits for the dashboard password. */
   nodeDelete = $state<{ id: string; name?: string; onDeleted?: () => void; step: ReauthStep } | null>(
     null
+  );
+
+  /** The open connection form is saving. Locks the dialog close. */
+  connectionSaving = $derived(
+    isPending(this.ui, connectionKey(this.editingConn?.id ?? null))
+  );
+
+  /** The open node form is saving. Locks the dialog close. */
+  nodeSaving = $derived(
+    this.editingNode
+      ? isPending(this.ui, providerActionKey(this.editingNode.id, 'save-node'))
+      : isPending(this.ui, 'node:new')
+  );
+
+  /** The password step of a node delete is running. Locks the dialog close. */
+  nodeDeleting = $derived(
+    this.nodeDelete !== null &&
+      isPending(this.ui, providerActionKey(this.nodeDelete.id, 'delete-node'))
   );
 
   catalog = $derived(buildProviderCatalog(this.connections, this.nodes));
@@ -173,24 +193,28 @@ export class ProvidersState {
     );
   };
 
-  deleteSelectedConnections = async (ids: string[]): Promise<void> => {
-    await deleteSelectedConnectionsAction(this.ui, ids, this.loadAll);
+  deleteSelectedConnections = async (providerId: string, ids: string[]): Promise<void> => {
+    await deleteSelectedConnectionsAction(this.ui, providerId, ids, this.loadAll);
   };
 
   reorderConnection = async (
+    providerId: string,
     connections: ProviderConnection[],
     id: string,
     dir: 'up' | 'down'
   ): Promise<void> => {
-    await reorderConnectionsAction(this.ui, connections, id, dir, this.loadAll);
+    await reorderConnectionsAction(this.ui, providerId, connections, id, dir, this.loadAll);
   };
 
   testConnection = async (id: string, name?: string): Promise<void> => {
     await testConnectionAction(this.ui, id, name);
   };
 
-  testAllConnections = async (connections: ProviderConnection[]): Promise<void> => {
-    await testAllConnectionsAction(this.ui, connections);
+  testAllConnections = async (
+    providerId: string,
+    connections: ProviderConnection[]
+  ): Promise<void> => {
+    await testAllConnectionsAction(this.ui, providerId, connections);
   };
 
   toggleConnectionActive = async (conn: ProviderConnection, next: boolean): Promise<void> => {
@@ -198,7 +222,7 @@ export class ProvidersState {
   };
 
   toggleProviderActive = async (card: ProviderCardItem, next: boolean): Promise<void> => {
-    await toggleProviderActiveAction(this.ui, card.connections, next, this.loadAll);
+    await toggleProviderActiveAction(this.ui, card.id, card.connections, next, this.loadAll);
   };
 
   saveNode = (payload: ProviderNodePayload, reauthPassword: string): Promise<ReauthStep | null> => {
@@ -247,7 +271,7 @@ export class ProvidersState {
   };
 
   cancelNodeDelete = (): void => {
-    if (!this.ui.busy) this.nodeDelete = null;
+    if (!this.nodeDeleting) this.nodeDelete = null;
   };
 
   addModel = (prefix: string, modelInput: string, rows: ProviderModelRow[]) => {
@@ -259,11 +283,12 @@ export class ProvidersState {
   };
 
   importModels = async (
+    providerId: string,
     connId: string,
     prefix: string,
     rows: ProviderModelRow[]
   ): Promise<void> => {
-    await importProviderModelsAction(this.ui, connId, prefix, rows, this.refreshModels);
+    await importProviderModelsAction(this.ui, providerId, connId, prefix, rows, this.refreshModels);
   };
 
   testModel = (fullModel: string) => {

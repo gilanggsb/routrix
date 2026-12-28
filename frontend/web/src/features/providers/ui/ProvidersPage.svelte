@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { APP_ROUTES } from '../../../lib/routes';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
@@ -109,7 +110,7 @@
         card={selectedCard}
         prefix={selectedPrefix}
         modelRows={selectedModelRows}
-        busy={providersState.ui.busy}
+        ui={providersState.ui}
         onback={backToGrid}
         onaddConnection={() => providersState.openAddConnectionModal(selectedCard)}
         oneditConnection={providersState.openEditConnectionModal}
@@ -118,15 +119,16 @@
             id,
             selectedCard.connections.find((conn) => conn.id === id)?.name
           )}
-        ondeleteSelectedConnections={(ids) => void providersState.deleteSelectedConnections(ids)}
+        ondeleteSelectedConnections={(ids) =>
+          void providersState.deleteSelectedConnections(selectedCard.id, ids)}
         onreorderConnection={(id, dir) =>
-          void providersState.reorderConnection(selectedCard.connections, id, dir)}
+          void providersState.reorderConnection(selectedCard.id, selectedCard.connections, id, dir)}
         ontestConnection={(id) =>
           void providersState.testConnection(
             id,
             selectedCard.connections.find((conn) => conn.id === id)?.name
           )}
-        ontestAllConnections={() => void providersState.testAllConnections(selectedCard.connections)}
+        ontestAllConnections={() => void providersState.testAllConnections(selectedCard.id, selectedCard.connections)}
         ontoggleConnection={(conn, next) => void providersState.toggleConnectionActive(conn, next)}
         oneditNode={providersState.openEditNodeModal}
         ontestNode={(id) => void providersState.testNode(id, selectedCard.node?.name)}
@@ -137,7 +139,7 @@
         onaddModel={(modelInput) => providersState.addModel(selectedPrefix, modelInput, selectedModelRows)}
         ondeleteModel={(aliasKey) => void providersState.deleteModel(aliasKey)}
         onimportModels={(connId) =>
-          void providersState.importModels(connId, selectedPrefix, selectedModelRows)}
+          void providersState.importModels(selectedCard.id, connId, selectedPrefix, selectedModelRows)}
         ontestModel={providersState.testModel}
       />
       </div>
@@ -145,7 +147,7 @@
       <section class="rx-card empty-connections">
         <p class="empty-title">Provider "{selectedProviderId}" not found</p>
         <p class="rx-muted">It may have been deleted or not configured yet.</p>
-        <button type="button" class="rx-btn small" onclick={backToGrid}>Back to Providers</button>
+        <Button size="sm" onclick={backToGrid}>Back to Providers</Button>
       </section>
     {/if}
   {:else}
@@ -153,7 +155,7 @@
     <ProvidersCatalogView
       catalog={providersState.catalog}
       loading={providersState.loading}
-      busy={providersState.ui.busy}
+      ui={providersState.ui}
       showAllApiKey={providersState.showAllApiKey}
       onopenProvider={openProvider}
       onaddConnection={() => providersState.openAddConnectionModal(null)}
@@ -170,13 +172,14 @@
       ? `Edit Connection (${providersState.editingConn.name})`
       : 'Add Provider Connection'}
     onclose={providersState.closeConnectionModal}
+    closeDisabled={providersState.connectionSaving}
   >
     <ProviderConnectionForm
       editing={providersState.editingConn}
       defaultProvider={providersState.connectionDefaultProvider}
       defaultBaseUrl={providersState.connectionDefaultBaseUrl}
       providerOptions={providersState.providerFormOptions}
-      busy={providersState.ui.busy}
+      saving={providersState.connectionSaving}
       errorMsg={providersState.ui.errorMsg}
       onsubmitConnection={providersState.saveConnection}
       oncancel={providersState.closeConnectionModal}
@@ -187,11 +190,12 @@
     open={providersState.showNodeModal}
     title={providersState.editingNode ? `Edit Node (${providersState.editingNode.name})` : 'Add Provider Node'}
     onclose={providersState.closeNodeModal}
+    closeDisabled={providersState.nodeSaving}
   >
     <ProviderNodeForm
       editing={providersState.editingNode}
       defaultType={providersState.defaultNodeType}
-      busy={providersState.ui.busy}
+      saving={providersState.nodeSaving}
       errorMsg={providersState.ui.errorMsg}
       onsubmitNode={providersState.saveNode}
       oncancel={providersState.closeNodeModal}
@@ -202,6 +206,7 @@
     open={providersState.nodeDelete !== null}
     title="Delete Provider Node"
     onclose={cancelNodeDelete}
+    closeDisabled={providersState.nodeDeleting}
   >
     {#if providersState.nodeDelete}
       <form class="rx-form-grid" onsubmit={submitNodeDelete}>
@@ -210,22 +215,17 @@
             bind:value={deletePassword}
             reason={providersState.nodeDelete.step.reason}
             error={providersState.nodeDelete.step.error}
-            disabled={providersState.ui.busy}
+            disabled={providersState.nodeDeleting}
           />
         </div>
         <div class="rx-actions rx-modal-actions span-all">
           <div class="rx-modal-actions-right">
-            <button
-              class="rx-btn secondary"
-              type="button"
-              disabled={providersState.ui.busy}
-              onclick={cancelNodeDelete}
-            >
+            <Button variant="secondary" disabled={providersState.nodeDeleting} onclick={cancelNodeDelete}>
               Cancel
-            </button>
-            <button class="rx-btn danger" type="submit" disabled={providersState.ui.busy}>
+            </Button>
+            <Button variant="danger" type="submit" loading={providersState.nodeDeleting}>
               Delete Node
-            </button>
+            </Button>
           </div>
         </div>
       </form>

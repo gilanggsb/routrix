@@ -1,11 +1,14 @@
 <script lang="ts">
   import { Trash2 } from '@lucide/svelte';
+  import Button from './Button.svelte';
 
   interface Props {
     selectedCount: number;
     allSelected: boolean;
     label: string;
     busy?: boolean;
+    /** The delete action runs. Shows a spinner on the delete button. */
+    deleting?: boolean;
     ontoggleAll: (checked: boolean) => void;
     ondeleteSelected: () => void;
   }
@@ -15,6 +18,7 @@
     allSelected,
     label,
     busy = false,
+    deleting = false,
     ontoggleAll,
     ondeleteSelected
   }: Props = $props();
@@ -32,16 +36,15 @@
   </label>
 
   {#if selectedCount > 0}
-    <button
-      type="button"
-      class="rx-btn danger small"
+    <Button
+      variant="danger"
+      size="sm"
+      icon={Trash2}
+      loading={deleting}
       disabled={busy}
       onclick={ondeleteSelected}
     >
-      <Trash2 size={14} />
-      <span>
-        {allSelected ? `Delete All (${selectedCount})` : `Delete Selected (${selectedCount})`}
-      </span>
-    </button>
+      {allSelected ? `Delete All (${selectedCount})` : `Delete Selected (${selectedCount})`}
+    </Button>
   {/if}
 </div>

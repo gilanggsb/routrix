@@ -3,6 +3,14 @@
   import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
   import type { ProviderCardItem, ProviderModelRow } from '../logic/providers-pure';
   import BulkSelectBar from '../../dashboard/components/BulkSelectBar.svelte';
+  import Button from '../../dashboard/components/Button.svelte';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
+  import {
+    isConnectionLocked,
+    isProviderBusy,
+    isProviderLocked,
+    providerActionKey
+  } from '../logic/providers';
   import AvailableModelsCard from './AvailableModelsCard.svelte';
   import ConnectionRow from './ConnectionRow.svelte';
   import ProviderIcon from './ProviderIcon.svelte';
@@ -11,7 +19,7 @@
     card: ProviderCardItem;
     prefix: string;
     modelRows: ProviderModelRow[];
-    busy: boolean;
+    ui: ActionState;
     onback: () => void;
     onaddConnection: () => void;
     oneditConnection: (item: ProviderConnection) => void;
@@ -34,7 +42,7 @@
     card,
     prefix,
     modelRows,
-    busy,
+    ui,
     onback,
     onaddConnection,
     oneditConnection,
@@ -54,6 +62,10 @@
   }: Props = $props();
 
   let selectedIds: string[] = $state([]);
+
+  // A provider action locks the node and model controls. A connection action also holds back provider-wide ones.
+  let locked = $derived(isProviderLocked(ui, card.id));
+  let providerBusy = $derived(isProviderBusy(ui, card.id, card.connections));
 
   let activeSelectedIds = $derived(
     selectedIds.filter((id) => card.connections.some((conn) => conn.id === id))
@@ -77,10 +89,9 @@
 
 <div class="provider-detail">
   <div class="detail-topbar">
-    <button type="button" class="rx-btn secondary small" onclick={onback}>
-      <ArrowLeft size={15} />
-      <span>Back to Providers</span>
-    </button>
+    <Button variant="secondary" size="sm" icon={ArrowLeft} onclick={onback}>
+      Back to Providers
+    </Button>
   </div>
 
   <div class="detail-hero">
@@ -121,39 +132,38 @@
       </div>
 
       <div class="node-actions">
-        <button type="button" class="rx-btn small" disabled={busy} onclick={onaddConnection}>
-          <Plus size={15} />
-          <span>Add Connection</span>
-        </button>
+        <Button size="sm" icon={Plus} disabled={locked} onclick={onaddConnection}>
+          Add Connection
+        </Button>
         {#if card.node}
           {@const node = card.node}
-          <button
-            type="button"
-            class="rx-btn secondary small"
-            disabled={busy}
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Activity}
+            disabled={locked}
             onclick={() => ontestNode(node.id)}
           >
-            <Activity size={14} />
-            <span>Test Node</span>
-          </button>
-          <button
-            type="button"
-            class="rx-btn secondary small"
-            disabled={busy}
+            Test Node
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Pencil}
+            disabled={locked}
             onclick={() => oneditNode(node)}
           >
-            <Pencil size={14} />
-            <span>Edit</span>
-          </button>
-          <button
-            type="button"
-            class="rx-btn danger small"
-            disabled={busy}
+            Edit
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            icon={Trash2}
+            disabled={locked}
             onclick={() => ondeleteNode(node.id)}
           >
-            <Trash2 size={14} />
-            <span>Delete</span>
-          </button>
+            Delete
+          </Button>
         {/if}
       </div>
     </div>
@@ -168,15 +178,16 @@
         <span class="rx-badge">{card.connections.length}</span>
       </div>
       {#if card.connections.length > 0}
-        <button
-          type="button"
-          class="rx-btn secondary small"
-          disabled={busy}
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={RefreshCw}
+          loading={isPending(ui, providerActionKey(card.id, 'test-all'))}
+          disabled={providerBusy}
           onclick={ontestAllConnections}
         >
-          <RefreshCw size={14} />
-          <span>Test One-by-One</span>
-        </button>
+          Test One-by-One
+        </Button>
       {/if}
     </div>
 
@@ -187,17 +198,17 @@
         </div>
         <p class="empty-title">No connections configured for {card.name}</p>
         <p class="rx-muted">Add an encrypted API key or endpoint connection to route requests through this provider.</p>
-        <button type="button" class="rx-btn small" disabled={busy} onclick={onaddConnection}>
-          <Plus size={15} />
-          <span>Add Connection</span>
-        </button>
+        <Button size="sm" icon={Plus} disabled={locked} onclick={onaddConnection}>
+          Add Connection
+        </Button>
       </div>
     {:else}
       <BulkSelectBar
         selectedCount={activeSelectedIds.length}
         {allSelected}
         label="Select All"
-        {busy}
+        busy={providerBusy}
+        deleting={isPending(ui, providerActionKey(card.id, 'bulk-delete'))}
         ontoggleAll={toggleSelectAll}
         ondeleteSelected={() => {
           const toDelete = [...activeSelectedIds];
@@ -210,7 +221,8 @@
         {#each card.connections as conn, idx (conn.id)}
           <ConnectionRow
             connection={conn}
-            {busy}
+            locked={isConnectionLocked(ui, card.id, conn.id)}
+            {providerBusy}
             selected={activeSelectedIds.includes(conn.id)}
             isFirst={idx === 0}
             isLast={idx === card.connections.length - 1}
@@ -234,7 +246,7 @@
     {prefix}
     {modelRows}
     connections={card.connections}
-    {busy}
+    {ui}
     {onaddModel}
     {ondeleteModel}
     {onimportModels}

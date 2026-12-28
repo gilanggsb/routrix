@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ProviderNode } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import type { ReauthStep } from '../logic/providers';
   import { buildNodePayload, nodeDraftFromModel } from '../logic/providers-pure';
@@ -9,7 +10,8 @@
   interface Props {
     editing: ProviderNode | null;
     defaultType?: 'openai-compatible' | 'anthropic-compatible';
-    busy: boolean;
+    /** The save request runs. Locks the form and the dialog close. */
+    saving: boolean;
     errorMsg: string;
     onsubmitNode: (
       payload: ProviderNodePayload,
@@ -23,7 +25,7 @@
   let {
     editing,
     defaultType = 'openai-compatible',
-    busy,
+    saving,
     errorMsg,
     onsubmitNode,
     oncancel
@@ -82,7 +84,7 @@
         bind:value={reauthPassword}
         reason={reauth.reason}
         error={reauth.error}
-        disabled={busy}
+        disabled={saving}
       />
     </div>
   {/if}
@@ -93,9 +95,9 @@
   {/if}
 
   <div class="rx-actions span-all">
-    <button class="rx-btn" type="submit" disabled={busy}>
+    <Button type="submit" loading={saving}>
       {editing ? 'Save Node' : 'Create Node'}
-    </button>
-    <button class="rx-btn secondary" type="button" onclick={oncancel}>Cancel</button>
+    </Button>
+    <Button variant="secondary" disabled={saving} onclick={oncancel}>Cancel</Button>
   </div>
 </form>

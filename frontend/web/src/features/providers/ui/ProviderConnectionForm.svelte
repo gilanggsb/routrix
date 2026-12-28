@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Activity } from '@lucide/svelte';
   import type { ProviderConnection } from '../../../lib/api-client';
-  import { createActionState } from '../../dashboard/logic/action-runner';
+  import Button from '../../dashboard/components/Button.svelte';
+  import { createActionState, isPending } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { testConnectionDraftAction, type ReauthStep } from '../logic/providers';
   import {
@@ -24,7 +25,8 @@
     defaultProvider?: string;
     defaultBaseUrl?: string;
     providerOptions?: ReadonlyArray<ProviderOption>;
-    busy: boolean;
+    /** The save request runs. Locks the form and the dialog close. */
+    saving: boolean;
     errorMsg: string;
     onsubmitConnection: (
       payload: ProviderConnectionPayload,
@@ -42,7 +44,7 @@
       label: d.name,
       defaultBaseUrl: d.defaultBaseUrl
     })),
-    busy,
+    saving,
     errorMsg,
     onsubmitConnection,
     oncancel
@@ -51,6 +53,7 @@
   let draft = $state(connectionDraftFromModel(null));
   let previousProvider = $state('openai');
   let testUi = $state(createActionState());
+  let testing = $derived(isPending(testUi, 'test:draft'));
   let reauth = $state<ReauthStep | null>(null);
   let reauthPassword = $state('');
 
@@ -151,7 +154,7 @@
         bind:value={reauthPassword}
         reason={reauth.reason}
         error={reauth.error}
-        disabled={busy}
+        disabled={saving}
       />
     </div>
   {/if}
@@ -169,20 +172,21 @@
   {/if}
 
   <div class="rx-actions rx-modal-actions span-all">
-    <button
-      class="rx-btn secondary"
-      type="button"
-      disabled={busy || testUi.busy}
+    <Button
+      variant="secondary"
+      icon={Activity}
+      loading={testing}
+      loadingLabel="Testing…"
+      disabled={saving}
       onclick={() => void handleTestConnection()}
     >
-      <Activity size={15} />
-      <span>{testUi.busy ? 'Testing…' : 'Test Connection'}</span>
-    </button>
+      Test Connection
+    </Button>
     <div class="rx-modal-actions-right">
-      <button class="rx-btn secondary" type="button" onclick={oncancel}>Cancel</button>
-      <button class="rx-btn" type="submit" disabled={busy || testUi.busy}>
+      <Button variant="secondary" disabled={saving} onclick={oncancel}>Cancel</Button>
+      <Button type="submit" loading={saving} disabled={testing}>
         {editing ? 'Save Connection' : 'Create Connection'}
-      </button>
+      </Button>
     </div>
   </div>
 </form>

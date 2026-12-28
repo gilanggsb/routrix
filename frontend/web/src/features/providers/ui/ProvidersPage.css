@@ -402,7 +402,7 @@
   flex-shrink: 0;
 }
 
-.providers-page .conn-reorder-btn {
+.providers-page .conn-reorder-btn.rx-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -416,12 +416,12 @@
   cursor: pointer;
 }
 
-.providers-page .conn-reorder-btn:hover:not(:disabled) {
+.providers-page .conn-reorder-btn.rx-icon-btn:hover:not(:disabled) {
   color: var(--rx-accent);
   background: rgba(120, 212, 255, 0.12);
 }
 
-.providers-page .conn-reorder-btn:disabled {
+.providers-page .conn-reorder-btn.rx-icon-btn:disabled {
   opacity: 0.3;
   cursor: default;
 }
