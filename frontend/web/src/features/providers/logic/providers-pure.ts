@@ -767,6 +767,15 @@ export function providerProblem(
   return errors ? { tone: 'err', text: `${errors} error${errors === 1 ? '' : 's'}` } : null;
 }
 
+/** The status of a provider list row with no problem. */
+export function providerHealth(
+  card: Pick<ProviderCardItem, 'connections'>,
+  results: ConnectionTestResults
+): 'Healthy' | 'Not tested' {
+  const passed = card.connections.some((conn) => conn.isActive && results[conn.id]?.ok);
+  return passed ? 'Healthy' : 'Not tested';
+}
+
 /** The second line of a provider list row. */
 export function providerHostLabel(
   card: Pick<ProviderCardItem, 'kind' | 'prefix' | 'defaultBaseUrl' | 'connections'>

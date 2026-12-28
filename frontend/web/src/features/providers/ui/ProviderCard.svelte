@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronRight, CircleAlert } from '@lucide/svelte';
   import {
+    providerHealth,
     providerHostLabel,
     providerProblem,
     type ConnectionTestResults,
@@ -51,6 +52,8 @@
         <CircleAlert size={12} aria-hidden="true" />
         {problem.text}
       </span>
+    {:else}
+      <span class="provider-row-health">{providerHealth(card, testResults)}</span>
     {/if}
   </span>
   <span class="provider-row-models">{modelCount} model{modelCount === 1 ? '' : 's'}</span>

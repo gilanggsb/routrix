@@ -14,7 +14,9 @@
   let { cards, onpick, onaddNode }: Props = $props();
 
   let query = $state('');
-  let matches = $derived(filterProviderCards(cards, query, 'all'));
+  // The "Not in the list?" tile already covers the generic OpenAI compatible entry.
+  let pickable = $derived(cards.filter((card) => card.id !== 'openai-compatible'));
+  let matches = $derived(filterProviderCards(pickable, query, 'all'));
 
   function note(card: ProviderCardItem): string {
     if (card.stats.totalCount > 0) return `${card.stats.totalCount} connected`;
@@ -25,7 +27,7 @@
 <div class="picker">
   <SearchInput
     bind:value={query}
-    placeholder={`Search ${cards.length} providers`}
+    placeholder={`Search ${pickable.length} providers`}
     ariaLabel="Search providers to add"
   />
 
@@ -44,7 +46,7 @@
           color={card.color}
           custom={card.kind === 'custom'}
         />
-        <span class="provider-tile-name">{card.name}</span>
+        <span class="provider-tile-name" title={card.name}>{card.name}</span>
         {#if note(card)}<small>{note(card)}</small>{/if}
       </Button>
     {:else}

@@ -203,7 +203,7 @@
               shortCode={card.shortCode}
               color={card.color}
             />
-            <span class="provider-tile-name">{card.name}</span>
+            <span class="provider-tile-name" title={card.name}>{card.name}</span>
             {#if card.category === 'free-tier'}<small>free tier</small>{/if}
           </Button>
         {/each}

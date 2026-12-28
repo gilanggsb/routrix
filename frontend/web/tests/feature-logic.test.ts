@@ -119,7 +119,8 @@ import {
   connectionMeta,
   connectionStatus,
   providerHostLabel,
-  providerProblem
+  providerProblem,
+  providerHealth
 } from '../src/features/providers/logic/providers-pure.ts';
 import {
   buildApiKeyPayload,
@@ -2313,6 +2314,12 @@ describe('providers list and connection rows', () => {
     assert.deepEqual(providerProblem(card([conn('a')], 1), failed), { tone: 'err', text: '1 error' });
     assert.equal(providerProblem(card([], 0), {})?.text, 'Setup needed');
     assert.equal(providerProblem(card([conn('a', false)], 1, true), failed)?.text, 'Paused');
+  });
+
+  it('gives a provider with no problem a status text', () => {
+    const card = { connections: [conn('a')] };
+    assert.equal(providerHealth(card, {}), 'Not tested');
+    assert.equal(providerHealth(card, { a: { ok: true, message: '' } }), 'Healthy');
   });
 
   it('labels a provider row with its host or node prefix', () => {

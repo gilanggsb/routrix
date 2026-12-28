@@ -197,6 +197,7 @@
 }
 
 .providers-page .provider-row-host,
+.providers-page .provider-row-health,
 .providers-page .provider-row-conns,
 .providers-page .provider-row-models {
   color: var(--rx-text-muted);
@@ -262,7 +263,8 @@
 .providers-page .provider-tile-name {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .providers-page .provider-tile small {

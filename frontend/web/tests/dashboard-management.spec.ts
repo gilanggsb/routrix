@@ -140,6 +140,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('#conn-prefix')).toHaveValue('openai/');
   await page.locator('#conn-name').fill('Typed first');
   await page.getByRole('dialog').getByRole('button', { name: 'Change', exact: true }).click();
+  await expect(page.locator('[data-provider-pick="openai-compatible"]')).toHaveCount(0);
   await page.locator('[data-provider-pick="openai"]').click();
   await expect(page.locator('#conn-name')).toHaveValue('Typed first');
   await page.getByRole('dialog').getByRole('button', { name: 'Close modal' }).click();
@@ -258,6 +259,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   await page.getByRole('button', { name: 'Back to Providers' }).click();
   await expect(page.locator('[data-provider-card="openai"]')).toContainText('1 connection');
+  await expect(page.locator('[data-provider-card="openai"] .provider-row-status')).toHaveText('Not tested');
 
   await page.getByRole('button', { name: 'Add OpenAI Compatible' }).click();
   await expect(page.locator('#node-id')).toHaveCount(0);
