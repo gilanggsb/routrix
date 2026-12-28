@@ -546,3 +546,18 @@
 .usage-notice {
   font-size: 0.82rem;
 }
+
+.usage-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--rx-border);
+  border-radius: 8px;
+}
+
+.usage-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

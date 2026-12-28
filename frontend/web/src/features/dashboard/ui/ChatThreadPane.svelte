@@ -25,6 +25,9 @@
     usageReading?: boolean;
     /** Usage tool data of the pending request. */
     liveMeta?: ChatUsageMeta;
+    /** A request is pending, so an approval cannot be answered now. */
+    busy?: boolean;
+    onApproval?: (allow: boolean) => void;
   }
 
   let {
@@ -39,7 +42,9 @@
     errorMsg,
     usage,
     usageReading = false,
-    liveMeta = {}
+    liveMeta = {},
+    busy = false,
+    onApproval
   }: Props = $props();
 
   let threadEl: HTMLDivElement | undefined = $state();
@@ -132,7 +137,29 @@
         {#if turn.role === 'assistant'}
           {@render usageChips(turn, false)}
         {/if}
-        {#if turn.content}
+        {#if turn.approval}
+          {#if turn.content}
+            <ChatMarkdown content={dealiasText(turn.content, turn.aliases)} />
+          {/if}
+          {#if idx === turns.length - 1}
+            <div class="usage-approval" role="group" aria-label="Error body request">
+              <p class="reply-note">
+                Show the model the stored error body of a {truncateLabel(turn.approval.provider)} request
+                (status {turn.approval.status})? Secrets stay masked.
+              </p>
+              <div class="usage-approval-actions">
+                <button type="button" class="rx-btn small" disabled={busy} onclick={() => onApproval?.(true)}>
+                  Allow
+                </button>
+                <button type="button" class="rx-btn secondary small" disabled={busy} onclick={() => onApproval?.(false)}>
+                  Deny
+                </button>
+              </div>
+            </div>
+          {:else}
+            <p class="rx-muted reply-note">Error body request not answered.</p>
+          {/if}
+        {:else if turn.content}
           {#if turn.role === 'assistant'}
             <ChatMarkdown content={dealiasText(turn.content, turn.aliases)} />
           {:else}
@@ -146,11 +173,14 @@
       </div>
     {/each}
 
-    {#if pendingPrompt}
-      <div class="reply-turn user">
-        <span class="turn-role">user</span>
-        <pre class="reply-body">{pendingPrompt}</pre>
-      </div>
+    <!-- A turn sent again after an approval has no pending prompt, only its reply. -->
+    {#if pendingPrompt || streamingDraft || streamingReasoning || usageReading}
+      {#if pendingPrompt}
+        <div class="reply-turn user">
+          <span class="turn-role">user</span>
+          <pre class="reply-body">{pendingPrompt}</pre>
+        </div>
+      {/if}
       {#if streamingDraft !== '' || streamingReasoning !== ''}
         <div class="reply-turn">
           <span class="turn-role">assistant (streaming…)</span>

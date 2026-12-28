@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+pub(super) use self::error_preview::remask_preview;
 pub(super) use self::{
     error_preview::record_client_error_detail,
     privacy_record::{record_privacy_block, record_privacy_guard_failure, with_restore_detail},

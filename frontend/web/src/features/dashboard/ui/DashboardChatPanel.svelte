@@ -201,6 +201,8 @@
       usage={state.paneA.usage}
       usageReading={state.paneA.usageReading}
       liveMeta={state.paneA.liveMeta}
+      busy={state.sending}
+      onApproval={(allow) => state.answerApproval('A', allow)}
     />
 
     {#if state.compareMode}
@@ -217,6 +219,8 @@
         usage={state.paneB.usage}
         usageReading={state.paneB.usageReading}
         liveMeta={state.paneB.liveMeta}
+        busy={state.sending}
+        onApproval={(allow) => state.answerApproval('B', allow)}
       />
     {/if}
   </div>

@@ -31,13 +31,23 @@ export type UsageAliasEntries = readonly (readonly [string, string])[];
 export type RoutrixEvent =
   | { type: 'tool'; name: string; status: UsageToolStatus }
   | { type: 'aliases'; entries: [string, string][] }
-  | { type: 'notice'; text: string };
+  | { type: 'notice'; text: string }
+  | ({ type: 'approval' } & ChatApproval);
+
+/** The server asks before the model may see the stored error body of one request. */
+export interface ChatApproval {
+  requestRef: string;
+  token: string;
+  provider: string;
+  status: number;
+}
 
 /** Display-only usage tool data of a reply. Never sent back to the model. */
 export interface ChatUsageMeta {
   tools?: UsageToolRun[];
   aliases?: [string, string][];
   notices?: string[];
+  approval?: ChatApproval;
 }
 
 /** A turn shown in the playground; `reasoning`, `stopped`, and usage meta are display-only and never sent back. */
@@ -50,6 +60,7 @@ export interface ChatCompletionRequest {
   stream: boolean;
   apiKeyId?: string;
   attachUsage?: boolean;
+  approveError?: { token: string; allow: boolean };
 }
 
 export interface ChatUsageSummary {
@@ -310,6 +321,31 @@ export function buildChatCompletionRequest(
   };
 }
 
+/** The same turn again, with the user's answer. */
+export function buildApprovalResend(
+  request: ChatCompletionRequest,
+  token: string,
+  allow: boolean
+): ChatCompletionRequest {
+  return { ...request, approveError: { token, allow } };
+}
+
+/** The approval that can still be answered: only the one on the latest turn. */
+export function pendingApproval(turns: readonly ChatTurn[]): ChatApproval | null {
+  return turns.at(-1)?.approval ?? null;
+}
+
+function parseApproval(value: unknown): ChatApproval | null {
+  const obj = asRecord(value);
+  if (typeof obj?.requestRef !== 'string' || typeof obj.token !== 'string' || !obj.token) return null;
+  return {
+    requestRef: obj.requestRef,
+    token: obj.token,
+    provider: typeof obj.provider === 'string' ? obj.provider : 'unknown provider',
+    status: typeof obj.status === 'number' ? obj.status : 0
+  };
+}
+
 const TOOL_STATUSES: readonly string[] = ['running', 'done', 'error'];
 
 function parseAliasEntries(value: unknown): [string, string][] {
@@ -336,6 +372,10 @@ export function extractRoutrixEvent(rawData: string): RoutrixEvent | null {
   if (frame.type === 'tool' && typeof frame.name === 'string' && TOOL_STATUSES.includes(frame.status as string)) {
     return { type: 'tool', name: frame.name, status: frame.status as UsageToolStatus };
   }
+  if (frame.type === 'approval') {
+    const approval = parseApproval(frame);
+    return approval ? { type: 'approval', ...approval } : null;
+  }
   if (frame.type === 'aliases') return { type: 'aliases', entries: parseAliasEntries(frame.entries) };
   if (frame.type === 'notice' && typeof frame.text === 'string' && frame.text) {
     return { type: 'notice', text: frame.text };
@@ -343,13 +383,18 @@ export function extractRoutrixEvent(rawData: string): RoutrixEvent | null {
   return null;
 }
 
-/** Aliases and notices of a non-streaming response (`routrix: {aliases, notices}`). */
-export function extractRoutrixMeta(body: unknown): { aliases: [string, string][]; notices: string[] } {
+/** Usage tool data of a non-streaming response (`routrix: {aliases, notices, approval?}`). */
+export function extractRoutrixMeta(body: unknown): {
+  aliases: [string, string][];
+  notices: string[];
+  approval?: ChatApproval;
+} {
   const meta = asRecord(asRecord(body)?.routrix);
   const notices = Array.isArray(meta?.notices)
     ? meta.notices.filter((n): n is string => typeof n === 'string' && n !== '')
     : [];
-  return { aliases: parseAliasEntries(meta?.aliases), notices };
+  const approval = parseApproval(meta?.approval);
+  return { aliases: parseAliasEntries(meta?.aliases), notices, ...(approval ? { approval } : {}) };
 }
 
 /** Replace server aliases (`key_A`) with display names. Unknown aliases stay. Display only. */

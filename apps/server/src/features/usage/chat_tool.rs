@@ -4,10 +4,11 @@
 
 use std::{collections::HashMap, fmt};
 
+use ring::hmac;
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 
-use super::repo::RequestDetailFilters;
+use super::{chat_approval::to_hex, repo::RequestDetailFilters};
 use crate::shared::{
     db_core::{Database, DbError, UsageBreakdownDimension, UsageBreakdownItem},
     http::format_epoch_utc,
@@ -17,6 +18,12 @@ const USAGE_PERIODS: [&str; 6] = ["all", "today", "24h", "7d", "30d", "60d"];
 const MAX_DETAIL_ROWS: i64 = 50;
 const MAX_BREAKDOWN_LIMIT: i64 = 50;
 const DEFAULT_BREAKDOWN_LIMIT: i64 = 10;
+const ALIAS_KEY_LABEL: &[u8] = b"routrix/chat-usage-alias/v1";
+const ALIAS_HEX_LEN: usize = 6;
+/// Request refs are longer: there are many more requests than keys or connections.
+const REQUEST_REF_HEX_LEN: usize = 12;
+/// Asks the user before it reads anything, so the tool loop runs it, not `run_usage_tool`.
+pub(crate) const ERROR_DETAIL_TOOL: &str = "usage_error_detail";
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ToolDef {
@@ -30,6 +37,7 @@ pub(crate) enum ToolError {
     UnknownTool,
     BadArgs(&'static str),
     Db,
+    NoAliasSecret,
 }
 
 impl fmt::Display for ToolError {
@@ -38,6 +46,7 @@ impl fmt::Display for ToolError {
             Self::UnknownTool => f.write_str("unknown tool"),
             Self::BadArgs(why) => write!(f, "invalid arguments: {why}"),
             Self::Db => f.write_str("usage data is unavailable"),
+            Self::NoAliasSecret => f.write_str("usage tool is unavailable: no alias secret"),
         }
     }
 }
@@ -63,30 +72,57 @@ impl AliasKind {
     }
 }
 
-/// Maps real IDs to stable per-chat aliases (`key_A`, `conn_B`, ...).
-#[derive(Debug, Default)]
+/// Maps real IDs to aliases (`key_1a2b3c`, `conn_4d5e6f`, ...) from a keyed hash,
+/// so an ID keeps its alias across turns.
+#[derive(Debug)]
 pub(crate) struct AliasMap {
+    key: Option<hmac::Key>,
     by_id: HashMap<(AliasKind, String), usize>,
     entries: Vec<(String, String)>,
-    counts: HashMap<AliasKind, usize>,
-}
-
-fn letters(mut n: usize) -> String {
-    let mut out = Vec::new();
-    loop {
-        out.push(b'A' + (n % 26) as u8);
-        if n < 26 {
-            break;
-        }
-        n = n / 26 - 1;
-    }
-    out.reverse();
-    String::from_utf8(out).unwrap_or_default()
 }
 
 impl AliasMap {
+    /// An empty `secret` makes a map that every usage tool refuses to run with.
+    pub(crate) fn new(secret: &[u8]) -> Self {
+        // A derived subkey keeps the server secret out of any other HMAC use.
+        let key = (!secret.is_empty()).then(|| {
+            let root = hmac::Key::new(hmac::HMAC_SHA256, secret);
+            hmac::Key::new(
+                hmac::HMAC_SHA256,
+                hmac::sign(&root, ALIAS_KEY_LABEL).as_ref(),
+            )
+        });
+        Self {
+            key,
+            by_id: HashMap::new(),
+            entries: Vec::new(),
+        }
+    }
+
     pub(crate) fn alias(&mut self, kind: AliasKind, real_id: &str) -> String {
         self.alias_named(kind, real_id, "unknown")
+    }
+
+    /// The opaque name of one request. It is the same in every turn.
+    pub(crate) fn request_ref(&self, real_id: &str) -> Option<String> {
+        let hex = to_hex(hmac::sign(self.key.as_ref()?, real_id.as_bytes()).as_ref());
+        Some(format!("req_{}", &hex[..REQUEST_REF_HEX_LEN]))
+    }
+
+    /// Six hex digits, or more when another ID in this map already has them.
+    fn unused_alias(&self, kind: AliasKind, real_id: &str) -> String {
+        let Some(key) = &self.key else {
+            return format!("{}_unavailable", kind.prefix());
+        };
+        let hex = to_hex(hmac::sign(key, real_id.as_bytes()).as_ref());
+        let mut len = ALIAS_HEX_LEN;
+        loop {
+            let alias = format!("{}_{}", kind.prefix(), &hex[..len]);
+            if len == hex.len() || !self.entries.iter().any(|(used, _)| *used == alias) {
+                return alias;
+            }
+            len += 2;
+        }
     }
 
     /// Same ID always gets the same alias. The display name is kept from the first
@@ -99,9 +135,7 @@ impl AliasMap {
             }
             return self.entries[index].0.clone();
         }
-        let count = self.counts.entry(kind).or_insert(0);
-        let alias = format!("{}_{}", kind.prefix(), letters(*count));
-        *count += 1;
+        let alias = self.unused_alias(kind, real_id);
         self.by_id.insert(key, self.entries.len());
         self.entries.push((alias.clone(), name.to_owned()));
         alias
@@ -134,7 +168,7 @@ pub(crate) fn usage_tool_definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "usage_request_details",
-            description: "Recent requests (max 50 per page) with status and an error category. Error bodies are never shown.",
+            description: "Recent requests (max 50 per page) with status and an error category. Each has a requestRef. Error bodies are not included.",
             parameters: json!({"type": "object", "properties": {
                 "period": period_schema(),
                 "provider": {"type": "string"},
@@ -142,6 +176,13 @@ pub(crate) fn usage_tool_definitions() -> Vec<ToolDef> {
                 "status": {"type": "integer", "minimum": 100, "maximum": 599},
                 "page": {"type": "integer", "minimum": 1, "default": 1}
             }}),
+        },
+        ToolDef {
+            name: ERROR_DETAIL_TOOL,
+            description: "The stored error body of one failed request. The user is asked first. requestRef comes from usage_request_details.",
+            parameters: json!({"type": "object", "properties": {
+                "requestRef": {"type": "string"}
+            }, "required": ["requestRef"]}),
         },
     ]
 }
@@ -177,7 +218,10 @@ fn parse_args(args_json: &str) -> Result<Map<String, Value>, ToolError> {
     }
 }
 
-fn str_arg<'a>(args: &'a Map<String, Value>, name: &'static str) -> Result<Option<&'a str>, ToolError> {
+fn str_arg<'a>(
+    args: &'a Map<String, Value>,
+    name: &'static str,
+) -> Result<Option<&'a str>, ToolError> {
     match args.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.as_str())),
@@ -185,7 +229,12 @@ fn str_arg<'a>(args: &'a Map<String, Value>, name: &'static str) -> Result<Optio
     }
 }
 
-fn int_arg(args: &Map<String, Value>, name: &'static str, min: i64, max: i64) -> Result<Option<i64>, ToolError> {
+fn int_arg(
+    args: &Map<String, Value>,
+    name: &'static str,
+    min: i64,
+    max: i64,
+) -> Result<Option<i64>, ToolError> {
     match args.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
@@ -207,10 +256,17 @@ fn as_refs(bounds: &Option<(String, String)>) -> Option<(&str, &str)> {
 /// Maps a status and the stored error body to a coarse category. The body is only
 /// read to pick the category and is never copied to the output.
 fn error_category(status: i64, body: Option<&Value>) -> &'static str {
-    let text = body.map(|b| b.to_string().to_lowercase()).unwrap_or_default();
+    let text = body
+        .map(|b| b.to_string().to_lowercase())
+        .unwrap_or_default();
     match status {
         402 => "quota",
-        429 if text.contains("quota") || text.contains("insufficient") || text.contains("billing") => "quota",
+        429 if text.contains("quota")
+            || text.contains("insufficient")
+            || text.contains("billing") =>
+        {
+            "quota"
+        }
         429 => "rate_limit",
         401 | 403 => "auth",
         408 | 504 => "timeout",
@@ -230,7 +286,11 @@ fn stats_json(summary: crate::shared::db_core::UsageSummary) -> Value {
     })
 }
 
-fn breakdown_json(dim: UsageBreakdownDimension, kind: Option<AliasKind>, aliases: &mut AliasMap) -> Value {
+fn breakdown_json(
+    dim: UsageBreakdownDimension,
+    kind: Option<AliasKind>,
+    aliases: &mut AliasMap,
+) -> Value {
     let items = dim
         .items
         .into_iter()
@@ -243,7 +303,11 @@ fn breakdown_json(dim: UsageBreakdownDimension, kind: Option<AliasKind>, aliases
                 (None, Some(_)) => Value::String(item.label.clone()),
                 (_, None) => Value::Null,
             };
-            let label = if kind.is_some() { Value::Null } else { Value::String(item.label.clone()) };
+            let label = if kind.is_some() {
+                Value::Null
+            } else {
+                Value::String(item.label.clone())
+            };
             json!({
                 "id": id, "label": label, "requests": item.requests,
                 "promptTokens": item.prompt_tokens, "completionTokens": item.completion_tokens,
@@ -279,6 +343,50 @@ async fn connection_name(db: &Database, id: &str) -> Option<String> {
     (!name.is_empty() && name != id).then_some(name)
 }
 
+/// The `requestRef` argument of an error detail call.
+pub(crate) fn request_ref_arg(args_json: &str) -> Option<String> {
+    let args = parse_args(args_json).ok()?;
+    str_arg(&args, "requestRef").ok()?.map(str::to_owned)
+}
+
+/// One failed request with a stored error body.
+pub(crate) struct ErrorDetail {
+    pub(crate) id: String,
+    pub(crate) provider: Option<String>,
+    pub(crate) status: i64,
+    /// Masked when it was stored. Mask it again before it leaves the server.
+    pub(crate) body: Value,
+}
+
+/// Finds the request the model saw as `request_ref`. `None` when no request, or more than
+/// one, has this ref, or when it has no error body.
+pub(crate) async fn find_error_detail(
+    db: &Database,
+    aliases: &AliasMap,
+    request_ref: &str,
+) -> Result<Option<ErrorDetail>, DbError> {
+    let mut matches = db
+        .list_request_detail_ids()
+        .await?
+        .into_iter()
+        .filter(|id| aliases.request_ref(id).as_deref() == Some(request_ref));
+    let (Some(id), None) = (matches.next(), matches.next()) else {
+        return Ok(None);
+    };
+    let Some(row) = db.get_request_detail_sanitized(&id).await? else {
+        return Ok(None);
+    };
+    let body = row.data.pointer("/provider/response/body").cloned();
+    Ok(body
+        .filter(|body| row.status >= 400 && !body.is_null())
+        .map(|body| ErrorDetail {
+            id: row.id,
+            provider: row.provider,
+            status: row.status,
+            body,
+        }))
+}
+
 pub(crate) async fn run_usage_tool(
     db: &Database,
     name: &str,
@@ -289,13 +397,17 @@ pub(crate) async fn run_usage_tool(
         "usage_stats" | "usage_breakdown" | "usage_request_details" => {}
         _ => return Err(ToolError::UnknownTool),
     }
+    if aliases.key.is_none() {
+        return Err(ToolError::NoAliasSecret);
+    }
     let args = parse_args(args_json)?;
     let bounds = bounds_arg(&args)?;
     match name {
         "usage_stats" => Ok(stats_json(db.query_usage_period(as_refs(&bounds)).await?)),
         "usage_breakdown" => {
             let group = str_arg(&args, "group")?.ok_or(ToolError::BadArgs("group is required"))?;
-            let limit = int_arg(&args, "limit", 1, MAX_BREAKDOWN_LIMIT)?.unwrap_or(DEFAULT_BREAKDOWN_LIMIT);
+            let limit =
+                int_arg(&args, "limit", 1, MAX_BREAKDOWN_LIMIT)?.unwrap_or(DEFAULT_BREAKDOWN_LIMIT);
             if !["providers", "models", "accounts", "apiKeys"].contains(&group) {
                 return Err(ToolError::BadArgs("unknown group"));
             }
@@ -335,7 +447,9 @@ async fn details(
     for row in rows.into_iter().take(MAX_DETAIL_ROWS as usize) {
         let connection = match row.connection_id.as_deref() {
             Some(id) => {
-                let name = connection_name(db, id).await.unwrap_or_else(|| "deleted connection".to_owned());
+                let name = connection_name(db, id)
+                    .await
+                    .unwrap_or_else(|| "deleted connection".to_owned());
                 Value::String(aliases.alias_named(AliasKind::Conn, id, &name))
             }
             None => Value::Null,
@@ -347,6 +461,7 @@ async fn details(
             Value::Null
         };
         items.push(json!({
+            "requestRef": aliases.request_ref(&row.id),
             "timestamp": row.timestamp, "provider": row.provider, "model": row.model,
             "status": row.status, "category": category, "connection": connection,
         }));

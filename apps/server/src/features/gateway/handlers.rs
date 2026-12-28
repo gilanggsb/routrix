@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    dashboard_tools::{DashboardChat, run_tool_loop, usage_access_enabled},
+    dashboard_tools::{ApprovalAnswer, DashboardChat, run_tool_loop, usage_access_enabled},
     executor::execute_gateway_chat,
     translate::FormatLabel,
 };
@@ -29,9 +29,10 @@ pub(crate) async fn production_chat_route(
     headers: HeaderMap,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let session = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated.claims.id().to_vec(),
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
@@ -67,6 +68,14 @@ pub(crate) async fn production_chat_route(
     };
     // Never forwarded upstream. The server still checks the global opt-in below.
     let attach_usage = obj.remove("attachUsage").and_then(|v| v.as_bool()) == Some(true);
+    // Never forwarded upstream either.
+    let answer = match obj.remove("approveError") {
+        None => None,
+        Some(value) => match serde_json::from_value::<ApprovalAnswer>(value) {
+            Ok(answer) => Some(answer),
+            Err(_) => return ApiError::InvalidInput.into_response(),
+        },
+    };
     if attach_usage {
         let settings = match db.get_settings_projected().await {
             Ok(settings) => settings,
@@ -74,15 +83,23 @@ pub(crate) async fn production_chat_route(
         };
         if usage_access_enabled(&settings, attach_usage) {
             let chat = DashboardChat {
-                state: &state,
-                db: &db,
-                keys: keys.as_ref(),
-                api_key: api_key_record.as_ref(),
-                headers: &headers,
+                state,
+                db,
+                keys,
+                api_key: api_key_record,
+                headers,
                 ingress,
+                session,
             };
-            return run_tool_loop(&chat, value).await;
+            return run_tool_loop(chat, value, answer).await;
         }
+    }
+    if answer.is_some() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Usage access is off, so the approval was rejected." })),
+        )
+            .into_response();
     }
     execute_gateway_chat(
         &state,

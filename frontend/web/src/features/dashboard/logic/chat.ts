@@ -19,6 +19,7 @@ import {
   extractRoutrixMeta,
   extractSseDelta,
   parseSseEvents,
+  type ChatApproval,
   type ChatCompletionRequest,
   type ChatUsageMeta,
   type ChatUsageSummary,
@@ -168,10 +169,12 @@ async function readChatStream(
   const tools: UsageToolRun[] = [];
   const aliases: [string, string][] = [];
   const notices: string[] = [];
+  let approval: ChatApproval | undefined;
   const currentMeta = (): ChatUsageMeta => ({
     ...(tools.length ? { tools: [...tools] } : {}),
     ...(aliases.length ? { aliases: [...aliases] } : {}),
-    ...(notices.length ? { notices: [...notices] } : {})
+    ...(notices.length ? { notices: [...notices] } : {}),
+    ...(approval ? { approval } : {})
   });
 
   const metaField = (): { meta?: ChatUsageMeta } => {
@@ -221,6 +224,9 @@ async function readChatStream(
           else tools.push({ name: routrix.name, status: routrix.status });
         } else if (routrix.type === 'aliases') {
           aliases.push(...routrix.entries);
+        } else if (routrix.type === 'approval') {
+          const { type: _type, ...asked } = routrix;
+          approval = asked;
         } else if (!notices.includes(routrix.text)) {
           notices.push(routrix.text);
         }
@@ -315,7 +321,8 @@ export async function sendGatewayChatAction(
   const notices = routrix.notices.length ? routrix.notices : unsupported ? [UNSUPPORTED_NOTICE] : [];
   const meta: ChatUsageMeta = {
     ...(routrix.aliases.length ? { aliases: routrix.aliases } : {}),
-    ...(notices.length ? { notices } : {})
+    ...(notices.length ? { notices } : {}),
+    ...(routrix.approval ? { approval: routrix.approval } : {})
   };
   return {
     kind: 'ok',

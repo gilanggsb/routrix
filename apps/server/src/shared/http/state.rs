@@ -15,6 +15,7 @@ use crate::{
         monitoring::{HealthProbe, persistence::PersistenceCoordinator},
         privacy::ner::NerManager,
         usage::PricingSyncCoordinator,
+        usage::chat_approval::UsedApprovals,
     },
     shared::{
         db_core::Database,
@@ -104,6 +105,8 @@ pub(crate) struct ProductionState {
     pub(crate) privacy_cache: Arc<PrivacyCache>,
     /// Optional NER model files: download, verify, status.
     pub(crate) ner: Arc<NerManager>,
+    /// Answered error body approvals of the dashboard chat.
+    pub(crate) used_approvals: Arc<UsedApprovals>,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -455,5 +458,6 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         trusted_proxies: Arc::new(TrustedProxies::default()),
         privacy_cache: Arc::new(PrivacyCache::default()),
         ner,
+        used_approvals: Arc::default(),
     }
 }
