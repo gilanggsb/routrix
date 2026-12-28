@@ -327,7 +327,7 @@ The winner's range grows to cover the whole merged span, so no fragment of a los
 - Needs a dashboard session and a CSRF token, like other mutating dashboard routes.
 - Body: `{"text": "...", "rules": [...]}`. `rules` is optional. If present, it replaces the saved custom rules for this scan only (unsaved edits), validated like a save. A bad rule returns 400 with `ruleId` and a fixed `reason`. Any other field in the body is rejected.
 - `text` is at most 64 KB (UTF-8 bytes), otherwise the request fails as too large. The whole body is limited to 256 KB.
-- Response: `findings` (each with `category`, `ruleId`, `start`, `end`, `action`), `counts` (`total`, `byCategory`), and `offsets: "utf16"`. Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
+- Response: `findings` (each with `category`, `ruleId`, `start`, `end`, `action`), `counts` (`total`, `byCategory`), `offsets: "utf16"`, and `nerPartial` (true when the model failed or ran out of time and only the regex rules ran). Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
 - Findings are merged with the same dedupe as the gateway. `action` is the action under the active policy (`off`, `log_only`, `redact`, `block`).
 - Credentials known to Routrix are not part of the preview. The endpoint checks rules, not the secrets in the database.
 - The text is scanned in memory and dropped. It is never logged, traced, stored, or echoed back in an error. The response holds positions and rule ids only.
