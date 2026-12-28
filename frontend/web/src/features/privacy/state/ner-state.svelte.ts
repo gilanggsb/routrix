@@ -201,6 +201,12 @@ export function createNerState(deps: NerStateDeps) {
     await saveNerPolicy({ ...savedNer, idleUnloadMinutes: minutes });
   }
 
+  async function setConcurrency(count: number): Promise<void> {
+    if (isBusy) return;
+    error = '';
+    await saveNerPolicy({ ...savedNer, concurrency: count });
+  }
+
   function setPersonDraft(value: string): void {
     personDraft = value;
     if (thresholdErrors.person) thresholdErrors = { ...thresholdErrors, person: '' };
@@ -251,6 +257,7 @@ export function createNerState(deps: NerStateDeps) {
     setPersonDraft,
     setAddressDraft,
     saveThresholds,
-    setIdleUnloadMinutes
+    setIdleUnloadMinutes,
+    setConcurrency
   };
 }

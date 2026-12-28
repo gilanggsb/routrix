@@ -125,6 +125,11 @@ impl MonitoringTracker {
         self.updates.subscribe()
     }
 
+    /// Reopens streaming after a restart that did not happen.
+    pub fn clear_shutdown(&self) {
+        let _ = self.shutdown.send(false);
+    }
+
     pub fn signal_shutdown(&self) {
         let _ = self.shutdown.send(true);
     }

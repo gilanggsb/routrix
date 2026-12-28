@@ -1,6 +1,11 @@
 <script lang="ts">
   import RuleSwitch from '../../settings/ui/RuleSwitch.svelte';
-  import { NER_IDLE_UNLOAD_DEFAULT, NER_IDLE_UNLOAD_OPTIONS } from '../../settings/logic/privacy-ner-config';
+  import {
+    NER_CONCURRENCY_DEFAULT,
+    NER_CONCURRENCY_OPTIONS,
+    NER_IDLE_UNLOAD_DEFAULT,
+    NER_IDLE_UNLOAD_OPTIONS
+  } from '../../settings/logic/privacy-ner-config';
   import { formatIdleMinutes } from '../logic/ner-format';
   import {
     NER_THRESHOLD_MAX,
@@ -18,7 +23,9 @@
     errors: NerThresholdErrors;
     dirty: boolean;
     idleUnloadMinutes: number;
+    concurrency: number;
     onidleunload: (minutes: number) => void;
+    onconcurrency: (count: number) => void;
     ontoggle: (checked: boolean) => void;
     onperson: (value: string) => void;
     onaddress: (value: string) => void;
@@ -36,7 +43,9 @@
     errors,
     dirty,
     idleUnloadMinutes,
+    concurrency,
     onidleunload,
+    onconcurrency,
     ontoggle,
     onperson,
     onaddress,
@@ -78,6 +87,26 @@
     </select>
     <span id="ner-idle-unload-hint" class="rx-field-hint">
       The model leaves memory after this much idle time. The next scan loads it again.
+    </span>
+  </div>
+
+  <div class="rx-field ner-idle">
+    <label for="ner-concurrency">Parallel scans</label>
+    <select
+      id="ner-concurrency"
+      value={String(concurrency)}
+      disabled={busy}
+      aria-describedby="ner-concurrency-hint"
+      onchange={(e) => onconcurrency(Number(e.currentTarget.value))}
+    >
+      {#each NER_CONCURRENCY_OPTIONS as count (count)}
+        <option value={String(count)}>
+          {count}{count === NER_CONCURRENCY_DEFAULT ? ' (default)' : ''}
+        </option>
+      {/each}
+    </select>
+    <span id="ner-concurrency-hint" class="rx-field-hint">
+      1 uses less RAM, 2 is faster when busy.
     </span>
   </div>
 

@@ -381,7 +381,7 @@ Status: shipped in phase 5. Off by default. It adds the categories `person` and 
 - **Thresholds:** `ner.thresholds.person` (default 0.5) and `ner.thresholds.address` (default 0.3).
 - **Merge:** NER findings rank below catalog and custom rules, equal to the heuristic, and above the PII patterns.
 - **API:** `GET`, `POST` (202, or 409) and `DELETE` on `/api/privacy/ner`. States: `not_installed`, `downloading`, `verifying`, `ready`, `update_available`, `failed`, `unavailable`.
-- **Cost:** about 0.8 GB RAM per loaded scan and about 1.2 GB under load (macOS arm64 only). See [Performance, NER](#ner).
+- **Cost:** about 0.5 GB RAM while the model is loaded and up to about 0.8 GB under load (Docker on Linux: about 455 MB loaded, about 500 MB in a burst of 10 x 20 KB; the 0.8 GB leaves room for real traffic, which peaked at 1.2 GB before the batch dropped to 120). See [Performance, NER](#ner).
 
 Settings (inside `privacyFirewall`):
 
@@ -551,9 +551,10 @@ More on CPU and latency:
 
 Optional NER has its own limits: [ner.md](ner.md#limits). Measurements: [Performance and RAM](performance.md).
 
-- **Concurrency:** at most 2 model runs at the same time, shared by gateway requests and Test text. Other scans wait up to 30 s for a permit.
+- **Concurrency:** at most 2 model runs at the same time (Privacy page "Parallel scans": 1 or 2, applied live), shared by gateway requests and Test text. Other scans wait up to 30 s for a permit.
+- **Second pass:** in `log_only`, the shadow check runs regex rules only, so the model runs once per text. In `redact`, the redacted text is rescanned with the model. A request with all texts in the scan cache does not load the model.
 - **Deadline:** one 10 s budget per request, shared by all its chunks. If it runs out, Routrix keeps the regex result and marks the request `nerPartial` (see Names and addresses).
-- **RAM and latency:** about 0.8 GB per loaded scan, up to about 1.2 GB under load. About 1.3 s for 5 KB, about 7 s for 30 KB, and 50 KB or more falls back to regex. Measured on macOS arm64 in a release build only.
+- **RAM and latency:** about 0.5 GB while loaded, up to about 0.8 GB under load (see Cost above). About 1.3 s for 5 KB, about 7 s for 30 KB, and 50 KB or more falls back to regex. Measured on macOS arm64 in a release build only, before the smaller batch of T6 (which lowers the peak on macOS).
 - **Idle unload:** the model is freed after 5 minutes without a scan (setting `ner.idleUnloadMinutes`: 1, 3, 5, 15, 30 or 60), and the next scan loads it again (about 1.1 s).
 
 ### Logs

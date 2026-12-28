@@ -94,6 +94,12 @@ pub(crate) async fn run_preview(
     if !rules.runs_inference() {
         return scan_preview(text, &policy, &rules, &known).map_err(|_| PreviewError::Failed);
     }
+    // A text the cache already knows needs no model and no permit, like the gateway path.
+    if rules.is_cached(text)
+        && let Ok(result) = scan_preview_with(text, &policy, &rules, &known, true)
+    {
+        return Ok(result);
+    }
     let permit = gate.try_acquire().ok_or(PreviewError::Busy)?;
     let text = text.to_owned();
     tokio::task::spawn_blocking(move || {
@@ -123,11 +129,29 @@ pub fn scan_preview(
     rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<Value, DetectorFailure> {
+    scan_preview_with(text, policy, rules, known, false)
+}
+
+/// `cache_only`: answer from the scan cache without loading the model; a miss is an `Err`.
+fn scan_preview_with(
+    text: &str,
+    policy: &PrivacyPolicy,
+    rules: &RuleSet,
+    known: &KnownCredentials,
+    cache_only: bool,
+) -> Result<Value, DetectorFailure> {
     let field = FieldPath::new();
-    let deadline = rules.begin_inference()?;
-    let opts = ScanOpts {
-        deadline,
-        regex_only: false,
+    let opts = if cache_only {
+        ScanOpts {
+            cache_only: true,
+            ..ScanOpts::default()
+        }
+    } else {
+        ScanOpts {
+            deadline: rules.begin_inference()?,
+            regex_only: false,
+            cache_only: false,
+        }
     };
     let findings: Vec<Finding> = rules
         .try_scan_text_with(text, opts)?

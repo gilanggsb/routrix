@@ -45,6 +45,8 @@ export interface PrivacyNerConfig {
   thresholds: PrivacyNerThresholds;
   /** Minutes of idle time before the model is freed from RAM. */
   idleUnloadMinutes: number;
+  /** Scans that may run the model at once: 1 or 2. */
+  concurrency: number;
 }
 
 export interface PrivacyFirewallConfig {

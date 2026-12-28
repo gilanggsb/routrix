@@ -49,7 +49,7 @@ export function formatIdleMinutes(minutes: number): string {
 }
 
 export function nerExpectedRam(idleUnloadMinutes: number): string {
-  return `about 0.8 GB while loaded, up to about 1.2 GB under load (2 scans at a time). Freed after ${formatIdleMinutes(idleUnloadMinutes)} idle.`;
+  return `about 0.5 GB while loaded, up to about 0.8 GB under load (2 scans at a time; the Parallel scans setting can lower it). Freed after ${formatIdleMinutes(idleUnloadMinutes)} idle.`;
 }
 export const NER_SCAN_SPEED = 'about 1 to 1.5 s per 5 KB of text';
 export const NER_PROFILE_NOTE = 'The Recommended preset keeps person and address on log only.';

@@ -104,6 +104,8 @@ pub(crate) struct ProductionState {
     pub(crate) privacy_cache: Arc<PrivacyCache>,
     /// Optional NER model files: download, verify, status.
     pub(crate) ner: Arc<NerManager>,
+    /// Set by the binary; `None` where nothing can restart the process.
+    pub(crate) restart: Option<Arc<crate::features::system::RestartController>>,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -153,6 +155,14 @@ impl ProductionState {
         coordinator: Arc<dyn PersistenceCoordinator>,
     ) -> Self {
         self.monitoring_persistence = Some(coordinator);
+        self
+    }
+
+    pub(crate) fn with_restart(
+        mut self,
+        controller: Arc<crate::features::system::RestartController>,
+    ) -> Self {
+        self.restart = Some(controller);
         self
     }
 
@@ -455,5 +465,6 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         trusted_proxies: Arc::new(TrustedProxies::default()),
         privacy_cache: Arc::new(PrivacyCache::default()),
         ner,
+        restart: None,
     }
 }

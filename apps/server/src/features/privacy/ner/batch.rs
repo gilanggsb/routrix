@@ -7,9 +7,10 @@
 
 use std::ops::Range;
 
-/// Padded words per engine call: 8 full chunks (`MAX_WORDS` is 60), the size of the old fixed
-/// batch. Short chunks fit more per call, so mixed text pads less.
-pub const BATCH_WORD_BUDGET: usize = 480;
+/// Padded words per engine call: 2 full chunks (`MAX_WORDS` is 60). Measured on Linux against
+/// 480: peak RSS about 130 MB lower for one scan and about 390 MB lower in a burst of 10, with
+/// the same single-scan time. Short chunks fit more per call, so mixed text pads less.
+pub const BATCH_WORD_BUDGET: usize = 120;
 
 fn word_count(text: &str, range: &Range<usize>) -> usize {
     text[range.clone()].split_whitespace().count().max(1)

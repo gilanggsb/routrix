@@ -1,8 +1,9 @@
 # Performance and RAM
 
 This page tells you how much memory Routrix needs, why its RSS goes up and down, and how
-to measure it yourself. The numbers come from measured runs on 2026-12-25 and 2026-12-26.
-Each table names its setup.
+to measure it yourself. The numbers come from measured runs on 2026-12-25 to 2026-12-28.
+Each table names its setup. For the latest full test (smoke, load, stress, spike and
+soak), see [Load test results](#load-test-results).
 
 ## Sizing
 
@@ -12,14 +13,126 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 | Setup | Minimum RAM | Recommended | Docker `mem_limit` | CPU |
 | --- | --- | --- | --- | --- |
 | Without NER | 256 MB | 512 MB | `256m` or more | 1 core |
-| With NER | 1.5 GB | 2 GB | `1536m` or more | 2 cores or more (a scan uses up to 4 threads) |
+| With NER | 1 GB | 1.5 GB | `1g` or more | 2 cores or more (a scan uses up to 4 threads) |
 
-- Without NER the server idles at about 40 MB and stayed under 80 MB in every burst we ran.
-- With NER a busy burst peaked at about 1.2 GB. A limit under that can kill the server
-  (OOM) during a burst, not when it is idle.
+- Without NER the server boots at about 14 MB, stays at 60-85 MB under load and peaked
+  under 100 MB at more than 5,000 requests/s ([Load test results](#load-test-results)).
+- With NER the load tests peaked at about 600 MB (Parallel scans 1) to 670 MB (2) with
+  2 KB texts, and a burst of 10 x 20 KB texts at about 500 MB. Real coding-agent traffic
+  sends longer chat histories: on the VPS it peaked at about 1.2 GB before the batch dropped
+  to 120, so expect up to about 0.8 GB there now (not measured on the VPS yet).
+- The NER minimum is the expected peak of about 0.8 GB plus about 25 % room. A limit under
+  the peak can kill the server (OOM) during a burst, not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
 
-## Measured RAM by state
+## Load test results
+
+Measured on 2026-12-28 with the release Docker image (Linux, glibc, `MALLOC_ARENA_MAX=2`)
+on a laptop. The container was limited to 4 cores (`--cpuset-cpus=0-3`) and 2 GB. The
+client (`scripts/perf/suite.py`, see [How to measure](#how-to-measure)) ran on the same machine. No traffic went to a provider: the
+gateway rows ask for a model that has no provider, so Routrix answers 404 after it checks
+auth, reads the body and routes. Privacy scans use `/api/privacy/scan`. Each text is about
+2 KB of fake customer data with a name, an address, an email and a phone number.
+
+| Test | What it does |
+| --- | --- |
+| Smoke | Each endpoint once. |
+| Load | A fixed rate for 60 s. Requests start on time, whatever the latency. |
+| Stress | 8 to 256 clients send back to back, 20 s per step. |
+| Spike | 20 requests/s, then 256 clients for 15 s, then 20 requests/s again. |
+| Soak | Mixed traffic for 10 minutes, then 90 s idle. |
+
+Result: no server errors in any test (no 5xx, no timeouts, no lost connections). The only
+other answer is 429 from the scan preview when every NER slot is busy (stress with 4 and
+8 clients).
+
+### Summary
+
+| | Without NER | With NER |
+| --- | --- | --- |
+| RAM at boot | 14 MB | 14 MB (the model loads on the first scan) |
+| RAM while busy | 60-85 MB | 490-560 MB |
+| RAM peak | under 100 MB | about 600 MB (Parallel scans 1), about 670 MB (2) |
+| RAM after the idle unload | – | 65-90 MB |
+| Latency p50 / p99 | 1-3 ms / under 10 ms | fresh 2 KB scan 0.74 s; cached text 2 ms |
+| First scan (model load) | – | 1.85 s |
+
+### Load (fixed rate, 60 s)
+
+| Workload | Rate | p50 | p90 | p95 | p99 | RAM avg / peak | CPU avg / peak |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Health check | 300/s | 1.0 ms | 1.5 ms | 1.7 ms | 3.2 ms | – | 9 / 162 % |
+| Gateway (no provider) | 150/s | 2.6 ms | 3.3 ms | 3.6 ms | 6.3 ms | – | 22 / 32 % |
+| Privacy scan, regex only | 150/s | 2.0 ms | 2.5 ms | 2.7 ms | 5.7 ms | 69 / 80 MB | 13 / 23 % |
+| Usage list (dashboard read) | 20/s | 3.0 ms | 4.1 ms | 4.3 ms | 6.0 ms | 68 / 71 MB | 3 / 14 % |
+| NER scan, new text | 1/s | 740 ms | 762 ms | 796 ms | 815 ms | 495 / 526 MB | 149 / 199 % |
+| NER scan, cached text | 150/s | 1.9 ms | 2.9 ms | 3.3 ms | 5.8 ms | 489 MB | 13 / 147 % |
+
+The health and gateway rows have no RAM value: the NER model from the smoke test was
+still loaded, so their RSS shows the model, not the workload.
+
+### Stress
+
+| Workload | Clients | Requests/s | p50 | p90 | p99 | RAM peak |
+| --- | --- | --- | --- | --- | --- | --- |
+| Gateway (no provider) | 8 | 4,396 | 1.8 ms | 2.2 ms | 3.0 ms | – |
+| | 32 | 4,221 | 7.4 ms | 8.4 ms | 11.7 ms | – |
+| | 128 | 3,828 | 32.5 ms | 37.5 ms | 58.0 ms | 81 MB |
+| | 256 | 4,052 | 62.8 ms | 68.4 ms | 77.0 ms | 87 MB |
+| Privacy scan, regex only | 8 | 4,972 | 1.5 ms | 2.0 ms | 3.0 ms | 82 MB |
+| | 32 | 5,352 | 5.8 ms | 6.8 ms | 10.3 ms | 84 MB |
+| | 128 | 5,440 | 22.8 ms | 26.1 ms | 32.4 ms | 84 MB |
+| | 256 | 5,331 | 47.1 ms | 53.2 ms | 58.9 ms | 83 MB |
+| NER scan, new text, Parallel scans 2 | 1 | 1.3 | 743 ms | 795 ms | 1,569 ms | 599 MB |
+| | 2 | 1.5 | 1,324 ms | 1,354 ms | 1,390 ms | 654 MB |
+| | 4 | 1.6 + 429 for the rest (86 %) | 1,317 ms | 1,338 ms | 1,340 ms | 664 MB |
+| | 8 | 1.6 + 429 for the rest (95 %) | 1,322 ms | 1,356 ms | 1,380 ms | 671 MB |
+
+- Without NER, the server used only about 160-190 % of its 4 cores, so the client on the
+  same laptop is the likely limit. The real ceiling is higher.
+- One NER scan already uses about 2 cores. A second parallel scan adds about 15 %
+  throughput, makes each scan about 1.8 times slower and adds about 55 MB to the peak.
+  Parallel scans 1 suits a small server where latency and RAM matter more.
+- The scan preview answers 429 when no slot is free. Chat requests through the gateway
+  wait for a slot instead (at most 30 s).
+
+### Spike
+
+| Phase | Requests/s | p50 | p90 | p99 |
+| --- | --- | --- | --- | --- |
+| Before (20/s) | 20 | 3.8 ms | 4.9 ms | 7.7 ms |
+| Burst (256 clients, 15 s) | 4,247 | 59.5 ms | 64.9 ms | 71.2 ms |
+| After (20/s) | 20 | 3.8 ms | 4.9 ms | 7.0 ms |
+
+Latency went back to the same values as before the burst at once.
+
+### Soak (10 minutes)
+
+Traffic: gateway 50/s, usage list 2/s, cached NER scans 10/s and new NER scans 0.5/s
+(62.5 requests/s in total, about 37,500 requests).
+
+| Minute | p50 | p90 | p99 | Max | RAM | CPU avg |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2.5 ms | 3.9 ms | 9.9 ms | 816 ms | 564 MB | 83 % |
+| 2-10 | 2.4-2.8 ms | 3.7-5.1 ms | 9.0-12.3 ms (59 ms once) | 750-1,110 ms | 556-557 MB | 80-86 % |
+| 90 s idle after | – | – | – | – | 88 MB | – |
+
+- RAM stayed flat from minute 2 to minute 10, so there is no sign of a leak.
+- Latency did not drift. The max values are the new NER scans.
+- After the idle unload, RSS went back to 88 MB.
+
+### macOS (native release build, 8 cores)
+
+The same suite on macOS gave the same picture: no server errors, regex scans up to about
+7,200 requests/s, a flat soak at about 690 MB with NER on. One difference: after the idle
+unload macOS kept about 350 MB, because its allocator keeps freed memory in the process.
+Linux (Docker, VPS) gives the memory back. Use the Linux numbers to size a server.
+
+## Earlier measurements
+
+These runs are from 2026-12-25 and 2026-12-26, before the NER batch dropped from 480 to
+120 padded words. NER peaks are lower now; the rows without NER still hold.
+
 
 ### VPS (4 cores, 8 GB, Docker, `MALLOC_ARENA_MAX=2`)
 
@@ -55,14 +168,19 @@ NER rows use one blocked chat request of about 2 KB with a fake name and address
 
 | Case | Result | Setup |
 | --- | --- | --- |
-| Gateway overhead without NER | not visible next to provider time | VPS waves above |
+| Gateway overhead without NER | p50 2.6 ms, p99 6.3 ms at 150 requests/s; not visible next to provider time | [Load test results](#load-test-results), VPS waves |
 | NER scan, 2 / 5 / 10 / 30 KB (one at a time) | 431 / 1,329 / 2,464 / 7,282 ms | macOS arm64 release |
 | NER scan, 50-100 KB | about 10.5 s: the 10 s budget runs out and the scan falls back to regex (`nerPartial`) | macOS arm64 release |
 | NER, first scan after an unload | about 1.1 s more (file hash check and model load) | Docker |
-| NER, warm vs cold scan of 2 KB | 0.74 s vs 1.91 s | Docker |
+| NER, warm vs cold scan of 2 KB | 0.70-0.74 s vs 1.85-1.91 s | Docker |
 
-Only 2 NER runs go at once. Other requests wait for a free run (at most 30 s), so under a
-burst the scan time adds up. Full limits: [NER limits](ner.md#limits).
+At most 2 NER runs go at once (Parallel scans, 1 or 2). Other chat requests wait for a free run (at most 30 s), so under a
+burst the scan time adds up. The scan preview answers 429 instead of waiting. Full limits: [NER limits](ner.md#limits).
+
+- Parallel scans (Privacy page) can be 1 or 2. The default is 2. See [Stress](#stress) for the measured trade-off of 1 and 2.
+- The model batch is 120 padded words (was 480). In Docker on Linux (4 cores), one 20 KB scan peaks at about 455 MB instead of 585 MB, and a burst of 10 x 20 KB at about 500 MB instead of 890 MB. Single-scan time is the same; a burst of short texts can take about 20 % longer.
+- A request whose texts are all cached does not load the model, take a scan slot, or reset the idle timer.
+- In `log_only`, the shadow check does not run the model again, so wall time for texts with names drops (20 KB with a name: 8158 ms before, 4342 ms after, native macOS).
 
 ## What uses RAM and why
 
@@ -77,8 +195,8 @@ burst the scan time adds up. Full limits: [NER limits](ner.md#limits).
   with about 19 MiB. The server trims the heap after each hash.
 - **Privacy catalog and tokenizer.** Regex rules and the token counter load once, on first
   use (estimated 10-30 MB).
-- **NER model (optional).** The int8 GLiNER model and ONNX Runtime need about 430 MB loaded
-  and about 150-300 MB more per running scan (2 at most). The server unloads it after a quiet
+- **NER model (optional).** The int8 GLiNER model and ONNX Runtime need about 430-490 MB
+  loaded and up to about 250 MB more while scans run (2 at most; longer texts use more). The server unloads it after a quiet
   period and trims the heap.
 
 "Trim" means `malloc_trim(0)`: glibc gives free pages back to the system. The server trims
@@ -93,14 +211,38 @@ nothing.
 | `MALLOC_ARENA_MAX` (env, Linux) | `2` in the image | `1`: smallest RSS, more lock contention | `4`+: for many cores and very high concurrency, more RSS after bursts |
 | **Free RAM after idle** (Privacy page, `privacyFirewall.ner.idleUnloadMinutes`) | 5 min | 1-3 min: RAM comes back sooner, more cold loads | 15-60 min: fewer cold loads on busy servers, about 430 MB+ held longer |
 | Pricing sync interval (Settings, `pricingSyncIntervalHours`) | 24 h | 6-12 h: short peak more often | 168 h: fewer peaks; or turn auto-sync off |
-| NER on or off (Privacy page) | off | off: no model, under 80 MB | on: plan for 1.5 GB+ |
+| NER on or off (Privacy page) | off | off: no model, under 100 MB | on: plan for 1 GB+ |
 
-The NER run limit (2) is fixed in code (`NER_CONCURRENCY_LIMIT`). The idle unload setting
-applies at the next 30 s check, without a restart.
+The NER run limit is 1 or 2 (Privacy page "Parallel scans", default 2) and applies live. The
+idle unload setting applies at the next 30 s check, without a restart.
 
 ## How to measure
 
-The scripts in `scripts/perf/` need only a shell and Python 3.
+### Full suite (smoke, load, stress, spike, soak)
+
+`scripts/perf/suite.py` runs the tests in [Load test results](#load-test-results). It needs
+Python 3 and `aiohttp` (`pip install aiohttp`). It sends no request to a provider, so it
+costs nothing.
+
+```sh
+export ROUTRIX_PASSWORD=...   # dashboard password of the test server
+scripts/perf/suite.py --base http://127.0.0.1:20127 --container routrix --ner --out results.json
+```
+
+- `--pid <pid>` or `--container <name>` adds RSS and CPU to each row. Without it you get
+  latency only.
+- `--ner` adds the NER steps. Install the NER files on the Privacy page first.
+- `--tests smoke,load` picks tests; `--soak-minutes 30` makes the soak longer; `--quick`
+  runs short steps (about 4 minutes) to check the setup.
+- Each step prints one JSON line: requests/s, error %, 429 %, p50/p90/p95/p99/max in ms, and
+  RSS/CPU average and peak. `--out` saves all rows.
+- The suite turns the NER setting on and off as each step needs, and puts the old value
+  back at the end. Run it against a test server, not one that serves real traffic.
+
+### Waves through a real provider
+
+The other scripts in `scripts/perf/` need only a shell and Python 3. They run the wave test
+from [Earlier measurements](#earlier-measurements).
 
 1. Start Routrix and note the container name or the process id.
 2. In one terminal, record memory:
@@ -137,8 +279,9 @@ Tips:
 | --- | --- | --- |
 | RSS stays at 500 MB+ and the NER model never unloads | A client sends a request with text in it at least once per idle window, so the model is never idle | Open **Usage**, look at request details for the last minutes, and find the client (API key, headers, user agent). Slow it down, fix it, or set that key's privacy mode to `off` ([per-key policy](privacy-firewall.md#per-key-policy); NER has no per-key switch) |
 | RSS stays 50-100 MB above idle after a burst | glibc pools hold freed memory | Check that `MALLOC_ARENA_MAX=2` is set (the image does it; systemd needs it, see [Deploying: Memory](deployment.md#memory)) |
+| RSS stays above the boot value after NER was used | glibc keeps pages the model released | **Settings -> Server -> Restart server**: same PID, RSS back to the boot value ([details](deployment.md#restart-from-the-dashboard)) |
 | RSS jumps once a day | Pricing catalog sync | Normal: it goes back within seconds. Lower the interval or turn auto-sync off if you need flat RAM |
-| Server killed during a burst (exit 137) | Container memory limit under the NER peak | Raise `mem_limit` to 1.5 GB+, or turn NER off |
+| Server killed during a burst (exit 137) | Container memory limit under the NER peak | Raise `mem_limit` to `1g` or more, set Parallel scans to 1, or turn NER off |
 | RSS on macOS looks very different from Linux | Memory compression; no trim on macOS | Read `footprint`, not RSS |
 | A scan returns `nerPartial` | Text too long for the 10 s budget, or the 2 runs are busy | Normal under load: the regex rules still ran. See [NER limits](ner.md#limits) |
 

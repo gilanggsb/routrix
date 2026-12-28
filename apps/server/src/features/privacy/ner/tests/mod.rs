@@ -2,6 +2,7 @@
 //! test manifest path (`allow_http`); production always requires https.
 
 mod archive_tests;
+mod cached_tests;
 mod detector_tests;
 mod download_tests;
 mod fallback_tests;
