@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import type { ModeChangeCopy } from '../logic/privacy-pure';
 
@@ -26,18 +27,15 @@
         {copy.body}
       </p>
       <div class="rx-actions rx-modal-actions">
-        <button class="rx-btn secondary" type="button" disabled={busy} onclick={onclose}>
-          Cancel
-        </button>
-        <button
-          class="rx-btn"
-          class:danger={copy.danger}
-          type="button"
-          disabled={busy}
+        <Button variant="secondary" disabled={busy} onclick={onclose}>Cancel</Button>
+        <Button
+          variant={copy.danger ? 'danger' : 'primary'}
+          loading={busy}
+          loadingLabel="Saving…"
           onclick={onconfirm}
         >
           {copy.confirmLabel}
-        </button>
+        </Button>
       </div>
     </div>
   {/if}

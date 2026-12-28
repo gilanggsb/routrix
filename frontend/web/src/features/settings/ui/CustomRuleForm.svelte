@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import {
     isPrivacyCategory,
@@ -88,10 +89,10 @@
       <p class="custom-rule-error" role="alert">{formErrors.form}</p>
     {/if}
     <div class="rx-actions rx-modal-actions">
-      <button class="rx-btn secondary" type="button" onclick={onclose}>Cancel</button>
-      <button class="rx-btn" type="button" disabled={checking} onclick={onsubmit}>
-        {#if checking}Checking…{:else}{editing ? 'Update rule' : 'Add rule'}{/if}
-      </button>
+      <Button variant="secondary" onclick={onclose}>Cancel</Button>
+      <Button loading={checking} loadingLabel="Checking…" onclick={onsubmit}>
+        {editing ? 'Update rule' : 'Add rule'}
+      </Button>
     </div>
   </div>
 </ModalDialog>

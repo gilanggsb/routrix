@@ -33,9 +33,10 @@ import {
 
 export interface PrivacyCardDeps {
   initialValues: () => PrivacyFirewallConfig;
+  /** True while the mode change save runs. Guards the mode dialog only. */
   busy: () => boolean;
   errorMsg: () => string;
-  onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
+  onsave: (config: PrivacyFirewallConfig, key?: 'save:privacy' | 'mode:privacy') => Promise<boolean>;
 }
 
 /**
@@ -187,7 +188,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     }
     const categories = clonePrivacyCategories(pendingCategories ?? draftCategories);
     const payload = buildPayload(nextMode, categories);
-    const ok = await deps.onsave(payload);
+    const ok = await deps.onsave(payload, 'mode:privacy');
     if (!ok) {
       // Restore the old saved values so the error message pairs with the active state.
       draftCategories = clonePrivacyCategories(deps.initialValues().categories);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import {
     MODE_PRESETS,
     modeBannerText,
@@ -37,21 +38,20 @@
 
   <div class="presets" role="group" aria-label="Firewall mode">
     {#each MODE_PRESETS as card (card.mode)}
-      <button
+      <Button
         class="preset"
-        type="button"
         disabled={busy}
         aria-pressed={preset === card.mode}
         onclick={() => onselect(card.mode)}
       >
         <b>{card.label}</b>
         <span>{card.hint}</span>
-      </button>
+      </Button>
     {/each}
-    <button class="preset" type="button" disabled={busy} aria-pressed={preset === 'recommended'} onclick={onrecommended}>
+    <Button class="preset" disabled={busy} aria-pressed={preset === 'recommended'} onclick={onrecommended}>
       <b>Recommended</b>
       <span>Credentials block, secrets and PII redact, IP log only.</span>
-    </button>
+    </Button>
   </div>
 </PrivacySection>
 
@@ -62,8 +62,10 @@
     gap: 0.65rem;
   }
 
-  .preset {
+  .presets :global(.rx-btn.preset) {
     display: grid;
+    justify-content: stretch;
+    align-items: normal;
     gap: 0.25rem;
     align-content: start;
     min-width: 0;
@@ -74,34 +76,36 @@
     background: var(--rx-surface-muted);
     color: var(--rx-text-soft);
     text-align: left;
+    font-size: inherit;
+    font-weight: 400;
     cursor: pointer;
   }
 
-  .preset b {
+  .presets :global(.rx-btn.preset b) {
     color: #fff;
     font-size: 0.92rem;
   }
 
-  .preset span {
+  .presets :global(.rx-btn.preset span) {
     font-size: 0.78rem;
     color: var(--rx-text-muted);
   }
 
-  .preset[aria-pressed='true'] {
+  .presets :global(.rx-btn.preset[aria-pressed='true']) {
     border-color: var(--rx-accent);
     background: rgba(120, 212, 255, 0.12);
   }
 
-  .preset[aria-pressed='true'] b {
+  .presets :global(.rx-btn.preset[aria-pressed='true'] b) {
     color: var(--rx-accent);
   }
 
-  .preset:focus-visible {
+  .presets :global(.rx-btn.preset:focus-visible) {
     outline: 2px solid var(--rx-accent);
     outline-offset: 1px;
   }
 
-  .preset:disabled {
+  .presets :global(.rx-btn.preset:disabled) {
     opacity: 0.55;
     cursor: wait;
   }

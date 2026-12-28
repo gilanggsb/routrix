@@ -32,12 +32,13 @@ export async function saveSettingsFormAction(
   advancedJsonText?: string
 ): Promise<boolean> {
   const patch = buildSettingsPatch(values, advancedJsonText);
+  const key = advancedJsonText === undefined ? 'save:config' : 'save:json';
   if (!patch.ok) {
     ui.errorMsg = patch.error;
     ui.notice = '';
     return false;
   }
-  const result = await runApiAction(ui, () => patchSettings(patch.value), {
+  const result = await runApiAction(ui, key, () => patchSettings(patch.value), {
     successNotice: 'Saved server settings.',
     onSuccess
   });
@@ -56,7 +57,7 @@ export async function saveSettingsAction(
     ui.notice = '';
     return false;
   }
-  const result = await runApiAction(ui, () => patchSettings(parsed.value), {
+  const result = await runApiAction(ui, 'save:json', () => patchSettings(parsed.value), {
     successNotice: 'Saved non-secret settings patch.',
     onSuccess
   });
@@ -76,7 +77,7 @@ export async function exportDatabaseAction(
     ui.notice = '';
     return null;
   }
-  const result = await runApiAction(ui, () => exportDatabaseSnapshot(password, passphrase), {
+  const result = await runApiAction(ui, 'export:db', () => exportDatabaseSnapshot(password, passphrase), {
     successNotice: 'Exported passphrase-encrypted database bundle. Keep the passphrase safe.'
   });
   if (!result.ok || !result.data) return null;
@@ -110,7 +111,7 @@ export async function importDatabaseAction(
     ui.notice = '';
     return false;
   }
-  const result = await runApiAction(ui, () => importDatabaseSnapshot(password, parsed.value, passphrase), {
+  const result = await runApiAction(ui, 'import:db', () => importDatabaseSnapshot(password, parsed.value, passphrase), {
     successNotice: 'Imported encrypted database snapshot atomically.',
     onSuccess
   });
@@ -146,9 +147,10 @@ export async function savePricingSyncAction(
   ui: ActionState,
   values: PricingSyncFormValues,
   onSuccess: () => Promise<void>,
-  successNotice = 'Saved pricing catalog sync settings.'
+  successNotice = 'Saved pricing catalog sync settings.',
+  key = 'save:pricing-sync'
 ): Promise<boolean> {
-  const result = await runApiAction(ui, () => patchSettings(buildPricingSyncPatch(values)), {
+  const result = await runApiAction(ui, key, () => patchSettings(buildPricingSyncPatch(values)), {
     successNotice,
     onSuccess
   });
@@ -160,7 +162,7 @@ export async function triggerPricingSyncAction(
   ui: ActionState,
   onSuccess: () => Promise<void>
 ): Promise<PricingSyncStatus | null> {
-  const result = await runApiAction(ui, () => triggerPricingSync(), {
+  const result = await runApiAction(ui, 'sync:pricing', () => triggerPricingSync(), {
     successNotice: 'Pricing catalog sync completed.',
     onSuccess
   });

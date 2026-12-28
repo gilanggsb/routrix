@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { Snippet } from 'svelte';
   import { Download, Upload } from '@lucide/svelte';
   import {
@@ -60,24 +61,24 @@
 </script>
 
 <div class="rx-actions">
-  <button
-    class="rx-btn secondary small"
-    type="button"
+  <Button
+    variant="secondary"
+    size="sm"
+    icon={Upload}
     disabled={busy}
     onclick={() => fileInput?.click()}
   >
-    <Upload size={14} />
-    <span>Import JSON</span>
-  </button>
-  <button
-    class="rx-btn secondary small"
-    type="button"
+    Import JSON
+  </Button>
+  <Button
+    variant="secondary"
+    size="sm"
+    icon={Download}
     disabled={busy || rules.length === 0}
     onclick={exportRules}
   >
-    <Download size={14} />
-    <span>Export JSON</span>
-  </button>
+    Export JSON
+  </Button>
   {@render children?.()}
   <input
     bind:this={fileInput}

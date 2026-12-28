@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import { Plus, Trash2 } from '@lucide/svelte';
   import { isPrivacyAction } from '../logic/privacy-pure';
   import type { RuleActionProblem, RuleActionRow } from '../logic/privacy-pure';
@@ -49,14 +50,14 @@
         <option value="redact">Redact</option>
         <option value="log_only">Log only</option>
       </select>
-      <button
-        class="rx-btn secondary rule-actions-remove"
-        type="button"
+      <Button
+        variant="secondary"
+        class="rule-actions-remove"
         aria-label={`Remove rule action ${index + 1}`}
         onclick={() => onremove(index)}
       >
         <Trash2 size={15} />
-      </button>
+      </Button>
       {#if error}
         <p class="rule-actions-error" id={`rule-actions-error-${index}`} role="alert">{error}</p>
       {/if}
@@ -68,10 +69,7 @@
   {/if}
 
   <div>
-    <button class="rx-btn secondary" type="button" onclick={onadd}>
-      <Plus size={15} />
-      <span>Add rule action</span>
-    </button>
+    <Button variant="secondary" icon={Plus} onclick={onadd}>Add rule action</Button>
   </div>
 </fieldset>
 

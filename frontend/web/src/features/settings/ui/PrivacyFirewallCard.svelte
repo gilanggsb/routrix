@@ -27,25 +27,30 @@
   interface Props {
     initialValues: PrivacyFirewallConfig;
     loading: boolean;
+    /** True while any privacy save runs. Locks the NER and findings parts, not the draft controls. */
     busy: boolean;
+    /** True while "Save privacy settings" runs. */
+    saving?: boolean;
+    /** True while the mode change dialog save runs. */
+    modeSaving?: boolean;
     errorMsg: string;
     tab: PrivacyTabId;
     ruleCounts?: Record<string, number> | null;
     ontabchange: (id: PrivacyTabId) => void;
     onfindings?: (days: FindingsDays, data: PrivacyFindings | null) => void;
-    onsave: (config: PrivacyFirewallConfig) => Promise<boolean>;
+    onsave: (config: PrivacyFirewallConfig, key?: 'save:privacy' | 'mode:privacy') => Promise<boolean>;
   }
 
-  let { initialValues, loading, busy, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
+  let { initialValues, loading, busy, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
 
   // Draft state and actions live in the state module. "Make custom rule" in the Test text
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
   let editor = $state<ReturnType<typeof CustomRulesEditor>>();
   const card = createPrivacyCardState({
     initialValues: () => initialValues,
-    busy: () => busy,
+    busy: () => modeSaving,
     errorMsg: () => errorMsg,
-    onsave: (config) => onsave(config)
+    onsave: (config, key) => onsave(config, key)
   });
 
   // Findings shortcut: add one ruleActions or disabledRules entry to the saved policy and save.
@@ -87,22 +92,22 @@
         <PrivacyModePresets
           mode={initialValues.mode}
           preset={effectivePrivacyPreset(initialValues.mode, initialValues.categories)}
-          {busy}
+          busy={false}
           onselect={card.selectMode}
           onrecommended={card.applyRecommendedPreset}
         />
 
-        <PrivacyCategoryGrid categories={card.draftCategories} {busy} onchange={card.updateCategory} />
+        <PrivacyCategoryGrid categories={card.draftCategories} busy={false} onchange={card.updateCategory} />
 
         <PrivacyRuleControls
           controls={card.draftControls}
-          {busy}
+          busy={false}
           serverError={card.controlError}
           onchange={card.handleControlsChange}
         >
           <PrivacyRuleActions
             rows={card.draftActionRows}
-            {busy}
+            busy={false}
             problem={card.actionProblem}
             serverReason={card.controlError?.field === 'ruleActions' ? card.controlError.reason : ''}
             onadd={card.addActionRow}
@@ -111,7 +116,7 @@
           />
         </PrivacyRuleControls>
 
-        <PrivacyGuardFailure value={card.draftGuard} {busy} onchange={card.setGuardFailure} />
+        <PrivacyGuardFailure value={card.draftGuard} busy={false} onchange={card.setGuardFailure} />
 
         <NerSection policy={initialValues} {busy} {onsave} />
       </div>
@@ -127,7 +132,7 @@
           bind:this={editor}
           rules={card.draftRules}
           categories={card.draftCategories}
-          {busy}
+          busy={false}
           errorRuleId={card.shownRuleId}
           errorText={card.shownRuleError}
           counts={ruleCounts}
@@ -138,6 +143,7 @@
       {#if tab === 'policy' || tab === 'rules'}
         <PrivacySaveBar
           {busy}
+          {saving}
           unsavedCount={card.unsavedCount}
           errorMsg={errorMsg || (card.rulesErrorId === null ? card.rulesError : '')}
           note={card.actionProblem ? 'Fix the rule action to save.' : card.presetNotice}
@@ -185,7 +191,7 @@
 <PrivacyModeChangeDialog
   open={card.modeDialogOpen}
   copy={card.dialogCopy}
-  {busy}
+  busy={modeSaving}
   onclose={card.closeModeDialog}
   onconfirm={() => void card.confirmModeChange()}
 />

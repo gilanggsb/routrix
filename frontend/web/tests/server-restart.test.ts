@@ -56,6 +56,7 @@ describe('restart server flow', () => {
     assert.equal(ui.errorMsg, 'The password is incorrect.');
     assert.equal(pings, 0);
     assert.equal(ui.busy, false);
+    assert.equal(ui.exclusive, false);
     assert.equal(ui.restarting, false);
   });
 
@@ -110,6 +111,35 @@ describe('restart server flow', () => {
     });
     assert.equal(back, true);
     assert.equal(calls, 4);
+  });
+
+  it('holds the exclusive lock while it restarts and always clears it', async () => {
+    const ui = createRestartUiState();
+    const during: boolean[] = [];
+    await restartServerAction(ui, 'pw', async () => {}, deps({
+      ping: async () => {
+        during.push(ui.exclusive && ui.busy);
+        return true;
+      }
+    }));
+    assert.deepEqual(during.every(Boolean), true);
+    assert.equal(ui.exclusive, false);
+    assert.equal(ui.busy, false);
+
+    const failing = createRestartUiState();
+    let caught = '';
+    try {
+      await restartServerAction(failing, 'pw', async () => {}, deps({
+        restart: async () => {
+          throw new Error('boom');
+        }
+      }));
+    } catch (error) {
+      caught = error instanceof Error ? error.message : '';
+    }
+    assert.equal(caught, 'boom');
+    assert.equal(failing.exclusive, false);
+    assert.equal(failing.busy, false);
   });
 
   it('gives up with an error after the timeout and does not reload', async () => {

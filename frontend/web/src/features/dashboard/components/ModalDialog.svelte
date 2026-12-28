@@ -7,7 +7,7 @@
     title: string;
     size?: 'md' | 'lg';
     onclose: () => void;
-    /** Ignore Esc while true. Pass the same flag that disables the dialog's Cancel button. */
+    /** Block Esc, backdrop click, and the header X while true. Pass the same flag that disables the dialog's Cancel button. */
     closeDisabled?: boolean;
     children: Snippet;
   }
@@ -22,7 +22,7 @@
   }
 
   function handleBackdropClick(event: MouseEvent) {
-    if (event.target === event.currentTarget) {
+    if (event.target === event.currentTarget && !closeDisabled) {
       onclose();
     }
   }
@@ -41,7 +41,13 @@
     >
       <div class="rx-modal-header">
         <h2>{title}</h2>
-        <button type="button" class="rx-icon-btn" aria-label="Close modal" onclick={onclose}>
+        <button
+          type="button"
+          class="rx-icon-btn"
+          aria-label="Close modal"
+          disabled={closeDisabled}
+          onclick={onclose}
+        >
           <X size={18} />
         </button>
       </div>
