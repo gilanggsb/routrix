@@ -28,7 +28,7 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 
 Measured on 2026-12-28 with the release Docker image (Linux, glibc, `MALLOC_ARENA_MAX=2`)
 on a laptop. The container was limited to 4 cores (`--cpuset-cpus=0-3`) and 2 GB. The
-client (Python aiohttp) ran on the same machine. No traffic went to a provider: the
+client (`scripts/perf/suite.py`, see [How to measure](#how-to-measure)) ran on the same machine. No traffic went to a provider: the
 gateway rows ask for a model that has no provider, so Routrix answers 404 after it checks
 auth, reads the body and routes. Privacy scans use `/api/privacy/scan`. Each text is about
 2 KB of fake customer data with a name, an address, an email and a phone number.
@@ -217,9 +217,31 @@ idle unload setting applies at the next 30 s check, without a restart.
 
 ## How to measure
 
-The scripts in `scripts/perf/` need only a shell and Python 3. They run the wave test from
-[Earlier measurements](#earlier-measurements). The [Load test results](#load-test-results)
-came from a separate aiohttp harness that is not in the repo yet.
+### Full suite (smoke, load, stress, spike, soak)
+
+`scripts/perf/suite.py` runs the tests in [Load test results](#load-test-results). It needs
+Python 3 and `aiohttp` (`pip install aiohttp`). It sends no request to a provider, so it
+costs nothing.
+
+```sh
+export ROUTRIX_PASSWORD=...   # dashboard password of the test server
+scripts/perf/suite.py --base http://127.0.0.1:20127 --container routrix --ner --out results.json
+```
+
+- `--pid <pid>` or `--container <name>` adds RSS and CPU to each row. Without it you get
+  latency only.
+- `--ner` adds the NER steps. Install the NER files on the Privacy page first.
+- `--tests smoke,load` picks tests; `--soak-minutes 30` makes the soak longer; `--quick`
+  runs short steps (about 4 minutes) to check the setup.
+- Each step prints one JSON line: requests/s, error %, 429 %, p50/p90/p95/p99/max in ms, and
+  RSS/CPU average and peak. `--out` saves all rows.
+- The suite turns the NER setting on and off as each step needs, and puts the old value
+  back at the end. Run it against a test server, not one that serves real traffic.
+
+### Waves through a real provider
+
+The other scripts in `scripts/perf/` need only a shell and Python 3. They run the wave test
+from [Earlier measurements](#earlier-measurements).
 
 1. Start Routrix and note the container name or the process id.
 2. In one terminal, record memory:
