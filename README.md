@@ -166,7 +166,7 @@ Run `make` or `make help` for the full list.
 | Target | What it does |
 | --- | --- |
 | `make run` | Build the dashboard, provision `.routrix/` and run the server |
-| `make dev` | Backend on `:20127` plus Vite hot reload on `:5173` |
+| `make dev` | Backend on `:20127` plus Vite hot reload on `:5173` (next free ports when busy, see [Local development](docs/local-development.md#ports-and-a-second-checkout)) |
 | `make provision` | Create `.routrix/auth.json`, `master.key` and `cli-token` |
 | `make reset-password` | Set the dashboard password back to the default, keep data |
 | `make check` | `cargo fmt --check`, `cargo check` and the Svelte typecheck |
@@ -202,7 +202,7 @@ Settings for both local and Docker targets can live in `.env` (see `.env.example
 - [Usage API](docs/usage-api.md): periods, history and breakdown queries.
 - [Pricing resolution & catalog sync](docs/pricing-sync.md): 6-step cost fallback,
   `models.dev` ETag sync flow, Settings controls and zero-cost backfill.
-- [Performance and RAM](docs/performance.md): RAM sizing with and without NER,
+- [Performance and RAM](docs/performance.md): load test results (p50/p90/p99, peak RAM), RAM sizing with and without NER,
   measured peaks, settings that change RAM, how to measure, high-RAM troubleshooting.
 - [Logging and diagnostics](docs/logging.md): log fields, `x-request-id`
   correlation, console-log filters, Docker logs.

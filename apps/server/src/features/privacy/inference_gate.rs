@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Notify;
 
 use super::ner::config::NER_CONCURRENCY_LIMIT;
 use crate::shared::alloc::release_free_memory_blocking;
@@ -30,27 +30,54 @@ pub struct WaitTimedOut;
 
 type TrimHook = Arc<dyn Fn() + Send + Sync>;
 
-/// A permit that trims the allocator when it is the last one in flight to drop. Drop it on a
-/// blocking thread (move it into `spawn_blocking`): the trim can take a few milliseconds.
-pub struct GatePermit {
-    _permit: OwnedSemaphorePermit,
-    in_flight: Arc<AtomicUsize>,
+/// State shared by the gate and its permits. A permit is granted while `in_flight < limit`.
+/// The limit can change at any time: lowering it lets running scans finish and only holds
+/// back new ones, raising it wakes the waiters.
+struct Shared {
+    limit: AtomicUsize,
+    in_flight: AtomicUsize,
+    freed: Notify,
     trim: TrimHook,
 }
 
-impl Drop for GatePermit {
-    fn drop(&mut self) {
-        if self.in_flight.fetch_sub(1, Ordering::AcqRel) == 1 {
-            (self.trim)();
+impl Shared {
+    fn try_take(&self) -> bool {
+        let mut current = self.in_flight.load(Ordering::Acquire);
+        loop {
+            if current >= self.limit.load(Ordering::Acquire) {
+                return false;
+            }
+            match self.in_flight.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(seen) => current = seen,
+            }
         }
     }
 }
 
+/// A permit that trims the allocator when it is the last one in flight to drop. Drop it on a
+/// blocking thread (move it into `spawn_blocking`): the trim can take a few milliseconds.
+pub struct GatePermit {
+    shared: Arc<Shared>,
+}
+
+impl Drop for GatePermit {
+    fn drop(&mut self) {
+        if self.shared.in_flight.fetch_sub(1, Ordering::AcqRel) == 1 {
+            (self.shared.trim)();
+        }
+        self.shared.freed.notify_waiters();
+    }
+}
+
 pub struct InferenceGate {
-    permits: Arc<Semaphore>,
+    shared: Arc<Shared>,
     wait_cap: Duration,
-    in_flight: Arc<AtomicUsize>,
-    trim: TrimHook,
 }
 
 impl InferenceGate {
@@ -61,19 +88,13 @@ impl InferenceGate {
     /// Like `new`, with the trim run when the last permit drops (tests count the calls).
     pub fn with_trim(limit: usize, wait_cap: Duration, trim: TrimHook) -> Self {
         Self {
-            permits: Arc::new(Semaphore::new(limit)),
+            shared: Arc::new(Shared {
+                limit: AtomicUsize::new(limit),
+                in_flight: AtomicUsize::new(0),
+                freed: Notify::new(),
+                trim,
+            }),
             wait_cap,
-            in_flight: Arc::new(AtomicUsize::new(0)),
-            trim,
-        }
-    }
-
-    fn wrap(&self, permit: OwnedSemaphorePermit) -> GatePermit {
-        self.in_flight.fetch_add(1, Ordering::AcqRel);
-        GatePermit {
-            _permit: permit,
-            in_flight: self.in_flight.clone(),
-            trim: self.trim.clone(),
         }
     }
 
@@ -83,22 +104,42 @@ impl InferenceGate {
         GATE.get_or_init(|| Self::new(NER_CONCURRENCY_LIMIT, PERMIT_WAIT_CAP))
     }
 
+    /// Sets the live limit (at least 1). Running scans keep their permits.
+    pub fn set_limit(&self, limit: usize) {
+        self.shared.limit.store(limit.max(1), Ordering::Release);
+        self.shared.freed.notify_waiters();
+    }
+
     pub async fn acquire(&self) -> Result<GatePermit, WaitTimedOut> {
-        match tokio::time::timeout(self.wait_cap, self.permits.clone().acquire_owned()).await {
-            Ok(Ok(permit)) => Ok(self.wrap(permit)),
-            _ => Err(WaitTimedOut),
-        }
+        let shared = &self.shared;
+        let wait = async {
+            loop {
+                let mut notified = std::pin::pin!(shared.freed.notified());
+                notified.as_mut().enable();
+                if shared.try_take() {
+                    return GatePermit {
+                        shared: shared.clone(),
+                    };
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(self.wait_cap, wait)
+            .await
+            .map_err(|_| WaitTimedOut)
     }
 
     /// A permit now, or `None` when all are taken. Never waits (the dashboard preview).
     pub fn try_acquire(&self) -> Option<GatePermit> {
-        let permit = self.permits.clone().try_acquire_owned().ok()?;
-        Some(self.wrap(permit))
+        self.shared.try_take().then(|| GatePermit {
+            shared: self.shared.clone(),
+        })
     }
 
     #[cfg(test)]
     pub fn available(&self) -> usize {
-        self.permits.available_permits()
+        let limit = self.shared.limit.load(Ordering::Acquire);
+        limit.saturating_sub(self.shared.in_flight.load(Ordering::Acquire))
     }
 }
 
@@ -155,5 +196,67 @@ mod tests {
         assert!(joined.is_err());
         assert_eq!(trims.load(Ordering::SeqCst), 1);
         assert_eq!(gate.available(), 1);
+    }
+
+    #[tokio::test]
+    async fn limit_one_never_overlaps() {
+        let (gate, _) = counted_gate(1);
+        let first = gate.acquire().await.unwrap();
+        assert!(gate.try_acquire().is_none());
+        drop(first);
+        assert!(gate.try_acquire().is_some());
+    }
+
+    #[tokio::test]
+    async fn lowering_keeps_running_scans_and_limits_new_ones() {
+        let (gate, _) = counted_gate(2);
+        let first = gate.acquire().await.unwrap();
+        let second = gate.acquire().await.unwrap();
+        gate.set_limit(1);
+        assert!(gate.try_acquire().is_none());
+        drop(first);
+        assert!(gate.try_acquire().is_none(), "one still in flight, limit 1");
+        drop(second);
+        let again = gate.try_acquire().unwrap();
+        assert!(gate.try_acquire().is_none());
+        drop(again);
+    }
+
+    #[tokio::test]
+    async fn raising_frees_a_slot_at_once() {
+        let (gate, _) = counted_gate(1);
+        let gate = Arc::new(gate);
+        let held = gate.acquire().await.unwrap();
+        let waiter = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.acquire().await.map(|_| ()) })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        gate.set_limit(2);
+        assert_eq!(waiter.await.unwrap(), Ok(()));
+        drop(held);
+    }
+
+    #[tokio::test]
+    async fn changing_2_1_2_keeps_the_count_right() {
+        let (gate, trims) = counted_gate(2);
+        let a = gate.acquire().await.unwrap();
+        let b = gate.acquire().await.unwrap();
+        gate.set_limit(1);
+        gate.set_limit(2);
+        assert!(gate.try_acquire().is_none());
+        drop(a);
+        let c = gate.try_acquire().unwrap();
+        drop(b);
+        drop(c);
+        assert_eq!(gate.available(), 2);
+        assert_eq!(trims.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn wait_times_out_when_full() {
+        let gate = InferenceGate::new(1, Duration::from_millis(30));
+        let _held = gate.acquire().await.unwrap();
+        assert_eq!(gate.acquire().await.err(), Some(WaitTimedOut));
     }
 }

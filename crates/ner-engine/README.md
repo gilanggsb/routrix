@@ -64,7 +64,7 @@ The server loads the engine with the balanced profile (`engine_config()` in
 `apps/server/src/features/privacy/ner/runtime.rs`): memory pattern off, arena shrink after every
 run, prepacking on (ONNX Runtime default), intra-op threads = cores / 2 clamped to 1..4
 (`intra_threads()` in `ner/config.rs`; 2 is `NER_CONCURRENCY_LIMIT`). Chunks go to the engine in
-token-budget batches of 480 padded words, longest first. User-facing behavior (limits, states,
+token-budget batches of 120 padded words, longest first. User-facing behavior (limits, states,
 failures, troubleshooting) lives in [`docs/ner.md`](../../docs/ner.md); this README does not repeat it.
 
 ## Memory and latency

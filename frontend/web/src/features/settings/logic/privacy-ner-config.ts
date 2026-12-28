@@ -9,6 +9,14 @@ const NER_SCORE_MAX = 0.95;
 export const NER_IDLE_UNLOAD_OPTIONS = [1, 3, 5, 15, 30, 60] as const;
 export const NER_IDLE_UNLOAD_DEFAULT = 5;
 
+/** Allowed parallel scans, same list as the server. */
+export const NER_CONCURRENCY_OPTIONS = [1, 2] as const;
+export const NER_CONCURRENCY_DEFAULT = 2;
+
+function validConcurrency(value: unknown): value is number {
+  return NER_CONCURRENCY_OPTIONS.some((n) => n === value);
+}
+
 function validIdleUnload(value: unknown): value is number {
   return NER_IDLE_UNLOAD_OPTIONS.some((minutes) => minutes === value);
 }
@@ -18,7 +26,8 @@ export function defaultPrivacyNer(): PrivacyNerConfig {
   return {
     enabled: false,
     thresholds: { person: 0.5, address: 0.3 },
-    idleUnloadMinutes: NER_IDLE_UNLOAD_DEFAULT
+    idleUnloadMinutes: NER_IDLE_UNLOAD_DEFAULT,
+    concurrency: NER_CONCURRENCY_DEFAULT
   };
 }
 
@@ -45,7 +54,8 @@ export function clonePrivacyNer(ner?: PrivacyNerConfig): PrivacyNerConfig {
     },
     idleUnloadMinutes: validIdleUnload(ner.idleUnloadMinutes)
       ? ner.idleUnloadMinutes
-      : fallback.idleUnloadMinutes
+      : fallback.idleUnloadMinutes,
+    concurrency: validConcurrency(ner.concurrency) ? ner.concurrency : fallback.concurrency
   };
 }
 
@@ -56,6 +66,7 @@ export function extractPrivacyNer(raw: unknown): PrivacyNerConfig {
   return clonePrivacyNer({
     enabled: obj.enabled === true,
     thresholds: (asRecord(obj.thresholds) ?? {}) as unknown as PrivacyNerConfig['thresholds'],
-    idleUnloadMinutes: obj.idleUnloadMinutes as number
+    idleUnloadMinutes: obj.idleUnloadMinutes as number,
+    concurrency: obj.concurrency as number
   });
 }

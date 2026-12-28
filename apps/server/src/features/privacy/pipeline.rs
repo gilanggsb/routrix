@@ -3,6 +3,7 @@ use super::guard::{self, GuardError, GuardReason};
 use super::inference_gate::InferenceGate;
 use super::known::{self, KnownCredentials};
 use super::ner_fallback;
+use super::pipeline_cached;
 use super::pipeline_shadow as shadow;
 use super::policy::{self, PrivacyPolicy};
 use super::redact::{self, RedactionMap};
@@ -14,7 +15,7 @@ use super::walk;
 use crate::translate::NormalizedChatRequest;
 
 /// Bodies with more text than this are scanned on a blocking thread.
-const INLINE_SCAN_MAX_BYTES: usize = 256 * 1024;
+pub(super) const INLINE_SCAN_MAX_BYTES: usize = 256 * 1024;
 
 /// Scans a request under the policy and rewrites it in place when the policy redacts.
 /// `None` means the firewall is off. Call `known.confirm_gateway_keys` first when the
@@ -58,6 +59,11 @@ pub(super) async fn evaluate_with_gate(
     // A model scan is slow: never run it on an async worker.
     if text_bytes <= INLINE_SCAN_MAX_BYTES && !rules.runs_inference() {
         return Some(run_pipeline(policy, &rules, &known, req, started));
+    }
+    // Every text is cached: no permit, no model load, and the idle timer stays as it is.
+    let cached = pipeline_cached::try_cached(policy, &rules, &known, req, started, text_bytes);
+    if let Some(outcome) = cached.await {
+        return Some(outcome);
     }
     // No permit in time: the request scans without the model, like a model failure.
     let mut skip_model = false;
@@ -117,7 +123,7 @@ fn force_blocking_panic(req: &NormalizedChatRequest) {
     assert!(!forced, "forced blocking panic");
 }
 
-fn empty_request() -> NormalizedChatRequest {
+pub(super) fn empty_request() -> NormalizedChatRequest {
     NormalizedChatRequest {
         model: String::new(),
         system: None,
@@ -205,10 +211,27 @@ fn run_pipeline_until(
 ) -> RedactionOutcome {
     let opts = ScanOpts {
         deadline,
-        regex_only: false,
+        ..ScanOpts::default()
     };
+    run_pipeline_with(policy, rules, known, req, started, opts)
+}
+
+/// The pipeline under `opts`. With `opts.cache_only` a cache miss ends it with a
+/// `DetectorFailed` guard error and `req` unchanged, never with the regex fallback.
+pub(super) fn run_pipeline_with(
+    policy: &PrivacyPolicy,
+    rules: &RuleSet,
+    known: &KnownCredentials,
+    req: &mut NormalizedChatRequest,
+    started: std::time::Instant,
+    opts: ScanOpts,
+) -> RedactionOutcome {
     let findings = match guarded("scan", || try_scan_all(req, rules, known, opts)) {
         Ok(Ok(findings)) => findings,
+        Ok(Err(_)) if opts.cache_only => {
+            let miss = GuardError::new("scan", GuardReason::DetectorFailed);
+            return failed_outcome(policy.mode, miss, started);
+        }
         Ok(Err(_)) => return run_fallback(policy, rules, known, req, started),
         Err(error) => return failed_outcome(policy.mode, error, started),
     };
@@ -238,7 +261,11 @@ fn finish(
             report.redacted = redacted_map.redacted_count();
             map = redacted_map;
         }
-        Err(error) if error.reason == GuardReason::DetectorFailed && !opts.regex_only => {
+        Err(error)
+            if error.reason == GuardReason::DetectorFailed
+                && !opts.regex_only
+                && !opts.cache_only =>
+        {
             return run_fallback(policy, rules, known, req, started);
         }
         Err(error) => {

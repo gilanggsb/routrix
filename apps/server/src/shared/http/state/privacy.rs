@@ -8,7 +8,8 @@ use std::{
 
 use crate::{
     features::privacy::{
-        RuleSet, known::KnownCredentials, ner::idle::TimeoutSource, policy::PrivacyPolicy,
+        RuleSet, inference_gate::InferenceGate, known::KnownCredentials, ner::idle::TimeoutSource,
+        policy::PrivacyPolicy,
     },
     shared::db_core::{Database, DbError},
 };
@@ -37,7 +38,8 @@ pub(crate) struct PrivacyCache {
 }
 
 /// Idle timeout of the NER model from the stored policy, read fresh on each call so a
-/// settings change applies at the next idle tick. `None` when the policy cannot be read: the
+/// settings change applies at the next idle tick. It also applies the parallel scans limit
+/// to the gate. `None` when the policy cannot be read: the
 /// idle task then keeps the model. No database means the default policy.
 pub(super) fn ner_idle_timeout_source(db: Option<Arc<Database>>) -> TimeoutSource {
     Arc::new(move || {
@@ -50,6 +52,7 @@ pub(super) fn ner_idle_timeout_source(db: Option<Arc<Database>>) -> TimeoutSourc
                     PrivacyPolicy::from_settings_lenient(&settings).ok()?.0
                 }
             };
+            InferenceGate::global().set_limit(policy.ner.concurrency as usize);
             Some(Duration::from_secs(
                 u64::from(policy.ner.idle_unload_minutes) * 60,
             ))
@@ -77,6 +80,7 @@ impl ProductionState {
         }
         let generation = cache.generation.load(Ordering::SeqCst);
         let policy = self.load_privacy_policy().await?;
+        InferenceGate::global().set_limit(policy.ner.concurrency as usize);
         let active = Arc::new(self.build_active(policy));
         if let Ok(mut guard) = cache.active.write()
             && cache.generation.load(Ordering::SeqCst) == generation

@@ -157,10 +157,12 @@
             errors={ner.thresholdErrors}
             dirty={ner.thresholdsDirty}
             idleUnloadMinutes={ner.savedNer.idleUnloadMinutes}
+            concurrency={ner.savedNer.concurrency}
             ontoggle={(checked) => void ner.toggleEnabled(checked)}
             onperson={ner.setPersonDraft}
             onaddress={ner.setAddressDraft}
             onidleunload={(minutes) => void ner.setIdleUnloadMinutes(minutes)}
+            onconcurrency={(count) => void ner.setConcurrency(count)}
             onsavethresholds={() => void ner.saveThresholds()}
             onremove={ner.openRemoveDialog}
           />

@@ -10,6 +10,7 @@
   import PricingSyncCard from './PricingSyncCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import MonitoringRetentionCard from './MonitoringRetentionCard.svelte';
+  import ServerRestartCard from './ServerRestartCard.svelte';
   import './SettingsPage.css';
 
   const state = new SettingsState();
@@ -87,4 +88,5 @@
     onimport={state.importDatabase}
     onloadfile={state.loadFile}
   />
+  <ServerRestartCard onrestarted={state.loadSettings} />
 </div>

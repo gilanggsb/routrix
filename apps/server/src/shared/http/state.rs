@@ -107,6 +107,8 @@ pub(crate) struct ProductionState {
     pub(crate) ner: Arc<NerManager>,
     /// Answered error body approvals of the dashboard chat.
     pub(crate) used_approvals: Arc<UsedApprovals>,
+    /// Set by the binary; `None` where nothing can restart the process.
+    pub(crate) restart: Option<Arc<crate::features::system::RestartController>>,
 }
 
 /// Resolves a bare relative auth config filename against the current working
@@ -156,6 +158,14 @@ impl ProductionState {
         coordinator: Arc<dyn PersistenceCoordinator>,
     ) -> Self {
         self.monitoring_persistence = Some(coordinator);
+        self
+    }
+
+    pub(crate) fn with_restart(
+        mut self,
+        controller: Arc<crate::features::system::RestartController>,
+    ) -> Self {
+        self.restart = Some(controller);
         self
     }
 
@@ -459,5 +469,6 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         privacy_cache: Arc::new(PrivacyCache::default()),
         ner,
         used_approvals: Arc::default(),
+        restart: None,
     }
 }

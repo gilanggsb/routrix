@@ -22,6 +22,7 @@ type NerConfig = {
   enabled: boolean;
   thresholds: { person: number; address: number };
   idleUnloadMinutes: number;
+  concurrency: number;
 };
 
 interface MockNerOptions {
@@ -37,7 +38,8 @@ async function mockNerApi(page: Page, options: MockNerOptions = {}) {
   let ner: NerConfig = options.initialNer ?? {
     enabled: false,
     thresholds: { person: 0.5, address: 0.3 },
-    idleUnloadMinutes: 5
+    idleUnloadMinutes: 5,
+    concurrency: 2
   };
   const pollQueue = [...(options.pollSequence ?? [])];
   const calls = {
@@ -138,7 +140,7 @@ test('confirm dialog gates download, shows API size and facts, and polls to read
   await expect(dialog).toContainText('knowledgator/gliner-pii-base-v1.0 (int8)');
   await expect(dialog).toContainText('203.4 MB');
   await expect(dialog).toContainText('~223.4 MB');
-  await expect(dialog).toContainText('about 0.8 GB while loaded');
+  await expect(dialog).toContainText('about 0.5 GB while loaded');
   await expect(dialog).toContainText('stays on this server');
   await expect(dialog).toContainText('Apache-2.0');
 
@@ -175,7 +177,7 @@ test('downloading shows progress bytes and Cancel sends DELETE', async ({ page }
 test('ready state toggles enabled, validates and saves thresholds, and confirms removal', async ({ page }) => {
   const calls = await mockNerApi(page, {
     initialStatus: { state: 'ready', installedVersion: '1' },
-    initialNer: { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5 }
+    initialNer: { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5, concurrency: 2 }
   });
 
   await page.goto('/dashboard/privacy');
@@ -204,12 +206,20 @@ test('ready state toggles enabled, validates and saves thresholds, and confirms 
   expect(calls.patches[1].privacyFirewall.ner).toEqual({
     enabled: true,
     thresholds: { person: 0.45, address: 0.15 },
-    idleUnloadMinutes: 5
+    idleUnloadMinutes: 5,
+    concurrency: 2
   });
 
   await section.getByLabel('Free RAM after idle').selectOption('30');
   await expect.poll(() => calls.patches.length).toBe(3);
   expect(calls.patches[2].privacyFirewall.ner?.idleUnloadMinutes).toBe(30);
+
+  const parallel = section.getByLabel('Parallel scans');
+  await expect(parallel.locator('option')).toHaveCount(2);
+  await parallel.selectOption('1');
+  await expect.poll(() => calls.patches.length).toBe(4);
+  expect(calls.patches[3].privacyFirewall.ner?.concurrency).toBe(1);
+  await expect(parallel).toHaveValue('1');
 
   await section.getByRole('button', { name: 'Remove model' }).click();
   const removeDialog = page.getByRole('dialog', { name: 'Remove name and address model' });
@@ -259,7 +269,7 @@ test('update_available uses the same confirm dialog and failed shows reason with
 test('NER section has no horizontal overflow at 375 px', async ({ page }) => {
   await mockNerApi(page, {
     initialStatus: { state: 'ready', installedVersion: '1' },
-    initialNer: { enabled: true, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5 }
+    initialNer: { enabled: true, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5, concurrency: 2 }
   });
   await page.goto('/dashboard/privacy');
   await expect(page.getByTestId('privacy-ner-section')).toBeVisible();

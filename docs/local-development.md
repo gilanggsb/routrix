@@ -62,6 +62,25 @@ your network can open the dev dashboard too. Stopping `make dev` (Ctrl+C) also s
 To run the two halves in separate terminals, use `make dev-backend` and
 `make dev-frontend`.
 
+### Ports and a second checkout
+
+`make dev` uses the first free port from `20127` for the backend and from `5173` for Vite,
+and prints the URLs it picked. A second checkout (for example a git worktree) running
+`make dev` at the same time gets `20128` and `5174`. The backend starts with
+`ROUTRIX_ORIGIN` set to its own port, so the origin stored in that checkout's
+`.routrix/auth.json` follows the port on every start.
+
+To force ports, pass them; `make dev` stops with a message when one is busy:
+
+```sh
+make dev DEV_BACKEND_PORT=20200 DEV_WEB_PORT=5200
+```
+
+Sign-in cookies are kept per host, not per port. With two dashboards open on
+`127.0.0.1`, signing in to one can sign you out of the other. Open one on `127.0.0.1`
+and the other on `localhost`. `make dev-backend` and `make dev-frontend` keep the
+fixed ports `20127` and `5173`.
+
 ## State directory
 
 `make provision` (run by `make run`, `make dev` and `make dev-backend`) creates

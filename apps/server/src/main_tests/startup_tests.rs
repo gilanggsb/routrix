@@ -323,6 +323,7 @@ async fn health_checks_the_database() {
         None,
         None,
         Default::default(),
+        None,
     );
 
     assert_eq!(health_status(router.clone()).await, StatusCode::OK);
@@ -367,6 +368,7 @@ async fn https_origin_config_loads_for_a_public_bind() {
             None,
             None,
             Default::default(),
+            None,
         ))
         .await,
         StatusCode::OK
