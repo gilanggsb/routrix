@@ -115,7 +115,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page).toHaveURL(/\/dashboard\/login$/);
 
   await safePasswordSubmit(page, password);
-  await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible();
 
   // Providers & Nodes: Grid -> Detail layout, SSRF validation error, and redacted credentials.
@@ -725,7 +725,8 @@ test('playground keeps partial text, toggles reasoning by keyboard, and reports 
   await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   await safePasswordSubmit(page, password);
-  await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto('/dashboard/playground');
   await expect(page.locator('#chat-model-input')).toContainText('stream-test');
 
   await page.locator('#chat-prompt').fill('First');

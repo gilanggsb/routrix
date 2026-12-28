@@ -64,7 +64,7 @@ test('pinned chart cards list only the requests that belong to each series', asy
 
   await page.goto('/dashboard/live-monitoring');
   await safePasswordSubmit(page, password);
-  await expect(page).toHaveURL(/\/dashboard\/chat$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
 
   await page.addInitScript((initial) => {
     class FixtureEventSource {

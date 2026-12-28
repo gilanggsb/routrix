@@ -98,7 +98,7 @@ async function login(page: Page) {
   await page.getByRole('button', { name: 'Sign in' }).waitFor({ state: 'visible' }).catch(() => { throw new Error('safe login form unavailable'); });
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled().catch(() => { throw new Error('safe login form unavailable'); });
   await safePasswordSubmit(page, password);
-  await expect(page).toHaveURL(/\/dashboard\/chat$/).catch(async () => {
+  await expect(page).toHaveURL(/\/dashboard$/).catch(async () => {
     const status = await page.getByRole('status').innerText().catch(() => 'missing');
     throw new Error(status.includes('denied') ? 'safe login denied' : status.includes('unavailable') ? 'safe login unavailable' : 'safe login result failed');
   });

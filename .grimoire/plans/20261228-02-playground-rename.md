@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: done
 phase: 1 of 1
 -->
 # Plan: Rename Local Chat to Playground, Overview after login
@@ -18,7 +18,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 
 ## Tasks
 
-### [ ] P1. Route `/dashboard/playground` + redirect from `/dashboard/chat` (native)
+### [x] P1. Route `/dashboard/playground` + redirect from `/dashboard/chat` (native)
 
 - Waits on: none
 - Read first: references/code-rules.md
@@ -32,7 +32,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: open `/dashboard/chat` directly -> lands on `/dashboard/playground`; nav active state on playground
 - Verify: `npm run check` 0 errors; `npm run build` emits dashboard/playground.html; `cargo test --lib` pass
 
-### [ ] P2. Visible text "Local Chat" -> "Playground" (native)
+### [x] P2. Visible text "Local Chat" -> "Playground" (native)
 
 - Waits on: P1
 - Files: routes/+page.svelte, dashboard/playground/+page.svelte (title, h1), shell.ts nav, DashboardOverview.svelte link, ChatUsageAccessCard.svelte ("Playground access"), settings.ts toasts, privacy findings.ts + apps/server/src/features/privacy/findings_api.rs `NO_KEY_LABEL` ("No key / Playground") + its Rust test, e2e specs (headings, labels), docs (auth-flow, request-flow, privacy-firewall)
@@ -40,7 +40,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: stored findings rows keep old label? -> check if label is computed at read time (expected) or stored; if stored, note it, do not migrate
 - Verify: `rg -i "local chat" frontend/web/src apps/server/src docs frontend/web/tests` -> 0 hits; check 0 errors; unit + Rust tests pass
 
-### [ ] P3. Default after login -> Overview (native)
+### [x] P3. Default after login -> Overview (native)
 
 - Waits on: P1
 - Files: frontend/web/src/features/auth/logic/login.ts:8,14 (`APP_ROUTES.dashboard`), 7 post-login URL asserts in 6 e2e specs (dashboard-management, production-auth, monitoring-persistence, live-usage-smoke, live-monitoring, live-monitoring-series)
