@@ -2,7 +2,8 @@
 
 This page tells you how much memory Routrix needs, why its RSS goes up and down, and how
 to measure it yourself. The numbers come from measured runs on 2026-12-25 to 2026-12-28.
-Each table names its setup.
+Each table names its setup. For the latest full test (smoke, load, stress, spike and
+soak), see [Load test results](#load-test-results).
 
 ## Sizing
 
@@ -14,62 +15,14 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 | Without NER | 256 MB | 512 MB | `256m` or more | 1 core |
 | With NER | 1.5 GB | 2 GB | `1536m` or more | 2 cores or more (a scan uses up to 4 threads) |
 
-- Without NER the server idles at about 40 MB and stayed under 80 MB in every burst we ran.
-- With NER a busy burst on the VPS peaked at about 1.2 GB, before the batch dropped to 120.
-  In Docker on Linux the smaller batch cut a 10 x 20 KB burst peak from about 890 MB to 500 MB,
-  so expect about 0.8 GB now. A limit under the peak can kill the server (OOM) during a burst,
-  not when it is idle.
+- Without NER the server boots at about 14 MB, stays at 60-85 MB under load and peaked
+  under 100 MB at more than 5,000 requests/s ([Load test results](#load-test-results)).
+- With NER the load tests peaked at about 600 MB (Parallel scans 1) to 670 MB (2) with
+  2 KB texts, and a burst of 10 x 20 KB texts at about 500 MB. Real coding-agent traffic
+  sends longer chat histories: on the VPS it peaked at about 1.2 GB before the batch dropped
+  to 120, so expect up to about 0.8 GB there now (not measured on the VPS yet).
+- A limit under the peak can kill the server (OOM) during a burst, not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
-
-## Measured RAM by state
-
-### VPS (4 cores, 8 GB, Docker, `MALLOC_ARENA_MAX=2`)
-
-Production build after the memory fixes. Load: waves of 5, 10 and 20 parallel coding-agent
-requests (35 in total) through a real provider. All 35 succeeded in every run.
-
-| State | Without NER | With NER |
-| --- | --- | --- |
-| Idle | 38 MB | about 600 MB while the model is loaded |
-| Peak during the 35-request waves | 56 MB | 1,176 MB |
-| 5 minutes after the last scan (idle unload) | – | 94 MB |
-
-### Docker on a 4-core laptop (Linux image, glibc, `MALLOC_ARENA_MAX=2`)
-
-Fresh data directory. Each row was measured once, so read them as rough values.
-
-| State | Before the fix | Now |
-| --- | --- | --- |
-| Boot (first 55 s) | 13 MB | 13 MB |
-| Pricing catalog sync, peak | 103 MB | 29 MB |
-| After the pricing sync | 100 MB | 24-29 MB |
-| Each dashboard login | +about 20 MB that stayed | flat (trimmed after the hash) |
-| 3 bursts of 50 parallel requests of 100 KB-1 MB, then idle | 100-107 MB (glibc default arenas) | 51-53 MB |
-| NER loaded, idle | 443 MB | 431 MB |
-| NER, 10 parallel requests, peak | 795 MB | 764 MB |
-| NER, 20 s after the burst | 489 MB | 460 MB |
-| NER, after the idle unload | 245 MB (after 15 min) | 61 MB (after 5 min) |
-| NER, 5 s after **Remove** | 366 MB | 73 MB |
-
-NER rows use one blocked chat request of about 2 KB with a fake name and address per scan.
-
-## Latency under load
-
-| Case | Result | Setup |
-| --- | --- | --- |
-| Gateway overhead without NER | not visible next to provider time | VPS waves above |
-| NER scan, 2 / 5 / 10 / 30 KB (one at a time) | 431 / 1,329 / 2,464 / 7,282 ms | macOS arm64 release |
-| NER scan, 50-100 KB | about 10.5 s: the 10 s budget runs out and the scan falls back to regex (`nerPartial`) | macOS arm64 release |
-| NER, first scan after an unload | about 1.1 s more (file hash check and model load) | Docker |
-| NER, warm vs cold scan of 2 KB | 0.74 s vs 1.91 s | Docker |
-
-Only 2 NER runs go at once. Other requests wait for a free run (at most 30 s), so under a
-burst the scan time adds up. Full limits: [NER limits](ner.md#limits).
-
-- Parallel scans (Privacy page) can be 1 or 2. The default is 2. See [Stress](#stress) for the measured trade-off.
-- The model batch is 120 padded words (was 480). In Docker on Linux (4 cores), one 20 KB scan peaks at about 455 MB instead of 585 MB, and a burst of 10 x 20 KB at about 500 MB instead of 890 MB. Single-scan time is the same; a burst of short texts can take about 20 % longer.
-- A request whose texts are all cached does not load the model, take a scan slot, or reset the idle timer.
-- In `log_only`, the shadow check does not run the model again, so wall time for texts with names drops (20 KB with a name: 8158 ms before, 4342 ms after, native macOS).
 
 ## Load test results
 
@@ -174,6 +127,60 @@ The same suite on macOS gave the same picture: no server errors, regex scans up 
 unload macOS kept about 350 MB, because its allocator keeps freed memory in the process.
 Linux (Docker, VPS) gives the memory back. Use the Linux numbers to size a server.
 
+## Earlier measurements
+
+These runs are from 2026-12-25 and 2026-12-26, before the NER batch dropped from 480 to
+120 padded words. NER peaks are lower now; the rows without NER still hold.
+
+
+### VPS (4 cores, 8 GB, Docker, `MALLOC_ARENA_MAX=2`)
+
+Production build after the memory fixes. Load: waves of 5, 10 and 20 parallel coding-agent
+requests (35 in total) through a real provider. All 35 succeeded in every run.
+
+| State | Without NER | With NER |
+| --- | --- | --- |
+| Idle | 38 MB | about 600 MB while the model is loaded |
+| Peak during the 35-request waves | 56 MB | 1,176 MB |
+| 5 minutes after the last scan (idle unload) | – | 94 MB |
+
+### Docker on a 4-core laptop (Linux image, glibc, `MALLOC_ARENA_MAX=2`)
+
+Fresh data directory. Each row was measured once, so read them as rough values.
+
+| State | Before the fix | Now |
+| --- | --- | --- |
+| Boot (first 55 s) | 13 MB | 13 MB |
+| Pricing catalog sync, peak | 103 MB | 29 MB |
+| After the pricing sync | 100 MB | 24-29 MB |
+| Each dashboard login | +about 20 MB that stayed | flat (trimmed after the hash) |
+| 3 bursts of 50 parallel requests of 100 KB-1 MB, then idle | 100-107 MB (glibc default arenas) | 51-53 MB |
+| NER loaded, idle | 443 MB | 431 MB |
+| NER, 10 parallel requests, peak | 795 MB | 764 MB |
+| NER, 20 s after the burst | 489 MB | 460 MB |
+| NER, after the idle unload | 245 MB (after 15 min) | 61 MB (after 5 min) |
+| NER, 5 s after **Remove** | 366 MB | 73 MB |
+
+NER rows use one blocked chat request of about 2 KB with a fake name and address per scan.
+
+## Latency under load
+
+| Case | Result | Setup |
+| --- | --- | --- |
+| Gateway overhead without NER | p50 2.6 ms, p99 6.3 ms at 150 requests/s; not visible next to provider time | [Load test results](#load-test-results), VPS waves |
+| NER scan, 2 / 5 / 10 / 30 KB (one at a time) | 431 / 1,329 / 2,464 / 7,282 ms | macOS arm64 release |
+| NER scan, 50-100 KB | about 10.5 s: the 10 s budget runs out and the scan falls back to regex (`nerPartial`) | macOS arm64 release |
+| NER, first scan after an unload | about 1.1 s more (file hash check and model load) | Docker |
+| NER, warm vs cold scan of 2 KB | 0.70-0.74 s vs 1.85-1.91 s | Docker |
+
+At most 2 NER runs go at once (Parallel scans, 1 or 2). Other chat requests wait for a free run (at most 30 s), so under a
+burst the scan time adds up. The scan preview answers 429 instead of waiting. Full limits: [NER limits](ner.md#limits).
+
+- Parallel scans (Privacy page) can be 1 or 2. The default is 2. See [Stress](#stress) for the measured trade-off of 1 and 2.
+- The model batch is 120 padded words (was 480). In Docker on Linux (4 cores), one 20 KB scan peaks at about 455 MB instead of 585 MB, and a burst of 10 x 20 KB at about 500 MB instead of 890 MB. Single-scan time is the same; a burst of short texts can take about 20 % longer.
+- A request whose texts are all cached does not load the model, take a scan slot, or reset the idle timer.
+- In `log_only`, the shadow check does not run the model again, so wall time for texts with names drops (20 KB with a name: 8158 ms before, 4342 ms after, native macOS).
+
 ## What uses RAM and why
 
 - **glibc memory pools (arenas).** By default glibc keeps up to 8 pools per core. After a
@@ -187,8 +194,8 @@ Linux (Docker, VPS) gives the memory back. Use the Linux numbers to size a serve
   with about 19 MiB. The server trims the heap after each hash.
 - **Privacy catalog and tokenizer.** Regex rules and the token counter load once, on first
   use (estimated 10-30 MB).
-- **NER model (optional).** The int8 GLiNER model and ONNX Runtime need about 430 MB loaded
-  and about 150-300 MB more per running scan (2 at most). The server unloads it after a quiet
+- **NER model (optional).** The int8 GLiNER model and ONNX Runtime need about 430-490 MB
+  loaded and up to about 250 MB more while scans run (2 at most; longer texts use more). The server unloads it after a quiet
   period and trims the heap.
 
 "Trim" means `malloc_trim(0)`: glibc gives free pages back to the system. The server trims
@@ -203,14 +210,16 @@ nothing.
 | `MALLOC_ARENA_MAX` (env, Linux) | `2` in the image | `1`: smallest RSS, more lock contention | `4`+: for many cores and very high concurrency, more RSS after bursts |
 | **Free RAM after idle** (Privacy page, `privacyFirewall.ner.idleUnloadMinutes`) | 5 min | 1-3 min: RAM comes back sooner, more cold loads | 15-60 min: fewer cold loads on busy servers, about 430 MB+ held longer |
 | Pricing sync interval (Settings, `pricingSyncIntervalHours`) | 24 h | 6-12 h: short peak more often | 168 h: fewer peaks; or turn auto-sync off |
-| NER on or off (Privacy page) | off | off: no model, under 80 MB | on: plan for 1.5 GB+ |
+| NER on or off (Privacy page) | off | off: no model, under 100 MB | on: plan for 1.5 GB+ |
 
 The NER run limit is 1 or 2 (Privacy page "Parallel scans", default 2) and applies live. The
 idle unload setting applies at the next 30 s check, without a restart.
 
 ## How to measure
 
-The scripts in `scripts/perf/` need only a shell and Python 3.
+The scripts in `scripts/perf/` need only a shell and Python 3. They run the wave test from
+[Earlier measurements](#earlier-measurements). The [Load test results](#load-test-results)
+came from a separate aiohttp harness that is not in the repo yet.
 
 1. Start Routrix and note the container name or the process id.
 2. In one terminal, record memory:
