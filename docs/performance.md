@@ -20,7 +20,8 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 - With NER the load tests peaked at about 600 MB (Parallel scans 1) to 670 MB (2) with
   2 KB texts, and a burst of 10 x 20 KB texts at about 500 MB. Real coding-agent traffic
   sends longer chat histories: on the VPS it peaked at about 1.2 GB before the batch dropped
-  to 120, so expect up to about 0.8 GB there now (not measured on the VPS yet).
+  to 120, so expect up to about 0.8 GB there now. The VPS load test with 2 KB texts peaked at about
+  730 MB ([VPS with NER](#vps-with-ner-same-vps-parallel-scans-2)).
 - The NER minimum is the expected peak of about 0.8 GB plus about 25 % room. A limit under
   the peak can kill the server (OOM) during a burst, not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
@@ -120,6 +121,41 @@ Traffic: gateway 50/s, usage list 2/s, cached NER scans 10/s and new NER scans 0
 - RAM stayed flat from minute 2 to minute 10, so there is no sign of a leak.
 - Latency did not drift. The max values are the new NER scans.
 - After the idle unload, RSS went back to 88 MB.
+
+### VPS without NER (4 vCPU AMD EPYC 2.0 GHz, 8 GB, shared with other services)
+
+The same suite on 2026-12-28, in a separate test container next to the live instance; the
+client ran on the same VPS. Slower CPU and neighbor load give higher tails than the laptop.
+No server errors.
+
+| Test | Requests/s | p50 | p90 | p99 | RAM peak |
+| --- | --- | --- | --- | --- | --- |
+| Load gateway 150/s | 150 | 19.8 ms | 254 ms | 876 ms | 44 MB |
+| Load privacy scan 150/s | 150 | 9.2 ms | 104 ms | 388 ms | 62 MB |
+| Stress gateway, 32 / 256 clients | 600 / 685 | 40 / 298 ms | 102 / 685 ms | 232 / 1,072 ms | 63 / 75 MB |
+| Stress privacy scan, 32 / 256 clients | 762 / 1,121 | 25 / 193 ms | 83 / 388 ms | 361 / 604 ms | 77 MB |
+| Spike 256 clients | 722 | 313 ms | 530 ms | 867 ms | 84 MB |
+| Soak 20 min, 72/s (gateway 50, scan 20, usage 2) | 72 | 7-18 ms | 17-298 ms | 59-2,751 ms | 73-78 MB, flat |
+
+The live instance used 57 MB at the same time.
+
+### VPS with NER (same VPS, Parallel scans 2)
+
+| Test | Requests/s | p50 | p90 | p99 | RAM peak |
+| --- | --- | --- | --- | --- | --- |
+| First scan (model load) / next scan, 2 KB | – | 6.2 s / 2.7 s | – | – | – |
+| Load NER new text 1/s | 0.5 ok + 48 % 429 | 3.6 s | 3.9 s | 4.6 s | 691 MB |
+| Load NER cached text 150/s | 150 | 6.8 ms | 56 ms | 297 ms | 502 MB |
+| Stress NER new text, 1 / 2 clients | 0.3 / 0.4 | 3.9 / 4.8 s | 4.4 / 5.5 s | – | 552 / 715 MB |
+| Stress gateway / regex scan, 256 clients (model loaded) | 551 / 801 | 419 / 250 ms | 750 / 599 ms | 1,020 / 907 ms | 517 MB |
+| Soak 20 min, 61/s (gateway 50, usage 2, cached 10, new 0.5) | 61 | 9-21 ms | 33-266 ms | 0.2-1.3 s | 580-617 MB avg, 729 MB peak, flat |
+| 5.5 min idle after (unload) | – | – | – | – | 153 MB |
+
+- A new 2 KB scan takes about 3.6 s on this VPS (about 5 times the laptop), so it handles
+  about 0.5 new scans per second. Faster requests wait for a slot (gateway) or get 429
+  (scan preview). Cached texts stay in milliseconds.
+- The peak was about 730 MB with 2 KB texts, under the 1 GB minimum in [Sizing](#sizing).
+- The soak had 1 error in about 73,000 requests (a 401 during the client's re-login).
 
 ### macOS (native release build, 8 cores)
 
