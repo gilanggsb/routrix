@@ -30,7 +30,7 @@ export const DASHBOARD_NAV_ITEMS: ReadonlyArray<DashboardNavItem> = [
   { href: APP_ROUTES.consoleLog, label: 'Console Log', iconKey: 'console-log' },
   { href: APP_ROUTES.liveMonitoring, label: 'Live Monitoring', iconKey: 'live-monitoring' },
   { href: APP_ROUTES.settings, label: 'Settings', iconKey: 'settings' },
-  { href: APP_ROUTES.chat, label: 'Local Chat', iconKey: 'chat' }
+  { href: APP_ROUTES.playground, label: 'Local Chat', iconKey: 'chat' }
 ];
 
 /** Map health probe status to sidebar status indicator copy. */

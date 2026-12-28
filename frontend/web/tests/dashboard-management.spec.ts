@@ -533,8 +533,8 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('#backup-passphrase-confirm')).toHaveValue('');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 
-  // Interactive /dashboard/chat playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.
-  await page.goto('/dashboard/chat');
+  // Interactive /dashboard/playground renders inside DashboardShell sidebar, supports searchable API key & Model selects without preset creation, collapsible system prompt, and key-scoped errors.
+  await page.goto('/dashboard/playground');
   await expect(page.getByRole('navigation', { name: 'Dashboard navigation' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Local Chat' })).toBeVisible();
   await page.locator('#chat-api-key').click();
@@ -722,7 +722,7 @@ test('playground keeps partial text, toggles reasoning by keyboard, and reports 
     return route.fulfill({ contentType: 'text/event-stream', body: replies[requests.length - 1] });
   });
 
-  await page.goto('/dashboard/chat');
+  await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   await safePasswordSubmit(page, password);
   await expect(page).toHaveURL(/\/dashboard\/chat$/);

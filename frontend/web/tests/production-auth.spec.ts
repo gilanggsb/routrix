@@ -222,7 +222,7 @@ test('production same-origin session flow stays cookie-backed and redacts auth m
   });
 
   requireStatus(await rawLoopbackRequest('/api/auth/session', 'GET', []), 401, 'anonymous session was not denied');
-  await page.goto('/dashboard/chat');
+  await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   if ((await page.locator('body').innerText()).includes(password)) throw new Error('password appeared in UI');
@@ -389,14 +389,14 @@ test('tampering, owned restart, and owned key rotation deny existing sessions', 
   const restartSession = (await page.context().cookies()).find((cookie) => cookie.name === 'routrix_session');
   if (restartSession === undefined) throw new Error('owned restart session setup failed');
   await control('restart');
-  await page.goto('/dashboard/chat');
+  await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
 
   await login(page);
   const rotationSession = (await page.context().cookies()).find((cookie) => cookie.name === 'routrix_session');
   if (rotationSession === undefined) throw new Error('owned rotation session setup failed');
   await control('rotate');
-  await page.goto('/dashboard/chat');
+  await page.goto('/dashboard/playground');
   await expect(page).toHaveURL(/\/dashboard\/login$/);
 });
 
