@@ -1,7 +1,9 @@
+import { untrack } from 'svelte';
 import {
   clonePrivacyNer,
   type PrivacyFirewallConfig,
-  type PrivacyNerConfig
+  type PrivacyNerConfig,
+  type PrivacyNerThresholds
 } from '../../settings/logic/privacy-pure';
 import {
   deleteNerModel,
@@ -23,6 +25,7 @@ import {
 } from '../logic/ner-format';
 import {
   formatThresholdInput,
+  shouldResetThresholdDrafts,
   thresholdsChanged,
   validateNerThresholds,
   type NerThresholdErrors
@@ -73,11 +76,26 @@ export function createNerState(deps: NerStateDeps) {
   let downloadLabel = $derived(nerDownloadLabel(status));
   let thresholdsDirty = $derived(thresholdsChanged(savedNer.thresholds, personDraft, addressDraft));
 
+  // Last saved thresholds seen by the effect. Not reactive on purpose.
+  let seenThresholds: PrivacyNerThresholds | null = null;
+
   $effect(() => {
-    const ner = savedNer;
-    personDraft = formatThresholdInput(ner.thresholds.person);
-    addressDraft = formatThresholdInput(ner.thresholds.address);
-    thresholdErrors = { person: '', address: '' };
+    const { person, address } = savedNer.thresholds;
+    untrack(() => {
+      const next = { person, address };
+      // An unrelated reload must not wipe an unsaved edit. A save of the draft itself
+      // makes the draft equal to the saved values, so it is not dirty and resets cleanly.
+      const reset = shouldResetThresholdDrafts(
+        seenThresholds,
+        next,
+        thresholdsChanged(seenThresholds ?? next, personDraft, addressDraft)
+      );
+      seenThresholds = next;
+      if (!reset) return;
+      personDraft = formatThresholdInput(person);
+      addressDraft = formatThresholdInput(address);
+      thresholdErrors = { person: '', address: '' };
+    });
   });
 
   function stopPolling(): void {

@@ -63,6 +63,20 @@ export function formatThresholdInput(value: number): string {
   return String(Math.round(value * 1000) / 1000);
 }
 
+/**
+ * Whether the threshold inputs should reset to the saved values. Only when the saved
+ * numbers changed, and never over an edit the user has not saved.
+ */
+export function shouldResetThresholdDrafts(
+  previous: PrivacyNerThresholds | null,
+  next: PrivacyNerThresholds,
+  dirty: boolean
+): boolean {
+  if (previous === null) return true;
+  if (previous.person === next.person && previous.address === next.address) return false;
+  return !dirty;
+}
+
 /** True when either draft string differs from the saved numeric thresholds. */
 export function thresholdsChanged(
   saved: PrivacyNerThresholds,

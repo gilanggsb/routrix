@@ -22,6 +22,7 @@ import {
 import {
   formatThresholdInput,
   parseThreshold,
+  shouldResetThresholdDrafts,
   thresholdsChanged,
   validateNerThresholds
 } from '../src/features/privacy/logic/ner-thresholds.ts';
@@ -248,5 +249,21 @@ describe('ner download label', () => {
     const verifying = { ...(base as object), state: 'verifying' } as never;
     assert.equal(nerDownloadLabel(downloading), 'Downloading… 25%');
     assert.equal(nerDownloadLabel(verifying), 'Verifying…');
+  });
+});
+
+describe('ner threshold draft reset rule', () => {
+  const a = { person: 0.5, address: 0.3 };
+  it('resets on first sight', () => {
+    assert.equal(shouldResetThresholdDrafts(null, a, false), true);
+  });
+  it('does not reset when the saved numbers are unchanged', () => {
+    assert.equal(shouldResetThresholdDrafts(a, { ...a }, false), false);
+    assert.equal(shouldResetThresholdDrafts(a, { ...a }, true), false);
+  });
+  it('resets on a changed saved value only when not dirty', () => {
+    const b = { person: 0.6, address: 0.3 };
+    assert.equal(shouldResetThresholdDrafts(a, b, false), true);
+    assert.equal(shouldResetThresholdDrafts(a, b, true), false);
   });
 });

@@ -57,6 +57,12 @@
 
   let { initialValues, loading, busy, locked = false, ruleBusy = false, writeLocked = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave, onsavequeued }: Props = $props();
 
+  // Show the placeholder only before the first load. A reload keeps the children mounted.
+  let hasLoaded = $state(false);
+  $effect(() => {
+    if (!loading) hasLoaded = true;
+  });
+
   // Draft state and actions live in the state module. "Make custom rule" in the Test text
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
   let editor = $state<ReturnType<typeof CustomRulesEditor>>();
@@ -85,7 +91,7 @@
 
 <!-- Page-level landmark. The tabs and section cards sit directly on the page. -->
 <div class="privacy-root" role="region" aria-label="Privacy Firewall">
-  {#if loading}
+  {#if loading && !hasLoaded}
     <p class="rx-muted">Loading privacy firewall settings…</p>
   {:else}
     {#if errorMsg && tab !== 'policy' && tab !== 'rules'}
