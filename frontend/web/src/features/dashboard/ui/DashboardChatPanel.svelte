@@ -190,6 +190,8 @@
       liveMeta={state.paneA.liveMeta}
       busy={state.sending}
       onApproval={(allow) => state.answerApproval('A', allow)}
+      usageAttached={state.chatUsageAccess === true && state.paneA.usageAttached}
+      onExample={(prompt) => (state.userPrompt = prompt)}
     />
 
     {#if state.compareMode}
@@ -208,6 +210,8 @@
         liveMeta={state.paneB.liveMeta}
         busy={state.sending}
         onApproval={(allow) => state.answerApproval('B', allow)}
+        usageAttached={state.chatUsageAccess === true && state.paneB.usageAttached}
+        onExample={(prompt) => (state.userPrompt = prompt)}
       />
     {/if}
   </div>

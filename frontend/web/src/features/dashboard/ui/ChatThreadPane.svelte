@@ -28,6 +28,10 @@
     /** A request is pending, so an approval cannot be answered now. */
     busy?: boolean;
     onApproval?: (allow: boolean) => void;
+    /** Usage is attached, so the example prompts ask about usage. */
+    usageAttached?: boolean;
+    /** Fill the composer with an example prompt. */
+    onExample?: (prompt: string) => void;
   }
 
   let {
@@ -44,8 +48,33 @@
     usageReading = false,
     liveMeta = {},
     busy = false,
-    onApproval
+    onApproval,
+    usageAttached = false,
+    onExample
   }: Props = $props();
+
+  const USAGE_EXAMPLES = [
+    'What did I spend this week?',
+    'Which model failed most today?',
+    'Which API key used the most tokens?'
+  ];
+  const GENERIC_EXAMPLES = [
+    'Explain what an API gateway does in two sentences.',
+    'Write a short haiku about routing.',
+    'Reply with OK to test the connection.'
+  ];
+  const TOOL_STATUS = { running: 'not finished', done: 'done', error: 'failed' } as const;
+
+  let examples = $derived(usageAttached ? USAGE_EXAMPLES : GENERIC_EXAMPLES);
+  let failed = $derived(Boolean(errorMsg || failedPrompt || failedReply));
+  // Idle (no conversation yet) stays muted.
+  let healthy = $derived(
+    !failed && Boolean(modelLabel) && (turns.length > 0 || Boolean(pendingPrompt || streamingDraft || usageReading))
+  );
+
+  function isReading(meta: ChatUsageMeta, pending: boolean): boolean {
+    return meta.tools?.length ? meta.tools.some((tool) => tool.status === 'running') : pending;
+  }
 
   let threadEl: HTMLDivElement | undefined = $state();
 
@@ -91,18 +120,29 @@
   </div>
 {/snippet}
 
-{#snippet usageChips(meta: ChatUsageMeta, pending: boolean)}
-  {#if pending || meta.tools?.length || meta.notices?.length}
+{#snippet usageChips(meta: ChatUsageMeta, pending: boolean, live: boolean)}
+  {@const tools = meta.tools ?? []}
+  {@const reading = live && isReading(meta, pending)}
+  {@const errors = tools.filter((tool) => tool.status === 'error').length}
+  {#if reading || tools.length || meta.notices?.length}
     <div class="usage-chips">
-      {#if pending && !(meta.tools?.length)}
-        <span class="rx-badge usage-chip"><span class="thinking-indicator">Reading usage…</span></span>
+      {#if reading}
+        <span class="thinking-indicator">Reading usage…</span>
+      {:else if tools.length}
+        <details class="usage-tools">
+          <summary>
+            Read usage · {tools.length} {tools.length === 1 ? 'call' : 'calls'}
+            {#if errors}<span class="usage-tool-error">· {errors} failed</span>{/if}
+          </summary>
+          <ul>
+            {#each tools as tool, i (i)}
+              <li class:usage-tool-error={tool.status === 'error'}>
+                {truncateLabel(tool.name)} · {TOOL_STATUS[tool.status]}
+              </li>
+            {/each}
+          </ul>
+        </details>
       {/if}
-      {#each meta.tools ?? [] as tool, i (i)}
-        <span class="rx-badge usage-chip" class:ok={tool.status === 'done'} class:off={tool.status === 'error'}>
-          {tool.status === 'running' ? 'Reading usage…' : tool.status === 'error' ? 'Usage error' : 'Read usage'}
-          · {truncateLabel(tool.name)}
-        </span>
-      {/each}
       {#each meta.notices ?? [] as notice, i (i)}
         <span class="rx-muted usage-notice">{truncateLabel(notice, 160)}</span>
       {/each}
@@ -110,10 +150,10 @@
   {/if}
 {/snippet}
 
-<section class="rx-card chat-pane" aria-live="polite">
+<section class="rx-card chat-pane">
   <div class="chat-pane-head">
     <span class="pane-model-tag">
-      <span class="rx-dot ok"></span>
+      <span class="rx-dot" class:ok={healthy} class:down={failed}></span>
       <span>{(modelLabel || 'No model selected').toUpperCase()}</span>
     </span>
     {#if usage}
@@ -125,7 +165,17 @@
 
   <div class="chat-thread" bind:this={threadEl}>
     {#if turns.length === 0 && !pendingPrompt && !failedPrompt && streamingDraft === '' && !errorMsg}
-      <p class="rx-muted chat-empty">{emptyText}</p>
+      <div class="chat-empty">
+        <h3>Try a prompt</h3>
+        <p class="rx-muted">{emptyText}</p>
+        <div class="chat-examples">
+          {#each examples as example (example)}
+            <button type="button" class="rx-btn secondary small chat-example" onclick={() => onExample?.(example)}>
+              {example}
+            </button>
+          {/each}
+        </div>
+      </div>
     {/if}
 
     {#each turns as turn, idx (idx)}
@@ -135,7 +185,7 @@
           {@render reasoningPanel(idx, turn.reasoning)}
         {/if}
         {#if turn.role === 'assistant'}
-          {@render usageChips(turn, false)}
+          {@render usageChips(turn, false, false)}
         {/if}
         {#if turn.approval}
           {#if turn.content}
@@ -143,16 +193,17 @@
           {/if}
           {#if idx === turns.length - 1}
             <div class="usage-approval" role="group" aria-label="Error body request">
+              <p class="usage-approval-title">Share an error message?</p>
               <p class="reply-note">
-                Show the model the stored error body of a {truncateLabel(turn.approval.provider)} request
-                (status {turn.approval.status})? Secrets stay masked.
+                The model asked to see the saved error from a {truncateLabel(turn.approval.provider)} request
+                (status {turn.approval.status}). Secrets stay hidden.
               </p>
               <div class="usage-approval-actions">
-                <button type="button" class="rx-btn small" disabled={busy} onclick={() => onApproval?.(true)}>
-                  Allow
+                <button type="button" class="rx-btn secondary small usage-share" disabled={busy} onclick={() => onApproval?.(true)}>
+                  Share
                 </button>
                 <button type="button" class="rx-btn secondary small" disabled={busy} onclick={() => onApproval?.(false)}>
-                  Deny
+                  Don't share
                 </button>
               </div>
             </div>
@@ -174,36 +225,40 @@
     {/each}
 
     <!-- A turn sent again after an approval has no pending prompt, only its reply. -->
-    {#if pendingPrompt || streamingDraft || streamingReasoning || usageReading}
-      {#if pendingPrompt}
-        <div class="reply-turn user">
-          <span class="turn-role">user</span>
-          <pre class="reply-body">{pendingPrompt}</pre>
-        </div>
-      {/if}
-      {#if streamingDraft !== '' || streamingReasoning !== ''}
-        <div class="reply-turn">
-          <span class="turn-role">assistant (streaming…)</span>
-          {#if streamingReasoning}
-            {@render reasoningPanel(turns.length + 1, streamingReasoning)}
-          {/if}
-          {@render usageChips(liveMeta, usageReading)}
-          {#if streamingDraft}
-            <ChatMarkdown content={dealiasText(streamingDraft, liveMeta.aliases)} />
-          {:else}
-            <span class="thinking-indicator">Reasoning…</span>
-          {/if}
-        </div>
-      {:else}
-        <div class="reply-turn thinking">
-          <span class="turn-role">assistant</span>
-          {@render usageChips(liveMeta, usageReading)}
-          {#if !usageReading}
-            <span class="thinking-indicator">Thinking…</span>
-          {/if}
-        </div>
-      {/if}
+    {#if pendingPrompt}
+      <div class="reply-turn user">
+        <span class="turn-role">user</span>
+        <pre class="reply-body">{pendingPrompt}</pre>
+      </div>
     {/if}
+
+    <!-- Always present, so screen readers announce the reply as it arrives. -->
+    <div class="chat-live" aria-live="polite">
+      {#if pendingPrompt || streamingDraft || streamingReasoning || usageReading}
+        {#if streamingDraft !== '' || streamingReasoning !== ''}
+          <div class="reply-turn">
+            <span class="turn-role">assistant (streaming…)</span>
+            {#if streamingReasoning}
+              {@render reasoningPanel(turns.length + 1, streamingReasoning)}
+            {/if}
+            {@render usageChips(liveMeta, usageReading && !streamingDraft, true)}
+            {#if streamingDraft}
+              <ChatMarkdown content={dealiasText(streamingDraft, liveMeta.aliases)} />
+            {:else}
+              <span class="thinking-indicator">Reasoning…</span>
+            {/if}
+          </div>
+        {:else}
+          <div class="reply-turn thinking">
+            <span class="turn-role">assistant</span>
+            {@render usageChips(liveMeta, usageReading, true)}
+            {#if !isReading(liveMeta, usageReading)}
+              <span class="thinking-indicator">Thinking…</span>
+            {/if}
+          </div>
+        {/if}
+      {/if}
+    </div>
 
     {#if failedPrompt}
       <div class="reply-turn user">
