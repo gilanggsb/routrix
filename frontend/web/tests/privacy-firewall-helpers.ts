@@ -286,11 +286,25 @@ export async function addAcmeRule(page: Page) {
   await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
 }
 
-export type PrivacyTabName = 'Policy' | 'Rules' | 'Test text' | 'Findings';
+export type PrivacyTabName = 'Policy' | 'Rules' | 'Findings';
 
 /** Switch the Privacy page tab by its visible name. */
 export async function openTab(page: Page, name: PrivacyTabName) {
   const tab = page.getByRole('tab', { name, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+/** Open the Try it drawer from the page header and return it. */
+export async function openTry(page: Page) {
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Try it' });
+  await expect(drawer).toBeVisible();
+  return drawer;
+}
+
+/** Close the Try it drawer with Escape. */
+export async function closeTry(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Try it' })).toBeHidden();
 }

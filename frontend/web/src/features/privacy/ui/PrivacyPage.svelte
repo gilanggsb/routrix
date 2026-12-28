@@ -9,7 +9,9 @@
   import '../../settings/ui/SettingsPage.css';
   import type { PrivacyFindings } from '../../settings/services/privacy-findings-api';
   import type { FindingsDays } from '../logic/findings';
+  import { tryIt } from '../state/try-it-state.svelte';
   import {
+    isPrivacyTryHash,
     parsePrivacyTabHash,
     privacyTabHash,
     type PrivacyTabId
@@ -32,14 +34,28 @@
     }
   }
 
-  onMount(() => {
+  // Closing a drawer that "#test" opened moves the hash to Policy.
+  function closeTry(): void {
+    tryIt.open = false;
+    if (isPrivacyTryHash(window.location.hash)) {
+      void goto(privacyTabHash('policy'), { replace: true, reset: false });
+    }
+  }
+
+  function readHash(): void {
     tab = parsePrivacyTabHash(window.location.hash);
-    const onHashChange = () => {
-      tab = parsePrivacyTabHash(window.location.hash);
-    };
+    tryIt.open = isPrivacyTryHash(window.location.hash);
+  }
+
+  onMount(() => {
+    readHash();
+    const onHashChange = readHash;
     window.addEventListener('hashchange', onHashChange);
     void settings.loadSettings();
-    return () => window.removeEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      tryIt.open = false;
+    };
   });
 </script>
 
@@ -56,6 +72,8 @@
     errorMsg={settings.privacyError}
     {tab}
     {ruleCounts}
+    tryOpen={tryIt.open}
+    onclosetry={closeTry}
     ontabchange={selectTab}
     onfindings={onFindings}
     onsave={settings.savePrivacyFirewall}

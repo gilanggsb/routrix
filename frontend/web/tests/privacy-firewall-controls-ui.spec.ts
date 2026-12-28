@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { DEFAULT_CATEGORIES, mockApi, openTab } from './privacy-firewall-helpers';
+import { closeTry, DEFAULT_CATEGORIES, mockApi, openTab, openTry } from './privacy-firewall-helpers';
 
 const SAMPLE = 'token AKIAIOSFODNN7EXAMPLE here';
 
@@ -62,15 +62,16 @@ async function mockControlsApi(page: Page, options: { rejectRegex?: boolean } = 
   return state;
 }
 
-test('turn off a catalog rule, save, and Test text no longer shows it', async ({ page }) => {
+test('turn off a catalog rule, save, and Try it no longer shows it', async ({ page }) => {
   const state = await mockControlsApi(page);
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
 
-  await openTab(page, 'Test text');
-  await card.getByRole('textbox', { name: 'Test text' }).fill(SAMPLE);
-  await card.getByRole('button', { name: 'Scan text' }).click();
-  await expect(card.getByTestId('privacy-finding-source')).toHaveText('Catalog · aws-access-token');
+  const drawer = await openTry(page);
+  await drawer.getByRole('textbox', { name: 'Sample text' }).fill(SAMPLE);
+  await drawer.getByRole('button', { name: 'Scan text' }).click();
+  await expect(drawer.getByTestId('privacy-finding-source')).toHaveText('Catalog · aws-access-token');
+  await closeTry(page);
 
   await openTab(page, 'Rules');
   await card.getByLabel('Action for catalog-aws-access-token').selectOption('off');
@@ -79,10 +80,11 @@ test('turn off a catalog rule, save, and Test text no longer shows it', async ({
   await expect.poll(() => state.patches.length).toBe(1);
   expect(state.disabledRules).toEqual(['catalog-aws-access-token']);
 
-  await openTab(page, 'Test text');
-  await card.getByRole('button', { name: 'Scan text' }).click();
-  await expect(card.getByText('0 findings')).toBeVisible();
-  await expect(card.getByTestId('privacy-finding-source')).toHaveCount(0);
+  const again = await openTry(page);
+  await again.getByRole('button', { name: 'Scan text' }).click();
+  await expect(again.getByText('0 findings')).toBeVisible();
+  await expect(again.getByTestId('privacy-finding-source')).toHaveCount(0);
+  await closeTry(page);
 
   await page.reload();
   await openTab(page, 'Rules');

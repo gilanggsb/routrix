@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import PrivacyTryDrawer from '../../privacy/ui/PrivacyTryDrawer.svelte';
   import PrivacyTabs from '../../privacy/ui/PrivacyTabs.svelte';
   import PrivacyFindingsTab from '../../privacy/ui/PrivacyFindingsTab.svelte';
   import type { PrivacyTabId } from '../../privacy/logic/tabs';
@@ -13,8 +14,6 @@
   import PrivacyRuleControls from './PrivacyRuleControls.svelte';
   import PrivacyModePresets from './PrivacyModePresets.svelte';
   import PrivacyModeChangeDialog from './PrivacyModeChangeDialog.svelte';
-  import PrivacySection from './PrivacySection.svelte';
-  import PrivacyTestText from './PrivacyTestText.svelte';
   import type { PrivacyWriteResult } from '../logic/privacy-write-lock';
   import { createPrivacyCardState } from '../state/privacy-card-state.svelte';
   import { ownActionRuleIds } from '../../privacy/logic/privacy-summary';
@@ -43,7 +42,9 @@
     errorMsg: string;
     tab: PrivacyTabId;
     ruleCounts?: Record<string, number> | null;
+    tryOpen?: boolean;
     ontabchange: (id: PrivacyTabId) => void;
+    onclosetry?: () => void;
     onfindings?: (days: FindingsDays, data: PrivacyFindings | null) => void;
     onsave: (
       config: PrivacyFirewallConfig,
@@ -51,7 +52,7 @@
     ) => Promise<PrivacyWriteResult>;
   }
 
-  let { initialValues, loading, busy, locked = false, ruleBusy = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, ontabchange, onfindings = () => {}, onsave }: Props = $props();
+  let { initialValues, loading, busy, locked = false, ruleBusy = false, saving = false, modeSaving = false, errorMsg, tab, ruleCounts = null, tryOpen = false, ontabchange, onclosetry = () => {}, onfindings = () => {}, onsave }: Props = $props();
 
   // Show the placeholder only before the first load. A reload keeps the children mounted.
   let hasLoaded = $state(false);
@@ -59,7 +60,7 @@
     if (!loading) hasLoaded = true;
   });
 
-  // Draft state and actions live in the state module. "Make custom rule" in the Test text
+  // Draft state and actions live in the state module. "Make custom rule" in Try it
   // opens the rule dialog through the editor; saving goes through card.handleRulesChange.
   let editor = $state<ReturnType<typeof CustomRulesEditor>>();
   const card = createPrivacyCardState({
@@ -201,22 +202,6 @@
     <div
       class="privacy-panel"
       role="tabpanel"
-      id="privacy-panel-test"
-      aria-labelledby="privacy-tab-test"
-      hidden={tab !== 'test'}
-    >
-      <PrivacySection
-        id="privacy-test-heading"
-        title="Test text"
-        hint="Paste a prompt to see what the firewall would find with your current rules."
-      >
-        <PrivacyTestText rules={card.draftRules} onmakerule={(draft) => void makeRule(draft)} />
-      </PrivacySection>
-    </div>
-
-    <div
-      class="privacy-panel"
-      role="tabpanel"
       id="privacy-panel-findings"
       aria-labelledby="privacy-tab-findings"
       hidden={tab !== 'findings'}
@@ -233,6 +218,16 @@
     </div>
   {/if}
 </div>
+
+<PrivacyTryDrawer
+  open={tryOpen}
+  rules={card.draftRules}
+  onclose={onclosetry}
+  onmakerule={(draft) => {
+    onclosetry();
+    void makeRule(draft);
+  }}
+/>
 
 <PrivacyModeChangeDialog
   open={card.modeDialogOpen}

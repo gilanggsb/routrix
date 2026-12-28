@@ -1,4 +1,4 @@
-export type PrivacyTabId = 'policy' | 'rules' | 'test' | 'findings';
+export type PrivacyTabId = 'policy' | 'rules' | 'findings';
 
 export interface PrivacyTab {
   id: PrivacyTabId;
@@ -8,7 +8,6 @@ export interface PrivacyTab {
 export const PRIVACY_TABS: ReadonlyArray<PrivacyTab> = [
   { id: 'policy', label: 'Policy' },
   { id: 'rules', label: 'Rules' },
-  { id: 'test', label: 'Test text' },
   { id: 'findings', label: 'Findings' }
 ];
 
@@ -18,6 +17,11 @@ export const DEFAULT_PRIVACY_TAB: PrivacyTabId = 'policy';
 export function parsePrivacyTabHash(hash: string): PrivacyTabId {
   const id = hash.replace(/^#/, '');
   return PRIVACY_TABS.find((tab) => tab.id === id)?.id ?? DEFAULT_PRIVACY_TAB;
+}
+
+/** The old "#test" link opens the Policy tab with the Try it drawer open. */
+export function isPrivacyTryHash(hash: string): boolean {
+  return hash.replace(/^#/, '') === 'test';
 }
 
 export function privacyTabHash(id: PrivacyTabId): string {

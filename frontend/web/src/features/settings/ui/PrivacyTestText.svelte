@@ -59,7 +59,7 @@
 
 <div class="test-text" data-testid="privacy-test-text">
   <div class="rx-field">
-    <label for="privacy-test-input">Test text</label>
+    <label for="privacy-test-input">Sample text</label>
     <textarea
       id="privacy-test-input"
       rows="4"
@@ -67,9 +67,7 @@
       placeholder="Paste sample text to see what the firewall finds"
       bind:value={input}
     ></textarea>
-    <span class="rx-field-hint">
-      Sent to the server for this scan only. It is not stored or logged. Uses your unsaved rules.
-    </span>
+    <span class="rx-field-hint">Sent to the server for this scan only. Uses your unsaved rules.</span>
   </div>
 
   <div class="rx-actions">

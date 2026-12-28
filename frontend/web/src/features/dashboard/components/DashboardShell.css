@@ -291,6 +291,18 @@
   min-width: 0;
 }
 
+.rx-header:has(.rx-header-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.rx-header-actions {
+  flex: none;
+}
+
 .rx-header h1 {
   margin: 0;
   font-size: clamp(1.6rem, 3vw, 2.25rem);
