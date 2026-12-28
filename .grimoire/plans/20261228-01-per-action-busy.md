@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: done
 phase: 1 of 1
 -->
 # Plan: Per-action loading state, no shared busy lock
