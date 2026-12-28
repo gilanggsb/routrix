@@ -1,5 +1,5 @@
-//! Test text preview with the stub engine: it runs the model like the gateway, a busy gate and a
-//! failing model give an error reply, never "no findings".
+//! Test text preview with the stub engine: it runs the model like the gateway. A busy gate gives
+//! an error reply, never "no findings". A failing or slow model falls back to regex (`nerPartial`).
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -27,7 +27,10 @@ use crate::features::privacy::{
 
 fn policy() -> PrivacyPolicy {
     PrivacyPolicy {
-        categories: HashMap::from([(Category::Person, Action::Redact)]),
+        categories: HashMap::from([
+            (Category::Person, Action::Redact),
+            (Category::Email, Action::Redact),
+        ]),
         ner: NerConfig {
             enabled: true,
             thresholds: NerThresholds::default(),
@@ -145,12 +148,30 @@ async fn a_rule_set_without_a_model_ignores_the_gate() {
 }
 
 #[tokio::test]
-async fn a_failing_model_gives_an_error_not_empty_findings() {
+async fn a_failing_model_falls_back_to_regex_findings() {
+    // A spent budget is the same `Err` path as a failing model (the budget is 10 s, too slow here).
     let rules = model_rules(&policy(), StubEngine::failing());
     let gate = gate();
-    let text = "preview failure: please ask Budi Santoso about it";
-    assert_eq!(preview(rules, text, &gate).await, Err(PreviewError::Failed));
+    let text = "preview failure: ask Budi Santoso, mail a@b.co";
+    let body = preview(rules, text, &gate).await.unwrap();
+    assert_eq!(body["nerPartial"], true);
+    assert_eq!(body["counts"]["total"], 1, "the email, not the name");
+    assert_eq!(body["findings"][0]["category"], "email");
     assert_eq!(gate.available(), 1, "the permit is back after a failure");
+}
+
+#[tokio::test]
+async fn a_model_result_is_not_partial() {
+    let engine = StubEngine::new(vec![("Budi Santoso", PERSON, 0.9)]);
+    let rules = model_rules(&policy(), engine);
+    let body = preview(rules, "preview full: ask Budi Santoso", &gate())
+        .await
+        .unwrap();
+    assert_eq!(body["nerPartial"], false);
+}
+
+#[test]
+fn a_failed_preview_is_a_bad_gateway() {
     let reply = PreviewError::Failed.into_response();
     assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
 }

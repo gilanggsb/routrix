@@ -20,6 +20,7 @@ use super::{
     inference_gate::InferenceGate,
     known::KnownCredentials,
     ner::NerManager,
+    ner_fallback,
     policy::{Action, PrivacyPolicy},
     rules::RuleSet,
     types::{FieldPath, Finding},
@@ -55,12 +56,13 @@ fn utf16_offsets(text: &str) -> Vec<u32> {
     table
 }
 
-/// Why the preview could not run the model. Neither case ever turns into "no findings".
+/// Why the preview has no result. Neither case ever turns into "no findings". A model failure
+/// alone is not here: the preview then answers with the regex result and `nerPartial: true`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PreviewError {
     /// Every inference permit is taken (gateway requests or other previews).
     Busy,
-    /// The model could not scan the text.
+    /// The scan failed even without the model.
     Failed,
 }
 
@@ -83,7 +85,8 @@ impl IntoResponse for PreviewError {
 }
 
 /// Runs the preview like the gateway does. A rule set with a model takes a permit of the shared
-/// gate without waiting (none free: `Busy`) and scans on a blocking thread, then frees it.
+/// gate without waiting (none free: `Busy`) and scans on a blocking thread, then frees it. If the
+/// model fails or the budget runs out, the regex result comes back with `nerPartial: true`.
 pub(crate) async fn run_preview(
     gate: &InferenceGate,
     text: &str,
@@ -96,7 +99,7 @@ pub(crate) async fn run_preview(
     }
     // A text the cache already knows needs no model and no permit, like the gateway path.
     if rules.is_cached(text)
-        && let Ok(result) = scan_preview_with(text, &policy, &rules, &known, true)
+        && let Ok(result) = scan_preview_with(text, &policy, &rules, &known, cache_only_opts())
     {
         return Ok(result);
     }
@@ -104,11 +107,21 @@ pub(crate) async fn run_preview(
     let text = text.to_owned();
     tokio::task::spawn_blocking(move || {
         let _permit = permit; // dropped with the closure, even on a panic
+        // Like the gateway: a model failure or a spent budget keeps the regex result, marked
+        // `nerPartial`. Only a failing regex scan is an error.
         scan_preview(&text, &policy, &rules, &known)
+            .or_else(|_| scan_preview_with(&text, &policy, &rules, &known, ner_fallback::opts()))
     })
     .await
     .map_err(|_| PreviewError::Failed)?
     .map_err(|_| PreviewError::Failed)
+}
+
+fn cache_only_opts() -> ScanOpts {
+    ScanOpts {
+        cache_only: true,
+        ..ScanOpts::default()
+    }
 }
 
 /// Rules built from an unsaved policy, with the same model detector as the saved rules, so the
@@ -122,37 +135,33 @@ pub(crate) fn unsaved_rules(ner: &Arc<NerManager>, policy: &PrivacyPolicy) -> Ru
 /// Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
 /// Overlapping findings are merged like the gateway does. Provider secrets of active
 /// connections are matched through `known`. Gateway keys are not: they need a database
-/// lookup per request. A model failure is an `Err`, never an empty result.
+/// lookup per request. A model failure is an `Err`, never an empty result (`run_preview` then
+/// falls back to regex).
 pub fn scan_preview(
     text: &str,
     policy: &PrivacyPolicy,
     rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<Value, DetectorFailure> {
-    scan_preview_with(text, policy, rules, known, false)
+    let opts = ScanOpts {
+        deadline: rules.begin_inference()?,
+        regex_only: false,
+        cache_only: false,
+    };
+    scan_preview_with(text, policy, rules, known, opts)
 }
 
-/// `cache_only`: answer from the scan cache without loading the model; a miss is an `Err`.
+/// Scans with `opts`. `cache_only`: answer from the scan cache without loading the model (a miss
+/// is an `Err`). `regex_only`: the NER fallback; the body says `nerPartial: true`.
 fn scan_preview_with(
     text: &str,
     policy: &PrivacyPolicy,
     rules: &RuleSet,
     known: &KnownCredentials,
-    cache_only: bool,
+    opts: ScanOpts,
 ) -> Result<Value, DetectorFailure> {
     let field = FieldPath::new();
-    let opts = if cache_only {
-        ScanOpts {
-            cache_only: true,
-            ..ScanOpts::default()
-        }
-    } else {
-        ScanOpts {
-            deadline: rules.begin_inference()?,
-            regex_only: false,
-            cache_only: false,
-        }
-    };
+    let ner_partial = opts.regex_only;
     let findings: Vec<Finding> = rules
         .try_scan_text_with(text, opts)?
         .into_iter()
@@ -186,6 +195,7 @@ fn scan_preview_with(
         "findings": items,
         "counts": { "total": items.len(), "byCategory": by_category },
         "offsets": "utf16",
+        "nerPartial": ner_partial,
     }))
 }
 
