@@ -295,8 +295,18 @@ export async function openTab(page: Page, name: PrivacyTabName) {
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
+/**
+ * Wait until the Privacy page is hydrated. The header button is in the static
+ * HTML, so a click before hydration has no handler yet and is lost on slow CI.
+ * The tab list renders only on the client, after the session check.
+ */
+export async function waitForPrivacyPage(page: Page) {
+  await expect(page.getByRole('tab', { name: 'Policy', exact: true })).toBeVisible();
+}
+
 /** Open the Try it drawer from the page header and return it. */
 export async function openTry(page: Page) {
+  await waitForPrivacyPage(page);
   await page.getByRole('button', { name: 'Try it', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Try it' });
   await expect(drawer).toBeVisible();

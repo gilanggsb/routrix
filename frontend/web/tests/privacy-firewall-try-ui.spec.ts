@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { assertNoHorizontalOverflow, closeTry, mockApi, mockRuleApi, openTry } from './privacy-firewall-helpers';
+import { assertNoHorizontalOverflow, closeTry, mockApi, mockRuleApi, openTry, waitForPrivacyPage } from './privacy-firewall-helpers';
 
 const PARTIAL_TEXT = /Names and addresses were not checked/;
 
@@ -22,6 +22,7 @@ async function mockScan(page: Page, options: { partial?: boolean; delayMs?: numb
 test('Try it opens a labelled dialog, Escape closes it and focus returns to the button', async ({ page }) => {
   await mockApi(page);
   await page.goto('/dashboard/privacy');
+  await waitForPrivacyPage(page);
   await expect(page.getByRole('dialog', { name: 'Try it' })).toBeHidden();
 
   const opener = page.getByRole('button', { name: 'Try it', exact: true });
