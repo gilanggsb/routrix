@@ -54,6 +54,14 @@ export class ProvidersState {
   showAllApiKey = $state(false);
   /** Last test result per connection id. Kept for this page session only. */
   testResults = $state<Record<string, ConnectionTestResult>>({});
+  /** Latest node or connection test per provider id. Kept for this page session only. */
+  providerTests = $state<Record<string, ConnectionTestResult>>({});
+
+  /** A settings change makes the old result of the provider stale. */
+  private forgetProviderTest(connectionId: string | null, providerId?: string): void {
+    const id = providerId ?? this.connections.find((conn) => conn.id === connectionId)?.provider;
+    if (id) delete this.providerTests[id];
+  }
 
   toggleShowAllApiKey = (): void => {
     this.showAllApiKey = !this.showAllApiKey;
@@ -230,6 +238,7 @@ export class ProvidersState {
       async () => {
         // The old test result does not describe the new settings.
         if (editingId) delete this.testResults[editingId];
+        this.forgetProviderTest(editingId, payload.provider);
         this.closeConnectionModal();
         await this.loadAll();
       },
@@ -242,6 +251,7 @@ export class ProvidersState {
       this.ui,
       id,
       async () => {
+        this.forgetProviderTest(id);
         if (this.editingConn?.id === id) {
           this.closeConnectionModal();
         }
@@ -262,15 +272,22 @@ export class ProvidersState {
 
   testConnection = async (id: string, name?: string): Promise<void> => {
     const res = await testConnectionAction(this.ui, id, name);
-    this.testResults[id] = { ok: res.ok, message: res.errorMsg };
+    const result = { ok: res.ok, message: res.errorMsg };
+    this.testResults[id] = result;
+    const providerId = this.connections.find((conn) => conn.id === id)?.provider;
+    if (providerId) this.providerTests[providerId] = result;
   };
 
   testAllConnections = async (
     providerId: string,
     connections: ProviderConnection[]
   ): Promise<void> => {
+    // One failure makes the whole run failed.
+    let failed: ConnectionTestResult | undefined;
     await testAllConnectionsAction(this.ui, providerId, connections, (id, result) => {
       this.testResults[id] = result;
+      if (!result.ok) failed ??= result;
+      this.providerTests[providerId] = failed ?? result;
     });
   };
 
@@ -288,6 +305,7 @@ export class ProvidersState {
       this.editingNode?.id ?? null,
       payload,
       async () => {
+        if (this.editingNode) delete this.providerTests[this.editingNode.id];
         this.closeNodeModal();
         await this.loadAll();
       },
@@ -296,7 +314,8 @@ export class ProvidersState {
   };
 
   testNode = async (id: string, name?: string): Promise<void> => {
-    await testNodeAction(this.ui, id, name);
+    const res = await testNodeAction(this.ui, id, name);
+    this.providerTests[id] = { ok: res.ok, message: res.errorMsg };
   };
 
   deleteNode = async (

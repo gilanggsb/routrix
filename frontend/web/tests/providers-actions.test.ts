@@ -10,6 +10,8 @@ import {
   buildProviderCatalog,
   filterModelRows,
   lastTestStatus,
+  displayBaseUrl,
+  providerLastTest,
   modelCapabilities,
   runModelTests,
   connectionDraftFromModel,
@@ -468,5 +470,19 @@ describe('models panel', () => {
   it('takes a saved prefix for a provider', () => {
     const catalog = buildProviderCatalog([connection('c1', 1)], [], { openai: 'oa' });
     assert.equal(catalog.builtinCards.find((card) => card.id === 'openai')?.prefix, 'oa');
+  });
+});
+
+describe('provider header facts', () => {
+  it('shows a base URL without scheme and trailing slash', () => {
+    assert.equal(displayBaseUrl('https://example.com/v1/'), 'example.com/v1');
+    assert.equal(displayBaseUrl('not a url'), 'not a url');
+  });
+
+  it('names the last test result', () => {
+    assert.equal(providerLastTest(undefined).text, 'Not tested');
+    assert.equal(providerLastTest({ ok: true, message: '' }).text, 'Passed');
+    const failed = providerLastTest({ ok: false, message: 'Node "n" check failed (HTTP 502).' });
+    assert.deepEqual([failed.tone, failed.text], ['err', 'Failed · 502']);
   });
 });

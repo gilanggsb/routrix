@@ -1,12 +1,18 @@
 <script lang="ts">
-  import { Activity, ArrowLeft, Pencil, Plus, RefreshCw, Server, Trash2 } from '@lucide/svelte';
+  import { Activity, ChevronLeft, Pencil, Plus, RefreshCw, Server, Trash2 } from '@lucide/svelte';
   import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
-  import type {
-    ConnectionTestResults,
-    ModelMetaMap,
-    ProviderCardItem,
-    ProviderModelRow
+  import {
+    connectionStatus,
+    displayBaseUrl,
+    providerLastTest,
+    type ConnectionTestResult,
+    type ConnectionTestResults,
+    type ModelMetaMap,
+    type ProviderCardItem,
+    type ProviderModelRow
   } from '../logic/providers-pure';
+  import { APP_ROUTES } from '../../../lib/routes';
+  import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
   import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
@@ -19,6 +25,7 @@
   } from '../logic/providers';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import ActionMenu from './ActionMenu.svelte';
   import ModelsPanel from './ModelsPanel.svelte';
   import ConnectionRow from './ConnectionRow.svelte';
   import ProviderIcon from './ProviderIcon.svelte';
@@ -29,8 +36,9 @@
     modelRows: ProviderModelRow[];
     ui: ActionState;
     testResults: ConnectionTestResults;
+    /** The latest node or connection test of this provider. */
+    lastTest?: ConnectionTestResult;
     ontoggleProvider: (card: ProviderCardItem, nextActive: boolean) => void;
-    onback: () => void;
     onaddConnection: () => void;
     oneditConnection: (item: ProviderConnection) => void;
     ondeleteConnection: (id: string) => void;
@@ -58,8 +66,8 @@
     modelRows,
     ui,
     testResults,
+    lastTest,
     ontoggleProvider,
-    onback,
     onaddConnection,
     oneditConnection,
     ondeleteConnection,
@@ -102,17 +110,31 @@
   // A provider action locks the node and model controls. A connection action also holds back provider-wide ones.
   let locked = $derived(isProviderLocked(ui, card.id));
   let providerBusy = $derived(isProviderBusy(ui, card.id, card.connections));
+
+  let baseUrl = $derived.by(() => {
+    const stored = card.node ? undefined : card.connections[0]?.data.baseUrl;
+    return typeof stored === 'string' && stored ? stored : card.defaultBaseUrl;
+  });
+  let healthyCount = $derived(
+    card.connections.filter(
+      (conn) => connectionStatus(conn.isActive, testResults[conn.id]).tone === 'ok'
+    ).length
+  );
+  let lastStatus = $derived(providerLastTest(lastTest));
 </script>
 
 <div class="provider-detail">
-  <div class="detail-topbar">
-    <Button variant="secondary" size="sm" icon={ArrowLeft} onclick={onback}>
-      Back to Providers
-    </Button>
-  </div>
+  <nav class="detail-crumb" aria-label="Breadcrumb">
+    <a href={APP_ROUTES.providers}>
+      <ChevronLeft size={16} aria-hidden="true" />
+      <span>Providers</span>
+      <span aria-hidden="true">/</span>
+      <strong>{card.name}</strong>
+    </a>
+  </nav>
 
-  <div class="detail-hero">
-    <div class="provider-card-identity">
+  <div class="rx-card detail-card">
+    <div class="detail-hero">
       <ProviderIcon
         providerId={card.iconId}
         alt={card.name}
@@ -122,71 +144,109 @@
         custom={card.kind === 'custom'}
       />
       <div class="detail-heading">
-        <h2 class="detail-title" title={card.name}>{card.name}</h2>
+        <div class="detail-title-row">
+          <h2 class="detail-title" title={card.name}>{card.name}</h2>
+          <Button
+            unstyled
+            class="prefix-btn rx-mono"
+            label={`Model prefix ${prefix}/, edit`}
+            disabled={locked}
+            onclick={editPrefix}
+          >
+            <span>{prefix}/</span>
+            <Pencil size={12} aria-hidden="true" />
+          </Button>
+        </div>
         {#if card.node}
           <p class="rx-muted detail-subtitle">
-            {card.subtitle} · {card.badgeLabel} ·
-            <code class="rx-mono">{card.defaultBaseUrl}</code>
+            {card.subtitle.replace('Compatible', 'compatible')} · {card.badgeLabel}
           </p>
         {/if}
       </div>
-      <Button
-        unstyled
-        class="prefix-btn rx-mono"
-        label={`Model prefix ${prefix}/, edit`}
-        disabled={locked}
-        onclick={editPrefix}
-      >
-        <span>{prefix}/</span>
-        <Pencil size={12} aria-hidden="true" />
-      </Button>
+      <div class="detail-actions">
+        {#if card.connections.length > 0}
+          <span class="detail-toggle">
+            <PillToggle
+              checked={!card.stats.allDisabled}
+              disabled={providerBusy}
+              label={card.stats.allDisabled ? `Enable ${card.name}` : `Disable ${card.name}`}
+              ontoggle={(next) => ontoggleProvider(card, next)}
+            />
+            <span aria-hidden="true">{card.stats.allDisabled ? 'Disabled' : 'Enabled'}</span>
+          </span>
+        {/if}
+        {#if card.node}
+          {@const node = card.node}
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Activity}
+            disabled={locked}
+            onclick={() => ontestNode(node.id)}
+          >
+            Test node
+          </Button>
+        {/if}
+        <Button size="sm" icon={Plus} disabled={locked} onclick={onaddConnection}>
+          Add connection
+        </Button>
+        {#if card.node}
+          {@const node = card.node}
+          <ActionMenu label={`More actions for ${card.name}`}>
+            {#snippet children(choose)}
+              <Button
+                unstyled
+                role="menuitem"
+                class="conn-menu-item"
+                icon={Pencil}
+                disabled={locked}
+                onclick={() => choose(() => oneditNode(node))}
+              >
+                Edit node
+              </Button>
+              <hr />
+              <Button
+                unstyled
+                role="menuitem"
+                class="conn-menu-item danger"
+                icon={Trash2}
+                disabled={locked}
+                onclick={() => choose(() => ondeleteNode(node.id))}
+              >
+                Delete node
+              </Button>
+            {/snippet}
+          </ActionMenu>
+        {/if}
+      </div>
     </div>
-    <div class="node-actions">
-      {#if card.connections.length > 0}
-        <span class="detail-toggle">
-          <PillToggle
-            checked={!card.stats.allDisabled}
-            disabled={providerBusy}
-            label={card.stats.allDisabled ? `Enable ${card.name}` : `Disable ${card.name}`}
-            ontoggle={(next) => ontoggleProvider(card, next)}
-          />
-          <span aria-hidden="true">{card.stats.allDisabled ? 'Disabled' : 'Enabled'}</span>
-        </span>
-      {/if}
-      <Button size="sm" icon={Plus} disabled={locked} onclick={onaddConnection}>
-        Add Connection
-      </Button>
-      {#if card.node}
-        {@const node = card.node}
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={Activity}
-          disabled={locked}
-          onclick={() => ontestNode(node.id)}
-        >
-          Test node
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={Pencil}
-          disabled={locked}
-          onclick={() => oneditNode(node)}
-        >
-          Edit
-        </Button>
-        <Button
-          variant="danger"
-          size="sm"
-          icon={Trash2}
-          disabled={locked}
-          onclick={() => ondeleteNode(node.id)}
-        >
-          Delete
-        </Button>
-      {/if}
-    </div>
+
+    <dl class="detail-stats">
+      <div>
+        <dt>Base URL</dt>
+        <dd>
+          <code class="rx-mono detail-url" title={baseUrl}>{displayBaseUrl(baseUrl)}</code>
+          <CopyButton value={baseUrl} ariaLabel="Copy base URL" size="sm" />
+        </dd>
+      </div>
+      <div>
+        <dt>Connections</dt>
+        <dd>
+          <span>{card.connections.length}</span>
+          {#if healthyCount > 0}<span class="rx-badge ok">{healthyCount} healthy</span>{/if}
+        </dd>
+      </div>
+      <div>
+        <dt>Models</dt>
+        <dd>{modelRows.length}</dd>
+      </div>
+      <div>
+        <dt>Last test</dt>
+        <dd class="detail-last-test {lastStatus.tone}" title={lastStatus.detail}>
+          {lastStatus.text}
+        </dd>
+      </div>
+    </dl>
   </div>
 
   <section class="provider-section" aria-labelledby="detail-connections-heading">

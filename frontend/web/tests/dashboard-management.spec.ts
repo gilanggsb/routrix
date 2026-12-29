@@ -147,7 +147,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('#conn-name')).toHaveValue('Typed first');
   await page.getByRole('dialog').getByRole('button', { name: 'Close modal' }).click();
   await page.goto('/dashboard/providers?provider=openai');
-  await page.getByRole('button', { name: 'Add Connection' }).first().click();
+  await page.getByRole('button', { name: 'Add connection' }).first().click();
 
   // Verify drawer layout: no manual ID input, picked provider, folded Advanced fields, and test button.
   await expect(page.locator('#conn-id')).toHaveCount(0);
@@ -258,7 +258,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await addedModelRow.getByRole('button', { name: 'Remove gpt-4o-mini' }).click();
   await expect(addedModelRow).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Back to Providers' }).click();
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: /Providers/ }).click();
   await expect(page.locator('[data-provider-card="openai"]')).toContainText('1 connection');
   await expect(page.locator('[data-provider-card="openai"] .provider-row-status')).toHaveText('Not tested');
 
@@ -273,14 +273,21 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await nodeCard.click();
   // A custom node uses the same detail layout as a built-in provider.
   await expect(page.getByRole('heading', { name: 'UI Node' })).toBeVisible();
-  await expect(page.locator('.detail-subtitle')).toContainText('https://93.184.216.34/v1');
+  await expect(page.locator('.detail-subtitle')).toHaveText('OpenAI compatible · Chat');
+  await expect(page.locator('.detail-url')).toHaveAttribute('title', 'https://93.184.216.34/v1');
+  await expect(page.getByRole('button', { name: 'Copy base URL' })).toBeVisible();
+  await expect(page.locator('.detail-last-test')).toHaveText('Not tested');
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator('.detail-hero').getByRole('button', { name: 'Test node' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Models' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Model prefix uinode/, edit' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions for UI Node' }).click();
+  await page.getByRole('menuitem', { name: 'Edit node' }).click();
   await page.locator('#node-base-url').fill('https://missing.invalid/v1');
   await page.getByRole('button', { name: 'Save Node' }).click();
   await expect(dialog.getByRole('alert')).toContainText('Could not find this host');
@@ -298,7 +305,8 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
         : { status: 401, json: { error: 'unauthorized' } }
     );
   });
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions for UI Node' }).click();
+  await page.getByRole('menuitem', { name: 'Delete node' }).click();
   await expect(reauthField).toBeFocused();
   await reauthField.fill('wrong-password');
   await dialog.getByRole('button', { name: 'Delete Node' }).click();

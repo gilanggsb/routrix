@@ -752,6 +752,17 @@ export function connectionStatus(isActive: boolean, result?: ConnectionTestResul
   return { tone: 'err', text: code ? `Failed · ${code[1]}` : 'Failed', detail: result.message };
 }
 
+/** The "Last test" fact of the provider header. */
+export function providerLastTest(result?: ConnectionTestResult): ConnectionStatus {
+  const status = connectionStatus(true, result);
+  return status.tone === 'ok' ? { ...status, text: 'Passed' } : status;
+}
+
+/** A base URL without its scheme, for a narrow cell. */
+export function displayBaseUrl(url: string): string {
+  return url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+}
+
 /** Short notes for a connection row: custom headers and proxy. */
 export function connectionMeta(data: Record<string, unknown>): string[] {
   const notes: string[] = [];

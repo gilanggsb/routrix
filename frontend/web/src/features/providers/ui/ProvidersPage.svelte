@@ -171,8 +171,8 @@
         modelRows={selectedModelRows}
         ui={providersState.ui}
         testResults={providersState.testResults}
+        lastTest={providersState.providerTests[selectedCard.id]}
         ontoggleProvider={(c, next) => void providersState.toggleProviderActive(c, next)}
-        onback={backToGrid}
         onaddConnection={() => providersState.openAddConnectionModal(selectedCard)}
         oneditConnection={providersState.openEditConnectionModal}
         ondeleteConnection={(id) =>

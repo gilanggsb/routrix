@@ -27,6 +27,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Add connection: right drawer, 2 steps (pick provider with search + tiles + OpenAI/Anthropic compatible; then details: prefix, name, order, API key, Advanced = base URL/proxy/headers, Run test).
 - Edit connection: right drawer; headers as key/value block, secret header = env var picker; "Check before saving" box with Run test.
 - Model prefix is per provider (user choice 1): shared by all connections of a provider; read-only in the connection form, edited on the detail page.
+- Detail header (2026-12-29, option B): breadcrumb `‹ Providers / <name>`; header card with icon, name + prefix chip, meta line (type · capability); actions: Enabled toggle, Test node (nodes only), Add connection (primary), ⋯ (Edit node, divider, Delete node in red; hidden for built-in providers with no items); summary strip: Base URL (truncated, full in title, copy), Connections (count + healthy chip), Models count, Last test (Passed/Failed · code/Not tested). Strip is 2x2 on mobile.
 **Open:** source for model family and capabilities (provider metadata vs. ID-prefix rules) and storage of per-model last test result: settle in T7 spec.
 **Out of scope:** env vars for fields other than headers (apiKey stays as is); per-request header override from clients; import/export of env vars.
 **Security:**
