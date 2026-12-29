@@ -5,6 +5,10 @@ name: CI
 # this workflow as its gate, which runs every job before publishing. When
 # called that way, github.event_name is the caller's event (push), so the
 # conditions below check github.ref, not only the event.
+#
+# Caches: only development and main write the Rust and Docker caches; pull
+# requests read them. A cache saved by a pull request is invisible to every
+# other one, and those copies push the shared ones out of the repository limit.
 on:
   push:
     branches: [development]
@@ -35,6 +39,9 @@ jobs:
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+          save-if: ${{ github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo test --workspace --locked
       - run: cargo test --workspace --features server/e2e-fixture --locked
@@ -85,7 +92,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94
+      # warm-cache fills this on development; main (the release gate) saves its own.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22.17
@@ -124,7 +135,7 @@ jobs:
           load: true
           tags: routrix:smoke
           cache-from: type=gha,scope=routrix-image
-          cache-to: type=gha,scope=routrix-image,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=routrix-image,mode=max' || '' }}
       # Reports the uncompressed image size (runner arch, linux/amd64) in the
       # job summary so size changes show up per PR. Never fails the job.
       - name: Report image size
@@ -136,3 +147,26 @@ jobs:
       # Runs the deploy/ bundle against the image: first start, generated
       # password, forced change, backup, reset-password and restore.
       - run: scripts/ci/docker-smoke.sh routrix:smoke
+
+  # Fills the release and image caches that e2e and docker-smoke read, because
+  # those jobs do not run on development.
+  warm-cache:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94
+      - uses: Swatinem/rust-cache@v2
+        id: rust-cache
+        with:
+          shared-key: e2e-release
+      # The cache holds dependencies only, so an exact hit leaves nothing to save.
+      - if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked --features server/e2e-fixture
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image to fill its layer cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          cache-from: type=gha,scope=routrix-image
+          cache-to: type=gha,scope=routrix-image,mode=max

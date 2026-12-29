@@ -3,6 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Active: CI PR lebih cepat
+
+**Started:** 2026-12-29 20:45 WIB
+**Goal:** PR checks in about 3-4 minutes with a warm cache, with every test kept.
+**Plan:** `.grimoire/plans/20261229-02-faster-pr-checks.md`
+**Next:** first open task in the plan
+
 ## Done: Gateway image support
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`
