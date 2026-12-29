@@ -69,7 +69,9 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
   `privacy_settings` has no pattern or allowlist text (test with a seeded secret
   literal). Unknown tool names are rejected. `cargo test` passes.
 
-### [ ] T2: Server wiring for the read tools
+### [x] T2: Server wiring for the read tools
+- Loaded: code-rules.md (earlier); skills: grimoire
+- Ruling: usage status frames keep no `source`; privacy frames add `source:"privacy"` - backward compatible - T4 treats missing source as usage (2026-12-29)
 - CODER: native
 - Files: `features/gateway/dashboard_tools.rs`, `features/gateway/handlers.rs`,
   new `api_tests/dashboard_privacy_tool_tests.rs`.
@@ -82,6 +84,7 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
 - Files: `features/privacy/chat_update.rs` (+ tests), `chat_approval.rs`
   (privacy token), `dashboard_tools.rs` (+ `stream.rs`) for the proposal frame and
   the resume path `approvePrivacy:{token,allow}`, and `settings/repo.rs` (CAS fn).
+- Also (from T2 review): make TOOLS_UNSUPPORTED_NOTICE / ROUND_LIMIT_NOTICE / ROUND_TOO_LARGE wording neutral (not "usage" only), and split dashboard_tools.rs (~410 lines) by job while adding the resume path.
 - Acceptance: one test per guardrail 1–8. These cover: a whitelist reject, a
   mode off reject, the weakens flag, a CAS conflict, a tampered token, a reused
   nonce, an expired token, Deny = no write, a strict parse failure, and 2 proposals

@@ -1,4 +1,4 @@
-//! Server-side usage tool loop for the dashboard chat.
+//! Server-side usage and privacy tool loop for the dashboard chat.
 //!
 //! Every round goes through `execute_gateway_chat`, so the privacy firewall scans the
 //! tool results like any other message. The caller's `stream` flag picks the mode of
@@ -19,11 +19,14 @@ use tokio_stream::StreamExt;
 
 use crate::{
     db::{ApiKeyAccessRecord, Database},
-    features::usage::{
-        chat_approval::{ApprovalSigner, ApprovalToken},
-        chat_tool::{
-            AliasMap, ERROR_DETAIL_TOOL, ErrorDetail, find_error_detail, request_ref_arg,
-            run_usage_tool, usage_tool_definitions,
+    features::{
+        privacy::chat_tool::{privacy_tool_definitions, run_privacy_tool},
+        usage::{
+            chat_approval::{ApprovalSigner, ApprovalToken},
+            chat_tool::{
+                AliasMap, ERROR_DETAIL_TOOL, ErrorDetail, find_error_detail, request_ref_arg,
+                run_usage_tool, usage_tool_definitions,
+            },
         },
     },
     keys::ExternalKeyProvider,
@@ -51,13 +54,31 @@ pub(super) struct ApprovalAnswer {
     allow: bool,
 }
 
+/// The tool sets one turn may offer and run.
+#[derive(Clone, Copy)]
+pub(super) struct ToolAccess {
+    pub(super) usage: bool,
+    pub(super) privacy: bool,
+}
+
+fn setting_on(settings: &Value, key: &str) -> bool {
+    settings.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// True only when the client asked for it and the global setting allows it.
 pub(super) fn usage_access_enabled(settings: &Value, attach_usage: bool) -> bool {
-    attach_usage
-        && settings
-            .get("chatUsageAccess")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+    attach_usage && setting_on(settings, "chatUsageAccess")
+}
+
+/// True only when the client asked for it and the global setting allows it.
+pub(super) fn privacy_access_enabled(settings: &Value, attach_privacy: bool) -> bool {
+    attach_privacy && setting_on(settings, "chatPrivacyAccess")
+}
+
+fn is_privacy_tool(name: &str) -> bool {
+    privacy_tool_definitions()
+        .iter()
+        .any(|def| def.name == name)
 }
 
 /// Owned, so a streamed turn can keep calling the gateway after the response started.
@@ -89,9 +110,16 @@ impl DashboardChat {
     }
 }
 
-fn tool_specs() -> Value {
+fn tool_specs(access: ToolAccess) -> Value {
+    let mut definitions = Vec::new();
+    if access.usage {
+        definitions.extend(usage_tool_definitions());
+    }
+    if access.privacy {
+        definitions.extend(privacy_tool_definitions());
+    }
     Value::Array(
-        usage_tool_definitions()
+        definitions
             .into_iter()
             .map(|def| {
                 json!({"type": "function", "function": {
@@ -141,11 +169,20 @@ fn final_json(
     (StatusCode::OK, axum::Json(last)).into_response()
 }
 
+/// The content and status of a finished tool call.
+fn tool_result(result: Result<Value, impl ToString>) -> (String, &'static str) {
+    match result {
+        Ok(value) => (value.to_string(), "done"),
+        Err(error) => (json!({"error": error.to_string()}).to_string(), "error"),
+    }
+}
+
 /// The conversation of one turn as it grows over the tool rounds.
 struct Turn {
     body: Value,
     messages: Vec<Value>,
     aliases: AliasMap,
+    access: ToolAccess,
     signer: Option<ApprovalSigner>,
     /// The request the user already answered for, with the tool result of that answer.
     answered: Option<(String, String)>,
@@ -156,7 +193,7 @@ impl Turn {
         let mut request = self.body.clone();
         request["messages"] = Value::Array(self.messages.clone());
         request["stream"] = Value::Bool(stream);
-        request["tools"] = tool_specs();
+        request["tools"] = tool_specs(self.access);
         if forced_final {
             // The gateway does not carry `tool_choice`, so ask in plain words.
             if let Some(list) = request["messages"].as_array_mut() {
@@ -171,13 +208,19 @@ impl Turn {
         let id = call["id"].as_str().unwrap_or_default();
         let name = call["function"]["name"].as_str().unwrap_or_default();
         let args = call["function"]["arguments"].as_str().unwrap_or("{}");
-        let (content, status) = if name == ERROR_DETAIL_TOOL {
+        // A model can name a tool it was not offered, so access is checked again here.
+        let (content, status) = if is_privacy_tool(name) {
+            if self.access.privacy {
+                tool_result(run_privacy_tool(db, name, args).await)
+            } else {
+                tool_result(Err("unknown tool"))
+            }
+        } else if !self.access.usage {
+            tool_result(Err("unknown tool"))
+        } else if name == ERROR_DETAIL_TOOL {
             self.error_detail_result(args)
         } else {
-            match run_usage_tool(db, name, args, &mut self.aliases).await {
-                Ok(value) => (value.to_string(), "done"),
-                Err(error) => (json!({"error": error.to_string()}).to_string(), "error"),
-            }
+            tool_result(run_usage_tool(db, name, args, &mut self.aliases).await)
         };
         self.messages
             .push(json!({"role": "tool", "tool_call_id": id, "content": content}));
@@ -269,11 +312,13 @@ async fn error_body_result(chat: &DashboardChat, request_ref: &str, detail: Erro
         "status": detail.status, "errorBody": body})
 }
 
-/// Runs the tool loop. `body` is the dashboard request with `attachUsage` already removed.
+/// Runs the tool loop. `body` is the dashboard request with `attachUsage` and
+/// `attachPrivacy` already removed.
 pub(super) async fn run_tool_loop(
     chat: DashboardChat,
     body: Value,
     answer: Option<ApprovalAnswer>,
+    access: ToolAccess,
 ) -> Response {
     let Some(messages) = body.get("messages").and_then(Value::as_array).cloned() else {
         return chat.call(body).await;
@@ -291,7 +336,9 @@ pub(super) async fn run_tool_loop(
         body,
         messages,
         aliases,
-        signer,
+        access,
+        // Error body approvals belong to usage access.
+        signer: signer.filter(|_| access.usage),
         answered: None,
     };
     if let Some(answer) = answer
@@ -391,6 +438,18 @@ mod tests {
     }
 
     #[test]
+    fn privacy_access_needs_both_flags() {
+        let on = json!({"chatPrivacyAccess": true});
+        assert!(privacy_access_enabled(&on, true));
+        assert!(!privacy_access_enabled(&on, false));
+        assert!(!privacy_access_enabled(
+            &json!({"chatPrivacyAccess": false}),
+            true
+        ));
+        assert!(!privacy_access_enabled(&json!({}), true));
+    }
+
+    #[test]
     fn tool_result_goes_through_firewall() {
         // The firewall scans the normalized request. A tool result must be one of the
         // texts it visits, or the loop would send unscanned data upstream.
@@ -400,7 +459,7 @@ mod tests {
                 {"id": "call_1", "type": "function",
                  "function": {"name": "usage_stats", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "call_1", "content": "TOOL-RESULT-MARKER"}
-        ], "tools": tool_specs()});
+        ], "tools": tool_specs(ToolAccess { usage: true, privacy: true })});
         let request = parse_request(FormatLabel::OpenAi, &body).unwrap();
         let mut seen = Vec::new();
         walk_request(&request, &mut |_, text| seen.push(text.to_owned()));

@@ -20,7 +20,10 @@ use crate::{
 };
 
 use super::{
-    dashboard_tools::{ApprovalAnswer, DashboardChat, run_tool_loop, usage_access_enabled},
+    dashboard_tools::{
+        ApprovalAnswer, DashboardChat, ToolAccess, privacy_access_enabled, run_tool_loop,
+        usage_access_enabled,
+    },
     executor::execute_gateway_chat,
     translate::FormatLabel,
 };
@@ -70,8 +73,9 @@ pub(crate) async fn production_chat_route(
         },
         None => None,
     };
-    // Never forwarded upstream. The server still checks the global opt-in below.
+    // Never forwarded upstream. The server still checks the global opt-ins below.
     let attach_usage = obj.remove("attachUsage").and_then(|v| v.as_bool()) == Some(true);
+    let attach_privacy = obj.remove("attachPrivacy").and_then(|v| v.as_bool()) == Some(true);
     // Never forwarded upstream either.
     let answer = match obj.remove("approveError") {
         None => None,
@@ -80,12 +84,16 @@ pub(crate) async fn production_chat_route(
             Err(_) => return ApiError::InvalidInput.into_response(),
         },
     };
-    if attach_usage {
+    if attach_usage || attach_privacy {
         let settings = match db.get_settings_projected().await {
             Ok(settings) => settings,
             Err(error) => return map_db_error(error).into_response(),
         };
-        if usage_access_enabled(&settings, attach_usage) {
+        let access = ToolAccess {
+            usage: usage_access_enabled(&settings, attach_usage),
+            privacy: privacy_access_enabled(&settings, attach_privacy),
+        };
+        if access.usage || access.privacy {
             let chat = DashboardChat {
                 state,
                 db,
@@ -95,7 +103,7 @@ pub(crate) async fn production_chat_route(
                 ingress,
                 session,
             };
-            return run_tool_loop(chat, value, answer).await;
+            return run_tool_loop(chat, value, answer, access).await;
         }
     }
     if answer.is_some() {

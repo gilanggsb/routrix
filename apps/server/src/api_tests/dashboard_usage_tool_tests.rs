@@ -23,11 +23,11 @@ use super::helpers::{
     setup_outbound_db_router, spawn_http_script_server,
 };
 
-struct Fixture {
+pub(super) struct Fixture {
     root: std::path::PathBuf,
-    db: Arc<Database>,
-    router: Router,
-    hits: Arc<Mutex<Vec<String>>>,
+    pub(super) db: Arc<Database>,
+    pub(super) router: Router,
+    pub(super) hits: Arc<Mutex<Vec<String>>>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -38,7 +38,7 @@ fn wire(status: &str, content_type: &str, payload: &str) -> String {
     )
 }
 
-fn tool_call_wire(name: &str, args: &str) -> String {
+pub(super) fn tool_call_wire(name: &str, args: &str) -> String {
     let payload = json!({"id": "u1", "object": "chat.completion", "model": "m",
         "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
             "role": "assistant", "content": "partial", "tool_calls": [
@@ -48,7 +48,7 @@ fn tool_call_wire(name: &str, args: &str) -> String {
     wire("200 OK", "application/json", &payload.to_string())
 }
 
-fn final_wire(text: &str) -> String {
+pub(super) fn final_wire(text: &str) -> String {
     let payload = json!({"id": "u2", "object": "chat.completion", "model": "m",
         "choices": [{"index": 0, "finish_reason": "stop",
             "message": {"role": "assistant", "content": text}}],
@@ -56,7 +56,7 @@ fn final_wire(text: &str) -> String {
     wire("200 OK", "application/json", &payload.to_string())
 }
 
-async fn fixture(name: &str, key_byte: u8, answers: Vec<String>, flag: bool) -> Fixture {
+pub(super) async fn fixture(name: &str, key_byte: u8, answers: Vec<String>, flag: bool) -> Fixture {
     let (port, hits, server) = spawn_http_script_server(answers).await;
     let f = fixture_at(name, key_byte, port, flag).await;
     Fixture { hits, server, ..f }
@@ -103,7 +103,7 @@ async fn fixture_at(name: &str, key_byte: u8, port: u16, flag: bool) -> Fixture 
     }
 }
 
-async fn finish(f: Fixture) {
+pub(super) async fn finish(f: Fixture) {
     f.server.abort();
     f.db.close().await;
     let _ = std::fs::remove_dir_all(f.root);
@@ -123,7 +123,7 @@ fn sse_wire(blocks: &[String]) -> String {
     )
 }
 
-fn text_wire(parts: &[&str]) -> String {
+pub(super) fn text_wire(parts: &[&str]) -> String {
     let mut blocks: Vec<String> = parts
         .iter()
         .map(|part| sse_block(json!({"content": part}), Value::Null))
@@ -183,7 +183,7 @@ async fn chat_response(f: &Fixture, attach: Value, stream: bool) -> Response {
         .unwrap()
 }
 
-fn hits(f: &Fixture) -> Vec<String> {
+pub(super) fn hits(f: &Fixture) -> Vec<String> {
     f.hits.lock().unwrap().clone()
 }
 
@@ -499,7 +499,7 @@ async fn send_approval(
 }
 
 /// Runs the first pass on `cookie` and returns the approval frame.
-async fn pause(f: &Fixture, cookie: &str) -> Value {
+pub(super) async fn pause(f: &Fixture, cookie: &str) -> Value {
     let csrf = csrf_for(&f.router, cookie).await;
     let body = json!({"model": "openai/m", "stream": true, "attachUsage": true,
         "messages": [{"role": "user", "content": "why did it fail?"}]});
@@ -526,7 +526,7 @@ async fn pause(f: &Fixture, cookie: &str) -> Value {
 }
 
 /// The first upstream answer asks for the error body, the second is the reply.
-async fn approval_fixture(name: &str, key_byte: u8, flag: bool) -> (Fixture, String) {
+pub(super) async fn approval_fixture(name: &str, key_byte: u8, flag: bool) -> (Fixture, String) {
     let expected_ref = crate::features::usage::chat_tool::AliasMap::new(&[key_byte; 32])
         .request_ref("raw-detail-id-1")
         .unwrap();
