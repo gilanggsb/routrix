@@ -58,7 +58,9 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
 
 ## Tasks
 
-### [ ] T1: Server setting + read tools
+### [x] T1: Server setting + read tools
+- Loaded: code-rules.md, plan-execute.md (earlier); skills: grimoire
+- Ruling: chatPrivacyAccess default also added in shared/storage/json_preserve.rs (where chatUsageAccess default lives) - mirrors existing pattern - low cost if wrong (2026-12-29)
 - CODER: native
 - Files: `apps/server/src/features/settings/repo.rs`, new
   `apps/server/src/features/privacy/chat_tool.rs`, `chat_tool_tests.rs`,

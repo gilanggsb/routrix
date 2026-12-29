@@ -195,9 +195,9 @@ pub(crate) fn validate_monitoring_settings_patch(
     }) {
         return Err(DbError::InvalidInput);
     }
-    if patch
-        .get("chatUsageAccess")
-        .is_some_and(|value| !value.is_boolean())
+    if ["chatUsageAccess", "chatPrivacyAccess"]
+        .iter()
+        .any(|key| patch.get(*key).is_some_and(|value| !value.is_boolean()))
     {
         return Err(DbError::InvalidInput);
     }
