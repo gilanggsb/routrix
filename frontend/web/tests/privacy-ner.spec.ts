@@ -118,6 +118,9 @@ async function mockNerApi(page: Page, options: MockNerOptions = {}) {
   return calls;
 }
 
+const NER_LABEL = 'Also look for names and addresses';
+const unsaved = (page: Page) => page.getByTestId('privacy-unsaved');
+
 test('confirm dialog gates download, shows API size and facts, and polls to ready', async ({ page }) => {
   const calls = await mockNerApi(page, {
     initialStatus: { state: 'not_installed', downloadBytes: 213_284_648 },
@@ -130,11 +133,12 @@ test('confirm dialog gates download, shows API size and facts, and polls to read
 
   await page.goto('/dashboard/privacy');
   const section = page.getByTestId('privacy-ner-section');
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Not installed');
+  await expect(section).toContainText(NER_LABEL);
+  await expect(section).toContainText('Optional. Needs a small model');
   await expect(section.getByTestId('ner-cues-note')).toContainText('Jl., RT/RW, Kel./Kec., postal code');
   await expect(page.getByText(/coming later/i)).toHaveCount(0);
 
-  await section.getByRole('button', { name: 'Enable name and address detection' }).click();
+  await section.getByRole('button', { name: 'Download', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Enable name and address detection' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('knowledgator/gliner-pii-base-v1.0 (int8)');
@@ -148,14 +152,20 @@ test('confirm dialog gates download, shows API size and facts, and polls to read
   await expect(dialog).toHaveCount(0);
   expect(calls.starts).toHaveLength(0);
 
-  await section.getByRole('button', { name: 'Enable name and address detection' }).click();
+  await section.getByRole('button', { name: 'Download', exact: true }).click();
   await dialog.getByRole('button', { name: 'Download and enable' }).click();
 
   await expect.poll(() => calls.starts.length).toBe(1);
   expect(calls.starts[0]).toEqual({ confirm: true });
   await expect(section.getByRole('progressbar', { name: 'Model download progress' })).toBeVisible();
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Ready', { timeout: 10_000 });
-  expect(calls.patches.some((p) => p.privacyFirewall.ner?.enabled === true)).toBe(true);
+  const toggle = section.getByRole('checkbox', { name: NER_LABEL });
+  await expect(toggle).toBeChecked({ timeout: 10_000 });
+  // Enabling is a draft: nothing is saved until the Save bar is used.
+  expect(calls.patches).toHaveLength(0);
+  await expect(unsaved(page)).toContainText('1 unsaved change.');
+  await page.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect.poll(() => calls.patches.length).toBe(1);
+  expect(calls.patches[0].privacyFirewall.ner?.enabled).toBe(true);
 });
 
 test('downloading shows progress bytes and Cancel sends DELETE', async ({ page }) => {
@@ -165,62 +175,94 @@ test('downloading shows progress bytes and Cancel sends DELETE', async ({ page }
 
   await page.goto('/dashboard/privacy');
   const section = page.getByTestId('privacy-ner-section');
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Downloading');
   await expect(section.getByTestId('ner-progress-bytes')).toContainText('50.0 MB / 200.0 MB (25%)');
   await expect(section.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
 
   await section.getByRole('button', { name: 'Cancel' }).click();
   await expect.poll(() => calls.deletes).toBe(1);
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Not installed');
+  await expect(section.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
 });
 
-test('ready state toggles enabled, validates and saves thresholds, and confirms removal', async ({ page }) => {
+test('ready state: the toggle, sensitivity and memory are drafts saved by the Save bar', async ({ page }) => {
   const calls = await mockNerApi(page, {
     initialStatus: { state: 'ready', installedVersion: '1' },
-    initialNer: { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5, concurrency: 2 }
+    initialNer: { enabled: false, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 30, concurrency: 2 }
   });
 
   await page.goto('/dashboard/privacy');
   const section = page.getByTestId('privacy-ner-section');
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Ready');
-
-  const toggle = section.getByRole('checkbox', { name: 'Enable name and address detection' });
+  const toggle = section.getByRole('checkbox', { name: NER_LABEL });
   await expect(toggle).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Customize per type' })).toBeVisible();
+  await page.getByRole('button', { name: 'Customize per type' }).click();
+  await expect(page.getByRole('radiogroup', { name: 'Person name' })).toHaveCount(0);
+
   await toggle.click();
-  await expect.poll(() => calls.patches.length).toBe(1);
-  expect(calls.patches[0].privacyFirewall.ner?.enabled).toBe(true);
   await expect(toggle).toBeChecked();
+  expect(calls.patches).toHaveLength(0);
+  await expect(unsaved(page)).toContainText('1 unsaved change.');
+  await expect(page.getByRole('radiogroup', { name: 'Person name' })).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: 'Address', exact: true })).toBeVisible();
 
-  const personInput = section.getByLabel('Person threshold');
-  const addressInput = section.getByLabel('Address threshold');
-  await personInput.fill('0.05');
-  await addressInput.fill('1.2');
-  await section.getByRole('button', { name: 'Save thresholds' }).click();
-  await expect(section.getByText('Enter a number from 0.10 to 0.95.')).toHaveCount(2);
-  expect(calls.patches).toHaveLength(1);
+  await section.getByRole('button', { name: 'Model settings' }).click();
+  await expect(section.getByLabel('Free RAM after idle')).toHaveCount(0);
+  const sensitivity = section.getByLabel('Sensitivity');
+  await expect(sensitivity.locator('option')).toHaveText(['Fewer false alarms', 'Balanced', 'Catch more']);
+  await expect(sensitivity).toHaveValue('balanced');
+  await sensitivity.selectOption('more');
+  const memory = section.getByLabel('Memory');
+  await expect(memory.locator('option')).toHaveText(['Faster (default)', 'Lower memory']);
+  await memory.selectOption('1');
+  await expect(unsaved(page)).toContainText('3 unsaved changes.');
+  expect(calls.patches).toHaveLength(0);
 
-  await personInput.fill('0.45');
-  await addressInput.fill('0.15');
-  await section.getByRole('button', { name: 'Save thresholds' }).click();
-  await expect.poll(() => calls.patches.length).toBe(2);
-  expect(calls.patches[1].privacyFirewall.ner).toEqual({
+  await page.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect.poll(() => calls.patches.length).toBe(1);
+  expect(calls.patches[0].privacyFirewall.ner).toEqual({
     enabled: true,
-    thresholds: { person: 0.45, address: 0.15 },
-    idleUnloadMinutes: 5,
-    concurrency: 2
+    thresholds: { person: 0.35, address: 0.15 },
+    idleUnloadMinutes: 30,
+    concurrency: 1
+  });
+  await expect(unsaved(page)).toContainText('No unsaved changes.');
+});
+
+test('discard puts the NER draft back, and a custom sensitivity is shown and kept', async ({ page }) => {
+  const calls = await mockNerApi(page, {
+    initialStatus: { state: 'ready', installedVersion: '1' },
+    initialNer: { enabled: true, thresholds: { person: 0.45, address: 0.15 }, idleUnloadMinutes: 15, concurrency: 2 }
   });
 
-  await section.getByLabel('Free RAM after idle').selectOption('30');
-  await expect.poll(() => calls.patches.length).toBe(3);
-  expect(calls.patches[2].privacyFirewall.ner?.idleUnloadMinutes).toBe(30);
+  await page.goto('/dashboard/privacy');
+  const section = page.getByTestId('privacy-ner-section');
+  const toggle = section.getByRole('checkbox', { name: NER_LABEL });
+  await toggle.click();
+  await expect(unsaved(page)).toContainText('1 unsaved change.');
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(toggle).toBeChecked();
+  await expect(unsaved(page)).toContainText('No unsaved changes.');
 
-  const parallel = section.getByLabel('Parallel scans');
-  await expect(parallel.locator('option')).toHaveCount(2);
-  await parallel.selectOption('1');
-  await expect.poll(() => calls.patches.length).toBe(4);
-  expect(calls.patches[3].privacyFirewall.ner?.concurrency).toBe(1);
-  await expect(parallel).toHaveValue('1');
+  await section.getByRole('button', { name: 'Model settings' }).click();
+  const sensitivity = section.getByLabel('Sensitivity');
+  await expect(sensitivity).toHaveValue('custom');
+  await expect(sensitivity.locator('option')).toHaveText(['Fewer false alarms', 'Balanced', 'Catch more', 'Custom']);
+  await section.getByLabel('Memory').selectOption('1');
+  await page.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect.poll(() => calls.patches.length).toBe(1);
+  expect(calls.patches[0].privacyFirewall.ner).toEqual({
+    enabled: true,
+    thresholds: { person: 0.45, address: 0.15 },
+    idleUnloadMinutes: 15,
+    concurrency: 1
+  });
+});
 
+test('Remove model asks first and removes at once', async ({ page }) => {
+  const calls = await mockNerApi(page, { initialStatus: { state: 'ready', installedVersion: '1' } });
+
+  await page.goto('/dashboard/privacy');
+  const section = page.getByTestId('privacy-ner-section');
+  await section.getByRole('button', { name: 'Model settings' }).click();
   await section.getByRole('button', { name: 'Remove model' }).click();
   const removeDialog = page.getByRole('dialog', { name: 'Remove name and address model' });
   await expect(removeDialog).toBeVisible();
@@ -230,7 +272,8 @@ test('ready state toggles enabled, validates and saves thresholds, and confirms 
   await section.getByRole('button', { name: 'Remove model' }).click();
   await removeDialog.getByRole('button', { name: 'Remove model' }).click();
   await expect.poll(() => calls.deletes).toBe(1);
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Not installed');
+  await expect(section.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
+  expect(calls.patches).toHaveLength(0);
 });
 
 test('update_available uses the same confirm dialog and failed shows reason with Retry', async ({ page }) => {
@@ -240,7 +283,7 @@ test('update_available uses the same confirm dialog and failed shows reason with
 
   await page.goto('/dashboard/privacy');
   const section = page.getByTestId('privacy-ner-section');
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Update available');
+  await expect(section).toContainText('Update available');
   await section.getByRole('button', { name: 'Update model' }).click();
   const dialog = page.getByRole('dialog', { name: 'Update name and address model' });
   await expect(dialog).toContainText('203.4 MB');
@@ -257,7 +300,6 @@ test('update_available uses the same confirm dialog and failed shows reason with
     }
   });
   await page.goto('/dashboard/privacy');
-  await expect(section.getByTestId('ner-status-badge')).toHaveText('Failed');
   await expect(section.getByTestId('ner-failed-banner')).toContainText(
     'The file did not match its checksum. It was removed.'
   );
@@ -266,12 +308,14 @@ test('update_available uses the same confirm dialog and failed shows reason with
   expect(failCalls.starts[0]).toEqual({ confirm: true });
 });
 
-test('NER section has no horizontal overflow at 375 px', async ({ page }) => {
+test('NER row has no horizontal overflow at 375 px', async ({ page }) => {
   await mockNerApi(page, {
     initialStatus: { state: 'ready', installedVersion: '1' },
     initialNer: { enabled: true, thresholds: { person: 0.5, address: 0.3 }, idleUnloadMinutes: 5, concurrency: 2 }
   });
   await page.goto('/dashboard/privacy');
-  await expect(page.getByTestId('privacy-ner-section')).toBeVisible();
+  await page.getByTestId('privacy-ner-section').getByRole('button', { name: 'Model settings' }).click();
+  await expect(page.getByTestId('ner-model-settings')).toBeVisible();
+  await page.getByRole('button', { name: 'Customize per type' }).click();
   await assertNoHorizontalOverflow(page, 375);
 });

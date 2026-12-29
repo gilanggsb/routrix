@@ -16,7 +16,6 @@ import {
   NER_PROFILE_NOTE,
   NER_SCAN_SPEED,
   nerFailureMessage,
-  nerStatusBadge,
   parseNerStatus
 } from '../src/features/privacy/logic/ner-format.ts';
 import {
@@ -109,15 +108,7 @@ describe('ner confirm dialog details and status helpers', () => {
     assert.equal(update.downloadSize, '220.0 MB');
   });
 
-  it('maps every model state to a badge and polling flag', () => {
-    assert.deepEqual(nerStatusBadge('not_installed'), { label: 'Not installed', tone: 'neutral' });
-    assert.deepEqual(nerStatusBadge('downloading'), { label: 'Downloading', tone: 'info' });
-    assert.deepEqual(nerStatusBadge('verifying'), { label: 'Verifying', tone: 'info' });
-    assert.deepEqual(nerStatusBadge('ready'), { label: 'Ready', tone: 'ok' });
-    assert.deepEqual(nerStatusBadge('update_available'), { label: 'Update available', tone: 'warn' });
-    assert.deepEqual(nerStatusBadge('failed'), { label: 'Failed', tone: 'danger' });
-    assert.deepEqual(nerStatusBadge('unavailable'), { label: 'Unavailable', tone: 'neutral' });
-
+  it('maps every model state to a polling flag', () => {
     assert.equal(isNerPollingState('downloading'), true);
     assert.equal(isNerPollingState('verifying'), true);
     assert.equal(isNerPollingState('ready'), false);

@@ -10,22 +10,18 @@ test('Privacy page tabs follow the URL hash and the nav links to the page', asyn
   await expect(page.getByRole('tab', { name: 'Policy', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByLabel('Firewall mode')).toBeVisible();
 
-  await openTab(page, 'Custom rules');
+  await openTab(page, 'Rules');
   await expect.poll(() => new URL(page.url()).hash).toBe('#rules');
-  await expect(page.getByRole('button', { name: 'Add rule' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add custom rule' })).toBeVisible();
   await expect(page.getByLabel('Firewall mode')).toBeHidden();
 
   await page.goto('/dashboard/privacy#findings');
   await expect(page.getByRole('tab', { name: 'Findings', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel')).toBeVisible();
 
-  await page.evaluate(() => {
-    window.location.hash = '#test';
-  });
-  await expect(page.getByRole('tab', { name: 'Test text', exact: true })).toHaveAttribute('aria-selected', 'true');
-
-  await page.getByRole('tab', { name: 'Test text', exact: true }).press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Findings', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab')).toHaveText(['Policy', 'Rules', 'Findings']);
+  await page.getByRole('tab', { name: 'Findings', exact: true }).press('ArrowRight');
+  await expect(page.getByRole('tab', { name: 'Policy', exact: true })).toHaveAttribute('aria-selected', 'true');
   expect(errors).toEqual([]);
 });
 
@@ -37,7 +33,7 @@ test('Settings links to the Privacy page', async ({ page }) => {
   await expect(page.getByRole('tab', { name: 'Policy', exact: true })).toBeVisible();
 });
 
-test('tab bar scrolls inside itself at 375 px with no page overflow', async ({ page }) => {
+test('tab bar stays inside itself at 375 px with no page overflow', async ({ page }) => {
   await mockApi(page);
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto('/dashboard/privacy');
@@ -48,7 +44,8 @@ test('tab bar scrolls inside itself at 375 px with no page overflow', async ({ p
     overflowX: getComputedStyle(el).overflowX
   }));
   expect(bar.overflowX).toBe('auto');
-  expect(bar.scrollWidth).toBeGreaterThan(bar.clientWidth);
+  // Three short tabs fit at 375 px: the bar must not grow past its box.
+  expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth + 1);
   await assertNoHorizontalOverflow(page, 375);
 });
 

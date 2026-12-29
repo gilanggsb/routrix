@@ -132,6 +132,13 @@ export async function mockApi(
         }
       },
       '/api/privacy/findings': { days: 7, ruleCounts: {} },
+      '/api/privacy/rules': {
+        rules: [
+          { id: 'catalog-github-pat', category: 'secret', source: 'catalog', locked: false },
+          { id: 'pii-email', category: 'email', source: 'builtin', locked: false },
+          { id: 'routrix-known-credential', category: 'credential', source: 'builtin', locked: true }
+        ]
+      },
       '/api/privacy/ner': options.nerStatus ?? DEFAULT_NER_STATUS,
       '/api/monitoring/history': MONITORING_HISTORY,
       '/api/pricing/sync': PRICING_SYNC,
@@ -272,18 +279,42 @@ export async function mockRuleApi(page: Page, options: { rejectRuleId?: string }
 }
 
 export async function addAcmeRule(page: Page) {
-  await page.getByRole('button', { name: 'Add rule' }).click();
+  await page.getByRole('button', { name: 'Add custom rule' }).click();
   await page.getByLabel('Rule id').fill('acme-token');
   await page.getByLabel('Keywords').fill('acme');
   await page.getByLabel('Regex', { exact: true }).fill('acme-[0-9]+');
   await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
 }
 
-export type PrivacyTabName = 'Policy' | 'Custom rules' | 'Test text' | 'Findings';
+export type PrivacyTabName = 'Policy' | 'Rules' | 'Findings';
 
 /** Switch the Privacy page tab by its visible name. */
 export async function openTab(page: Page, name: PrivacyTabName) {
   const tab = page.getByRole('tab', { name, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+/**
+ * Wait until the Privacy page is hydrated. The header button is in the static
+ * HTML, so a click before hydration has no handler yet and is lost on slow CI.
+ * The tab list renders only on the client, after the session check.
+ */
+export async function waitForPrivacyPage(page: Page) {
+  await expect(page.getByRole('tab', { name: 'Policy', exact: true })).toBeVisible();
+}
+
+/** Open the Try it drawer from the page header and return it. */
+export async function openTry(page: Page) {
+  await waitForPrivacyPage(page);
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Try it' });
+  await expect(drawer).toBeVisible();
+  return drawer;
+}
+
+/** Close the Try it drawer with Escape. */
+export async function closeTry(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Try it' })).toBeHidden();
 }

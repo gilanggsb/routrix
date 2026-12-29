@@ -1,6 +1,7 @@
 import type { PrivacyAction, PrivacyFirewallConfig } from './privacy-types.ts';
 import { CONTROL_LIMITS } from './privacy-controls.ts';
 import { PRIVACY_CATEGORIES } from './privacy-types.ts';
+import { clonePrivacyNer } from './privacy-ner-config.ts';
 
 /** One editable row of the per-rule actions list. The id may still be blank in a draft. */
 export interface RuleActionRow {
@@ -20,22 +21,6 @@ export function rowsToRuleActions(rows: readonly RuleActionRow[]): Record<string
     if (id) out[id] = row.action;
   }
   return out;
-}
-
-export function addRuleActionRow(rows: readonly RuleActionRow[]): RuleActionRow[] {
-  return [...rows, { id: '', action: 'redact' }];
-}
-
-export function updateRuleActionRow(
-  rows: readonly RuleActionRow[],
-  index: number,
-  patch: Partial<RuleActionRow>
-): RuleActionRow[] {
-  return rows.map((row, i) => (i === index ? { ...row, ...patch } : { ...row }));
-}
-
-export function removeRuleActionRow(rows: readonly RuleActionRow[], index: number): RuleActionRow[] {
-  return rows.filter((_, i) => i !== index).map((row) => ({ ...row }));
 }
 
 export interface RuleActionProblem {
@@ -84,6 +69,19 @@ function ruleMap(config: PrivacyFirewallConfig): Record<string, string> {
   return out;
 }
 
+/** One per NER setting that differs: on or off, sensitivity, memory, idle unload. */
+function nerChanges(saved: PrivacyFirewallConfig, draft: PrivacyFirewallConfig): number {
+  const a = clonePrivacyNer(saved.ner);
+  const b = clonePrivacyNer(draft.ner);
+  const diffs = [
+    a.enabled !== b.enabled,
+    a.thresholds.person !== b.thresholds.person || a.thresholds.address !== b.thresholds.address,
+    a.concurrency !== b.concurrency,
+    a.idleUnloadMinutes !== b.idleUnloadMinutes
+  ];
+  return diffs.filter(Boolean).length;
+}
+
 /** Number of edits between the saved policy and the draft. One per category, entry, rule or setting. */
 export function countUnsavedChanges(saved: PrivacyFirewallConfig, draft: PrivacyFirewallConfig): number {
   let count = saved.mode === draft.mode ? 0 : 1;
@@ -96,7 +94,7 @@ export function countUnsavedChanges(saved: PrivacyFirewallConfig, draft: Privacy
   count += changedKeys(ruleMap(saved), ruleMap(draft), (x, y) => x === y);
   count += changedKeys(saved.ruleActions, draft.ruleActions, (x, y) => x === y);
   if (saved.onGuardFailure !== draft.onGuardFailure) count += 1;
-  return count;
+  return count + nerChanges(saved, draft);
 }
 
 export function unsavedChangesText(count: number): string {

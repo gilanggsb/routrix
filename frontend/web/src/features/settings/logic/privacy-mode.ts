@@ -1,4 +1,4 @@
-import type { ModeChangeCopy, ModeChangeDialogState, PrivacyMode } from './privacy-types.ts';
+import type { ModeChangeCopy, PrivacyMode } from './privacy-types.ts';
 
 /** True when the persistent warning should be shown (any mode other than off). */
 export function shouldShowPrivacyWarning(mode: PrivacyMode): boolean {
@@ -11,26 +11,6 @@ export function privacyModeLabel(mode: PrivacyMode): string {
   if (mode === 'block') return 'Block';
   if (mode === 'redact') return 'Redact';
   return 'Log only';
-}
-
-/** Begin a mode change; opens confirmation dialog only when mode actually changes. */
-export function requestModeChange(
-  currentMode: PrivacyMode,
-  nextMode: PrivacyMode
-): ModeChangeDialogState {
-  if (currentMode === nextMode) {
-    return { open: false, currentMode, pendingMode: null };
-  }
-  return { open: true, currentMode, pendingMode: nextMode };
-}
-
-/** Cancel a pending mode change and keep the previous mode. */
-export function cancelModeChange(state: ModeChangeDialogState): ModeChangeDialogState {
-  return {
-    open: false,
-    currentMode: state.currentMode,
-    pendingMode: null
-  };
 }
 
 /** Confirmation dialog copy for switching to the target mode. */

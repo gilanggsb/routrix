@@ -9,7 +9,9 @@
   import '../../settings/ui/SettingsPage.css';
   import type { PrivacyFindings } from '../../settings/services/privacy-findings-api';
   import type { FindingsDays } from '../logic/findings';
+  import { tryIt } from '../state/try-it-state.svelte';
   import {
+    isPrivacyTryHash,
     parsePrivacyTabHash,
     privacyTabHash,
     type PrivacyTabId
@@ -32,14 +34,30 @@
     }
   }
 
-  onMount(() => {
+  // Closing a drawer that "#test" opened moves the hash to Policy.
+  function closeTry(): void {
+    tryIt.open = false;
+    if (isPrivacyTryHash(window.location.hash)) {
+      void goto(privacyTabHash('policy'), { replace: true, reset: false });
+    }
+  }
+
+  function readHash(): void {
     tab = parsePrivacyTabHash(window.location.hash);
-    const onHashChange = () => {
-      tab = parsePrivacyTabHash(window.location.hash);
-    };
+    // Only open here. The header button can be clicked before this page mounts,
+    // so closing here would undo that click.
+    if (isPrivacyTryHash(window.location.hash)) tryIt.open = true;
+  }
+
+  onMount(() => {
+    readHash();
+    const onHashChange = readHash;
     window.addEventListener('hashchange', onHashChange);
     void settings.loadSettings();
-    return () => window.removeEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      tryIt.open = false;
+    };
   });
 </script>
 
@@ -50,16 +68,14 @@
     loading={settings.loading}
     busy={isPrivacyWritePending(settings.ui)}
     locked={settings.exclusiveLabel !== ''}
-    ruleBusy={isPrivacyWritePending(settings.ui)}
-    writeLocked={isPrivacyWritePending(settings.ui)}
     saving={isPending(settings.ui, 'save:privacy')}
-    modeSaving={isPending(settings.ui, 'mode:privacy')}
     errorMsg={settings.privacyError}
     {tab}
     {ruleCounts}
+    tryOpen={tryIt.open}
+    onclosetry={closeTry}
     ontabchange={selectTab}
     onfindings={onFindings}
     onsave={settings.savePrivacyFirewall}
-    onsavequeued={settings.savePrivacyFirewallWhenIdle}
   />
 </div>

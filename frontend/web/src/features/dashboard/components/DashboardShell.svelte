@@ -32,6 +32,8 @@
   interface Props {
     title: string;
     subtitle: string;
+    /** Buttons at the right of the page header. */
+    headerActions?: Snippet;
     children: Snippet<[DashboardState]>;
   }
 
@@ -49,7 +51,7 @@
     chat: MessageSquare
   };
 
-  let { title, subtitle, children }: Props = $props();
+  let { title, subtitle, headerActions, children }: Props = $props();
   let isMobile = $state(false);
   let mobileNavOpen = $state(false);
   let drawerHiddenOnMobile = $derived.by(
@@ -250,6 +252,9 @@
             : subtitle}
         </p>
       </div>
+      {#if headerActions && !dashboardSession.mustChangePassword}
+        <div class="rx-header-actions">{@render headerActions()}</div>
+      {/if}
     </header>
 
     {#if dashboardSession.sessionState === 'checking'}

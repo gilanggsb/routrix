@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import {
     MODE_PRESETS,
@@ -10,17 +11,39 @@
   import PrivacySection from './PrivacySection.svelte';
 
   interface Props {
+    /** Saved mode. The Active marker follows it. */
     mode: PrivacyMode;
-    /** Effective preset from the saved categories; decides the pressed card and the badge. */
+    /** Mode picked in the draft. The checked card follows it. */
+    selected: PrivacyMode;
+    /** Effective preset from the saved categories; decides the badge and the recommended link. */
     preset: PrivacyPresetState;
     busy: boolean;
     onselect: (mode: PrivacyMode) => void;
     onrecommended: () => void;
+    /** The "If checking fails" row. */
+    children?: Snippet;
   }
 
-  let { mode, preset, busy, onselect, onrecommended }: Props = $props();
+  let { mode, selected, preset, busy, onselect, onrecommended, children }: Props = $props();
 
   let banner = $derived(modeBannerText(mode));
+  let group = $state<HTMLElement>();
+
+  // Arrow keys move focus between the cards. Choosing needs Enter or Space.
+  function onkeydown(event: KeyboardEvent) {
+    const step =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (!step || !group) return;
+    const cards = [...group.querySelectorAll<HTMLElement>('[role="radio"]')];
+    const at = cards.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    event.preventDefault();
+    cards[(at + step + cards.length) % cards.length].focus();
+  }
 </script>
 
 {#if banner}
@@ -29,89 +52,180 @@
 
 <PrivacySection
   id="privacy-mode-heading"
-  title="Mode preset"
-  hint="Pick a starting point. You can still change each category below. Changing the mode asks for confirmation."
+  title="Mode"
+  hint="What Routrix does when it finds sensitive data in a request. Changing the mode asks for confirmation when you save."
 >
   {#snippet aside()}
     <PrivacyModeBadge state={preset} />
   {/snippet}
 
-  <div class="presets" role="group" aria-label="Firewall mode">
+  <!-- svelte-ignore a11y_interactive_supports_focus -->
+  <div
+    class="modes"
+    role="radiogroup"
+    aria-label="Firewall mode"
+    bind:this={group}
+    {onkeydown}
+  >
     {#each MODE_PRESETS as card (card.mode)}
       <Button
-        class="preset"
+        unstyled
+        class="mode"
+        role="radio"
         disabled={busy}
-        aria-pressed={preset === card.mode}
+        aria-checked={selected === card.mode}
+        tabindex={selected === card.mode ? 0 : -1}
         onclick={() => onselect(card.mode)}
       >
-        <b>{card.label}</b>
-        <span>{card.hint}</span>
+        <span class="name">
+          <span class="radio" aria-hidden="true"></span>
+          {card.label}
+          {#if mode === card.mode}<span class="rx-badge active">Active</span>{/if}
+        </span>
+        <span class="sub">{card.hint}</span>
       </Button>
     {/each}
-    <Button class="preset" disabled={busy} aria-pressed={preset === 'recommended'} onclick={onrecommended}>
-      <b>Recommended</b>
-      <span>Credentials block, secrets and PII redact, IP log only.</span>
-    </Button>
   </div>
+
+  <div class="row">
+    <span class="rx-field-hint">
+      {mode === 'off'
+        ? 'Category actions are kept but not used while Off.'
+        : 'Each data type below can still use its own action.'}
+    </span>
+    {#if mode !== 'off' && preset !== 'recommended'}
+      <Button unstyled class="linkbtn" disabled={busy} onclick={onrecommended}>
+        Use recommended actions
+      </Button>
+    {:else if preset === 'recommended'}
+      <span class="rx-badge ok">Recommended actions</span>
+    {/if}
+  </div>
+
+  {@render children?.()}
 </PrivacySection>
 
 <style>
-  .presets {
+  .modes {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-    gap: 0.65rem;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.6rem;
   }
 
-  .presets :global(.rx-btn.preset) {
+  .modes :global(.mode) {
     display: grid;
-    justify-content: stretch;
-    align-items: normal;
-    gap: 0.25rem;
     align-content: start;
+    gap: 0.25rem;
     min-width: 0;
-    min-height: 4.5rem;
-    padding: 0.7rem 0.85rem;
+    min-height: 5.5rem;
+    padding: 0.8rem 0.9rem;
     border: 1px solid var(--rx-border);
-    border-radius: 0.55rem;
+    border-radius: 0.6rem;
     background: var(--rx-surface-muted);
     color: var(--rx-text-soft);
+    font: inherit;
     text-align: left;
-    font-size: inherit;
-    font-weight: 400;
     cursor: pointer;
+    transition:
+      border-color 150ms ease,
+      background-color 150ms ease;
   }
 
-  .presets :global(.rx-btn.preset b) {
-    color: #fff;
-    font-size: 0.92rem;
+  .modes :global(.mode:hover:not(:disabled)) {
+    border-color: var(--rx-border-strong);
   }
 
-  .presets :global(.rx-btn.preset span) {
-    font-size: 0.78rem;
-    color: var(--rx-text-muted);
-  }
-
-  .presets :global(.rx-btn.preset[aria-pressed='true']) {
+  .modes :global(.mode[aria-checked='true']) {
     border-color: var(--rx-accent);
-    background: rgba(120, 212, 255, 0.12);
+    background: rgba(120, 212, 255, 0.08);
   }
 
-  .presets :global(.rx-btn.preset[aria-pressed='true'] b) {
-    color: var(--rx-accent);
-  }
-
-  .presets :global(.rx-btn.preset:focus-visible) {
+  .modes :global(.mode:focus-visible),
+  .row :global(.linkbtn:focus-visible) {
     outline: 2px solid var(--rx-accent);
     outline-offset: 1px;
   }
 
-  .presets :global(.rx-btn.preset:disabled) {
+  .modes :global(.mode:disabled) {
     opacity: 0.55;
     cursor: wait;
+  }
+
+  .modes :global(.name) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+    font-weight: 800;
+    color: #fff;
+  }
+
+  .modes :global(.sub) {
+    font-size: 0.8rem;
+    color: var(--rx-text-muted);
+  }
+
+  .modes :global(.radio) {
+    flex: none;
+    width: 0.9rem;
+    height: 0.9rem;
+    border: 2px solid var(--rx-border-strong);
+    border-radius: 999px;
+  }
+
+  .modes :global(.mode[aria-checked='true'] .radio) {
+    border-color: var(--rx-accent);
+    background: radial-gradient(var(--rx-accent) 45%, transparent 50%);
+  }
+
+  .active {
+    background: rgba(120, 212, 255, 0.14);
+    color: var(--rx-accent);
+  }
+
+  .ok {
+    background: var(--rx-success-bg);
+    color: var(--rx-success);
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: center;
+  }
+
+  .row :global(.linkbtn) {
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--rx-accent);
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
   }
 
   .privacy-warning {
     margin: 0;
     overflow-wrap: break-word;
+  }
+
+  @media (max-width: 900px) {
+    .modes {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 560px) {
+    .modes {
+      grid-template-columns: 1fr;
+    }
+
+    .modes :global(.mode) {
+      min-height: 0;
+    }
   }
 </style>

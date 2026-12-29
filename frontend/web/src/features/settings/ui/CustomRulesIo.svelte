@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '../../dashboard/components/Button.svelte';
+  import MoreMenu from '../../privacy/ui/MoreMenu.svelte';
   import type { Snippet } from 'svelte';
   import { Download, Upload } from '@lucide/svelte';
   import {
@@ -18,7 +19,7 @@
     errors?: string[];
     /** Result of the last good import. */
     notice?: string;
-    /** More buttons after Export, such as Add rule. */
+    /** Buttons before the Import/Export menu, such as Add rule. */
     children?: Snippet;
   }
 
@@ -61,25 +62,25 @@
 </script>
 
 <div class="rx-actions">
-  <Button
-    variant="secondary"
-    size="sm"
-    icon={Upload}
-    disabled={busy}
-    onclick={() => fileInput?.click()}
-  >
-    Import JSON
-  </Button>
-  <Button
-    variant="secondary"
-    size="sm"
-    icon={Download}
-    disabled={busy || rules.length === 0}
-    onclick={exportRules}
-  >
-    Export JSON
-  </Button>
   {@render children?.()}
+  <MoreMenu label="Import or export custom rules" disabled={busy} look="boxed">
+    {#snippet children(close)}
+      <Button unstyled class="menu-item" role="menuitem" icon={Upload} size="sm" onclick={() => { close(); fileInput?.click(); }}>
+        Import JSON
+      </Button>
+      <Button
+        unstyled
+        class="menu-item"
+        role="menuitem"
+        icon={Download}
+        size="sm"
+        disabled={rules.length === 0}
+        onclick={() => { close(); exportRules(); }}
+      >
+        Export JSON
+      </Button>
+    {/snippet}
+  </MoreMenu>
   <input
     bind:this={fileInput}
     class="rules-io-file"

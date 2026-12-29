@@ -11,12 +11,6 @@
   <div class="kpi"><span class="t"><i class="sw l"></i>Log only</span><span class="n">{formatCount(totals.logOnly)}</span></div>
 </div>
 
-<div class="legend" aria-hidden="true">
-  <span><i class="sw b"></i>Blocked</span>
-  <span><i class="sw r"></i>Redacted</span>
-  <span><i class="sw l"></i>Log only</span>
-</div>
-
 <style>
   .kpis {
     display: grid;
@@ -58,29 +52,15 @@
   }
 
   .sw.b {
-    background: var(--rx-danger);
+    background: var(--viz-block);
   }
 
   .sw.r {
-    background: var(--rx-accent);
+    background: var(--viz-redact);
   }
 
   .sw.l {
-    background: var(--rx-slate-bar);
-  }
-
-  .legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.9rem;
-    font-size: 0.8rem;
-    color: var(--rx-text-muted);
-  }
-
-  .legend span {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
+    background: var(--viz-log);
   }
 
   @media (max-width: 860px) {

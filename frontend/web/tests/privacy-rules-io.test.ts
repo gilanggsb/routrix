@@ -5,7 +5,6 @@ import {
   exportRulesJson,
   MAX_IMPORT_BYTES,
   parseRulesImport,
-  ruleFindingCountText,
   type PrivacyCustomRule
 } from '../src/features/settings/logic/privacy-pure.ts';
 
@@ -74,13 +73,5 @@ describe('rules export and import', () => {
       exportRulesFileName(new Date('2026-12-23T10:00:00Z')),
       'routrix-custom-rules-2026-12-23.json'
     );
-  });
-});
-
-describe('ruleFindingCountText', () => {
-  it('reads the custom- key, zero when absent, dash when unavailable', () => {
-    assert.equal(ruleFindingCountText({ 'custom-acme-token': 42 }, 'acme-token'), '42');
-    assert.equal(ruleFindingCountText({}, 'acme-token'), '0');
-    assert.equal(ruleFindingCountText(null, 'acme-token'), '—');
   });
 });

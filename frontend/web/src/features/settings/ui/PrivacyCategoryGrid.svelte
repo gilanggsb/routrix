@@ -1,128 +1,128 @@
 <script lang="ts">
-  import { Lock } from '@lucide/svelte';
+  import { onMount } from 'svelte';
+  import Button from '../../dashboard/components/Button.svelte';
+  import CategorySegmentList from '../../privacy/ui/CategorySegmentList.svelte';
+  import CategorySummary from '../../privacy/ui/CategorySummary.svelte';
+  import NerConfirmDialog from '../../privacy/ui/NerConfirmDialog.svelte';
+  import NerRemoveDialog from '../../privacy/ui/NerRemoveDialog.svelte';
+  import NerRow from '../../privacy/ui/NerRow.svelte';
+  import { ruleDiffByCategory } from '../../privacy/logic/privacy-summary';
+  import type { ServerRule } from '../../privacy/logic/rules-table';
+  import { customRuleFindingKey } from '../logic/privacy-rules-io';
+  import type { createNerDraft } from '../../privacy/state/ner-draft.svelte';
+  import { createNerModelState } from '../../privacy/state/ner-model-state.svelte';
   import {
-    PRIVACY_CATEGORY_META,
+    PRIVACY_CATEGORIES,
     type PrivacyCategories,
-    type PrivacyCategory
+    type PrivacyCategory,
+    type PrivacyCustomRule,
+    type PrivacyMode,
+    type PrivacyNerConfig
   } from '../logic/privacy-pure';
   import PrivacySection from './PrivacySection.svelte';
 
   interface Props {
+    /** Draft actions. */
     categories: PrivacyCategories;
-    busy: boolean;
+    /** Saved actions, for the "(changed)" marker and the hint. */
+    saved: PrivacyCategories;
+    /** Saved mode. Off hides the list. */
+    mode: PrivacyMode;
+    nerDraft: ReturnType<typeof createNerDraft>;
+    savedNer: PrivacyNerConfig;
+    /** True only during a full-page settings action (import database, restart). */
+    locked?: boolean;
+    /** Ids of rules with their own action or switched off, from the drafts. */
+    ruleIds: string[];
+    /** Built-in and catalog rules, to find the type of a rule with its own action. */
+    serverRules: ServerRule[];
+    customRules: PrivacyCustomRule[];
     onchange: (category: PrivacyCategory, value: string) => void;
+    /** Open the Rules tab with Changed only on, for one type or for all. */
+    onseerules: (category?: string) => void;
   }
 
-  let { categories, busy, onchange }: Props = $props();
+  let {
+    categories,
+    saved,
+    mode,
+    nerDraft,
+    savedNer,
+    locked = false,
+    ruleIds,
+    serverRules,
+    customRules,
+    onchange,
+    onseerules
+  }: Props = $props();
+
+  const model = createNerModelState({
+    locked: () => locked,
+    idleUnloadMinutes: () => savedNer.idleUnloadMinutes,
+    ondownloaded: () => nerDraft.setEnabled(true)
+  });
+
+  let customize = $state(false);
+  // Type of each built-in and catalog rule. Stays empty when the list cannot load.
+  let ruleTypes = $derived(new Map(serverRules.map((rule) => [rule.id, rule.category])));
+
+  onMount(() => model.mount());
+
+  let off = $derived(mode === 'off');
+  let nerOn = $derived(model.status?.state === 'ready' && nerDraft.value.enabled);
+  let changed = $derived(PRIVACY_CATEGORIES.some((key) => categories[key] !== saved[key]));
+  let ruleDiff = $derived(
+    ruleDiffByCategory(ruleIds, (id) => customRules.find((rule) => customRuleFindingKey(rule.id) === id)?.category ?? ruleTypes.get(id))
+  );
 </script>
 
-<PrivacySection id="privacy-categories-heading" title="Category actions">
-  <div class="privacy-locked" data-testid="privacy-locked-credentials">
-    <div class="privacy-locked-row">
-      <span class="privacy-locked-label">
-        <Lock size={14} />
-        Routrix credentials
-      </span>
-      <span class="rx-badge off">Block (locked)</span>
-    </div>
-    <span class="rx-field-hint">
-      Routrix API keys and session tokens are always blocked. This cannot be changed or disabled.
-    </span>
-  </div>
+<PrivacySection
+  id="privacy-categories-heading"
+  title="What to look for"
+  hint={off
+    ? 'Mode is Off, so nothing is checked.'
+    : 'What happens to each type of data when it is found.'}
+>
+  {#snippet aside()}
+    {#if !off}
+      <Button variant="secondary" size="sm" aria-expanded={customize} onclick={() => (customize = !customize)}>
+        {customize ? 'Done' : 'Customize per type'}
+      </Button>
+    {/if}
+  {/snippet}
 
-  <fieldset class="privacy-categories" disabled={busy}>
-    <legend class="privacy-legend">Other categories</legend>
-    <div class="privacy-category-grid">
-      {#each PRIVACY_CATEGORY_META as item}
-        <div class="rx-field privacy-category-item">
-          <label for={`privacy-cat-${item.id}`}>{item.label}</label>
-          <select
-            id={`privacy-cat-${item.id}`}
-            value={categories[item.id]}
-            onchange={(e) => onchange(item.id, (e.currentTarget as HTMLSelectElement).value)}
-          >
-            <option value="log_only">Log only</option>
-            <option value="redact">Redact</option>
-            <option value="block">Block</option>
-          </select>
-          <span class="rx-field-hint">{item.description}</span>
-          {#if item.id === 'person' || item.id === 'address'}
-            <span class="rx-field-hint">
-              Needs <a class="privacy-ner-ref" href="#privacy-ner-heading">Name and address detection</a> enabled below.
-            </span>
-          {/if}
-        </div>
-      {/each}
-    </div>
-  </fieldset>
+  {#if !off}
+    {#if customize}
+      <CategorySegmentList {categories} {saved} {nerOn} {ruleDiff} {onchange} {onseerules} />
+    {:else}
+      <CategorySummary {categories} {nerOn} ruleCount={ruleIds.length} {changed} onseerules={() => onseerules()} />
+    {/if}
+  {/if}
+
+  <NerRow
+    {model}
+    draft={nerDraft.value}
+    onenabled={nerDraft.setEnabled}
+    onpreset={nerDraft.setPreset}
+    onconcurrency={nerDraft.setConcurrency}
+  />
 </PrivacySection>
 
-<style>
-  .privacy-locked {
-    display: grid;
-    gap: 0.35rem;
-    padding: 0.7rem 0.85rem;
-    border: 1px solid var(--rx-border);
-    border-radius: 0.55rem;
-    background: var(--rx-surface-muted);
-  }
+<NerConfirmDialog
+  open={model.confirmDialogOpen}
+  details={model.confirmDetails}
+  busy={model.isBusy}
+  confirming={model.isRunning('download')}
+  confirmingLabel={model.downloadLabel}
+  onclose={model.closeConfirmDialog}
+  onconfirm={() => void model.confirmDownload()}
+/>
 
-  .privacy-locked-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .privacy-locked-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    font-weight: 700;
-    color: var(--rx-text-soft);
-  }
-
-  .privacy-categories {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
-
-  .privacy-legend {
-    padding: 0;
-    margin-bottom: 0.65rem;
-    font-size: 0.85rem;
-    font-weight: 700;
-    color: var(--rx-text-soft);
-  }
-
-  .privacy-category-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.85rem;
-  }
-
-  .privacy-category-item {
-    min-width: 0;
-  }
-
-  .privacy-category-item select {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-  }
-
-  .privacy-ner-ref {
-    color: var(--rx-accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  @media (max-width: 640px) {
-    .privacy-category-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-</style>
+<NerRemoveDialog
+  open={model.removeDialogOpen}
+  model={model.confirmDetails.model}
+  busy={model.isBusy}
+  removing={model.isRunning('remove')}
+  onclose={model.closeRemoveDialog}
+  onconfirm={() => void model.confirmRemove()}
+/>

@@ -1,28 +1,20 @@
 import { untrack } from 'svelte';
 import {
-  addRuleActionRow,
   mergeDraftsOnReload,
   categoriesForMode,
   buildDraftPayload,
-  cancelModeChange,
   controlErrorFromServer,
   clonePrivacyCategories,
   countUnsavedChanges,
   defaultPrivacyFirewall,
   draftsFromSaved,
-  effectivePrivacyPreset,
-  getModeChangeCopy,
   isGuardFailure,
   isPrivacyAction,
   isPrivacyMode,
   recommendedPrivacyPreset,
-  removeRuleActionRow,
-  requestModeChange,
   ruleIdFromServerError,
-  updateRuleActionRow,
   validateCustomRuleList,
   validateRuleActionRows,
-  type ModeChangeDialogState,
   type PrivacyControls,
   type PrivacyCategories,
   type PrivacyCategory,
@@ -33,23 +25,23 @@ import {
   type RuleActionRow
 } from '../logic/privacy-pure';
 
+import { createNerDraft } from '../../privacy/state/ner-draft.svelte';
+import { createModeDraft } from '../../privacy/state/mode-draft.svelte';
+import { buildChangeList } from '../../privacy/logic/privacy-change-list';
+import { applyRuleChoice, type RuleChoice } from '../../privacy/logic/rules-table';
 import {
   PRIVACY_WRITE_BLOCKED_NOTICE,
-  shouldResetDraftAfterSave,
   type PrivacyWriteResult
 } from '../logic/privacy-write-lock';
 
 export interface PrivacyCardDeps {
   initialValues: () => PrivacyFirewallConfig;
-  /** True while the mode change save runs. Guards the mode dialog only. */
+  /** True while the save runs. Guards the mode dialog. */
   busy: () => boolean;
   /** True while any privacyFirewall write is pending. Blocks Confirm, with a visible reason. */
   writeLocked: () => boolean;
   errorMsg: () => string;
-  onsave: (
-    config: PrivacyFirewallConfig,
-    key?: 'save:privacy' | 'mode:privacy'
-  ) => Promise<PrivacyWriteResult>;
+  onsave: (config: PrivacyFirewallConfig) => Promise<PrivacyWriteResult>;
 }
 
 /**
@@ -59,14 +51,7 @@ export interface PrivacyCardDeps {
  */
 export function createPrivacyCardState(deps: PrivacyCardDeps) {
   let draftCategories = $state<PrivacyCategories>(defaultPrivacyFirewall().categories);
-  let modeDialog = $state<ModeChangeDialogState>({
-    open: false,
-    currentMode: 'log_only',
-    pendingMode: null
-  });
-  let pendingCategories = $state<PrivacyCategories | null>(null);
   let presetNotice = $state('');
-  let modeDialogNotice = $state('');
   let draftRules = $state<PrivacyCustomRule[]>([]);
   let rulesError = $state('');
   let rulesErrorId = $state<string | null>(null);
@@ -77,6 +62,8 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   let draftActionRows = $state<RuleActionRow[]>([]);
   let actionProblem = $state<RuleActionProblem | null>(null);
   let draftGuard = $state<PrivacyGuardFailure>('fail_closed');
+  const nerDraft = createNerDraft();
+  const modeDraft = createModeDraft();
 
   /** Put every draft back to the given saved values and clear draft errors. */
   function loadDrafts(saved: PrivacyFirewallConfig) {
@@ -86,6 +73,8 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftControls = drafts.controls;
     draftActionRows = drafts.actionRows;
     draftGuard = drafts.guard;
+    nerDraft.reset(saved.ner);
+    modeDraft.reset();
     actionProblem = null;
     rulesError = '';
     rulesErrorId = null;
@@ -113,6 +102,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftControls = merged.controls;
     draftActionRows = merged.actionRows;
     draftGuard = merged.guard;
+    nerDraft.merge(previous.ner, saved.ner);
   }
 
   $effect(() => {
@@ -124,21 +114,14 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
         loadDrafts(initialValues);
       } else {
         mergeDrafts(initialValues, previous);
-        // Keep an open dialog and its notices unless the saved mode itself changed.
+        // Keep a picked mode and its dialog unless the saved mode itself changed.
         if (previous.mode === initialValues.mode) return;
       }
-      modeDialog = {
-        open: false,
-        currentMode: initialValues.mode,
-        pendingMode: null
-      };
-      pendingCategories = null;
+      modeDraft.reset();
       presetNotice = '';
-      modeDialogNotice = '';
     });
   });
 
-  let dialogCopy = $derived(modeDialog.pendingMode ? getModeChangeCopy(modeDialog.pendingMode) : null);
   // The server error names the rule it rejected, so show it under that rule.
   let serverRuleId = $derived(ruleIdFromServerError(deps.errorMsg()));
   let shownRuleId = $derived(rulesErrorId ?? serverRuleId);
@@ -152,33 +135,26 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
       controls: draftControls,
       actionRows: draftActionRows,
       guard: draftGuard,
-      ner: deps.initialValues().ner
+      ner: nerDraft.value
     });
   }
 
+  // The draft as a policy, without a picked mode: the Save bar counts the mode on its own.
+  let draftPolicy = $derived(buildPayload(deps.initialValues().mode, draftCategories));
   let unsavedCount = $derived(
-    countUnsavedChanges(
-      deps.initialValues(),
-      buildPayload(deps.initialValues().mode, draftCategories)
-    )
+    countUnsavedChanges(deps.initialValues(), draftPolicy) + (modeDraft.choice ? 1 : 0)
+  );
+  let changeList = $derived(
+    buildChangeList(deps.initialValues(), draftPolicy, modeDraft.choice?.mode ?? null)
   );
 
-  function handleActionRowsChange(next: RuleActionRow[]) {
+  /** Set one rule from the Rules table: Off, its own action, or back to its type. */
+  function setRuleChoice(key: string, choice: RuleChoice) {
+    const next = applyRuleChoice(draftControls, draftActionRows, key, choice);
     presetNotice = '';
     actionProblem = null;
-    draftActionRows = next;
-  }
-
-  function addActionRow() {
-    handleActionRowsChange(addRuleActionRow(draftActionRows));
-  }
-
-  function removeActionRow(index: number) {
-    handleActionRowsChange(removeRuleActionRow(draftActionRows, index));
-  }
-
-  function updateActionRow(index: number, patch: Partial<RuleActionRow>) {
-    handleActionRowsChange(updateRuleActionRow(draftActionRows, index, patch));
+    draftControls = next.controls;
+    draftActionRows = next.rows;
   }
 
   function setGuardFailure(value: string) {
@@ -212,50 +188,52 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftRules = next;
   }
 
-  /** A preset card was chosen. The mode only changes after the dialog is confirmed. */
+  /** A preset card was chosen. It is a draft: the dialog opens when the Save bar saves. */
   function selectMode(raw: string) {
-    const saved = deps.initialValues();
-    if (!isPrivacyMode(raw) || effectivePrivacyPreset(saved.mode, saved.categories) === raw) return;
-    // A card is a preset: every category takes its action (off keeps them).
-    pendingCategories = categoriesForMode(raw, draftCategories);
-    modeDialogNotice = '';
-    modeDialog = { open: true, currentMode: saved.mode, pendingMode: raw };
+    if (!isPrivacyMode(raw)) return;
+    presetNotice = '';
+    modeDraft.pick(raw, deps.initialValues());
   }
 
   function closeModeDialog() {
     if (deps.busy()) return;
-    modeDialog = cancelModeChange(modeDialog);
-    pendingCategories = null;
+    modeDraft.closeDialog();
+  }
+
+  /** The categories the picked mode saves: a card sets every one, "recommended" keeps the draft. */
+  function categoriesToSave(): PrivacyCategories {
+    const choice = modeDraft.choice;
+    if (!choice || choice.keepCategories) return clonePrivacyCategories(draftCategories);
+    return categoriesForMode(choice.mode, draftCategories);
+  }
+
+  async function saveDrafts(): Promise<'saved' | 'failed' | 'blocked'> {
+    const saved = deps.initialValues();
+    const payload = buildPayload(modeDraft.choice?.mode ?? saved.mode, categoriesToSave());
+    const result = await deps.onsave(payload);
+    // A failed or blocked save keeps every draft so the user can fix and retry.
+    if (result === 'saved') modeDraft.reset();
+    return result;
   }
 
   async function confirmModeChange() {
-    if (!modeDialog.pendingMode || deps.busy()) return;
+    if (!modeDraft.choice || deps.busy()) return;
     if (deps.writeLocked()) {
-      modeDialogNotice = PRIVACY_WRITE_BLOCKED_NOTICE;
+      modeDraft.notice = PRIVACY_WRITE_BLOCKED_NOTICE;
       return;
     }
-    const nextMode = modeDialog.pendingMode;
     if (!checkRules()) {
-      modeDialog = cancelModeChange(modeDialog);
-      pendingCategories = null;
+      modeDraft.closeDialog();
       return;
     }
-    const categories = clonePrivacyCategories(pendingCategories ?? draftCategories);
-    const payload = buildPayload(nextMode, categories);
-    const result = await deps.onsave(payload, 'mode:privacy');
+    const result = await saveDrafts();
     if (result === 'blocked') {
       // Never started: keep the dialog and drafts, and tell the user why.
-      modeDialogNotice = PRIVACY_WRITE_BLOCKED_NOTICE;
+      modeDraft.notice = PRIVACY_WRITE_BLOCKED_NOTICE;
       return;
     }
-    if (shouldResetDraftAfterSave(result)) {
-      // Restore the old saved values so the error message pairs with the active state.
-      draftCategories = clonePrivacyCategories(deps.initialValues().categories);
-    }
-    modeDialog = cancelModeChange(modeDialog);
-    pendingCategories = null;
+    modeDraft.closeDialog();
     presetNotice = '';
-    modeDialogNotice = '';
   }
 
   function updateCategory(category: PrivacyCategory, value: string) {
@@ -270,12 +248,12 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   function applyRecommendedPreset() {
     const initialValues = deps.initialValues();
     const preset = recommendedPrivacyPreset(initialValues.mode);
+    draftCategories = clonePrivacyCategories(preset.categories);
     if (initialValues.mode === 'off') {
-      pendingCategories = clonePrivacyCategories(preset.categories);
-      modeDialog = requestModeChange(initialValues.mode, preset.mode);
+      modeDraft.pickWithCategories(preset.mode);
+      presetNotice = '';
       return;
     }
-    draftCategories = clonePrivacyCategories(preset.categories);
     presetNotice = 'Recommended preset applied. Save to keep these changes.';
   }
 
@@ -283,68 +261,36 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     event.preventDefault();
     presetNotice = '';
     if (!checkRules()) return;
-    const initialValues = deps.initialValues();
-    const payload = buildPayload(initialValues.mode, draftCategories);
-    const result = await deps.onsave(payload);
-    if (result === 'blocked') {
-      presetNotice = PRIVACY_WRITE_BLOCKED_NOTICE;
-    } else if (shouldResetDraftAfterSave(result)) {
-      draftCategories = clonePrivacyCategories(initialValues.categories);
+    // A picked mode asks first. Confirm saves every draft in one request.
+    if (modeDraft.choice) {
+      modeDraft.openDialog();
+      return;
     }
+    const result = await saveDrafts();
+    if (result === 'blocked') presetNotice = PRIVACY_WRITE_BLOCKED_NOTICE;
   }
 
   return {
-    get draftCategories() {
-      return draftCategories;
-    },
-    get draftActionRows() {
-      return draftActionRows;
-    },
-    get actionProblem() {
-      return actionProblem;
-    },
-    get draftGuard() {
-      return draftGuard;
-    },
-    get unsavedCount() {
-      return unsavedCount;
-    },
-    get draftControls() {
-      return draftControls;
-    },
-    get controlError() {
-      return controlError;
-    },
-    get draftRules() {
-      return draftRules;
-    },
-    get modeDialogOpen() {
-      return modeDialog.open;
-    },
-    get modeDialogNotice() {
-      return modeDialogNotice;
-    },
-    get presetNotice() {
-      return presetNotice;
-    },
-    get rulesError() {
-      return rulesError;
-    },
-    get rulesErrorId() {
-      return rulesErrorId;
-    },
-    get dialogCopy() {
-      return dialogCopy;
-    },
-    get shownRuleId() {
-      return shownRuleId;
-    },
-    get shownRuleError() {
-      return shownRuleError;
-    },
-    addActionRow,
-    removeActionRow,
-    updateActionRow,
+    get draftCategories() { return draftCategories; },
+    get draftActionRows() { return draftActionRows; },
+    get actionProblem() { return actionProblem; },
+    get draftGuard() { return draftGuard; },
+    get unsavedCount() { return unsavedCount; },
+    get draftControls() { return draftControls; },
+    get controlError() { return controlError; },
+    get draftRules() { return draftRules; },
+    get changeList() { return changeList; },
+    get pickedMode() { return modeDraft.choice?.mode ?? null; },
+    get modeDialogOpen() { return modeDraft.dialogOpen; },
+    get modeDialogNotice() { return modeDraft.notice; },
+    get presetNotice() { return presetNotice; },
+    get rulesError() { return rulesError; },
+    get rulesErrorId() { return rulesErrorId; },
+    get dialogCopy() { return modeDraft.copy; },
+    get shownRuleId() { return shownRuleId; },
+    get shownRuleError() { return shownRuleError; },
+    nerDraft,
+    setRuleChoice,
     setGuardFailure,
     discardChanges,
     handleRulesChange,

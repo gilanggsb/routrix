@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { it as test } from 'node:test';
 import {
-  addRuleActionRow,
   buildPrivacyFirewallPatch,
   buildDraftPayload,
   countUnsavedChanges,
@@ -11,11 +10,9 @@ import {
   defaultPrivacyFirewall,
   extractPrivacyFirewallConfig,
   formatPrivacySaveError,
-  removeRuleActionRow,
   rowsToRuleActions,
   ruleActionRows,
   unsavedChangesText,
-  updateRuleActionRow,
   validateRuleActionRows
 } from '../src/features/settings/logic/privacy-pure.ts';
 
@@ -52,16 +49,6 @@ test('rule action rows convert to a map and back', () => {
     b: 'log_only',
     c: 'redact'
   });
-});
-
-test('add, update and remove keep rows immutable', () => {
-  const start = [{ id: 'a', action: 'block' as const }];
-  const added = addRuleActionRow(start);
-  assert.equal(added.length, 2);
-  assert.equal(start.length, 1);
-  const updated = updateRuleActionRow(added, 1, { id: 'b', action: 'log_only' });
-  assert.deepEqual(updated[1], { id: 'b', action: 'log_only' });
-  assert.deepEqual(removeRuleActionRow(updated, 0), [{ id: 'b', action: 'log_only' }]);
 });
 
 test('validateRuleActionRows rejects blank, duplicate and long ids', () => {

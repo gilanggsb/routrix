@@ -109,6 +109,20 @@ export async function scanPrivacyText(
   return { ok: true, status: res.status, data: parseScanResult(res.data) };
 }
 
+export type PrivacyRuleSource = 'builtin' | 'catalog' | 'custom';
+
+export interface PrivacyRuleInfo {
+  id: string;
+  category: string;
+  source: PrivacyRuleSource;
+  locked: boolean;
+}
+
+/** List every privacy rule (built-in, catalog, custom), sorted by id. */
+export async function listPrivacyRules(): Promise<ApiCallResult<{ rules: PrivacyRuleInfo[] }>> {
+  return apiRequest<{ rules: PrivacyRuleInfo[] }>(API_ROUTES.privacyRules);
+}
+
 /** Header value for the backup passphrase: URL-encoded so any Unicode passphrase is header-safe. */
 function passphraseHeaders(passphrase: string): Record<string, string> {
   return passphrase ? { [AUTH_HEADERS.backupPassphrase]: encodeURIComponent(passphrase) } : {};

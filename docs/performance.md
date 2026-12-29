@@ -17,11 +17,11 @@ depends on one thing: whether the optional NER model ([Names and addresses](ner.
 
 - Without NER the server boots at about 14 MB, stays at 60-85 MB under load and peaked
   under 100 MB at more than 5,000 requests/s ([Load test results](#load-test-results)).
-- With NER the load tests peaked at about 600 MB (Parallel scans 1) to 670 MB (2) with
+- With NER the load tests peaked at about 600 MB (Memory: Lower memory) to 670 MB (Faster) with
   2 KB texts, and a burst of 10 x 20 KB texts at about 500 MB. Real coding-agent traffic
   sends longer chat histories: on the VPS it peaked at about 1.2 GB before the batch dropped
   to 120, so expect up to about 0.8 GB there now. The VPS load test with 2 KB texts peaked at about
-  730 MB ([VPS with NER](#vps-with-ner-same-vps-parallel-scans-2)).
+  730 MB ([VPS with NER](#vps-with-ner-same-vps-2-parallel-scans)).
 - The NER minimum is the expected peak of about 0.8 GB plus about 25 % room. A limit under
   the peak can kill the server (OOM) during a burst, not when it is idle.
 - Disk: about 240 MB more for the NER files under `<data dir>/ner/files/`.
@@ -53,7 +53,7 @@ other answer is 429 from the scan preview when every NER slot is busy (stress wi
 | --- | --- | --- |
 | RAM at boot | 14 MB | 14 MB (the model loads on the first scan) |
 | RAM while busy | 60-85 MB | 490-560 MB |
-| RAM peak | under 100 MB | about 600 MB (Parallel scans 1), about 670 MB (2) |
+| RAM peak | under 100 MB | about 600 MB (1 parallel scan), about 670 MB (2) |
 | RAM after the idle unload | – | 65-90 MB |
 | Latency p50 / p99 | 1-3 ms / under 10 ms | fresh 2 KB scan 0.74 s; cached text 2 ms |
 | First scan (model load) | – | 1.85 s |
@@ -84,7 +84,7 @@ still loaded, so their RSS shows the model, not the workload.
 | | 32 | 5,352 | 5.8 ms | 6.8 ms | 10.3 ms | 84 MB |
 | | 128 | 5,440 | 22.8 ms | 26.1 ms | 32.4 ms | 84 MB |
 | | 256 | 5,331 | 47.1 ms | 53.2 ms | 58.9 ms | 83 MB |
-| NER scan, new text, Parallel scans 2 | 1 | 1.3 | 743 ms | 795 ms | 1,569 ms | 599 MB |
+| NER scan, new text, 2 parallel scans | 1 | 1.3 | 743 ms | 795 ms | 1,569 ms | 599 MB |
 | | 2 | 1.5 | 1,324 ms | 1,354 ms | 1,390 ms | 654 MB |
 | | 4 | 1.6 + 429 for the rest (86 %) | 1,317 ms | 1,338 ms | 1,340 ms | 664 MB |
 | | 8 | 1.6 + 429 for the rest (95 %) | 1,322 ms | 1,356 ms | 1,380 ms | 671 MB |
@@ -93,7 +93,7 @@ still loaded, so their RSS shows the model, not the workload.
   same laptop is the likely limit. The real ceiling is higher.
 - One NER scan already uses about 2 cores. A second parallel scan adds about 15 %
   throughput, makes each scan about 1.8 times slower and adds about 55 MB to the peak.
-  Parallel scans 1 suits a small server where latency and RAM matter more.
+  1 parallel scan (Memory: Lower memory) suits a small server where latency and RAM matter more.
 - The scan preview answers 429 when no slot is free. Chat requests through the gateway
   wait for a slot instead (at most 30 s).
 
@@ -139,7 +139,7 @@ No server errors.
 
 The live instance used 57 MB at the same time.
 
-### VPS with NER (same VPS, Parallel scans 2)
+### VPS with NER (same VPS, 2 parallel scans)
 
 | Test | Requests/s | p50 | p90 | p99 | RAM peak |
 | --- | --- | --- | --- | --- | --- |
@@ -210,10 +210,10 @@ NER rows use one blocked chat request of about 2 KB with a fake name and address
 | NER, first scan after an unload | about 1.1 s more (file hash check and model load) | Docker |
 | NER, warm vs cold scan of 2 KB | 0.70-0.74 s vs 1.85-1.91 s | Docker |
 
-At most 2 NER runs go at once (Parallel scans, 1 or 2). Other chat requests wait for a free run (at most 30 s), so under a
+At most 2 NER runs go at once (Memory setting, 1 or 2). Other chat requests wait for a free run (at most 30 s), so under a
 burst the scan time adds up. The scan preview answers 429 instead of waiting. Full limits: [NER limits](ner.md#limits).
 
-- Parallel scans (Privacy page) can be 1 or 2. The default is 2. See [Stress](#stress) for the measured trade-off of 1 and 2.
+- Memory (Privacy page, Model settings) sets 1 or 2 parallel scans. Lower memory is 1, Faster is 2 (default). See [Stress](#stress) for the measured trade-off of 1 and 2.
 - The model batch is 120 padded words (was 480). In Docker on Linux (4 cores), one 20 KB scan peaks at about 455 MB instead of 585 MB, and a burst of 10 x 20 KB at about 500 MB instead of 890 MB. Single-scan time is the same; a burst of short texts can take about 20 % longer.
 - A request whose texts are all cached does not load the model, take a scan slot, or reset the idle timer.
 - In `log_only`, the shadow check does not run the model again, so wall time for texts with names drops (20 KB with a name: 8158 ms before, 4342 ms after, native macOS).
@@ -245,11 +245,11 @@ nothing.
 | Setting | Default | Lower value | Higher value |
 | --- | --- | --- | --- |
 | `MALLOC_ARENA_MAX` (env, Linux) | `2` in the image | `1`: smallest RSS, more lock contention | `4`+: for many cores and very high concurrency, more RSS after bursts |
-| **Free RAM after idle** (Privacy page, `privacyFirewall.ner.idleUnloadMinutes`) | 5 min | 1-3 min: RAM comes back sooner, more cold loads | 15-60 min: fewer cold loads on busy servers, about 430 MB+ held longer |
+| **Idle unload** (settings JSON only, `privacyFirewall.ner.idleUnloadMinutes`) | 5 min | 1-3 min: RAM comes back sooner, more cold loads | 15-60 min: fewer cold loads on busy servers, about 430 MB+ held longer |
 | Pricing sync interval (Settings, `pricingSyncIntervalHours`) | 24 h | 6-12 h: short peak more often | 168 h: fewer peaks; or turn auto-sync off |
 | NER on or off (Privacy page) | off | off: no model, under 100 MB | on: plan for 1 GB+ |
 
-The NER run limit is 1 or 2 (Privacy page "Parallel scans", default 2) and applies live. The
+The NER run limit is 1 or 2 (Privacy page, Model settings, Memory; default 2) and applies on Save. The
 idle unload setting applies at the next 30 s check, without a restart.
 
 ## How to measure
@@ -317,7 +317,7 @@ Tips:
 | RSS stays 50-100 MB above idle after a burst | glibc pools hold freed memory | Check that `MALLOC_ARENA_MAX=2` is set (the image does it; systemd needs it, see [Deploying: Memory](deployment.md#memory)) |
 | RSS stays above the boot value after NER was used | glibc keeps pages the model released | **Settings -> Server -> Restart server**: same PID, RSS back to the boot value ([details](deployment.md#restart-from-the-dashboard)) |
 | RSS jumps once a day | Pricing catalog sync | Normal: it goes back within seconds. Lower the interval or turn auto-sync off if you need flat RAM |
-| Server killed during a burst (exit 137) | Container memory limit under the NER peak | Raise `mem_limit` to `1g` or more, set Parallel scans to 1, or turn NER off |
+| Server killed during a burst (exit 137) | Container memory limit under the NER peak | Raise `mem_limit` to `1g` or more, set Memory to Lower memory, or turn NER off |
 | RSS on macOS looks very different from Linux | Memory compression; no trim on macOS | Read `footprint`, not RSS |
 | A scan returns `nerPartial` | Text too long for the 10 s budget, or the 2 runs are busy | Normal under load: the regex rules still ran. See [NER limits](ner.md#limits) |
 

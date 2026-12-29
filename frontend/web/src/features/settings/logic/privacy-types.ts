@@ -90,12 +90,6 @@ export const PRIVACY_CATEGORY_META: readonly PrivacyCategoryMeta[] = [
   { id: 'secret', label: 'Secret', description: 'Other keys and tokens found by shape or custom rules' }
 ];
 
-export interface ModeChangeDialogState {
-  open: boolean;
-  currentMode: PrivacyMode;
-  pendingMode: PrivacyMode | null;
-}
-
 export interface ModeChangeCopy {
   title: string;
   body: string;

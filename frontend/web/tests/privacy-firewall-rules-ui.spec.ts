@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addAcmeRule, assertNoHorizontalOverflow, mockRuleApi, openTab } from './privacy-firewall-helpers';
+import { addAcmeRule, assertNoHorizontalOverflow, closeTry, mockRuleApi, openTab, openTry } from './privacy-firewall-helpers';
 
 test('custom rule: add, test text highlights it, save, reload shows it', async ({ page }) => {
   const errors: string[] = [];
@@ -8,16 +8,16 @@ test('custom rule: add, test text highlights it, save, reload shows it', async (
   const state = await mockRuleApi(page);
   await page.goto('/dashboard/privacy');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await expect(card.getByLabel('Secret')).toBeVisible();
+  await expect(card.getByRole('heading', { name: 'What to look for' })).toBeVisible();
 
-  await openTab(page, 'Custom rules');
+  await openTab(page, 'Rules');
   await addAcmeRule(page);
   await expect(card.locator('[data-rule-id="acme-token"]')).toBeVisible();
 
-  await openTab(page, 'Test text');
-  await card.getByRole('textbox', { name: 'Test text' }).fill('key acme-12345 and <b>plain</b>');
-  await card.getByRole('button', { name: 'Scan text' }).click();
-  const output = card.getByTestId('privacy-test-output');
+  const drawer = await openTry(page);
+  await drawer.getByRole('textbox', { name: 'Sample text' }).fill('key acme-12345 and <b>plain</b>');
+  await drawer.getByRole('button', { name: 'Scan text' }).click();
+  const output = drawer.getByTestId('privacy-test-output');
   const mark = output.locator('mark');
   await expect(mark).toHaveCount(1);
   await expect(mark).toHaveText('acme-12345');
@@ -25,8 +25,9 @@ test('custom rule: add, test text highlights it, save, reload shows it', async (
   // User text is rendered as text, never as markup.
   await expect(output).toContainText('<b>plain</b>');
   await expect(output.locator('b')).toHaveCount(0);
+  await closeTry(page);
 
-  await openTab(page, 'Custom rules');
+  await openTab(page, 'Rules');
   await card.getByRole('button', { name: 'Save privacy settings' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
   expect(state.rules.map((r) => r.id)).toEqual(['acme-token']);
@@ -42,7 +43,7 @@ test('custom rule form blocks a short keyword and shows the server error under t
   await page.goto('/dashboard/privacy#rules');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
 
-  await page.getByRole('button', { name: 'Add rule' }).click();
+  await page.getByRole('button', { name: 'Add custom rule' }).click();
   await page.getByLabel('Rule id').fill('acme-token');
   await page.getByLabel('Keywords').fill('ab');
   await page.getByLabel('Regex', { exact: true }).fill('acme-[0-9]+');
@@ -63,7 +64,7 @@ test('custom rule dialog rejects a broken regex on the server and stays open', a
   const state = await mockRuleApi(page);
   await page.goto('/dashboard/privacy#rules');
 
-  await page.getByRole('button', { name: 'Add rule' }).click();
+  await page.getByRole('button', { name: 'Add custom rule' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Rule id').fill('acme-token');
   await dialog.getByLabel('Keywords').fill('acme');
@@ -89,8 +90,8 @@ test('settings page with rules has no horizontal overflow at 390 px', async ({ p
   await mockRuleApi(page);
   await page.goto('/dashboard/privacy#rules');
   await addAcmeRule(page);
-  await openTab(page, 'Test text');
-  await page.getByRole('textbox', { name: 'Test text' }).fill('acme-1 '.repeat(40));
+  await openTry(page);
+  await page.getByRole('textbox', { name: 'Sample text' }).fill('acme-1 '.repeat(40));
   await page.getByRole('button', { name: 'Scan text' }).click();
   await expect(page.getByTestId('privacy-test-output').locator('mark').first()).toBeVisible();
   await assertNoHorizontalOverflow(page, 390);
