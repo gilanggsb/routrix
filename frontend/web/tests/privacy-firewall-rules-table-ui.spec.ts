@@ -154,8 +154,8 @@ test('See in Rules opens Rules with Changed only on', async ({ page }) => {
   await expect(card.locator('[data-rule-key]')).toHaveCount(3);
 });
 
-test('a long rule list shows a page at a time with Show more, and does not overflow', async ({ page }) => {
-  const rules = Array.from({ length: 120 }, (_, i) => ({
+test('a long rule list shows ten rules a page, and does not overflow', async ({ page }) => {
+  const rules = Array.from({ length: 25 }, (_, i) => ({
     id: `catalog-provider-${String(i).padStart(3, '0')}-extended-token-name`,
     category: 'secret',
     source: 'catalog',
@@ -164,15 +164,22 @@ test('a long rule list shows a page at a time with Show more, and does not overf
   await mockTableApi(page, { rules });
   await page.goto('/dashboard/privacy#rules');
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
-  await expect(card.locator('[data-rule-key]')).toHaveCount(50);
-  await expect(card.getByText('Showing 50 of 120 rules.')).toBeVisible();
-  await card.getByRole('button', { name: 'Show more' }).click();
-  await expect(card.locator('[data-rule-key]')).toHaveCount(100);
-  await card.getByLabel('Search rules').fill('provider-11');
+  const pager = card.getByRole('navigation', { name: 'Rules pages' });
   await expect(card.locator('[data-rule-key]')).toHaveCount(10);
-  await expect(card.getByRole('button', { name: 'Show more' })).toHaveCount(0);
+  await expect(pager).toContainText('1–10 of 25');
+  await expect(pager.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+  await pager.getByRole('button', { name: 'Page 3' }).click();
+  await expect(card.locator('[data-rule-key]')).toHaveCount(5);
+  await expect(pager).toContainText('21–25 of 25');
+  await expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  await pager.getByRole('button', { name: 'Previous page' }).click();
+  await expect(pager).toContainText('11–20 of 25');
+  // A filter goes back to page 1; one page of results hides the pager.
+  await card.getByLabel('Search rules').fill('provider-01');
+  await expect(card.locator('[data-rule-key]')).toHaveCount(10);
+  await expect(pager).toHaveCount(0);
   await card.getByLabel('Search rules').fill('');
-  await expect(card.locator('[data-rule-key]')).toHaveCount(50);
+  await expect(pager).toContainText('1–10 of 25');
 
   await assertNoHorizontalOverflow(page, 375);
   await assertNoHorizontalOverflow(page, 1440);

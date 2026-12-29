@@ -7,6 +7,7 @@ import {
   filterRules,
   findingCountText,
   mergeRuleList,
+  paginate,
   type ServerRule
 } from '../src/features/privacy/logic/rules-table.ts';
 
@@ -85,5 +86,28 @@ describe('findingCountText', () => {
     assert.equal(findingCountText(null, 'pii-email'), '—');
     assert.equal(findingCountText({}, 'pii-email'), '0');
     assert.equal(findingCountText({ 'pii-email': 7 }, 'pii-email'), '7');
+  });
+});
+
+describe('paginate', () => {
+  const rows = Array.from({ length: 23 }, (_, i) => i);
+  it('returns one empty page for no rows', () => {
+    assert.deepEqual(paginate([], 1, 10), { rows: [], page: 1, pages: 1, from: 0, to: 0, total: 0 });
+  });
+  it('fits exactly ten rows on one page', () => {
+    const r = paginate(rows.slice(0, 10), 1, 10);
+    assert.equal(r.pages, 1);
+    assert.equal(r.rows.length, 10);
+  });
+  it('puts the eleventh row on page two', () => {
+    const r = paginate(rows.slice(0, 11), 2, 10);
+    assert.deepEqual(r.rows, [10]);
+    assert.equal(r.from, 11);
+    assert.equal(r.to, 11);
+  });
+  it('clamps a page past the end to the last page, and below 1 to 1', () => {
+    assert.equal(paginate(rows, 9, 10).page, 3);
+    assert.deepEqual(paginate(rows, 9, 10).rows, [20, 21, 22]);
+    assert.equal(paginate(rows, 0, 10).page, 1);
   });
 });

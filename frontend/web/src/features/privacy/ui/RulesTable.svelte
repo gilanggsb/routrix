@@ -8,10 +8,12 @@
   } from '../../settings/logic/privacy-types';
   import { isPrivacyAction } from '../../settings/logic/privacy-config';
   import { ACTION_LABELS } from '../logic/privacy-summary';
+  import RulesPager from './RulesPager.svelte';
   import {
     SOURCE_LABELS,
     findingCountText,
     type RuleChoice,
+    paginate,
     type RuleListItem
   } from '../logic/rules-table';
 
@@ -35,13 +37,14 @@
   let { items, categories, choice, counts, busy, resetKey, errorRuleId, errorText, onchoice, onedit, onremove }: Props =
     $props();
 
-  // The catalog has hundreds of rules: show a page at a time.
-  const PAGE = 50;
-  let visibleCount = $state(PAGE);
-  let visible = $derived(items.slice(0, visibleCount));
+  // The catalog has hundreds of rules: show ten at a time. A filter change goes back to page 1.
+  const PAGE_SIZE = 10;
+  let page = $state(1);
+  let shown = $derived(paginate(items, page, PAGE_SIZE));
+  let visible = $derived(shown.rows);
   $effect(() => {
     void resetKey;
-    visibleCount = PAGE;
+    page = 1;
   });
 
   const typeLabels = new Map<string, string>(PRIVACY_CATEGORY_META.map((meta) => [meta.id, meta.label]));
@@ -136,13 +139,15 @@
   </table>
 </div>
 
-{#if items.length > visible.length}
-  <div class="more">
-    <span class="rx-muted" role="status">Showing {visible.length} of {items.length} rules.</span>
-    <Button variant="secondary" size="sm" onclick={() => (visibleCount += PAGE)}>
-      Show more
-    </Button>
-  </div>
+{#if shown.pages > 1}
+  <RulesPager
+    page={shown.page}
+    pages={shown.pages}
+    from={shown.from}
+    to={shown.to}
+    total={shown.total}
+    onpage={(next) => (page = next)}
+  />
 {/if}
 
 <style>
@@ -220,13 +225,6 @@
     justify-content: flex-end;
   }
 
-  .more {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    align-items: center;
-    justify-content: space-between;
-  }
 
   .sr-only {
     position: absolute;

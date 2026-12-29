@@ -134,3 +134,24 @@ export function findingCountText(counts: Readonly<Record<string, number>> | null
   const count = counts[key];
   return typeof count === 'number' && Number.isFinite(count) ? String(count) : '0';
 }
+
+export interface Page<T> {
+  rows: T[];
+  /** 1-based page actually shown, after clamping. */
+  page: number;
+  pages: number;
+  /** 1-based index of the first and last row shown; both 0 when there are no rows. */
+  from: number;
+  to: number;
+  total: number;
+}
+
+/** One page of rows. A page past either end is clamped, so a shrinking list never shows an empty page. */
+export function paginate<T>(rows: readonly T[], page: number, size: number): Page<T> {
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const current = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+  const start = (current - 1) * size;
+  const shown = rows.slice(start, start + size);
+  return { rows: shown, page: current, pages, from: total ? start + 1 : 0, to: start + shown.length, total };
+}
