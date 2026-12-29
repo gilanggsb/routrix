@@ -147,7 +147,7 @@
   <PrivacySection
     id="privacy-custom-rules-heading"
     title="Rules"
-    hint="Each rule follows its data type by default. Change one here to turn it off or give it its own action. A custom rule runs its regex only on text that holds one of its keywords."
+    hint={`Each rule follows its data type. Change one to turn it off or give it its own action.${changedCount > 0 ? ` ${changedCount} changed.` : ''}`}
   >
     {#snippet aside()}
       <div class="custom-rules-actions">

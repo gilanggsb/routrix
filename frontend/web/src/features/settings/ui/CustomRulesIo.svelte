@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '../../dashboard/components/Button.svelte';
+  import MoreMenu from '../../privacy/ui/MoreMenu.svelte';
   import type { Snippet } from 'svelte';
   import { Download, Upload } from '@lucide/svelte';
   import {
@@ -61,24 +62,24 @@
 </script>
 
 <div class="rx-actions">
-  <Button
-    variant="secondary"
-    size="sm"
-    icon={Upload}
-    disabled={busy}
-    onclick={() => fileInput?.click()}
-  >
-    Import JSON
-  </Button>
-  <Button
-    variant="secondary"
-    size="sm"
-    icon={Download}
-    disabled={busy || rules.length === 0}
-    onclick={exportRules}
-  >
-    Export JSON
-  </Button>
+  <MoreMenu label="Import or export custom rules" disabled={busy}>
+    {#snippet children(close)}
+      <Button unstyled class="menu-item" role="menuitem" icon={Upload} size="sm" onclick={() => { close(); fileInput?.click(); }}>
+        Import JSON
+      </Button>
+      <Button
+        unstyled
+        class="menu-item"
+        role="menuitem"
+        icon={Download}
+        size="sm"
+        disabled={rules.length === 0}
+        onclick={() => { close(); exportRules(); }}
+      >
+        Export JSON
+      </Button>
+    {/snippet}
+  </MoreMenu>
   {@render children?.()}
   <input
     bind:this={fileInput}

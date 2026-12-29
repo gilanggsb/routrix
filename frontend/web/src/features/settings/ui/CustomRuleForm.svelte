@@ -48,7 +48,7 @@
     <div class="rx-field">
       <label for="custom-rule-keywords">Keywords</label>
       <textarea id="custom-rule-keywords" rows="3" bind:value={draft.keywordsText}></textarea>
-      <span class="rx-field-hint">One per line, 3 or more characters, up to 20. Not case sensitive.</span>
+      <span class="rx-field-hint">One per line, 3 or more characters, up to 20. Not case sensitive. The regex runs only on text that holds one of these keywords.</span>
     </div>
     <div class="rx-field">
       <label for="custom-rule-regex">Regex</label>

@@ -51,7 +51,7 @@ test('set a rule to Off: it saves in disabledRules and shows Own action', async 
   const card = page.getByRole('region', { name: 'Privacy Firewall' });
   const row = card.locator('[data-rule-key="pii-email"]');
   await expect(row).toContainText('Built-in');
-  await expect(row.locator('select option').first()).toHaveText('Same as type (Log only)');
+  await expect(row.locator('select option').first()).toHaveText('Default · Log only');
   await expect(row).not.toContainText('Own action');
 
   await row.getByLabel('Action for pii-email').selectOption('off');

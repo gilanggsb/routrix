@@ -34,7 +34,8 @@ test('export downloads only the custom rules', async ({ page }) => {
   state.rules = [RULE];
   await page.goto('/dashboard/privacy#rules');
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export JSON' }).click();
+  await page.getByRole('button', { name: 'Import or export custom rules' }).click();
+  await page.getByRole('menuitem', { name: 'Export JSON' }).click();
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/^routrix-custom-rules-\d{4}-\d{2}-\d{2}\.json$/);
   await page.goto(`file://${await file.path()}`);
@@ -74,4 +75,27 @@ test('rules tab has no horizontal overflow at 375 px', async ({ page }) => {
   await page.goto('/dashboard/privacy');
   await openTab(page, 'Rules');
   await assertNoHorizontalOverflow(page, 375);
+});
+
+test('the row menu edits and deletes a custom rule, and Escape closes it', async ({ page }) => {
+  const state = await mockRuleApi(page);
+  state.rules = [RULE];
+  await page.goto('/dashboard/privacy#rules');
+  const row = page.locator('[data-rule-id="wz-key"]');
+  const more = row.getByRole('button', { name: 'More for wz-key' });
+
+  await more.click();
+  await expect(row.getByRole('menuitem', { name: 'Edit rule' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(row.getByRole('menu')).toHaveCount(0);
+  await expect(more).toBeFocused();
+
+  await more.click();
+  await row.getByRole('menuitem', { name: 'Edit rule' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await more.click();
+  await row.getByRole('menuitem', { name: 'Delete rule' }).click();
+  await expect(page.locator('[data-rule-id="wz-key"]')).toHaveCount(0);
 });
