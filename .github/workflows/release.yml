@@ -83,15 +83,23 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           echo "Releasing ${tag} (${BUMP})" >> "${GITHUB_STEP_SUMMARY}"
 
-  # Pushes ghcr.io/<owner>/routrix:<X.Y.Z>, :<X.Y> and :latest. amd64 only for now.
+  # Pushes ghcr.io/<owner>/routrix:<X.Y.Z>, signs its digest with cosign, and only
+  # then moves :<X.Y> and :latest to it. amd64 only for now.
   image:
     needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      # For keyless signing: cosign proves this workflow's identity with an OIDC token.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
+      - id: bundle
+        name: Read the bundle revision
+        run: |
+          revision="$(scripts/ci/bundle-revision.sh deploy/compose.yaml)"
+          echo "revision=${revision}" >> "${GITHUB_OUTPUT}"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -105,11 +113,11 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=${{ needs.version.outputs.version }}
-            type=raw,value=${{ needs.version.outputs.minor }}
-            type=raw,value=latest
           labels: |
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
-      - uses: docker/build-push-action@v6
+            io.routrix.bundle-revision=${{ steps.bundle.outputs.revision }}
+      - id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
@@ -121,9 +129,39 @@ jobs:
             ROUTRIX_GIT_SHA=${{ github.sha }}
           cache-from: type=gha,scope=routrix-image
           cache-to: type=gha,scope=routrix-image,mode=max
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+      # The identity the update helper on a server accepts.
+      - name: Verify the signature
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity https://github.com/gilanggsb/routrix/.github/workflows/release.yml@refs/heads/main \
+            "${IMAGE}@${DIGEST}"
+      - name: Move the minor and latest tags
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          MINOR: ${{ needs.version.outputs.minor }}
+        run: |
+          docker buildx imagetools create --tag "${IMAGE}:${MINOR}" --tag "${IMAGE}:latest" "${IMAGE}@${DIGEST}"
+          # A rewritten manifest would have another digest, which is not signed.
+          for tag in "${MINOR}" latest; do
+            moved="$(docker buildx imagetools inspect "${IMAGE}:${tag}" --format '{{.Manifest.Digest}}')"
+            if [ "${moved}" != "${DIGEST}" ]; then
+              echo "${IMAGE}:${tag} is ${moved}, not the signed ${DIGEST}" >&2
+              exit 1
+            fi
+          done
 
-  # Creates the tag and the GitHub release only after the image is pushed, so a
-  # failed build leaves no tag behind.
+  # Creates the tag and the GitHub release only after the image is pushed and
+  # signed, so a failed build or signing leaves no tag behind.
   release:
     needs: [version, image]
     runs-on: ubuntu-latest

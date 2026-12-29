@@ -15,6 +15,8 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Cek update hanya saat tombol diklik, tidak ada polling otomatis ke GitHub.
 - Build lokal cuma melihat info release. "Update now" nonaktif di sana.
 - Helper hanya mendukung deploy bundle (Compose) di Linux dengan systemd, amd64.
+- Ruling: helper menyimpan digest sebagai `ROUTRIX_VERSION=X.Y.Z@sha256:...`, karena `compose.yaml` sudah memakai `ROUTRIX_IMAGE` sebagai nama repo; `make update VERSION=...` jadi otomatis menang - cost if wrong: ubah satu baris env (2026-12-29)
+- Ruling: mount untuk helper ada di file compose tambahan yang dipasang `make install-updater`, jadi deploy tanpa helper tidak berubah - cost if wrong: pindah ke `compose.yaml` (2026-12-29)
 
 **Out of scope:** memindahkan server testing dari `routrix:local`, auto-update terjadwal, update tarball tanpa Docker, menghidupkan lagi `/api/version/update`.
 **Security:**
@@ -30,7 +32,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 ## Tasks
 
 ### [x] T1. Info versi di binary
-- Loaded: references/code-rules.md; skills: none
+- Loaded: `Read first` files were given to the task-runner; its log does not record which were opened
 - CODER: native. Waits on: none. Read first: `references/code-rules.md`
 - Files: `Dockerfile`, `scripts/docker.sh`, `.github/workflows/release.yml`, `apps/server/src/features/system/`, `routes.rs`, `api.rs`
 - Interface: `GET /api/system/version` (perlu session) -> `{version, commit, channel: "release" | "local"}`. Nilainya dari build arg.
@@ -38,7 +40,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Verify: `cargo test -p server` -> test release, local, dan tanpa session lulus.
 
 ### [x] T2. Check for updates (backend dan UI)
-- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md; skills: none
+- Loaded: `Read first` files were given to the task-runner; its log does not record which were opened
 - CODER: native. Waits on: T1. Read first: `references/code-rules.md`, `references/ui-design.md`, `references/ui-design-rules.md`
 - Files: `features/system/update_check.rs` (new), `UpdateCard.svelte` (new), `SettingsPage.svelte`, `settings-api.ts`, `lib/routes.ts`, test unit dan E2E
 - Interface: `POST /api/system/update/check` -> `{current, latest, updateAvailable, notesUrl}`. URL GitHub di-hardcode, hasil di-cache 10 menit.
@@ -46,7 +48,8 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: GitHub mati, kena rate limit, atau tag aneh -> pesan error jelas, app tetap jalan.
 - Verify: `cargo test -p server` dan `make test-unit` -> lulus.
 
-### [ ] T3. Signing image di CI
+### [x] T3. Signing image di CI
+- Loaded: `Read first` files were given to the task-runner; its log does not record which were opened
 - CODER: native. Waits on: none. Read first: `references/code-rules.md`
 - Files: `.github/workflows/release.yml`, `Dockerfile`, `docs/releasing.md`
 - Interface: cosign keyless menandatangani digest image. Label `io.routrix.bundle-revision` menandai versi `compose.yaml`.

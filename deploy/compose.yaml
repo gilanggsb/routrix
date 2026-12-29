@@ -9,6 +9,10 @@
 # certificate from Let's Encrypt and forwards to Routrix.
 name: routrix
 
+# Revision of this bundle. The release puts it on the image as the label
+# io.routrix.bundle-revision. See docs/releasing.md for when to bump it.
+x-bundle-revision: 1
+
 services:
   routrix:
     image: ${ROUTRIX_IMAGE:-ghcr.io/gilanggsb/routrix}:${ROUTRIX_VERSION:-latest}
