@@ -674,7 +674,7 @@
 /* Models panel */
 .providers-page .models-panel {
   padding: 0;
-  /* clip, not hidden: the sticky filters and footers follow the page scroll. */
+  /* clip, not hidden: the sticky footers follow the page scroll. */
   overflow: clip;
 }
 
@@ -710,6 +710,28 @@
 .providers-page .models-body {
   display: grid;
   grid-template-columns: 11rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  max-height: min(36rem, 70vh);
+}
+
+/* The filters and the list scroll apart. Both hold their visually hidden labels. */
+.providers-page .models-side,
+.providers-page .models-list {
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.providers-page .models-list.import {
+  max-height: min(36rem, 70vh);
+}
+
+.providers-page .models-select-all {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+  cursor: pointer;
 }
 
 .providers-page .models-side {
@@ -719,8 +741,6 @@
 }
 
 .providers-page .models-side-inner {
-  position: sticky;
-  top: 0.6rem;
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
@@ -924,6 +944,7 @@
 @media (max-width: 860px) {
   .providers-page .models-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .providers-page .models-side {
@@ -933,7 +954,6 @@
   }
 
   .providers-page .models-side-inner {
-    position: static;
     flex-direction: row;
   }
 

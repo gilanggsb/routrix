@@ -89,6 +89,13 @@
   /** New upstream models that wait for a pick. */
   let importList = $state<{ items: ImportableModel[]; total: number } | null>(null);
   let picked = $state<string[]>([]);
+  let importQuery = $state('');
+  let shownImports = $derived(
+    (importList?.items ?? []).filter((item) =>
+      item.modelId.toLowerCase().includes(importQuery.trim().toLowerCase())
+    )
+  );
+  let shownPicked = $derived(shownImports.filter((item) => picked.includes(item.fullModel)).length);
 
   type RunStatus = 'queued' | 'testing' | 'passed' | 'failed';
   let run = $state<{ total: number; statuses: Record<string, RunStatus> } | null>(null);
@@ -146,7 +153,15 @@
     const found = await onfetchModels(activeConnection.id);
     if (!found?.items.length) return;
     importList = found;
+    importQuery = '';
     picked = found.items.map((item) => item.fullModel);
+  }
+
+  // Not bind:group, which forgets the picks that the search hides.
+  function setPicked(items: ImportableModel[], on: boolean) {
+    const names = items.map((item) => item.fullModel);
+    const others = picked.filter((name) => !names.includes(name));
+    picked = on ? [...others, ...names] : others;
   }
 
   async function confirmImport() {
@@ -246,17 +261,47 @@
           <div class="rx-field-hint">{importList.total} total upstream</div>
         </div>
       </div>
-      <ul class="models-list">
-        {#each importList.items as item (item.fullModel)}
-          <li class="model-row">
-            <label class="model-pick">
-              <input type="checkbox" value={item.fullModel} bind:group={picked} />
-              <span class="model-id"><code class="rx-mono">{item.modelId}</code></span>
-            </label>
-            {@render capabilityChips(item.capabilities)}
-          </li>
-        {/each}
-      </ul>
+      <div class="models-bar">
+        <SearchInput
+          bind:value={importQuery}
+          placeholder="Search new models"
+          ariaLabel="Search new models"
+        />
+        <label class="models-select-all">
+          <input
+            type="checkbox"
+            checked={shownImports.length > 0 && shownPicked === shownImports.length}
+            indeterminate={shownPicked > 0 && shownPicked < shownImports.length}
+            disabled={shownImports.length === 0}
+            onchange={(event) => setPicked(shownImports, event.currentTarget.checked)}
+          />
+          Select all
+        </label>
+        <span class="rx-field-hint" role="status">
+          {shownImports.length} of {importList.items.length}
+        </span>
+      </div>
+      {#if shownImports.length === 0}
+        <div class="models-empty">
+          <p class="rx-muted">No models match</p>
+        </div>
+      {:else}
+        <ul class="models-list import">
+          {#each shownImports as item (item.fullModel)}
+            <li class="model-row">
+              <label class="model-pick">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(item.fullModel)}
+                  onchange={(event) => setPicked([item], event.currentTarget.checked)}
+                />
+                <span class="model-id"><code class="rx-mono">{item.modelId}</code></span>
+              </label>
+              {@render capabilityChips(item.capabilities)}
+            </li>
+          {/each}
+        </ul>
+      {/if}
       <div class="models-foot">
         <span class="rx-field-hint">{picked.length} selected</span>
         <span class="model-actions">

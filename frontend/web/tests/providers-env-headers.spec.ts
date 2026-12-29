@@ -280,7 +280,7 @@ test('a passing connection test keeps the dashboard password for the save', asyn
   await expect(field).toHaveValue('typed-password');
 });
 
-test('a long model list scrolls with the page and leaves no empty area', async ({ page }) => {
+test('only the model list scrolls, and the page is not stretched', async ({ page }) => {
   const models = Array.from({ length: 70 }, (_, i) => `openrouter/model-${String(i).padStart(2, '0')}`);
   await signIn(page);
   await page.route('**/api/models', (route) =>
@@ -291,15 +291,71 @@ test('a long model list scrolls with the page and leaves no empty area', async (
 
   const sizes = await page.evaluate(() => {
     const list = document.querySelector('.models-list')!;
+    const side = document.querySelector('.models-side')!;
+    const body = document.querySelector('.models-body')!;
+    list.scrollTop = 500;
     return {
       page: document.documentElement.scrollHeight,
       shell: document.querySelector('.rx-shell')!.getBoundingClientRect().height,
+      viewport: window.innerHeight,
       listHidden: list.scrollHeight - list.clientHeight,
+      sideScroll: side.scrollTop,
       list: list.getBoundingClientRect().height,
-      side: document.querySelector('.models-side')!.getBoundingClientRect().height
+      body: body.getBoundingClientRect().height
     };
   });
   expect(sizes.page - sizes.shell).toBeLessThanOrEqual(1);
-  expect(sizes.listHidden).toBeLessThanOrEqual(1);
-  expect(Math.abs(sizes.side - sizes.list)).toBeLessThanOrEqual(1);
+  expect(sizes.listHidden).toBeGreaterThan(0);
+  expect(sizes.sideScroll).toBe(0);
+  expect(sizes.body).toBeLessThanOrEqual(Math.min(576, sizes.viewport * 0.7) + 1);
+  expect(Math.abs(sizes.body - sizes.list)).toBeLessThanOrEqual(1);
+});
+
+test('the import list search filters by model ID and keeps hidden picks', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/providers', (route) =>
+    route.fulfill({
+      json: {
+        connections: [
+          {
+            id: 'conn-import-e2e',
+            provider: 'openrouter',
+            authType: 'apikey',
+            name: 'Import fixture',
+            priority: 1,
+            isActive: true,
+            data: { baseUrl: 'https://93.184.216.34/v1' }
+          }
+        ]
+      }
+    })
+  );
+  await page.route('**/api/providers/conn-import-e2e/models', (route) =>
+    route.fulfill({ json: { models: ['Alpha-one', 'alpha-two', 'bravo'].map((id) => ({ id })) } })
+  );
+  await page.goto('/dashboard/providers?provider=openrouter');
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+
+  const search = page.getByRole('searchbox', { name: 'Search new models' });
+  const all = page.getByRole('checkbox', { name: 'Select all' });
+  const rows = page.locator('.models-list.import .model-row');
+  await expect(rows).toHaveCount(3);
+  await expect(page.getByText('3 of 3')).toBeVisible();
+
+  await search.fill('ALPHA');
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByText('2 of 3')).toBeVisible();
+  await all.uncheck();
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await rows.first().getByRole('checkbox').check();
+  await expect(page.getByText('2 selected')).toBeVisible();
+
+  await search.fill('zzz');
+  await expect(page.getByText('No models match')).toBeVisible();
+  await expect(all).toBeDisabled();
+
+  await search.fill('');
+  await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(2);
+  await all.check();
+  await expect(page.getByRole('button', { name: 'Import 3' })).toBeVisible();
 });
