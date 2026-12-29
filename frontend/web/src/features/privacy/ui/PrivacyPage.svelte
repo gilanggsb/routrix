@@ -44,7 +44,9 @@
 
   function readHash(): void {
     tab = parsePrivacyTabHash(window.location.hash);
-    tryIt.open = isPrivacyTryHash(window.location.hash);
+    // Only open here. The header button can be clicked before this page mounts,
+    // so closing here would undo that click.
+    if (isPrivacyTryHash(window.location.hash)) tryIt.open = true;
   }
 
   onMount(() => {
