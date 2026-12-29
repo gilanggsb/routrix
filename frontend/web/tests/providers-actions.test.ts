@@ -20,10 +20,10 @@ import {
   testConnectionDraftAction,
   envInUseMessage,
   envVarNameError,
+  normalizeEnvVarName,
   envViewState,
   saveEnvVarAction,
   deleteNodeAction,
-  deleteSelectedConnectionsAction,
   importProviderModelsAction,
   isConnectionLocked,
   isProviderBusy,
@@ -109,10 +109,6 @@ describe('provider action keys', () => {
     assert.deepEqual(
       await pendingDuringRequest((ui) => toggleProviderActiveAction(ui, 'openai', list, false, done), saved),
       ['provider:openai:toggle']
-    );
-    assert.deepEqual(
-      await pendingDuringRequest((ui) => deleteSelectedConnectionsAction(ui, 'openai', ['c1'], done)),
-      ['provider:openai:bulk-delete']
     );
     assert.deepEqual(
       await pendingDuringRequest((ui) => reorderConnectionsAction(ui, 'openai', list, 'c2', 'up', done), saved),
@@ -238,6 +234,13 @@ describe('environment variables', () => {
     for (const name of ['', '_A', '1A', 'a', 'Ab', 'A-B', 'A B', 'A'.repeat(65)]) {
       assert.ok(envVarNameError(name) !== '', name);
     }
+  });
+
+  it('rewrites a typed name to the stored form', () => {
+    assert.equal(normalizeEnvVarName('test'), 'TEST');
+    assert.equal(normalizeEnvVarName('team api-token'), 'TEAM_API_TOKEN');
+    assert.equal(envVarNameError(normalizeEnvVarName('test')), '');
+    assert.ok(envVarNameError(normalizeEnvVarName('1abc')) !== '');
   });
 
   it('picks the loading, error, empty or list state', () => {

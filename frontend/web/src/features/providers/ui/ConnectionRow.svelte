@@ -17,16 +17,14 @@
     testResult?: ConnectionTestResult;
     /** This connection or its provider is busy. Locks the row actions. */
     locked?: boolean;
-    /** A provider-wide action runs (reorder, bulk delete, toggle all). Locks selection and reorder. */
+    /** A provider-wide action runs (reorder, toggle all). Locks reorder. */
     providerBusy?: boolean;
-    selected?: boolean;
     isFirst?: boolean;
     isLast?: boolean;
     ontest: (id: string) => void;
     onedit: (item: ProviderConnection) => void;
     ondelete: (id: string) => void;
     ontoggle: (item: ProviderConnection, nextActive: boolean) => void;
-    ontoggleSelect?: (id: string, nextSelected: boolean) => void;
     onmoveUp?: (id: string) => void;
     onmoveDown?: (id: string) => void;
   }
@@ -37,14 +35,12 @@
     testResult,
     locked = false,
     providerBusy = false,
-    selected = false,
     isFirst = true,
     isLast = true,
     ontest,
     onedit,
     ondelete,
     ontoggle,
-    ontoggleSelect,
     onmoveUp,
     onmoveDown
   }: Props = $props();
@@ -103,15 +99,6 @@
 
 <li class="conn-row" class:is-paused={!connection.isActive} data-connection-id={connection.id}>
   <div class="conn-row-select">
-    {#if ontoggleSelect}
-      <input
-        type="checkbox"
-        checked={selected}
-        disabled={providerBusy}
-        aria-label={`Select ${connection.name}`}
-        onchange={(event) => ontoggleSelect(connection.id, event.currentTarget.checked)}
-      />
-    {/if}
     <span class="conn-order">{order}</span>
   </div>
 
@@ -124,15 +111,9 @@
 
   <div class="conn-row-meta">
     {#if meta.length}<span>{meta.join(' · ')}</span>{/if}
-    {#if connection.data.apiKey}
-      <span class="rx-badge redacted">apiKey: {connection.data.apiKey}</span>
-    {/if}
-    {#if connection.data.accessToken}
-      <span class="rx-badge redacted">token: {connection.data.accessToken}</span>
-    {/if}
   </div>
 
-  <span class="conn-status {status.tone}">{status.text}</span>
+  <span class="conn-status {status.tone}" title={status.detail}>{status.text}</span>
 
   <div class="conn-row-actions">
     <PillToggle

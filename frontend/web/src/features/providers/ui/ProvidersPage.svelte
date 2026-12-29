@@ -180,8 +180,6 @@
             id,
             selectedCard.connections.find((conn) => conn.id === id)?.name
           )}
-        ondeleteSelectedConnections={(ids) =>
-          void providersState.deleteSelectedConnections(selectedCard.id, ids)}
         onreorderConnection={(id, dir) =>
           void providersState.reorderConnection(selectedCard.id, selectedCard.connections, id, dir)}
         ontestConnection={(id) =>

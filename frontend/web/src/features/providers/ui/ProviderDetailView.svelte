@@ -7,7 +7,6 @@
     ProviderCardItem,
     ProviderModelRow
   } from '../logic/providers-pure';
-  import BulkSelectBar from '../../dashboard/components/BulkSelectBar.svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
   import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
@@ -35,7 +34,6 @@
     onaddConnection: () => void;
     oneditConnection: (item: ProviderConnection) => void;
     ondeleteConnection: (id: string) => void;
-    ondeleteSelectedConnections: (ids: string[]) => void;
     onreorderConnection: (id: string, direction: 'up' | 'down') => void;
     ontestConnection: (id: string) => void;
     ontestAllConnections: () => void;
@@ -65,7 +63,6 @@
     onaddConnection,
     oneditConnection,
     ondeleteConnection,
-    ondeleteSelectedConnections,
     onreorderConnection,
     ontestConnection,
     ontestAllConnections,
@@ -102,30 +99,9 @@
     if (!prefixError) prefixDraft = null;
   }
 
-  let selectedIds: string[] = $state([]);
-
   // A provider action locks the node and model controls. A connection action also holds back provider-wide ones.
   let locked = $derived(isProviderLocked(ui, card.id));
   let providerBusy = $derived(isProviderBusy(ui, card.id, card.connections));
-
-  let activeSelectedIds = $derived(
-    selectedIds.filter((id) => card.connections.some((conn) => conn.id === id))
-  );
-  let allSelected = $derived(
-    card.connections.length > 0 && activeSelectedIds.length === card.connections.length
-  );
-
-  function toggleSelectAll(checked: boolean) {
-    selectedIds = checked ? card.connections.map((conn) => conn.id) : [];
-  }
-
-  function toggleSelectOne(id: string, checked: boolean) {
-    if (checked) {
-      if (!activeSelectedIds.includes(id)) selectedIds = [...activeSelectedIds, id];
-    } else {
-      selectedIds = activeSelectedIds.filter((item) => item !== id);
-    }
-  }
 </script>
 
 <div class="provider-detail">
@@ -145,7 +121,15 @@
         size="lg"
         custom={card.kind === 'custom'}
       />
-      <h2 class="detail-title" title={card.name}>{card.name}</h2>
+      <div class="detail-heading">
+        <h2 class="detail-title" title={card.name}>{card.name}</h2>
+        {#if card.node}
+          <p class="rx-muted detail-subtitle">
+            {card.subtitle} · {card.badgeLabel} ·
+            <code class="rx-mono">{card.defaultBaseUrl}</code>
+          </p>
+        {/if}
+      </div>
       <Button
         unstyled
         class="prefix-btn rx-mono"
@@ -159,62 +143,51 @@
     </div>
     <div class="node-actions">
       {#if card.connections.length > 0}
-        <PillToggle
-          checked={!card.stats.allDisabled}
-          disabled={providerBusy}
-          label={card.stats.allDisabled ? `Enable ${card.name}` : `Disable ${card.name}`}
-          ontoggle={(next) => ontoggleProvider(card, next)}
-        />
+        <span class="detail-toggle">
+          <PillToggle
+            checked={!card.stats.allDisabled}
+            disabled={providerBusy}
+            label={card.stats.allDisabled ? `Enable ${card.name}` : `Disable ${card.name}`}
+            ontoggle={(next) => ontoggleProvider(card, next)}
+          />
+          <span aria-hidden="true">{card.stats.allDisabled ? 'Disabled' : 'Enabled'}</span>
+        </span>
       {/if}
       <Button size="sm" icon={Plus} disabled={locked} onclick={onaddConnection}>
         Add Connection
       </Button>
+      {#if card.node}
+        {@const node = card.node}
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={Activity}
+          disabled={locked}
+          onclick={() => ontestNode(node.id)}
+        >
+          Test node
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={Pencil}
+          disabled={locked}
+          onclick={() => oneditNode(node)}
+        >
+          Edit
+        </Button>
+        <Button
+          variant="danger"
+          size="sm"
+          icon={Trash2}
+          disabled={locked}
+          onclick={() => ondeleteNode(node.id)}
+        >
+          Delete
+        </Button>
+      {/if}
     </div>
   </div>
-
-  {#if card.node}
-    {@const node = card.node}
-    <section class="rx-card detail-header-card" aria-labelledby="provider-details-heading">
-      <div class="detail-header-row">
-        <div class="detail-node-info">
-          <h3 id="provider-details-heading" class="detail-card-title">{card.subtitle} Details</h3>
-          <p class="rx-muted detail-subtitle">
-            {card.badgeLabel} · <code class="rx-mono">{card.defaultBaseUrl}</code>
-          </p>
-        </div>
-
-        <div class="node-actions">
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={Activity}
-            disabled={locked}
-            onclick={() => ontestNode(node.id)}
-          >
-            Test Node
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={Pencil}
-            disabled={locked}
-            onclick={() => oneditNode(node)}
-          >
-            Edit
-          </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            icon={Trash2}
-            disabled={locked}
-            onclick={() => ondeleteNode(node.id)}
-          >
-            Delete
-          </Button>
-        </div>
-      </div>
-    </section>
-  {/if}
 
   <section class="provider-section" aria-labelledby="detail-connections-heading">
     <div class="section-header">
@@ -250,20 +223,6 @@
           </Button>
         </div>
       {:else}
-        <BulkSelectBar
-          selectedCount={activeSelectedIds.length}
-          {allSelected}
-          label="Select All"
-          busy={providerBusy}
-          deleting={isPending(ui, providerActionKey(card.id, 'bulk-delete'))}
-          ontoggleAll={toggleSelectAll}
-          ondeleteSelected={() => {
-            const toDelete = [...activeSelectedIds];
-            selectedIds = [];
-            ondeleteSelectedConnections(toDelete);
-          }}
-        />
-
         <ol class="conn-list">
           {#each card.connections as conn, idx (conn.id)}
             <ConnectionRow
@@ -272,14 +231,12 @@
               testResult={testResults[conn.id]}
               locked={isConnectionLocked(ui, card.id, conn.id)}
               {providerBusy}
-              selected={activeSelectedIds.includes(conn.id)}
               isFirst={idx === 0}
               isLast={idx === card.connections.length - 1}
               ontest={ontestConnection}
               onedit={oneditConnection}
               ondelete={ondeleteConnection}
               ontoggle={ontoggleConnection}
-              ontoggleSelect={toggleSelectOne}
               onmoveUp={(id) => onreorderConnection(id, 'up')}
               onmoveDown={(id) => onreorderConnection(id, 'down')}
             />

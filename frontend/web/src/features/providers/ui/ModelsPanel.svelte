@@ -246,7 +246,7 @@
           <div class="rx-field-hint">{importList.total} total upstream</div>
         </div>
       </div>
-      <ul class="models-list models-import">
+      <ul class="models-list">
         {#each importList.items as item (item.fullModel)}
           <li class="model-row">
             <label class="model-pick">
@@ -294,24 +294,26 @@
     {:else}
       <div class="models-body">
         <nav class="models-side" aria-label="Filter models">
-          <span class="models-side-title">Family</span>
-          {@render familyButton('', 'All', modelRows.length)}
-          {#each families as item (item.family)}
-            {@render familyButton(item.family, item.family, item.count)}
-          {/each}
-          <span class="models-side-title">Can do</span>
-          {#each MODEL_CAPABILITIES as item (item.id)}
-            {@const Icon = ICONS[item.id]}
-            <Button
-              unstyled
-              class="models-filter"
-              aria-pressed={capabilities.includes(item.id)}
-              onclick={() => toggleCapability(item.id)}
-            >
-              <Icon size={14} aria-hidden="true" />
-              {item.label}
-            </Button>
-          {/each}
+          <div class="models-side-inner">
+            <span class="models-side-title">Family</span>
+            {@render familyButton('', 'All', modelRows.length)}
+            {#each families as item (item.family)}
+              {@render familyButton(item.family, item.family, item.count)}
+            {/each}
+            <span class="models-side-title">Can do</span>
+            {#each MODEL_CAPABILITIES as item (item.id)}
+              {@const Icon = ICONS[item.id]}
+              <Button
+                unstyled
+                class="models-filter"
+                aria-pressed={capabilities.includes(item.id)}
+                onclick={() => toggleCapability(item.id)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                {item.label}
+              </Button>
+            {/each}
+          </div>
         </nav>
 
         {#if visibleRows.length === 0}

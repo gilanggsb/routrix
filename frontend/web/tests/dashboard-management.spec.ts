@@ -187,8 +187,8 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   const connRow = page.locator('.conn-row', { hasText: 'UI OpenAI' });
   await expect(connRow).toBeVisible();
   await expect(connRow).not.toContainText(/conn-[0-9a-f]{8}-/i);
-  await expect(connRow).toContainText('apiKey: [REDACTED]');
-  await expect(page.getByLabel('Select All')).toBeVisible();
+  await expect(connRow).not.toContainText('apiKey');
+  await expect(page.getByLabel('Select All')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
   // Partial edit of existing connection without re-entering apiKey preserves redacted secret.
@@ -198,7 +198,6 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   const updatedConnRow = page.locator('.conn-row', { hasText: 'UI OpenAI Updated' });
   await expect(updatedConnRow).toContainText('UI OpenAI Updated');
-  await expect(updatedConnRow).toContainText('apiKey: [REDACTED]');
   await expect(updatedConnRow.getByRole('button', { name: 'Test' })).toBeVisible();
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
@@ -272,8 +271,13 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   const nodeCard = page.locator('[data-provider-card^="openai-compatible-chat-"]', { hasText: 'UI Node' });
   await expect(nodeCard).toBeVisible();
   await nodeCard.click();
-  await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Test Node' })).toBeVisible();
+  // A custom node uses the same detail layout as a built-in provider.
+  await expect(page.getByRole('heading', { name: 'UI Node' })).toBeVisible();
+  await expect(page.locator('.detail-subtitle')).toContainText('https://93.184.216.34/v1');
+  await expect(page.locator('.detail-hero').getByRole('button', { name: 'Test node' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Models' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Model prefix uinode/, edit' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -661,7 +665,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await importedNodeCard.click();
   const importedConnRow = page.locator('[data-connection-id="conn-9router-weize"]');
   await expect(importedConnRow).toBeVisible();
-  await expect(importedConnRow).toContainText('[REDACTED]');
+  await expect(importedConnRow).not.toContainText('apiKey');
   await expect(page.locator('body')).not.toContainText(nineRouterSecret);
 
   await page.goto('/dashboard/models');

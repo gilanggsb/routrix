@@ -2,7 +2,7 @@
   import Button from '../../dashboard/components/Button.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import type { ReauthStep } from '../logic/providers';
-  import { envVarNameError } from '../logic/providers-pure';
+  import { envVarNameError, normalizeEnvVarName } from '../logic/providers-pure';
   import ReauthPasswordField from './ReauthPasswordField.svelte';
 
   interface Props {
@@ -22,6 +22,17 @@
   let reauthPassword = $state('');
   let nameError = $derived(editingName ? '' : envVarNameError(name));
 
+  let showNameError = $derived(Boolean(name && nameError));
+
+  function handleNameInput(event: Event & { currentTarget: HTMLInputElement }) {
+    const input = event.currentTarget;
+    const { selectionStart, selectionEnd } = input;
+    name = normalizeEnvVarName(input.value);
+    input.value = name;
+    // Writing the value moves the caret to the end.
+    input.setSelectionRange(selectionStart, selectionEnd);
+  }
+
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
     if (nameError) return;
@@ -38,18 +49,19 @@
       <input
         id="env-name"
         type="text"
-        bind:value={name}
+        value={name}
+        oninput={handleNameInput}
         placeholder="TEAM_TOKEN"
         autocomplete="off"
         autocapitalize="characters"
         spellcheck="false"
-        aria-invalid={Boolean(name && nameError)}
+        aria-invalid={showNameError}
         aria-describedby="env-name-hint"
         disabled={saving}
         required
       />
-      <span id="env-name-hint" class="rx-field-hint">
-        {name && nameError ? nameError : 'Use A-Z, 0-9 and _. Start with a letter.'}
+      <span id="env-name-hint" class="rx-field-hint" class:is-error={showNameError}>
+        {showNameError ? nameError : 'Use A-Z, 0-9 and _. Start with a letter.'}
       </span>
     </div>
   {/if}

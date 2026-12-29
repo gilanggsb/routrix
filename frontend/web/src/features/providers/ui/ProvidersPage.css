@@ -349,6 +349,12 @@
 }
 
 /* Detail View */
+.providers-page .detail-card-title {
+  margin: 0;
+  font-size: 1.02rem;
+  color: #fff;
+}
+
 .providers-page .provider-detail {
   display: grid;
   gap: 1.25rem;
@@ -361,20 +367,6 @@
 
 .providers-page .detail-hero {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.providers-page .detail-card-title {
-  margin: 0;
-  font-size: 1.02rem;
-  color: #fff;
-}
-
-.providers-page .detail-header-row {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -394,16 +386,27 @@
   white-space: nowrap;
 }
 
-.providers-page .detail-node-info {
+.providers-page .detail-heading {
+  display: grid;
+  gap: 0.2rem;
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .providers-page .detail-subtitle {
-  margin: 0.25rem 0 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.providers-page .detail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--rx-text-muted);
 }
 
 .providers-page .node-actions {
+  align-items: center;
   display: flex;
   gap: 0.45rem;
   flex-wrap: wrap;
@@ -671,7 +674,8 @@
 /* Models panel */
 .providers-page .models-panel {
   padding: 0;
-  overflow: hidden;
+  /* clip, not hidden: the sticky filters and footers follow the page scroll. */
+  overflow: clip;
 }
 
 .providers-page .models-bar {
@@ -706,22 +710,20 @@
 .providers-page .models-body {
   display: grid;
   grid-template-columns: 11rem minmax(0, 1fr);
-  height: 28rem;
-}
-
-.providers-page .models-side,
-.providers-page .models-list {
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .providers-page .models-side {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
   padding: 0.6rem;
   border-right: 1px solid var(--rx-border);
   background: var(--rx-surface-muted);
+}
+
+.providers-page .models-side-inner {
+  position: sticky;
+  top: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
 }
 
 .providers-page .models-side-title {
@@ -805,6 +807,8 @@
 }
 
 .providers-page .model-cap {
+  /* Holds its visually hidden label, which would otherwise stretch the page. */
+  position: relative;
   display: grid;
   place-items: center;
   width: 1.6rem;
@@ -866,6 +870,9 @@
 }
 
 .providers-page .models-progress {
+  position: sticky;
+  bottom: 0;
+  background: var(--rx-surface-solid);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -894,10 +901,6 @@
   text-align: center;
 }
 
-.providers-page .models-import {
-  max-height: 22rem;
-}
-
 .providers-page .model-pick {
   grid-column: 1 / 2;
   gap: 0.65rem;
@@ -906,6 +909,9 @@
 }
 
 .providers-page .models-foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--rx-surface-solid);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -918,22 +924,21 @@
 @media (max-width: 860px) {
   .providers-page .models-body {
     grid-template-columns: minmax(0, 1fr);
-    height: auto;
   }
 
   .providers-page .models-side {
-    flex-direction: row;
     overflow-x: auto;
     border-right: 0;
     border-bottom: 1px solid var(--rx-border);
   }
 
-  .providers-page .models-side-title {
-    display: none;
+  .providers-page .models-side-inner {
+    position: static;
+    flex-direction: row;
   }
 
-  .providers-page .models-list {
-    max-height: 26rem;
+  .providers-page .models-side-title {
+    display: none;
   }
 
   .providers-page .model-row {
@@ -1070,6 +1075,14 @@
 .providers-page .env-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow-wrap: anywhere;
+}
+
+.providers-page .rx-field-hint.is-error {
+  color: var(--rx-danger);
+}
+
+.providers-page .rx-field input[aria-invalid='true'] {
+  border-color: var(--rx-danger);
 }
 
 /* Drawer forms */

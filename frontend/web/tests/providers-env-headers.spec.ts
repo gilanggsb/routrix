@@ -49,7 +49,18 @@ test('a secret header refers to a variable and its value never comes back', asyn
 
   await page.goto('/dashboard/providers?tab=environment');
   await page.getByRole('button', { name: 'Add variable' }).first().click();
-  await page.locator('#env-name').fill(variable);
+  const nameInput = page.locator('#env-name');
+  const submit = dialog.getByRole('button', { name: 'Add variable' });
+  await nameInput.fill('1abc');
+  await expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(nameInput).toHaveAccessibleDescription(/start with a letter/);
+  await expect(submit).toBeDisabled();
+  // Lower case, spaces and dashes are rewritten while typing.
+  await nameInput.fill('');
+  await nameInput.pressSequentially('e2e team-token');
+  await expect(nameInput).toHaveValue(variable);
+  await expect(nameInput).toHaveAttribute('aria-invalid', 'false');
+  await expect(submit).toBeEnabled();
   await page.locator('#env-value').fill(secret);
   await dialog.getByRole('button', { name: 'Add variable' }).click();
   await reauthField.fill(password);
@@ -267,4 +278,28 @@ test('a passing connection test keeps the dashboard password for the save', asyn
   await passed;
   await expect(run).toBeEnabled();
   await expect(field).toHaveValue('typed-password');
+});
+
+test('a long model list scrolls with the page and leaves no empty area', async ({ page }) => {
+  const models = Array.from({ length: 70 }, (_, i) => `openrouter/model-${String(i).padStart(2, '0')}`);
+  await signIn(page);
+  await page.route('**/api/models', (route) =>
+    route.fulfill({ json: { aliases: {}, models, providerPrefixes: {}, modelMeta: {} } })
+  );
+  await page.goto('/dashboard/providers?provider=openrouter');
+  await expect(page.locator('[data-model-row]')).toHaveCount(70);
+
+  const sizes = await page.evaluate(() => {
+    const list = document.querySelector('.models-list')!;
+    return {
+      page: document.documentElement.scrollHeight,
+      shell: document.querySelector('.rx-shell')!.getBoundingClientRect().height,
+      listHidden: list.scrollHeight - list.clientHeight,
+      list: list.getBoundingClientRect().height,
+      side: document.querySelector('.models-side')!.getBoundingClientRect().height
+    };
+  });
+  expect(sizes.page - sizes.shell).toBeLessThanOrEqual(1);
+  expect(sizes.listHidden).toBeLessThanOrEqual(1);
+  expect(Math.abs(sizes.side - sizes.list)).toBeLessThanOrEqual(1);
 });

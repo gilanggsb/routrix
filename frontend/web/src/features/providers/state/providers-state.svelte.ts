@@ -8,7 +8,6 @@ import {
   deleteNodeAction,
   deleteProviderModelAction,
   deleteEnvVarAction,
-  deleteSelectedConnectionsAction,
   envInUseMessage,
   envVarKey,
   extractProviderModelRows,
@@ -250,10 +249,6 @@ export class ProvidersState {
       },
       name
     );
-  };
-
-  deleteSelectedConnections = async (providerId: string, ids: string[]): Promise<void> => {
-    await deleteSelectedConnectionsAction(this.ui, providerId, ids, this.loadAll);
   };
 
   reorderConnection = async (

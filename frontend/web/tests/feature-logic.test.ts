@@ -2291,8 +2291,13 @@ describe('providers list and connection rows', () => {
     assert.deepEqual(connectionStatus(true, { ok: true, message: '' }), { tone: 'ok', text: 'Healthy' });
     assert.deepEqual(
       connectionStatus(true, { ok: false, message: 'Connection "A" check failed (HTTP 401).' }),
-      { tone: 'err', text: 'Check failed (HTTP 401)' }
+      { tone: 'err', text: 'Failed · 401', detail: 'Connection "A" check failed (HTTP 401).' }
     );
+    assert.deepEqual(connectionStatus(true, { ok: false, message: 'Network error.' }), {
+      tone: 'err',
+      text: 'Failed',
+      detail: 'Network error.'
+    });
     assert.equal(connectionStatus(false, { ok: true, message: '' }).text, 'Paused');
   });
 

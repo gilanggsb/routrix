@@ -24,7 +24,8 @@ Dark control plane: `.rx-dark-page` sets `#08111f` with a top-left cyan glow, tr
 - **Providers (`/dashboard/providers`)**:
   - Tabs `Providers | Nodes | Environment` (`role="tablist"`, segmented, state in `?tab=`).
   - Lists are one card with aligned columns: icon, name + host, connections, status (badge only on a problem), models; stacked `<=860px`. Unconnected providers are tiles; custom node tiles are dashed.
-  - Connection rows: select + order, name + URL, header/proxy notes, status dot with text, toggle, Test, ⋯ menu.
+  - Built-in and custom node providers share one detail layout; a node adds its base URL as subtitle and Test node/Edit/Delete in the header.
+  - Connection rows: order, name + URL, header/proxy notes, status dot with text, toggle, Test, ⋯ menu.
   - Add/Edit connection and node use the drawer. Add has two steps (pick provider, then details with folded Advanced). A "Check before saving" box holds Run test; save errors and the dashboard password step stay inside the drawer.
   - Headers editor: name/value rows + remove. A sensitive name or "Secret header" turns the value into a lock-marked variable `select` (`{{NAME}}`), never free text. Row errors sit below the row; "Create variable" opens a dialog; max 20.
   - Models panel: toolbar (search, Test all, Import, Add ID); `11rem` filter column (Family with counts, multi-select "Can do", AND) beside a `28rem` list, a horizontal strip `<=860px`. Rows: ID, capability icon chips with hidden labels, last test, Test/Remove. Test all: full-width progress bar below the list, per-row Queued/Testing/Passed/Failed, counts, Stop.

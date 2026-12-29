@@ -280,20 +280,6 @@ export function deleteConnectionAction(
   });
 }
 
-/** Delete multiple selected provider connections and refresh state on success. */
-export function deleteSelectedConnectionsAction(
-  ui: ActionState,
-  providerId: string,
-  ids: ReadonlyArray<string>,
-  onSuccess: () => Promise<void>
-) {
-  return runBatchMutation(ui, ids, deleteProviderConnection, {
-    key: providerActionKey(providerId, 'bulk-delete'),
-    successNotice: (count) => `Deleted ${count} connection${count === 1 ? '' : 's'}.`,
-    onDone: onSuccess
-  });
-}
-
 /** Move a provider connection up or down by updating sequential priorities. */
 export async function reorderConnectionsAction(
   ui: ActionState,

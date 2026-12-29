@@ -698,6 +698,11 @@ export function computeReorderedConnectionPriorities(
   return updates;
 }
 
+/** A typed variable name in the stored form: upper case, with _ for spaces and dashes. */
+export function normalizeEnvVarName(name: string): string {
+  return name.toUpperCase().replace(/[\s-]/g, '_');
+}
+
 /** The message for an invalid environment variable name, or '' when the name is valid. */
 export function envVarNameError(name: string): string {
   if (!name) return 'Name is required.';
@@ -734,6 +739,8 @@ export type ConnectionTestResults = Readonly<Record<string, ConnectionTestResult
 export interface ConnectionStatus {
   tone: 'ok' | 'err' | 'off' | 'idle';
   text: string;
+  /** The full error of a failed test, for the tooltip. */
+  detail?: string;
 }
 
 /** The status dot of a connection row. A connection is healthy only after a test passed. */
@@ -742,7 +749,7 @@ export function connectionStatus(isActive: boolean, result?: ConnectionTestResul
   if (!result) return { tone: 'idle', text: 'Not tested' };
   if (result.ok) return { tone: 'ok', text: 'Healthy' };
   const code = /HTTP (\d{3})\)\.$/.exec(result.message);
-  return { tone: 'err', text: code ? `Check failed (HTTP ${code[1]})` : result.message };
+  return { tone: 'err', text: code ? `Failed · ${code[1]}` : 'Failed', detail: result.message };
 }
 
 /** Short notes for a connection row: custom headers and proxy. */
