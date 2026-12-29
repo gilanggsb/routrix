@@ -251,5 +251,10 @@
     .custom-rules-actions :global(.rx-btn) {
       min-height: 2.75rem;
     }
+
+    .custom-rules-actions :global(.more-menu.boxed .rx-icon-btn) {
+      width: 2.75rem;
+      height: 2.75rem;
+    }
   }
 </style>

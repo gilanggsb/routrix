@@ -7,11 +7,13 @@
     /** Accessible name of the trigger, such as "More for acme-token". */
     label: string;
     disabled?: boolean;
+    /** `boxed` matches a small secondary button, for a card header next to other buttons. */
+    look?: 'plain' | 'boxed';
     /** Menu items. Call `close` after an item runs. */
     children: Snippet<[close: () => void]>;
   }
 
-  let { label, disabled = false, children }: Props = $props();
+  let { label, disabled = false, look = 'plain', children }: Props = $props();
 
   let open = $state(false);
   let root = $state<HTMLDivElement>();
@@ -49,7 +51,7 @@
 <svelte:window onclick={onwindowclick} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="more-menu" bind:this={root} {onkeydown}>
+<div class="more-menu" class:boxed={look === 'boxed'} bind:this={root} {onkeydown}>
   <Button
     variant="ghost"
     size="sm"
@@ -72,6 +74,15 @@
   .more-menu {
     position: relative;
     display: inline-flex;
+  }
+
+  .more-menu.boxed :global(.rx-icon-btn) {
+    width: 2rem;
+    height: 2rem;
+    border: 1px solid var(--rx-border-strong);
+    border-radius: 0.5rem;
+    background: var(--rx-surface-muted);
+    color: var(--rx-text);
   }
 
   .more-menu-list {

@@ -19,7 +19,7 @@
     errors?: string[];
     /** Result of the last good import. */
     notice?: string;
-    /** More buttons after Export, such as Add rule. */
+    /** Buttons before the Import/Export menu, such as Add rule. */
     children?: Snippet;
   }
 
@@ -62,7 +62,8 @@
 </script>
 
 <div class="rx-actions">
-  <MoreMenu label="Import or export custom rules" disabled={busy}>
+  {@render children?.()}
+  <MoreMenu label="Import or export custom rules" disabled={busy} look="boxed">
     {#snippet children(close)}
       <Button unstyled class="menu-item" role="menuitem" icon={Upload} size="sm" onclick={() => { close(); fileInput?.click(); }}>
         Import JSON
@@ -80,7 +81,6 @@
       </Button>
     {/snippet}
   </MoreMenu>
-  {@render children?.()}
   <input
     bind:this={fileInput}
     class="rules-io-file"
