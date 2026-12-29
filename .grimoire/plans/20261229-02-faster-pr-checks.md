@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: CI PR lebih cepat (dari 6–8 menit ke sekitar 3–4 menit)
@@ -54,13 +54,14 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`._
 - Verify: `make test-e2e-fixture`, lalu `make test-e2e-production` -> semua lolos di lokal.
 - Loaded: references/code-rules.md (earlier); skills: none
 
-### [ ] T4. Update dokumentasi
+### [x] T4. Update dokumentasi
 
 - Waits on: T2, T3
 - Read first: none: hanya dokumentasi
 - Files: `docs/ci.md`, `docs/local-development.md` (edit)
 - Isi: job dan diagram baru, `warm-cache`, target Make baru, dan aturan siapa yang menulis cache.
 - Verify: nama job dan target di docs sama dengan `ci.yml` dan `Makefile`; `make test` lolos sekali di akhir.
+- Loaded: none; skills: none
 
 ## Setelah selesai (butuh kamu)
 
