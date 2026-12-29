@@ -328,8 +328,11 @@ async fn prefix_rename_keeps_model_meta_and_an_unchanged_prefix_writes_nothing()
     };
     let (status, _) = call(Method::POST, "/api/provider-nodes", node("pre", "a")).await;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = call(Method::PUT, "/api/models", entry("pre/m")).await;
-    assert_eq!(status, StatusCode::OK);
+    // The user alias keeps `new/m` saved without a model entry of that name.
+    for body in [entry("pre/m"), json!({"alias": "fast", "model": "new/m"})] {
+        let (status, _) = call(Method::PUT, "/api/models", body).await;
+        assert_eq!(status, StatusCode::OK);
+    }
     for (key, value) in [("pre/m", "old"), ("new/m", "kept")] {
         sqlx::query("INSERT OR REPLACE INTO kv (scope, key, value) VALUES ('model_meta', ?, ?)")
             .bind(key)
@@ -354,6 +357,67 @@ async fn prefix_rename_keeps_model_meta_and_an_unchanged_prefix_writes_nothing()
         assert_eq!(status, expected, "{prefix}");
         assert_eq!(stored().await, before, "{prefix}");
     }
+
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn prefix_rename_drops_colliding_meta_of_unsaved_models() {
+    let (root, db, router, cookie, csrf) = setup("api-prefix-orphan-meta", 0x79, vec![9]).await;
+    let call = async |method: Method, uri: &str, body: Value| {
+        send(&router, &cookie, &csrf, method, uri, body, false).await
+    };
+    let (status, _) = call(Method::POST, "/api/provider-nodes", node("pre", "a")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let meta = async || {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT key, value FROM kv WHERE scope = 'model_meta' ORDER BY key",
+        )
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+    };
+    let add_meta = async |rows: &[(&str, &str)]| {
+        for (key, value) in rows {
+            sqlx::query("INSERT INTO kv (scope, key, value) VALUES ('model_meta', ?, ?)")
+                .bind(key)
+                .bind(value)
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+    };
+    let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+
+    // `pre/m` is saved and its new name is a leftover; for `x` it is the reverse.
+    for model in ["pre/m", "new/x"] {
+        let (status, _) = call(Method::PUT, "/api/models", entry(model)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    add_meta(&[
+        ("pre/m", "saved"),
+        ("new/m", "leftover"),
+        ("pre/x", "leftover"),
+        ("new/x", "saved"),
+    ])
+    .await;
+    let uri = "/api/provider-prefix/n1";
+    let (status, _) = call(Method::PUT, uri, json!({"prefix": "new"})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        meta().await,
+        [pair("new/m", "saved"), pair("new/x", "saved")]
+    );
+
+    // A node update renames the same way.
+    add_meta(&[("next/m", "leftover")]).await;
+    let (status, _) = call(Method::PUT, "/api/provider-nodes/n1", node("next", "a")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        meta().await,
+        [pair("next/m", "saved"), pair("next/x", "saved")]
+    );
 
     db.close().await;
     let _ = std::fs::remove_dir_all(&root);

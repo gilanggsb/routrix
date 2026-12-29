@@ -69,9 +69,10 @@
       (card) => card.stats.totalCount === 0
     )
   );
+  // The "Add OpenAI Compatible" tile already covers the generic built-in entry.
   let availableApiKeyCards = $derived(
     filterProviderCards(catalog.apiKeyCards, searchQuery, statusFilter).filter(
-      (card) => card.stats.totalCount === 0
+      (card) => card.stats.totalCount === 0 && card.id !== 'openai-compatible'
     )
   );
   let visibleApiKeyCards = $derived(

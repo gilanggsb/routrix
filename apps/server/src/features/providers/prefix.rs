@@ -147,8 +147,9 @@ fn renamed(model: &str, old: &[&str], new: &str) -> Option<String> {
 
 /// Moves the saved models of one provider from the `old` prefixes (the current
 /// prefix, then the provider ID) to `new`. `false` means a new name is already
-/// taken; the caller must then drop the transaction. Combos and API key
-/// restrictions keep the names they hold.
+/// taken; the caller must then drop the transaction. A colliding `model_meta`
+/// row of a model that is not saved anymore is deleted instead. Combos and API
+/// key restrictions keep the names they hold.
 pub(crate) async fn rename_model_prefix(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     old: &[&str],
@@ -159,10 +160,26 @@ pub(crate) async fn rename_model_prefix(
     )
     .fetch_all(&mut **tx)
     .await?;
-    let rows: Vec<(String, String, String)> = rows
+    let mut rows: Vec<(String, String, String)> = rows
         .iter()
         .map(|row| (row.get("scope"), row.get("key"), row.get("value")))
         .collect();
+    let saved: HashSet<String> = rows
+        .iter()
+        .flat_map(|(scope, key, value)| match scope.as_str() {
+            "model_aliases" => vec![key.clone(), value.clone()],
+            "custom_models" => vec![key.clone()],
+            _ => Vec::new(),
+        })
+        .collect();
+    // Saved models move first, so a leftover row never takes their name.
+    rows.sort_by_key(|(_, key, _)| !saved.contains(key));
+    let mut leftovers: HashSet<String> = rows
+        .iter()
+        .filter(|(scope, key, _)| scope == "model_meta" && !saved.contains(key))
+        .map(|(_, key, _)| key.clone())
+        .collect();
+    let mut deletes = Vec::new();
     let mut used: HashSet<(&str, String)> = rows
         .iter()
         .map(|(scope, key, _)| (scope.as_str(), key.clone()))
@@ -224,9 +241,26 @@ pub(crate) async fn rename_model_prefix(
             _ => continue,
         };
         if next_key != *key && !used.insert((scope.as_str(), next_key.clone())) {
-            return Ok(false);
+            if scope != "model_meta" {
+                return Ok(false);
+            }
+            if !saved.contains(key) {
+                deletes.push(key.clone());
+                continue;
+            }
+            // `remove` frees the name once; a second saved model still conflicts.
+            if !leftovers.remove(&next_key) {
+                return Ok(false);
+            }
+            deletes.push(next_key.clone());
         }
         moves.push((scope, key, next_key, next_value));
+    }
+    for key in deletes {
+        sqlx::query("DELETE FROM kv WHERE scope = 'model_meta' AND key = ?")
+            .bind(key)
+            .execute(&mut **tx)
+            .await?;
     }
     for (scope, key, next_key, next_value) in moves {
         sqlx::query("UPDATE kv SET key = ?, value = ? WHERE scope = ? AND key = ?")

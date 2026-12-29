@@ -132,6 +132,8 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('[data-provider-card="glm"]')).toHaveCount(0);
   await showAllBtn.click();
   await expect(page.locator('[data-provider-card="glm"]')).toBeVisible();
+  await expect(page.locator('[data-provider-card="openai-compatible"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add OpenAI Compatible' })).toBeVisible();
   await expect(showAllBtn).toHaveCount(0);
 
   const providerSecret = 'sk-e2e-upstream-provider-secret';

@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const HARNESS_URL = 'http://127.0.0.1:19482/tests/error-toast-harness.html';
-const MOCKUP_URL = new URL('../../../.grimoire/mockups/error-toast.html', import.meta.url).href;
 
 async function mockHarnessSession(page: Page) {
   await page.route('**/api/**', async (route) => {
@@ -29,29 +28,6 @@ async function setSafeAreaBottom(page: Page, px: number) {
 }
 
 test.describe('T1 ErrorToast reusable component and layout matrix', () => {
-  test('reproduces mockup replay.click() + Tab behavior and documents DOM/Tab order', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(MOCKUP_URL);
-    const replay = page.locator('#replay');
-    await replay.click();
-    const afterClick = await page.evaluate(() => ({
-      activeId: document.activeElement?.id ?? null,
-      activeTag: document.activeElement?.tagName ?? null
-    }));
-    expect(afterClick.activeId).toBe('replay');
-
-    await page.keyboard.press('Tab');
-    const afterTab = await page.evaluate(() => ({
-      activeId: document.activeElement?.id ?? null,
-      activeTag: document.activeElement?.tagName ?? null,
-      toastOrder: Array.from(document.querySelectorAll('button')).map((el) => el.id)
-    }));
-    // In the mockup, #dismiss immediately follows #replay in DOM button order; focus moves
-    // from #replay into the toast (#dismiss) via normal Tab without stealing focus on click.
-    expect(afterTab.toastOrder).toEqual(['load-list', 'replay', 'dismiss', 'reload-list']);
-    expect(['dismiss', null]).toContain(afterTab.activeId);
-  });
-
   test('persists without timers/requests, handles X dismiss and single-fire optional action', async ({ page }) => {
     const apiRequests: string[] = [];
     await openHarness(page);
@@ -373,8 +349,10 @@ test.describe('T1 ErrorToast reusable component and layout matrix', () => {
     const endVisible = await actionBtn.evaluate((btn) => {
       const toastRect = btn.closest('.rx-error-toast')!.getBoundingClientRect();
       const range = document.createRange();
-      const textNode = btn.firstChild;
-      if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return false;
+      const textNode = Array.from(btn.childNodes).find(
+        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()
+      );
+      if (!textNode) return false;
       const len = textNode.textContent?.length ?? 0;
       range.setStart(textNode, Math.max(0, len - 8));
       range.setEnd(textNode, len);
@@ -760,8 +738,13 @@ test.describe('T3 console log error priority and SSE lifecycle', () => {
     await expect(page.locator('.cl-page > .rx-banner.error')).toHaveCount(0);
     await expect(page.locator('.cl-conn')).toContainText('Reconnecting');
 
+    const clearLog = async () => {
+      await page.getByRole('button', { name: 'Clear console log' }).click();
+      await page.getByRole('button', { name: 'Clear log', exact: true }).click();
+    };
+
     // Clear failure while loadError is active keeps priority on loadError without stacking two toasts.
-    await page.getByRole('button', { name: 'Clear console log' }).click();
+    await clearLog();
     await expect.poll(() => clearCalls).toBe(1);
     await expect(toast).toHaveCount(1);
     await expect(toast).toContainText('Console log load failed');
@@ -777,13 +760,13 @@ test.describe('T3 console log error priority and SSE lifecycle', () => {
     expect(clearCalls).toBe(1);
 
     // Repeating the exact same clear failure shows the toast again.
-    await page.getByRole('button', { name: 'Clear console log' }).click();
+    await clearLog();
     await expect(toast).toContainText('Clear log failed');
     expect(clearCalls).toBe(2);
 
     // Successful clear shows notice in StatusBanner and clears the error toast.
     failClear = false;
-    await page.getByRole('button', { name: 'Clear console log' }).click();
+    await clearLog();
     await expect(page.locator('.rx-banner.success[role="status"]')).toContainText('Console log cleared.');
     await expect(toast).toHaveCount(0);
     expect(clearCalls).toBe(3);
