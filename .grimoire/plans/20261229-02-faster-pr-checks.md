@@ -43,7 +43,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`._
 - Verify: parse YAML lolos; kedua perintah `cargo test` yang lama masih ada persis sama.
 - Loaded: references/code-rules.md (earlier for T2+); skills: none
 
-### [ ] T3. Pecah `e2e` jadi dua job paralel
+### [x] T3. Pecah `e2e` jadi dua job paralel
 
 - Waits on: T1
 - Read first: `references/code-rules.md`
@@ -52,6 +52,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`._
 - Tiap job hanya build binary yang dia butuhkan. `fail-fast: false`. Nama artifact dibedakan per suite supaya tidak bentrok.
 - Edge cases: jangan jalankan dua suite bersamaan di satu mesin, karena port dan `target/release/server` dipakai bersama.
 - Verify: `make test-e2e-fixture`, lalu `make test-e2e-production` -> semua lolos di lokal.
+- Loaded: references/code-rules.md (earlier); skills: none
 
 ### [ ] T4. Update dokumentasi
 
