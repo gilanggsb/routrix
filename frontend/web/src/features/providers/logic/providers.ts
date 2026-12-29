@@ -22,6 +22,7 @@ import {
   type ProviderConnectionPayload,
   type ProviderNodePayload
 } from '../services/providers-api.ts';
+import { createEnvVar, deleteEnvVar, updateEnvVar } from '../services/env-api.ts';
 import {
   buildConnectionPayload,
   buildDraftConnectionValidationPayload,
@@ -29,9 +30,13 @@ import {
   connectionDraftFromModel,
   findNewImportedModelIds,
   formatProviderEntityName,
+  hasHeaderRef,
   normalizeProviderModelIds,
+  parseFetchedCapabilities,
   parseFetchedModelIds,
   type ConnectionDraft,
+  type ConnectionHeader,
+  type ConnectionTestResult,
   type ProviderModelRow
 } from './providers-pure.ts';
 
@@ -79,30 +84,26 @@ export function validateTargetAction(ui: ActionState, rawUrl: string) {
 /** Probe response; `fallback` is set when the bare base URL failed and `/models` was probed. */
 type ProbeResult = { valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null };
 
-/** Run a probe action and treat `valid === false` as an error rather than success. */
-function runProbeAction(
-  ui: ActionState,
-  key: string,
-  probeFn: () => Promise<{ ok: true; status: number; data: ProbeResult } | { ok: false; status: number; error: string }>,
-  label: string
-) {
-  return runApiAction(
-    ui,
-    key,
-    async (): Promise<ApiCallResult<string>> => {
-      const res = await probeFn();
-      if (!res.ok) return res;
-      const via =
-        res.data.fallback === 'models'
-          ? ` via /models fallback (base URL returned HTTP ${res.data.baseStatus})`
-          : '';
-      if (res.data.valid) {
-        return { ok: true, status: res.status, data: `${label} verified${via} (HTTP ${res.data.status}).` };
-      }
-      return { ok: false, status: 200, error: `${label} check failed${via} (HTTP ${res.data.status}).` };
-    },
-    { successNotice: (message) => message }
-  );
+type ProbeFn = () => Promise<ApiCallResult<ProbeResult>>;
+
+/** Run a probe and treat `valid === false` as an error rather than success. */
+async function probe(probeFn: ProbeFn, label: string): Promise<ApiCallResult<string>> {
+  const res = await probeFn();
+  if (!res.ok) return res;
+  const via =
+    res.data.fallback === 'models'
+      ? ` via /models fallback (base URL returned HTTP ${res.data.baseStatus})`
+      : '';
+  if (res.data.valid) {
+    return { ok: true, status: res.status, data: `${label} verified${via} (HTTP ${res.data.status}).` };
+  }
+  return { ok: false, status: 200, error: `${label} check failed${via} (HTTP ${res.data.status}).` };
+}
+
+function runProbeAction(ui: ActionState, key: string, probeFn: ProbeFn, label: string) {
+  return runApiAction(ui, key, () => probe(probeFn, label), {
+    successNotice: (message) => message
+  });
 }
 
 /** Probe a saved provider connection using its stored URL and decrypted credentials. */
@@ -120,19 +121,23 @@ export function testConnectionAction(ui: ActionState, connectionId: string, conn
 export async function testConnectionDraftAction(
   ui: ActionState,
   editing: ProviderConnection | null,
-  draft: Pick<ConnectionDraft, 'baseUrl'> & { name?: string },
-  secretApiKey: string
-) {
+  draft: Pick<ConnectionDraft, 'baseUrl'> & Partial<Pick<ConnectionDraft, 'name' | 'headers'>>,
+  secretApiKey: string,
+  reauthPassword = ''
+): Promise<ReauthStep | null> {
   const payload = buildDraftConnectionValidationPayload(editing, draft, secretApiKey);
   if (!payload.connectionId && !payload.baseUrl) {
     ui.errorMsg = 'Upstream Base URL is required to test connection.';
     ui.notice = '';
-    return { ok: false as const, status: 400, error: ui.errorMsg };
+    return null;
   }
 
   const trimmedName = draft.name?.trim() || editing?.name?.trim();
   const label = trimmedName ? `Connection "${trimmedName}"` : 'Connection';
-  return runProbeAction(ui, 'test:draft', () => validateConnectionDraft(payload), label);
+  const run = () => probe(() => validateConnectionDraft(payload, reauthPassword), label);
+  return runReauthAction(ui, 'test:draft', reauthPassword, HEADER_REAUTH_REASON, run, {
+    successNotice: (message) => message
+  });
 }
 
 /** Probe a saved provider node URL using SSRF-guarded validation. */
@@ -154,6 +159,8 @@ export interface ReauthStep {
 
 const SAVE_REAUTH_REASON =
   'This change sends a saved API key to a new address. Confirm your dashboard password.';
+const HEADER_REAUTH_REASON =
+  'This connection sends a saved secret in a header. Confirm your dashboard password.';
 const DELETE_REAUTH_REASON =
   'Deleting this node sends a saved API key to a new address. Confirm your dashboard password.';
 
@@ -175,7 +182,7 @@ async function runReauthAction<T>(
     formatError: (result) => {
       if (result.status === 403 && result.error === 'reauth_required') {
         step = { reason, error: '' };
-      } else if (reauthPassword) {
+      } else if (reauthPassword && result.status !== 200) {
         step = {
           reason,
           error:
@@ -201,7 +208,11 @@ export function saveConnectionAction(
   reauthPassword = ''
 ) {
   const run = () => saveProviderConnection(editingId, payload, reauthPassword);
-  return runReauthAction(ui, connectionKey(editingId), reauthPassword, SAVE_REAUTH_REASON, run, {
+  const headers = (payload.data?.headers ?? []) as ConnectionHeader[];
+  const reason = headers.some((header) => hasHeaderRef(header.value))
+    ? HEADER_REAUTH_REASON
+    : SAVE_REAUTH_REASON;
+  return runReauthAction(ui, connectionKey(editingId), reauthPassword, reason, run, {
     successNotice: (data) => {
       const label = formatProviderEntityName(data.connection.id, data.connection.name);
       return editingId
@@ -266,20 +277,6 @@ export function deleteConnectionAction(
   return runApiAction(ui, connectionKey(id), () => deleteProviderConnection(id), {
     successNotice: `Deleted provider connection "${label}".`,
     onSuccess
-  });
-}
-
-/** Delete multiple selected provider connections and refresh state on success. */
-export function deleteSelectedConnectionsAction(
-  ui: ActionState,
-  providerId: string,
-  ids: ReadonlyArray<string>,
-  onSuccess: () => Promise<void>
-) {
-  return runBatchMutation(ui, ids, deleteProviderConnection, {
-    key: providerActionKey(providerId, 'bulk-delete'),
-    successNotice: (count) => `Deleted ${count} connection${count === 1 ? '' : 's'}.`,
-    onDone: onSuccess
   });
 }
 
@@ -349,11 +346,61 @@ export function deleteNodeAction(
   });
 }
 
+const ENV_REAUTH_REASON =
+  'Environment variables hold secrets. Confirm your dashboard password.';
+
+/** Pending key for one environment variable. `env:new` stands for one that is not saved yet. */
+export function envVarKey(name: string | null): string {
+  return `env:${name ?? 'new'}`;
+}
+
+/** Create a variable, or set a new value when `editingName` is set. */
+export function saveEnvVarAction(
+  ui: ActionState,
+  editingName: string | null,
+  name: string,
+  value: string,
+  onSuccess: () => Promise<void>,
+  reauthPassword = ''
+) {
+  const run = () =>
+    editingName
+      ? updateEnvVar(editingName, value, reauthPassword)
+      : createEnvVar(name, value, reauthPassword);
+  return runReauthAction(ui, envVarKey(editingName), reauthPassword, ENV_REAUTH_REASON, run, {
+    successNotice: editingName ? `Updated variable "${editingName}".` : `Created variable "${name}".`,
+    onSuccess
+  });
+}
+
+/** Delete a variable. `inUse` is true when the server refuses because a connection refers to it. */
+export async function deleteEnvVarAction(
+  ui: ActionState,
+  name: string,
+  onSuccess: () => Promise<void>,
+  reauthPassword = ''
+): Promise<{ step: ReauthStep | null; inUse: boolean }> {
+  let inUse = false;
+  const run = async () => {
+    const res = await deleteEnvVar(name, reauthPassword);
+    inUse = !res.ok && res.status === 409;
+    return res;
+  };
+  const step = await runReauthAction(ui, envVarKey(name), reauthPassword, ENV_REAUTH_REASON, run, {
+    successNotice: `Deleted variable "${name}".`,
+    onSuccess
+  });
+  if (!inUse) return { step, inUse };
+  ui.errorMsg = '';
+  return { step: null, inUse };
+}
+
 /** Probe all connections for a provider one-by-one and summarize pass/fail count. */
 export async function testAllConnectionsAction(
   ui: ActionState,
   providerId: string,
-  connections: ReadonlyArray<ProviderConnection>
+  connections: ReadonlyArray<ProviderConnection>,
+  onResult?: (id: string, result: ConnectionTestResult) => void
 ) {
   const activeConns = connections.filter((c) => c.isActive);
   if (activeConns.length === 0) {
@@ -369,7 +416,12 @@ export async function testAllConnectionsAction(
       const failedLabels: string[] = [];
       for (const conn of activeConns) {
         const res = await validateProviderConnection(conn.id);
-        if (res.ok && res.data.valid) {
+        const ok = res.ok && res.data.valid;
+        onResult?.(conn.id, {
+          ok,
+          message: res.ok ? `Check failed (HTTP ${res.data.status}).` : formatActionError(res)
+        });
+        if (ok) {
           passed += 1;
         } else {
           failedLabels.push(formatProviderEntityName(conn.id, conn.name));
@@ -437,45 +489,75 @@ export function deleteProviderModelAction(
   });
 }
 
-/** Fetch upstream `/models` via backend endpoint and register any new models. */
-export async function importProviderModelsAction(
+/** An upstream model the provider does not have yet. */
+export interface ImportableModel {
+  modelId: string;
+  fullModel: string;
+  capabilities: string[] | undefined;
+}
+
+/** Fetch upstream `/models` and keep the new ones. Null when the fetch failed. */
+export async function fetchImportableModelsAction(
   ui: ActionState,
   providerId: string,
   connectionId: string,
   prefix: string,
-  existingRows: ReadonlyArray<ProviderModelRow>,
-  onSuccess: () => Promise<void>
-) {
-  return runApiAction(
+  existingRows: ReadonlyArray<ProviderModelRow>
+): Promise<{ items: ImportableModel[]; total: number } | null> {
+  const res = await runApiAction(
     ui,
     providerActionKey(providerId, 'import'),
-    async (): Promise<ApiCallResult<string>> => {
+    async (): Promise<ApiCallResult<{ items: ImportableModel[]; total: number }>> => {
       const res = await fetchProviderUpstreamModels(connectionId);
       if (!res.ok) {
         if (res.status === 404 || res.status === 405 || res.status === 501) {
           return {
             ok: false,
             status: 200,
-            error: 'Upstream /models import is not enabled on this server yet. Add models manually below.'
+            error: 'Upstream /models import is not enabled on this server yet. Add models manually.'
           };
         }
         return res;
       }
-
       const fetchedIds = parseFetchedModelIds(res.data);
-      if (fetchedIds.length === 0) {
-        return { ok: true, status: 200, data: 'Upstream /models returned no models.' };
+      const capabilities = parseFetchedCapabilities(res.data);
+      const byFullModel = new Map(
+        fetchedIds.map((id) => [
+          normalizeProviderModelIds(prefix, id).fullModel,
+          capabilities.get(id.toLowerCase())
+        ])
+      );
+      const items = findNewImportedModelIds(existingRows, fetchedIds, prefix).map((item) => ({
+        ...item,
+        capabilities: byFullModel.get(item.fullModel)
+      }));
+      return { ok: true, status: 200, data: { items, total: fetchedIds.length } };
+    },
+    {
+      successNotice: ({ items, total }) => {
+        if (total === 0) return 'Upstream /models returned no models.';
+        return items.length === 0 ? 'All upstream models are already added.' : '';
       }
+    }
+  );
+  return res.ok ? (res.data ?? null) : null;
+}
 
-      const additions = findNewImportedModelIds(existingRows, fetchedIds, prefix);
-      if (additions.length === 0) {
-        return { ok: true, status: 200, data: 'All upstream models are already added.' };
-      }
-
+/** Register the picked upstream models. */
+export async function importProviderModelsAction(
+  ui: ActionState,
+  providerId: string,
+  items: ReadonlyArray<ImportableModel>,
+  onSuccess: () => Promise<void>
+) {
+  return runApiAction(
+    ui,
+    providerActionKey(providerId, 'import'),
+    async (): Promise<ApiCallResult<string>> => {
       let imported = 0;
       let failure = '';
-      for (const item of additions) {
-        const saveRes = await saveProviderModel(item.fullModel);
+      for (const item of items) {
+        const saveRes = await saveProviderModel(item.fullModel, item.capabilities);
         if (!saveRes.ok) {
           failure = formatActionError(saveRes);
           break;

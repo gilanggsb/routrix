@@ -202,5 +202,6 @@ fn candidate(provider: &str) -> ExecutionCandidate {
         api_key: None,
         format: FormatLabel::OpenAi,
         proxy: None,
+        headers: Default::default(),
     }
 }

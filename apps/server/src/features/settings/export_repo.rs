@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use sqlx::Row;
 
+use crate::features::providers::env_vars::export_env_vars;
 use crate::shared::{
     db_core::{
         CHECKPOINT_SCOPE, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
@@ -39,6 +40,7 @@ impl Database {
 
         let settings = get_settings_projected_tx(&mut tx).await?;
         let connections = export_connections(&mut tx, key_provider, &active_key, portable).await?;
+        let env_vars = export_env_vars(&mut tx, key_provider, &active_key, portable).await?;
         let api_keys = export_api_keys(&mut tx).await?;
         let provider_nodes =
             export_provider_nodes(&mut tx, key_provider, &active_key, portable).await?;
@@ -57,6 +59,7 @@ impl Database {
             "settings": settings,
             "providerConnections": connections,
             "providerNodes": provider_nodes,
+            "providerEnvVars": env_vars,
             "proxyPools": proxy_pools,
             "apiKeys": api_keys,
             "combos": combos,

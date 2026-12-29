@@ -146,9 +146,10 @@ impl ApiError {
     }
 }
 
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let message = match self {
+impl ApiError {
+    /// The fixed error text of the response body.
+    pub fn message(self) -> &'static str {
+        match self {
             Self::Unavailable => "dashboard auth unavailable",
             Self::Denied => "dashboard auth denied",
             Self::Forbidden => "model access denied",
@@ -165,7 +166,12 @@ impl IntoResponse for ApiError {
             Self::HostNotFound => "Could not find this host. Check the URL.",
             Self::GatewayTimeout => "upstream request timed out",
             Self::Internal => "internal server error",
-        };
-        (self.status(), Json(json!({"error": message}))).into_response()
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status(), Json(json!({"error": self.message()}))).into_response()
     }
 }

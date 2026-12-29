@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::{
     db::ExecutionCandidate,
+    features::providers::custom_headers::resolve_headers,
     outbound::{OutboundByteStream, OutboundError, OutboundProxyConfig, OutboundRequest},
     shared::{
         console_log::{LogEntry, console_log},
@@ -28,7 +29,7 @@ pub(crate) async fn build_upstream_request(
     normalized: &NormalizedChatRequest,
     raw_request_body: &Value,
     upstream_url: String,
-) -> Result<OutboundRequest, Response> {
+) -> Result<(OutboundRequest, Vec<String>), Response> {
     let prepared_req = prepare_request(normalized, &candidate.upstream_model);
     let translated_req = render_request(candidate.format, &prepared_req);
     maybe_emit_request_trace(
@@ -51,7 +52,16 @@ pub(crate) async fn build_upstream_request(
         }
     }
 
-    let mut req = OutboundRequest::post(upstream_url, encoded_body).with_headers(headers);
+    let (_, keys) = ctx
+        .state
+        .persistence()
+        .map_err(IntoResponse::into_response)?;
+    let custom = resolve_headers(ctx.db, keys.as_ref(), &candidate.headers)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let mut req = OutboundRequest::post(upstream_url, encoded_body)
+        .with_headers(headers)
+        .with_custom_headers(custom.headers);
     if let Some(proxy_cfg) = candidate.proxy.as_ref() {
         let proxy_target = ctx
             .state
@@ -67,7 +77,7 @@ pub(crate) async fn build_upstream_request(
         .map_err(|e| map_outbound_error(e).into_response())?;
         req = req.with_proxy(outbound_proxy);
     }
-    Ok(req)
+    Ok((req, custom.secrets))
 }
 
 const IMAGE_OMITTED: &str = "[image omitted: model has no vision support]";

@@ -15,6 +15,7 @@ use super::{
 pub(super) async fn classify_upstream_status(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
+    secrets: &[String],
     byte_stream: OutboundByteStream,
     guard: ActiveRequestGuard,
     saw_rate_limit: &mut bool,
@@ -30,7 +31,7 @@ pub(super) async fn classify_upstream_status(
     }
     if status.is_client_error() {
         *last_upstream_rejection = Some(status);
-        return handle_client_error(ctx, candidate, byte_stream, guard).await;
+        return handle_client_error(ctx, candidate, secrets, byte_stream, guard).await;
     }
     if !status.is_success() {
         return retry_after_upstream_failure(status, byte_stream, guard).await;
@@ -56,11 +57,12 @@ async fn retry_after_upstream_failure(
 async fn handle_client_error(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
+    secrets: &[String],
     byte_stream: OutboundByteStream,
     guard: ActiveRequestGuard,
 ) -> AttemptControl {
     let status = byte_stream.status;
-    let body_detail = record_client_error_detail(ctx, candidate, byte_stream).await;
+    let body_detail = record_client_error_detail(ctx, candidate, secrets, byte_stream).await;
     let detail = match body_detail {
         Some(body) => format!("upstream returned HTTP {status}: {body}"),
         None => format!("upstream returned HTTP {status}"),

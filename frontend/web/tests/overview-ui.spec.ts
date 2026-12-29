@@ -195,7 +195,7 @@ const overviewDestinations = [
   { region: 'Usage Overview', link: 'View Usage →', url: '/dashboard/usage?target=chart', api: 'stats', group: 'usage', loading: 'Loading daily usage…', target: '#usage-chart', heading: 'Daily Usage' },
   { region: 'Top Models', link: 'View Usage →', url: '/dashboard/usage?tab=breakdown&target=models', api: 'breakdown', group: 'usage', loading: 'Loading usage breakdown…', target: '#usage-breakdown', heading: 'Top Usage Breakdown' },
   { region: 'Live Activity', link: 'Usage details →', url: '/dashboard/usage?tab=details&target=request-details', api: 'request-details', group: 'usage', loading: 'Loading sanitized request details…', target: '#request-details', heading: 'Sanitized Request Details' },
-  { region: 'Provider Overview', link: 'Manage providers →', url: '/dashboard/providers?target=connections', api: 'providers', group: 'provider', loading: 'Loading providers and nodes…', target: '#provider-connections-target', heading: 'Custom Providers (Compatible Nodes)' },
+  { region: 'Provider Overview', link: 'Manage providers →', url: '/dashboard/providers?target=connections', api: 'providers', group: 'provider', loading: 'Loading providers and nodes…', target: '#provider-connections-target', heading: 'Connected' },
   { region: 'Provider Overview', link: 'alpha', url: '/dashboard/providers?provider=alpha', api: 'providers', group: 'provider', loading: 'Loading provider details…', target: '#provider-detail-target', heading: 'alpha' },
   { region: 'Complete your configuration', link: 'Create a client API key', url: '/dashboard/keys?target=list', api: 'keys', group: 'keys', loading: 'Loading API keys…', target: '#api-keys-target', heading: 'API Keys' }
 ];

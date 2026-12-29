@@ -100,8 +100,11 @@ pub(super) fn is_redirect_status(status: StatusCode) -> bool {
     )
 }
 
-pub(super) fn strip_sensitive_headers(headers: &mut Vec<(String, String)>) {
+pub(super) fn strip_sensitive_headers(headers: &mut Vec<(String, String)>, private: &[String]) {
     headers.retain(|(name, _)| {
+        if private.iter().any(|other| other.eq_ignore_ascii_case(name)) {
+            return false;
+        }
         let lower = name.to_ascii_lowercase();
         !matches!(
             lower.as_str(),

@@ -130,6 +130,8 @@ pub struct OutboundRequest {
     pub method: Method,
     pub url: String,
     pub headers: Vec<(String, String)>,
+    /// Names in `headers` that a redirect to another origin must drop.
+    pub private_header_names: Vec<String>,
     pub body: Vec<u8>,
     pub timeout: Option<Duration>,
     pub max_response_bytes: Option<usize>,
@@ -156,6 +158,7 @@ impl OutboundRequest {
             method: Method::POST,
             url: url.into(),
             headers: Vec::new(),
+            private_header_names: Vec::new(),
             body,
             timeout: None,
             max_response_bytes: None,
@@ -168,6 +171,7 @@ impl OutboundRequest {
             method: Method::GET,
             url: url.into(),
             headers: Vec::new(),
+            private_header_names: Vec::new(),
             body: Vec::new(),
             timeout: None,
             max_response_bytes: None,
@@ -177,6 +181,14 @@ impl OutboundRequest {
 
     pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
         self.headers = headers;
+        self
+    }
+
+    /// Appends user-defined headers. Call after `with_headers`.
+    pub fn with_custom_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.private_header_names
+            .extend(headers.iter().map(|(name, _)| name.clone()));
+        self.headers.extend(headers);
         self
     }
 

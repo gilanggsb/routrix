@@ -11,9 +11,11 @@ use serde_json::{Value, json};
 
 use crate::{
     db::ExecutionCandidate,
+    features::providers::custom_headers::redact_secrets,
     outbound::{OutboundByteStream, OutboundError, OutboundRequest, PinnedTarget},
     shared::console_log::{LogEntry, console_log, format_duration_ms},
     shared::http::{ActiveRequestGuard, ApiError, map_outbound_error, monitoring::MonitoringGuard},
+    shared::security::REDACTED,
 };
 
 use super::{
@@ -153,7 +155,7 @@ async fn dispatch_candidate(
         Ok(target) => target,
         Err(error) => return AttemptControl::Respond(map_outbound_error(error).into_response()),
     };
-    let mut upstream_req = match build_upstream_request(
+    let (mut upstream_req, secrets) = match build_upstream_request(
         ctx,
         candidate,
         &ctx.normalized_request,
@@ -162,7 +164,7 @@ async fn dispatch_candidate(
     )
     .await
     {
-        Ok(req) => req,
+        Ok(built) => built,
         Err(resp) => return AttemptControl::Respond(resp),
     };
     let limits = ctx.state.stream_limits;
@@ -182,9 +184,19 @@ async fn dispatch_candidate(
     if let Some(owner) = permit {
         byte_stream.hold_until_cleanup(owner);
     }
+    // An upstream may echo a header back; response headers are logged.
+    for value in byte_stream.headers.values_mut() {
+        let echoed = value
+            .to_str()
+            .is_ok_and(|text| redact_secrets(text, &secrets) != text);
+        if echoed {
+            *value = HeaderValue::from_static(REDACTED);
+        }
+    }
     classify_upstream_status(
         ctx,
         candidate,
+        &secrets,
         byte_stream,
         guard,
         saw_rate_limit,

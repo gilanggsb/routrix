@@ -55,6 +55,7 @@ pub use models::{
 pub use routing_models::{
     ComboInput, ComboRecord, ExecutionCandidate, PricingRate, ProxyEndpointConfig,
 };
+pub(crate) use sanitize::is_sensitive_header_name;
 pub use sanitize::sanitize_request_details_json;
 pub use usage_models::{
     ApiKeyUsage, UsageBreakdown, UsageBreakdownDimension, UsageBreakdownItem, UsageDailyRecord,

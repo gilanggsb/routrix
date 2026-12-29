@@ -7,7 +7,7 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use crate::shared::{
-    db_core::{Database, ProviderNodeInput, ProviderNodeRecord},
+    db_core::{Database, DbError, ProviderNodeInput, ProviderNodeRecord},
     http::{
         ApiError, Authenticated, ProductionState, authenticate_production, authorize_mutation,
         clear_cookie_on_denied, format_epoch_utc, map_db_error, map_url_check_error, req_json_str,
@@ -20,6 +20,8 @@ use crate::shared::{
 use super::{
     credential_destination::{lock_destination, node_change_moves_secret},
     handlers::validate_outbound_data_urls,
+    prefix::{data_prefix, prefix_conflict, rename_conflict},
+    test_results::TestSubject,
 };
 
 fn provider_node_json(record: ProviderNodeRecord) -> Value {
@@ -72,7 +74,7 @@ async fn upsert_provider_node_request(
     key_provider: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
     value: Value,
-) -> Result<Value, ApiError> {
+) -> Result<Result<Value, Response>, ApiError> {
     let object = value.as_object().ok_or(ApiError::InvalidInput)?;
     let id = match path_id {
         Some(id) => id.to_owned(),
@@ -116,15 +118,55 @@ async fn upsert_provider_node_request(
         write_moves_secret(db, &input.id, Some(&input))
     })
     .await?;
-    db.upsert_provider_node(key_provider, &input)
+    // Only a changed prefix is checked, so older duplicates can still be edited.
+    let old_prefix = db.effective_prefix(&id).await.map_err(map_db_error)?;
+    let new_prefix = data_prefix(&input.data);
+    let changed = new_prefix.filter(|prefix| !prefix.eq_ignore_ascii_case(&old_prefix));
+    if let Some(prefix) = changed
+        && db.prefix_taken(&id, prefix).await.map_err(map_db_error)?
+    {
+        return Ok(Err(prefix_conflict()));
+    }
+    // Saved models move only when this update changes the node's own prefix.
+    let current = db.get_provider_node(&id).await.map_err(map_db_error)?;
+    let url_changed = path_id.is_none()
+        || current
+            .as_ref()
+            .is_none_or(|current| current.data["baseUrl"] != input.data["baseUrl"]);
+    let prefix_changed = match current {
+        Some(current) => {
+            let lower = |data: &Value| data_prefix(data).map(str::to_ascii_lowercase);
+            path_id.is_some() && lower(&current.data) != lower(&input.data)
+        }
+        None => false,
+    };
+    let old = [old_prefix.as_str(), id.as_str()];
+    let rename = prefix_changed.then(|| (&old[..], new_prefix.unwrap_or(&id)));
+    if !db
+        .upsert_provider_node_renaming(key_provider, &input, rename)
         .await
-        .map_err(map_db_error)?;
+        .map_err(map_db_error)?
+    {
+        return Ok(Err(rename_conflict()));
+    }
+    // A new address makes the old results of the node and its connections stale.
+    if url_changed {
+        db.forget_provider_test(TestSubject::Node, &id).await;
+        let connections = db
+            .list_provider_connections_redacted()
+            .await
+            .map_err(map_db_error)?;
+        for connection in connections.iter().filter(|item| item.provider == id) {
+            db.forget_provider_test(TestSubject::Connection, &connection.id)
+                .await;
+        }
+    }
     let saved = db
         .get_provider_node(&id)
         .await
         .map_err(map_db_error)?
         .ok_or(ApiError::NotFound)?;
-    Ok(provider_node_json(saved))
+    Ok(Ok(provider_node_json(saved)))
 }
 
 pub(crate) async fn provider_nodes_get_route(
@@ -138,11 +180,16 @@ pub(crate) async fn provider_nodes_get_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.list_provider_nodes().await {
-        Ok(nodes) => {
-            let encoded: Vec<Value> = nodes.into_iter().map(provider_node_json).collect();
-            (StatusCode::OK, Json(json!({ "nodes": encoded }))).into_response()
-        }
+    let listed = async {
+        let nodes = db.list_provider_nodes().await?;
+        let mut items: Vec<Value> = nodes.into_iter().map(provider_node_json).collect();
+        db.attach_provider_tests(TestSubject::Node, &mut items)
+            .await?;
+        Ok::<_, DbError>(items)
+    }
+    .await;
+    match listed {
+        Ok(nodes) => (StatusCode::OK, Json(json!({ "nodes": nodes }))).into_response(),
         Err(error) => map_db_error(error).into_response(),
     }
 }
@@ -172,9 +219,10 @@ pub(crate) async fn provider_nodes_post_route(
             value,
         )
         .await?;
-        Ok::<Response, ApiError>(
-            (StatusCode::CREATED, Json(json!({ "node": node }))).into_response(),
-        )
+        Ok::<Response, ApiError>(match node {
+            Ok(node) => (StatusCode::CREATED, Json(json!({ "node": node }))).into_response(),
+            Err(conflict) => conflict,
+        })
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
@@ -206,7 +254,10 @@ pub(crate) async fn provider_nodes_put_id_route(
             value,
         )
         .await?;
-        Ok::<Response, ApiError>((StatusCode::OK, Json(json!({ "node": node }))).into_response())
+        Ok::<Response, ApiError>(match node {
+            Ok(node) => (StatusCode::OK, Json(json!({ "node": node }))).into_response(),
+            Err(conflict) => conflict,
+        })
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
@@ -235,7 +286,10 @@ pub(crate) async fn provider_nodes_delete_id_route(
         Err(error) => return error.into_response(),
     };
     match db.delete_provider_node(&id).await {
-        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(true) => {
+            db.forget_provider_test(TestSubject::Node, &id).await;
+            (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response()
+        }
         Ok(false) => ApiError::NotFound.into_response(),
         Err(error) => map_db_error(error).into_response(),
     }

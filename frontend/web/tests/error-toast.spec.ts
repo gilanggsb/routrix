@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const HARNESS_URL = 'http://127.0.0.1:19482/tests/error-toast-harness.html';
-const MOCKUP_URL = new URL('../../../.grimoire/mockups/error-toast.html', import.meta.url).href;
 
 async function mockHarnessSession(page: Page) {
   await page.route('**/api/**', async (route) => {
@@ -29,29 +28,6 @@ async function setSafeAreaBottom(page: Page, px: number) {
 }
 
 test.describe('T1 ErrorToast reusable component and layout matrix', () => {
-  test('reproduces mockup replay.click() + Tab behavior and documents DOM/Tab order', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(MOCKUP_URL);
-    const replay = page.locator('#replay');
-    await replay.click();
-    const afterClick = await page.evaluate(() => ({
-      activeId: document.activeElement?.id ?? null,
-      activeTag: document.activeElement?.tagName ?? null
-    }));
-    expect(afterClick.activeId).toBe('replay');
-
-    await page.keyboard.press('Tab');
-    const afterTab = await page.evaluate(() => ({
-      activeId: document.activeElement?.id ?? null,
-      activeTag: document.activeElement?.tagName ?? null,
-      toastOrder: Array.from(document.querySelectorAll('button')).map((el) => el.id)
-    }));
-    // In the mockup, #dismiss immediately follows #replay in DOM button order; focus moves
-    // from #replay into the toast (#dismiss) via normal Tab without stealing focus on click.
-    expect(afterTab.toastOrder).toEqual(['load-list', 'replay', 'dismiss', 'reload-list']);
-    expect(['dismiss', null]).toContain(afterTab.activeId);
-  });
-
   test('persists without timers/requests, handles X dismiss and single-fire optional action', async ({ page }) => {
     const apiRequests: string[] = [];
     await openHarness(page);
@@ -373,8 +349,10 @@ test.describe('T1 ErrorToast reusable component and layout matrix', () => {
     const endVisible = await actionBtn.evaluate((btn) => {
       const toastRect = btn.closest('.rx-error-toast')!.getBoundingClientRect();
       const range = document.createRange();
-      const textNode = btn.firstChild;
-      if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return false;
+      const textNode = Array.from(btn.childNodes).find(
+        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()
+      );
+      if (!textNode) return false;
       const len = textNode.textContent?.length ?? 0;
       range.setStart(textNode, Math.max(0, len - 8));
       range.setEnd(textNode, len);
@@ -457,6 +435,7 @@ test.describe('T2 migrated management pages (providers, keys, models, proxy pool
         validateCalls += 1;
         return route.fulfill({ json: { valid: true, status: 200 } });
       }
+      if (pathname === '/api/provider-env') return route.fulfill({ json: [] });
       if (pathname === '/api/provider-nodes') return route.fulfill({ json: { nodes: [] } });
       if (pathname === '/api/models') return route.fulfill({ json: { aliases: {}, models: [] } });
       return route.fulfill({ status: 404, json: { error: `unexpected ${pathname}` } });
@@ -493,30 +472,35 @@ test.describe('T2 migrated management pages (providers, keys, models, proxy pool
     // Modal form error stays inline inside modal, NOT duplicated as ErrorToast.
     await page.getByRole('button', { name: 'Add Connection' }).first().click();
     await page.locator('#conn-name').fill('Bad Conn');
+    await page.locator('.rx-modal').getByText('Advanced', { exact: true }).click();
     await page.locator('#conn-base-url').fill('http://127.0.0.1:8080/v1');
     await page.locator('#conn-api-key').fill('sk-test');
-    await page.getByRole('button', { name: 'Create Connection' }).click();
+    await page.locator('.rx-modal').getByRole('button', { name: 'Add connection' }).click();
     await expect(page.locator('.rx-modal').getByRole('alert')).toContainText('Host blocked by policy');
     expect(postConnCalls).toBe(1);
     await expect(toast).toHaveCount(0);
-    await page.locator('.rx-modal').getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('.rx-modal').getByRole('button', { name: 'Close modal' }).click();
     await expect(toast).toHaveCount(0);
 
     // Mutation failure: exact 1 request -> toast -> dismiss -> identical failure reappears -> different replaces.
     const connRow = page.locator('.conn-row', { hasText: 'Primary OpenAI' });
-    await connRow.getByRole('button', { name: 'Delete' }).click();
+    const deleteConnection = async () => {
+      await connRow.getByRole('button', { name: 'More actions for Primary OpenAI' }).click();
+      await connRow.getByRole('menuitem', { name: 'Delete' }).click();
+    };
+    await deleteConnection();
     await expect(toast).toContainText('Delete failed once');
     expect(deleteCalls).toBe(1);
     await toast.locator('.rx-error-toast-close').click();
     await expect(toast).toHaveCount(0);
     expect(deleteCalls).toBe(1);
 
-    await connRow.getByRole('button', { name: 'Delete' }).click();
+    await deleteConnection();
     await expect(toast).toContainText('Delete failed once');
     expect(deleteCalls).toBe(2);
 
     deleteErr = 'Different delete error';
-    await connRow.getByRole('button', { name: 'Delete' }).click();
+    await deleteConnection();
     await expect(toast).toHaveCount(1);
     await expect(toast).toContainText('Different delete error');
     expect(deleteCalls).toBe(3);
@@ -754,8 +738,13 @@ test.describe('T3 console log error priority and SSE lifecycle', () => {
     await expect(page.locator('.cl-page > .rx-banner.error')).toHaveCount(0);
     await expect(page.locator('.cl-conn')).toContainText('Reconnecting');
 
+    const clearLog = async () => {
+      await page.getByRole('button', { name: 'Clear console log' }).click();
+      await page.getByRole('button', { name: 'Clear log', exact: true }).click();
+    };
+
     // Clear failure while loadError is active keeps priority on loadError without stacking two toasts.
-    await page.getByRole('button', { name: 'Clear console log' }).click();
+    await clearLog();
     await expect.poll(() => clearCalls).toBe(1);
     await expect(toast).toHaveCount(1);
     await expect(toast).toContainText('Console log load failed');
@@ -771,13 +760,13 @@ test.describe('T3 console log error priority and SSE lifecycle', () => {
     expect(clearCalls).toBe(1);
 
     // Repeating the exact same clear failure shows the toast again.
-    await page.getByRole('button', { name: 'Clear console log' }).click();
+    await clearLog();
     await expect(toast).toContainText('Clear log failed');
     expect(clearCalls).toBe(2);
 
     // Successful clear shows notice in StatusBanner and clears the error toast.
     failClear = false;
-    await page.getByRole('button', { name: 'Clear console log' }).click();
+    await clearLog();
     await expect(page.locator('.rx-banner.success[role="status"]')).toContainText('Console log cleared.');
     await expect(toast).toHaveCount(0);
     expect(clearCalls).toBe(3);

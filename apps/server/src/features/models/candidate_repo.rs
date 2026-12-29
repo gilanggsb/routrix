@@ -44,7 +44,14 @@ impl Database {
         }
         let target_name = self.resolve_alias_chain(trimmed).await?;
         let model_specs = self.expand_combo_or_single(&target_name).await?;
-        let connections = self.load_active_connections_decrypted(key_provider).await?;
+        let mut connections = self.load_active_connections_decrypted(key_provider).await?;
+        // The prefix set for a provider routes to all its connections.
+        let prefixes = self.list_provider_prefixes().await?;
+        for conn in &mut connections {
+            if let Some(prefix) = prefixes.get(&conn.provider) {
+                conn.data["prefix"] = Value::String(prefix.clone());
+            }
+        }
         let nodes = self.list_provider_nodes().await?;
         let active_pools = self.list_active_proxy_endpoints(key_provider).await?;
 
@@ -134,6 +141,7 @@ fn append_spec_candidates(
             api_key,
             format,
             proxy,
+            headers: conn.data["headers"].clone(),
         });
     }
 }

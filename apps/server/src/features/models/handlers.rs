@@ -6,6 +6,7 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 
+use super::meta::CAPABILITIES;
 use crate::shared::http::{
     ApiError, ProductionState, authenticate_production, authenticate_v1_api_key,
     authorize_mutation, clear_cookie_on_denied, map_db_error, request_json, strict_alias_object,
@@ -53,7 +54,8 @@ pub(crate) async fn production_alias_put_route(
         return error.into_response();
     }
     let result = async {
-        let value = request_json(request).await?;
+        let mut value = request_json(request).await?;
+        let capabilities = take_capabilities(&mut value)?;
         let object = strict_alias_object(&value)?;
         let alias = object
             .get("alias")
@@ -65,6 +67,11 @@ pub(crate) async fn production_alias_put_route(
             .ok_or(ApiError::InvalidInput)?;
         if let Some(db) = state.db.as_ref() {
             db.set_alias(alias, model).await.map_err(map_db_error)?;
+            if let Some(capabilities) = capabilities {
+                db.set_model_capabilities(model, &capabilities)
+                    .await
+                    .map_err(map_db_error)?;
+            }
         } else {
             state.aliases.set_model_alias(alias, model)?;
         }
@@ -78,6 +85,27 @@ pub(crate) async fn production_alias_put_route(
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+/// Removes the optional `capabilities` list from an alias body.
+fn take_capabilities(value: &mut Value) -> Result<Option<Vec<&'static str>>, ApiError> {
+    let Some(raw) = value
+        .as_object_mut()
+        .and_then(|object| object.remove("capabilities"))
+    else {
+        return Ok(None);
+    };
+    raw.as_array()
+        .ok_or(ApiError::InvalidInput)?
+        .iter()
+        .map(|item| {
+            CAPABILITIES
+                .into_iter()
+                .find(|known| item.as_str() == Some(*known))
+                .ok_or(ApiError::InvalidInput)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 pub(crate) async fn models_get_route(
@@ -103,6 +131,18 @@ pub(crate) async fn models_get_route(
         Ok(items) => items,
         Err(error) => return map_db_error(error).into_response(),
     };
+    let listed = aliases
+        .iter()
+        .map(|(_, model)| model.as_str())
+        .chain(models.iter().map(String::as_str));
+    let model_meta = match db.model_meta_for(listed).await {
+        Ok(items) => items,
+        Err(error) => return map_db_error(error).into_response(),
+    };
+    let provider_prefixes = match db.list_provider_prefixes().await {
+        Ok(items) => items,
+        Err(error) => return map_db_error(error).into_response(),
+    };
     let alias_map: Map<String, Value> = aliases
         .into_iter()
         .map(|(alias, model)| (alias, Value::String(model)))
@@ -113,6 +153,8 @@ pub(crate) async fn models_get_route(
             "aliases": Value::Object(alias_map),
             "models": models,
             "customModels": custom_models,
+            "modelMeta": model_meta,
+            "providerPrefixes": provider_prefixes,
         })),
     )
         .into_response()

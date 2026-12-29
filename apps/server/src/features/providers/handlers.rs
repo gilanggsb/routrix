@@ -7,7 +7,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use crate::shared::{
-    db_core::{Database, ProviderConnectionInput, ProviderConnectionRecord},
+    db_core::{Database, DbError, ProviderConnectionInput, ProviderConnectionRecord},
     http::{
         ApiError, Authenticated, ProductionState, authenticate_production, authorize_mutation,
         clear_cookie_on_denied, format_epoch_utc, map_db_error, map_url_check_error, req_json_str,
@@ -19,8 +19,10 @@ use crate::shared::{
 };
 
 use super::{
-    credential_destination::{connection_update_moves_secret, lock_destination},
+    credential_destination::{connection_update_moves_secret, lock_destination, require_reauth},
+    custom_headers::{header_refs, validate_headers},
     repo::collect_outbound_url_strings,
+    test_results::TestSubject,
 };
 
 pub(crate) async fn validate_outbound_data_urls(
@@ -74,6 +76,7 @@ async fn upsert_provider_connection_request(
     if !data.is_object() {
         return Err(ApiError::InvalidInput);
     }
+    validate_headers(&data["headers"])?;
     let mut merged_for_ssrf = data.clone();
     if let Some(raw_existing) = existing_raw.as_ref() {
         preserve_missing_sensitive_json_fields(raw_existing, &mut merged_for_ssrf);
@@ -88,8 +91,14 @@ async fn upsert_provider_connection_request(
             })
             .await?
         }
-        // A new connection carries only the secrets sent with it.
-        None => state.credential_destination_lock.lock().await,
+        // A new connection carries only the secrets sent with it, except the
+        // stored ones its headers refer to.
+        None => {
+            if !header_refs(&input.data["headers"]).is_empty() {
+                require_reauth(state, authenticated, headers).await?;
+            }
+            state.credential_destination_lock.lock().await
+        }
     };
     // Read again under the lock: the row may have changed since the check above.
     let (existing_created_at, existing_raw) =
@@ -97,16 +106,43 @@ async fn upsert_provider_connection_request(
     if let Some(created_at) = existing_created_at {
         input.created_at = created_at;
     }
+    let previous_provider = db
+        .get_provider_connection_redacted(&id)
+        .await
+        .map_err(map_db_error)?
+        .map(|record| record.provider);
     db.upsert_provider_connection_with_existing(keys, &input, existing_raw.as_ref())
         .await
         .map_err(map_db_error)?;
     state.invalidate_known_credentials();
+    // Pausing and reordering keep the last test; new settings do not.
+    let unchanged = path_id.is_some()
+        && previous_provider.as_deref() == Some(input.provider.as_str())
+        && db
+            .get_provider_connection_raw_data(&id)
+            .await
+            .map_err(map_db_error)?
+            == existing_raw;
+    if !unchanged {
+        db.forget_provider_test(TestSubject::Connection, &id).await;
+    }
     let saved = db
         .get_provider_connection_redacted(&id)
         .await
         .map_err(map_db_error)?
         .ok_or(ApiError::NotFound)?;
     Ok(provider_connection_json(saved))
+}
+
+/// The response objects of `records`, each with its stored `lastTest`.
+async fn connections_with_tests(
+    db: &Database,
+    records: Vec<ProviderConnectionRecord>,
+) -> Result<Vec<Value>, DbError> {
+    let mut items: Vec<Value> = records.into_iter().map(provider_connection_json).collect();
+    db.attach_provider_tests(TestSubject::Connection, &mut items)
+        .await?;
+    Ok(items)
 }
 
 async fn update_moves_secret(
@@ -197,9 +233,11 @@ pub(crate) async fn providers_get_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.list_provider_connections_redacted().await {
-        Ok(items) => {
-            let connections: Vec<Value> = items.into_iter().map(provider_connection_json).collect();
+    let listed =
+        async { connections_with_tests(&db, db.list_provider_connections_redacted().await?).await }
+            .await;
+    match listed {
+        Ok(connections) => {
             (StatusCode::OK, Json(json!({ "connections": connections }))).into_response()
         }
         Err(error) => map_db_error(error).into_response(),
@@ -255,12 +293,15 @@ pub(crate) async fn providers_get_id_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.get_provider_connection_redacted(&id).await {
-        Ok(Some(rec)) => (
-            StatusCode::OK,
-            Json(json!({ "connection": provider_connection_json(rec) })),
-        )
-            .into_response(),
+    let found = async {
+        let record = db.get_provider_connection_redacted(&id).await?;
+        connections_with_tests(&db, record.into_iter().collect()).await
+    }
+    .await;
+    match found.map(|mut items| items.pop()) {
+        Ok(Some(connection)) => {
+            (StatusCode::OK, Json(json!({ "connection": connection }))).into_response()
+        }
         Ok(None) => ApiError::NotFound.into_response(),
         Err(error) => map_db_error(error).into_response(),
     }
@@ -315,7 +356,10 @@ pub(crate) async fn providers_delete_id_route(
     let deleted = db.delete_provider_connection(&id).await;
     state.invalidate_known_credentials();
     match deleted {
-        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(true) => {
+            db.forget_provider_test(TestSubject::Connection, &id).await;
+            (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response()
+        }
         Ok(false) => ApiError::NotFound.into_response(),
         Err(error) => map_db_error(error).into_response(),
     }
