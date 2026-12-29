@@ -171,7 +171,7 @@
         modelRows={selectedModelRows}
         ui={providersState.ui}
         testResults={providersState.testResults}
-        lastTest={providersState.providerTests[selectedCard.id]}
+        lastTest={providersState.providerTestFor(selectedCard)}
         ontoggleProvider={(c, next) => void providersState.toggleProviderActive(c, next)}
         onaddConnection={() => providersState.openAddConnectionModal(selectedCard)}
         oneditConnection={providersState.openEditConnectionModal}

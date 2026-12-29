@@ -5,6 +5,14 @@ import {
   type getSession
 } from '../features/auth/services/auth-api.ts';
 
+/** The last test of a saved connection or node, as the server keeps it. */
+export interface StoredTest {
+  ok: boolean;
+  status: number | null;
+  error: string;
+  testedAt: string;
+}
+
 export interface ProviderConnection {
   id: string;
   provider: string;
@@ -16,6 +24,7 @@ export interface ProviderConnection {
   data: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  lastTest?: StoredTest | null;
 }
 
 export interface ProviderNode {
@@ -25,6 +34,7 @@ export interface ProviderNode {
   data: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  lastTest?: StoredTest | null;
 }
 
 export interface ApiKeyUsageSummary {

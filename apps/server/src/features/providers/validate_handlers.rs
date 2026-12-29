@@ -10,8 +10,9 @@ use crate::features::models::candidate_repo::resolve_connection_base_url;
 use crate::shared::{
     db_core::Database,
     http::{
-        ApiError, ProductionState, authorize_mutation, map_db_error, map_outbound_error,
-        map_url_check_error, opt_json_non_empty_str, req_json_str, request_json,
+        ApiError, ProductionState, authorize_mutation, format_epoch_utc, map_db_error,
+        map_outbound_error, map_url_check_error, opt_json_non_empty_str, req_json_str,
+        request_json,
     },
     keys::ExternalKeyProvider,
     outbound::{OutboundRequest, PinnedTarget},
@@ -20,6 +21,7 @@ use crate::shared::{
 use super::{
     credential_destination::require_reauth,
     custom_headers::{header_refs, resolve_headers, validate_headers},
+    test_results::TestSubject,
 };
 
 pub(crate) async fn provider_nodes_validate_route(
@@ -51,6 +53,9 @@ async fn validate_outbound_endpoint_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
+    // Set when a saved connection or node is tested as stored.
+    let mut subject = None;
+    let mut outcome = None;
     let result = async {
         let value = request_json(request).await?;
         let object = value.as_object().ok_or(ApiError::InvalidInput)?;
@@ -63,11 +68,17 @@ async fn validate_outbound_endpoint_route(
                 require_reauth(&state, &authenticated, &headers).await?;
             }
         }
+        if draft.is_none() && opt_json_non_empty_str(object, "apiKey")?.is_none() {
+            subject = tested_subject(object)?;
+        }
         let (target, extra_headers, stored) =
             resolve_validation_target(&state, &db, keys.as_ref(), object).await?;
         let custom = match resolve_headers(&db, keys.as_ref(), draft.unwrap_or(&stored)).await {
             Ok(custom) => custom.headers,
-            Err(error) => return Ok(error.into_response()),
+            Err(error) => {
+                outcome = Some((None, "a custom header could not be resolved"));
+                return Ok(error.into_response());
+            }
         };
         let target_url = target.url.to_string();
         let mut response = state
@@ -103,6 +114,7 @@ async fn validate_outbound_endpoint_route(
                 .await
                 .map_err(map_outbound_error)?;
         }
+        outcome = Some((Some(response.status.as_u16()), ""));
         Ok::<Response, ApiError>(
             (
                 StatusCode::OK,
@@ -117,7 +129,39 @@ async fn validate_outbound_endpoint_route(
         )
     }
     .await;
+    // A missing row or a server fault says nothing about the connection.
+    if let Err(
+        error @ (ApiError::InvalidInput
+        | ApiError::BadGateway
+        | ApiError::HostNotFound
+        | ApiError::GatewayTimeout),
+    ) = &result
+    {
+        outcome = Some((None, error.message()));
+    }
+    if let (Some((kind, id)), Some((status, error))) = (subject, outcome) {
+        let (_, now) = format_epoch_utc(state.clock.now());
+        db.record_provider_test(kind, &id, &now, status, error)
+            .await;
+    }
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+/// The saved row a validate request tests, when it names exactly one.
+fn tested_subject(object: &Map<String, Value>) -> Result<Option<(TestSubject, String)>, ApiError> {
+    let node_id = opt_json_non_empty_str(object, "nodeId")?;
+    let connection_id = opt_json_non_empty_str(object, "connectionId")?;
+    if ["baseUrl", "url"]
+        .iter()
+        .any(|key| object.get(*key).is_some_and(|value| !value.is_null()))
+    {
+        return Ok(None);
+    }
+    Ok(match (node_id, connection_id) {
+        (Some(id), None) => Some((TestSubject::Node, id.to_owned())),
+        (None, Some(id)) => Some((TestSubject::Connection, id.to_owned())),
+        _ => None,
+    })
 }
 
 async fn resolve_validation_target(

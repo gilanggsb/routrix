@@ -13,11 +13,13 @@ import {
   extractProviderModelRows,
   fetchImportableModelsAction,
   importProviderModelsAction,
+  latestStoredTest,
   providerActionKey,
   reorderConnectionsAction,
   saveConnectionAction,
   saveEnvVarAction,
   saveNodeAction,
+  storedConnectionTests,
   testAllConnectionsAction,
   testConnectionAction,
   testNodeAction,
@@ -52,15 +54,23 @@ export class ProvidersState {
   loading = $state(true);
   ui = $state(createActionState());
   showAllApiKey = $state(false);
-  /** Last test result per connection id. Kept for this page session only. */
-  testResults = $state<Record<string, ConnectionTestResult>>({});
-  /** Latest node or connection test per provider id. Kept for this page session only. */
-  providerTests = $state<Record<string, ConnectionTestResult>>({});
+  /** Tests run on this page, per connection id. They win over the stored ones. */
+  private sessionResults = $state<Record<string, ConnectionTestResult>>({});
+  /** Latest node or connection test run on this page, per provider id. */
+  private sessionProviderTests = $state<Record<string, ConnectionTestResult>>({});
+  testResults = $derived<Record<string, ConnectionTestResult>>({
+    ...storedConnectionTests(this.connections),
+    ...this.sessionResults
+  });
+
+  providerTestFor(card: ProviderCardItem): ConnectionTestResult | undefined {
+    return this.sessionProviderTests[card.id] ?? latestStoredTest(card);
+  }
 
   /** A settings change makes the old result of the provider stale. */
   private forgetProviderTest(connectionId: string | null, providerId?: string): void {
     const id = providerId ?? this.connections.find((conn) => conn.id === connectionId)?.provider;
-    if (id) delete this.providerTests[id];
+    if (id) delete this.sessionProviderTests[id];
   }
 
   toggleShowAllApiKey = (): void => {
@@ -237,7 +247,7 @@ export class ProvidersState {
       payload,
       async () => {
         // The old test result does not describe the new settings.
-        if (editingId) delete this.testResults[editingId];
+        if (editingId) delete this.sessionResults[editingId];
         this.forgetProviderTest(editingId, payload.provider);
         this.closeConnectionModal();
         await this.loadAll();
@@ -272,10 +282,10 @@ export class ProvidersState {
 
   testConnection = async (id: string, name?: string): Promise<void> => {
     const res = await testConnectionAction(this.ui, id, name);
-    const result = { ok: res.ok, message: res.errorMsg };
-    this.testResults[id] = result;
+    const result = { ok: res.ok, message: res.errorMsg, testedAt: new Date().toISOString() };
+    this.sessionResults[id] = result;
     const providerId = this.connections.find((conn) => conn.id === id)?.provider;
-    if (providerId) this.providerTests[providerId] = result;
+    if (providerId) this.sessionProviderTests[providerId] = result;
   };
 
   testAllConnections = async (
@@ -284,10 +294,11 @@ export class ProvidersState {
   ): Promise<void> => {
     // One failure makes the whole run failed.
     let failed: ConnectionTestResult | undefined;
-    await testAllConnectionsAction(this.ui, providerId, connections, (id, result) => {
-      this.testResults[id] = result;
+    await testAllConnectionsAction(this.ui, providerId, connections, (id, run) => {
+      const result = { ...run, testedAt: new Date().toISOString() };
+      this.sessionResults[id] = result;
       if (!result.ok) failed ??= result;
-      this.providerTests[providerId] = failed ?? result;
+      this.sessionProviderTests[providerId] = failed ?? result;
     });
   };
 
@@ -305,7 +316,7 @@ export class ProvidersState {
       this.editingNode?.id ?? null,
       payload,
       async () => {
-        if (this.editingNode) delete this.providerTests[this.editingNode.id];
+        if (this.editingNode) delete this.sessionProviderTests[this.editingNode.id];
         this.closeNodeModal();
         await this.loadAll();
       },
@@ -315,7 +326,11 @@ export class ProvidersState {
 
   testNode = async (id: string, name?: string): Promise<void> => {
     const res = await testNodeAction(this.ui, id, name);
-    this.providerTests[id] = { ok: res.ok, message: res.errorMsg };
+    this.sessionProviderTests[id] = {
+      ok: res.ok,
+      message: res.errorMsg,
+      testedAt: new Date().toISOString()
+    };
   };
 
   deleteNode = async (

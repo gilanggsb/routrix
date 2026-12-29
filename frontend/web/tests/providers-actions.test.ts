@@ -12,6 +12,9 @@ import {
   lastTestStatus,
   displayBaseUrl,
   providerLastTest,
+  connectionStatus,
+  latestStoredTest,
+  storedConnectionTests,
   modelCapabilities,
   runModelTests,
   connectionDraftFromModel,
@@ -484,5 +487,26 @@ describe('provider header facts', () => {
     assert.equal(providerLastTest({ ok: true, message: '' }).text, 'Passed');
     const failed = providerLastTest({ ok: false, message: 'Node "n" check failed (HTTP 502).' });
     assert.deepEqual([failed.tone, failed.text], ['err', 'Failed · 502']);
+  });
+
+  it('shows stored results with their age, the latest one in the header', () => {
+    const now = Date.parse('2026-12-29T12:00:00Z');
+    const passed = { ok: true, status: 200, error: '', testedAt: '2026-12-29T11:55:00Z' };
+    const failed = { ok: false, status: 502, error: '', testedAt: '2026-12-29T10:00:00Z' };
+    const stored = storedConnectionTests([
+      { ...connection('c1', 1), lastTest: failed },
+      connection('c2', 2)
+    ]);
+    assert.deepEqual(Object.keys(stored), ['c1']);
+    assert.equal(connectionStatus(true, stored.c1).text, 'Failed · 502');
+    assert.equal(providerLastTest(stored.c1, now).text, 'Failed · 502 · 2 h ago');
+
+    const node = { id: 'n', type: 'openai-compatible', name: 'n', data: {}, createdAt: '', updatedAt: '' };
+    const latest = latestStoredTest({
+      node: { ...node, lastTest: passed },
+      connections: [{ ...connection('c1', 1), lastTest: failed }]
+    });
+    assert.equal(providerLastTest(latest, now).text, 'Passed · 5 m ago');
+    assert.equal(latestStoredTest({ node, connections: [connection('c2', 2)] }), undefined);
   });
 });

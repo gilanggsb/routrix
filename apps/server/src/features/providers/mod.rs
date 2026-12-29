@@ -8,6 +8,7 @@ pub(crate) mod node_handlers;
 pub(crate) mod node_repo;
 pub(crate) mod prefix;
 pub(crate) mod repo;
+pub(crate) mod test_results;
 pub(crate) mod validate_handlers;
 
 pub(crate) use env_vars::{

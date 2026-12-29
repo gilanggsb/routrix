@@ -1,4 +1,4 @@
-import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
+import type { ProviderConnection, ProviderNode, StoredTest } from '../../../lib/api-client';
 import type { ProviderConnectionPayload, ProviderNodePayload } from '../services/providers-api';
 import {
   BUILTIN_PROVIDER_DEFS,
@@ -728,10 +728,11 @@ export function envInUseMessage(name: string, usedBy: ReadonlyArray<{ name: stri
   return `${name} is used by ${users}. Remove it there first.`;
 }
 
-/** The result of the last connection test in this page session. */
+/** The result of the last test of a connection or node. */
 export interface ConnectionTestResult {
   ok: boolean;
   message: string;
+  testedAt?: string;
 }
 
 export type ConnectionTestResults = Readonly<Record<string, ConnectionTestResult>>;
@@ -752,10 +753,51 @@ export function connectionStatus(isActive: boolean, result?: ConnectionTestResul
   return { tone: 'err', text: code ? `Failed · ${code[1]}` : 'Failed', detail: result.message };
 }
 
+/** A stored result in the form of a test run on this page. */
+export function storedTestResult(test: StoredTest): ConnectionTestResult {
+  // `connectionStatus` reads the code from the end of the message.
+  const message = test.ok ? '' : test.status ? `Check failed (HTTP ${test.status}).` : test.error;
+  return { ok: test.ok, message, testedAt: test.testedAt };
+}
+
+export function storedConnectionTests(
+  connections: ReadonlyArray<ProviderConnection>
+): Record<string, ConnectionTestResult> {
+  return Object.fromEntries(
+    connections.flatMap((conn) =>
+      conn.lastTest ? [[conn.id, storedTestResult(conn.lastTest)]] : []
+    )
+  );
+}
+
+/** The most recent stored test of the node or one of its connections. */
+export function latestStoredTest(
+  card: Pick<ProviderCardItem, 'node' | 'connections'>
+): ConnectionTestResult | undefined {
+  let latest: StoredTest | undefined;
+  for (const test of [card.node?.lastTest, ...card.connections.map((conn) => conn.lastTest)]) {
+    if (test && (!latest || Date.parse(test.testedAt) > Date.parse(latest.testedAt))) latest = test;
+  }
+  return latest && storedTestResult(latest);
+}
+
+function testAge(testedAt: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(testedAt)) / 60_000);
+  if (!(minutes >= 1)) return 'just now';
+  if (minutes < 60) return `${minutes} m ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
+}
+
 /** The "Last test" fact of the provider header. */
-export function providerLastTest(result?: ConnectionTestResult): ConnectionStatus {
+export function providerLastTest(
+  result?: ConnectionTestResult,
+  now = Date.now()
+): ConnectionStatus {
   const status = connectionStatus(true, result);
-  return status.tone === 'ok' ? { ...status, text: 'Passed' } : status;
+  const text = status.tone === 'ok' ? 'Passed' : status.text;
+  const age = result?.testedAt ? ` · ${testAge(result.testedAt, now)}` : '';
+  return { ...status, text: text + age };
 }
 
 /** A base URL without its scheme, for a narrow cell. */
