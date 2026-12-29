@@ -148,7 +148,9 @@ npx playwright install chromium
 | `make check` | `cargo fmt --check`, `cargo check --workspace --offline --locked`, `npm run check` (svelte-check) |
 | `make test-rust` | `cargo fmt --check`, then `cargo test --workspace` with and without the `server/e2e-fixture` feature |
 | `make test-unit` | svelte-check and the Node unit tests (`npm run test:unit`) |
-| `make test-e2e` | Builds the dashboard, then the three Playwright suites: `test:e2e` (fixture server), `test:e2e:production-auth` and `test:e2e:dashboard` (real server with a provisioned auth config) |
+| `make test-e2e-fixture` | The `test:e2e` Playwright suite (fixture server) |
+| `make test-e2e-production` | The `test:e2e:production-auth` and `test:e2e:dashboard` Playwright suites (real server with a provisioned auth config) |
+| `make test-e2e` | Both of the above, one after the other. Do not run them side by side: they share a port and `target/release/server` |
 | `make test` | All of the above |
 
 The Rust commands use `--offline --locked`, so fetch crates once first (any
@@ -156,12 +158,12 @@ The Rust commands use `--offline --locked`, so fetch crates once first (any
 stop `make run` or `make dev` before running them.
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `main` and `development` and on pull
-requests, with four jobs:
+requests. [CI and releases](ci.md) lists every job and when it runs. The main ones:
 
-- `rust`: `cargo fmt --check` and both `cargo test` variants.
+- `rust`: `cargo fmt --check` and both `cargo test` variants, one job per variant.
 - `supply-chain`: `cargo deny check` and `npm audit --omit=dev --audit-level=high`.
 - `frontend`: `npm ci`, `check`, `test:unit` and `build`.
-- `e2e`: prebuilds the server binaries, then runs the three Playwright suites.
+- `e2e`: prebuilds the server, then runs the Playwright suites, in one job for `fixture` and one for `production`.
 
 Pushing a `v*` tag runs `release.yml`, which reruns CI and attaches a
 `routrix-<tag>-linux-x86_64.tar.gz` (server binary plus `web/`) to a GitHub release.

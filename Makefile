@@ -25,7 +25,7 @@ DEV_WEB_PORT ?=
 DOCKER_SH := ./scripts/docker.sh
 
 .PHONY: help build build-web build-server provision reset-password run dev dev-backend dev-frontend \
-	check test-rust test-unit test-e2e test test-all clean-local \
+	check test-rust test-unit test-e2e test-e2e-fixture test-e2e-production test test-all clean-local \
 	docker-setup docker-config docker-build docker-provision docker-run docker-logs docker-stop docker-reset-password docker-clean
 
 help: ## Show available Make targets
@@ -110,8 +110,16 @@ test-unit: ## Run frontend typecheck and Node unit tests
 	npm --prefix frontend/web run check
 	npm --prefix frontend/web run test:unit
 
-test-e2e: build-web ## Run all Playwright E2E suites sequentially on port $(ROUTRIX_E2E_PORT)
+# The suites share a port and target/release/server, so they never run side by side here.
+test-e2e: ## Run all Playwright E2E suites sequentially on port $(ROUTRIX_E2E_PORT)
+	$(MAKE) test-e2e-fixture
+	$(MAKE) test-e2e-production
+
+# Each suite builds the dashboard itself, so these need no build-web.
+test-e2e-fixture: ## Run the Playwright suite against the fixture server
 	npm --prefix frontend/web run test:e2e
+
+test-e2e-production: ## Run the production-auth and dashboard Playwright suites
 	npm --prefix frontend/web run test:e2e:production-auth
 	npm --prefix frontend/web run test:e2e:dashboard
 
