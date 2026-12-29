@@ -31,8 +31,13 @@ env:
 
 jobs:
   rust:
+    name: rust (${{ matrix.variant }})
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [default, e2e-fixture]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94
@@ -40,11 +45,15 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
+          # Both variants build the same dependencies, so one of them saves.
           shared-key: test
-          save-if: ${{ github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --check
-      - run: cargo test --workspace --locked
-      - run: cargo test --workspace --features server/e2e-fixture --locked
+          save-if: ${{ matrix.variant == 'default' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main') }}
+      - if: matrix.variant == 'default'
+        run: cargo fmt --check
+      - if: matrix.variant == 'default'
+        run: cargo test --workspace --locked
+      - if: matrix.variant == 'e2e-fixture'
+        run: cargo test --workspace --features server/e2e-fixture --locked
 
   supply-chain:
     if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/development') }}

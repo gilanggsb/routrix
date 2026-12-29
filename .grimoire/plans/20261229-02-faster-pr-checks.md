@@ -34,13 +34,14 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`._
 - Verify: parse YAML lolos; cek tiap kondisi `if`/`save-if` untuk event PR, push `development`, gate `main`, dan schedule.
 - Loaded: references/code-rules.md (earlier for T2+); skills: none
 
-### [ ] T2. Pecah `rust` jadi dua job paralel
+### [x] T2. Pecah `rust` jadi dua job paralel
 
 - Waits on: T1
 - Read first: `references/code-rules.md`
 - Files: `.github/workflows/ci.yml` (edit)
 - Matrix `default` dan `e2e-fixture`, `fail-fast: false`. `cargo fmt --check` dan simpan cache hanya di `default`.
 - Verify: parse YAML lolos; kedua perintah `cargo test` yang lama masih ada persis sama.
+- Loaded: references/code-rules.md (earlier for T2+); skills: none
 
 ### [ ] T3. Pecah `e2e` jadi dua job paralel
 
