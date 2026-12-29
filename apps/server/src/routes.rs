@@ -30,6 +30,11 @@ pub const PROVIDER_BY_ID: &str = "/api/providers/{id}";
 pub const PROVIDER_MODELS_BY_ID: &str = "/api/providers/{id}/models";
 pub const PROVIDERS_VALIDATE: &str = "/api/providers/validate";
 
+pub const PROVIDER_PREFIX_BY_ID: &str = "/api/provider-prefix/{id}";
+
+pub const PROVIDER_ENV: &str = "/api/provider-env";
+pub const PROVIDER_ENV_BY_NAME: &str = "/api/provider-env/{name}";
+
 pub const PROVIDER_NODES: &str = "/api/provider-nodes";
 pub const PROVIDER_NODE_BY_ID: &str = "/api/provider-nodes/{id}";
 pub const PROVIDER_NODES_VALIDATE: &str = "/api/provider-nodes/validate";

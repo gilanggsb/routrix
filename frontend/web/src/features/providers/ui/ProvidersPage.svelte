@@ -9,6 +9,9 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { resolveProviderModelPrefix } from '../logic/providers';
   import { ProvidersState } from '../state/providers-state.svelte';
+  import EnvironmentView from './EnvironmentView.svelte';
+  import EnvVarForm from './EnvVarForm.svelte';
+  import ProviderPicker from './ProviderPicker.svelte';
   import ProviderConnectionForm from './ProviderConnectionForm.svelte';
   import ProviderDetailView from './ProviderDetailView.svelte';
   import ProviderNodeForm from './ProviderNodeForm.svelte';
@@ -16,7 +19,17 @@
   import ReauthPasswordField from './ReauthPasswordField.svelte';
   import './ProvidersPage.css';
 
+  const TABS = [
+    { id: 'providers', label: 'Providers' },
+    { id: 'nodes', label: 'Nodes' },
+    { id: 'environment', label: 'Environment' }
+  ];
+
   const providersState = new ProvidersState();
+
+  let activeTab = $derived(
+    TABS.find((tab) => tab.id === page.url.searchParams.get('tab'))?.id ?? 'providers'
+  );
 
   let selectedProviderId = $derived(page.url.searchParams.get('provider'));
   let selectedCard = $derived(providersState.findCard(selectedProviderId));
@@ -71,6 +84,12 @@
     void providersState.loadAll();
   });
 
+  // The refusal belongs to the tab it happened on.
+  $effect(() => {
+    void activeTab;
+    providersState.envInUseMsg = '';
+  });
+
   // Cleared on submit and cancel.
   let deletePassword = $state('');
 
@@ -86,8 +105,48 @@
     await providersState.confirmNodeDelete(password);
   }
 
+  // Cleared on submit and cancel.
+  let envDeletePassword = $state('');
+
+  function cancelEnvDelete() {
+    envDeletePassword = '';
+    providersState.cancelEnvDelete();
+  }
+
+  async function submitEnvDelete(event: SubmitEvent) {
+    event.preventDefault();
+    const password = envDeletePassword;
+    envDeletePassword = '';
+    await providersState.confirmEnvDelete(password);
+  }
+
+  function switchTab(tab: string) {
+    const url = tab === 'providers' ? APP_ROUTES.providers : `${APP_ROUTES.providers}?tab=${tab}`;
+    void goto(url, { reset: false });
+  }
+
+  function handleTabKeydown(event: KeyboardEvent) {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const index = TABS.findIndex((tab) => tab.id === activeTab);
+    const next = TABS[(index + step + TABS.length) % TABS.length].id;
+    document.getElementById(`providers-tab-${next}`)?.focus();
+    switchTab(next);
+  }
+
   function openProvider(id: string) {
     void goto(`${APP_ROUTES.providers}?provider=${encodeURIComponent(id)}`);
+  }
+
+  function prefixFor(providerId: string): string {
+    const card = providersState.findCard(providerId);
+    return card ? resolveProviderModelPrefix(card) : providerId;
+  }
+
+  function changePrefix(providerId: string) {
+    providersState.closeConnectionModal();
+    openProvider(providerId);
   }
 
   function backToGrid() {
@@ -111,7 +170,9 @@
         prefix={selectedPrefix}
         modelRows={selectedModelRows}
         ui={providersState.ui}
-        onback={backToGrid}
+        testResults={providersState.testResults}
+        lastTest={providersState.providerTestFor(selectedCard)}
+        ontoggleProvider={(c, next) => void providersState.toggleProviderActive(c, next)}
         onaddConnection={() => providersState.openAddConnectionModal(selectedCard)}
         oneditConnection={providersState.openEditConnectionModal}
         ondeleteConnection={(id) =>
@@ -119,8 +180,6 @@
             id,
             selectedCard.connections.find((conn) => conn.id === id)?.name
           )}
-        ondeleteSelectedConnections={(ids) =>
-          void providersState.deleteSelectedConnections(selectedCard.id, ids)}
         onreorderConnection={(id, dir) =>
           void providersState.reorderConnection(selectedCard.id, selectedCard.connections, id, dir)}
         ontestConnection={(id) =>
@@ -138,9 +197,14 @@
           })}
         onaddModel={(modelInput) => providersState.addModel(selectedPrefix, modelInput, selectedModelRows)}
         ondeleteModel={(aliasKey) => void providersState.deleteModel(aliasKey)}
-        onimportModels={(connId) =>
-          void providersState.importModels(selectedCard.id, connId, selectedPrefix, selectedModelRows)}
+        modelMeta={providersState.modelMeta}
+        onfetchModels={(connId) =>
+          providersState.fetchImportable(selectedCard.id, connId, selectedPrefix, selectedModelRows)}
+        onimportModels={(items) => providersState.importModels(selectedCard.id, items)}
         ontestModel={providersState.testModel}
+        onprobeModel={providersState.probeModel}
+        onrefreshModels={providersState.refreshModels}
+        onsavePrefix={(prefix) => providersState.savePrefix(selectedCard.id, prefix)}
       />
       </div>
     {:else}
@@ -151,42 +215,114 @@
       </section>
     {/if}
   {:else}
-    <div id="provider-connections-target" class:provider-target-highlight={highlightedTarget === 'provider-connections-target'}>
-    <ProvidersCatalogView
-      catalog={providersState.catalog}
-      loading={providersState.loading}
-      ui={providersState.ui}
-      showAllApiKey={providersState.showAllApiKey}
-      onopenProvider={openProvider}
-      onaddConnection={() => providersState.openAddConnectionModal(null)}
-      onaddNode={providersState.openAddNodeModal}
-      ontoggleProvider={(c, next) => void providersState.toggleProviderActive(c, next)}
-      ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
-    />
+    <div class="providers-tabs" role="tablist" aria-label="Providers page sections">
+      {#each TABS as tab (tab.id)}
+        <Button
+          role="tab"
+          id={`providers-tab-${tab.id}`}
+          aria-controls="providers-tabpanel"
+          aria-selected={activeTab === tab.id}
+          tabindex={activeTab === tab.id ? 0 : -1}
+          onkeydown={handleTabKeydown}
+          class={activeTab === tab.id ? 'providers-tab-btn active' : 'providers-tab-btn'}
+          onclick={() => switchTab(tab.id)}
+        >
+          {tab.label}
+        </Button>
+      {/each}
+    </div>
+
+    <div
+      class="providers-tabpanel"
+      id="providers-tabpanel"
+      role="tabpanel"
+      aria-labelledby={`providers-tab-${activeTab}`}
+    >
+      {#if activeTab === 'environment'}
+        <EnvironmentView
+          vars={providersState.envVars}
+          loading={providersState.envLoading}
+          loadError={providersState.envLoadError}
+          inUseMsg={providersState.envInUseMsg}
+          ui={providersState.ui}
+          onload={() => void providersState.loadEnvVars()}
+          onadd={() => providersState.openEnvForm(null)}
+          onedit={providersState.openEnvForm}
+          ondelete={(name) => void providersState.deleteEnvVar(name)}
+        />
+      {:else}
+      <div id="provider-connections-target" class:provider-target-highlight={highlightedTarget === 'provider-connections-target'}>
+      <ProvidersCatalogView
+        nodesOnly={activeTab === 'nodes'}
+        catalog={providersState.catalog}
+        loading={providersState.loading}
+        testResults={providersState.testResults}
+        modelCount={(card) => providersState.modelRowsFor(card).length}
+        showAllApiKey={providersState.showAllApiKey}
+        onopenProvider={openProvider}
+        onaddConnection={(card) => providersState.openAddConnectionModal(card)}
+        onaddNode={providersState.openAddNodeModal}
+        ontoggleShowAllApiKey={providersState.toggleShowAllApiKey}
+      />
+      </div>
+      {/if}
     </div>
   {/if}
 
   <ModalDialog
+    placement="drawer"
     open={providersState.showConnectionModal}
-    title={providersState.editingConn
-      ? `Edit Connection (${providersState.editingConn.name})`
-      : 'Add Provider Connection'}
+    title={providersState.editingConn ? 'Edit connection' : 'Add connection'}
+    subtitle={providersState.editingConn
+      ? (providersState.findCard(providersState.editingConn.provider)?.name ??
+        providersState.editingConn.provider)
+      : ''}
     onclose={providersState.closeConnectionModal}
     closeDisabled={providersState.connectionSaving}
   >
-    <ProviderConnectionForm
-      editing={providersState.editingConn}
-      defaultProvider={providersState.connectionDefaultProvider}
-      defaultBaseUrl={providersState.connectionDefaultBaseUrl}
-      providerOptions={providersState.providerFormOptions}
-      saving={providersState.connectionSaving}
-      errorMsg={providersState.ui.errorMsg}
-      onsubmitConnection={providersState.saveConnection}
-      oncancel={providersState.closeConnectionModal}
-    />
+    {#if !providersState.editingConn}
+      <ol class="drawer-steps">
+        <li aria-current={providersState.connectionStep === 'pick' ? 'step' : undefined}>1 Provider</li>
+        <li aria-current={providersState.connectionStep === 'details' ? 'step' : undefined}>2 Details</li>
+      </ol>
+    {/if}
+    {#if providersState.connectionStep === 'pick'}
+      <ProviderPicker
+        cards={providersState.allCards}
+        onpick={providersState.pickConnectionProvider}
+        onaddNode={(type) => {
+          providersState.closeConnectionModal();
+          providersState.openAddNodeModal(type);
+        }}
+      />
+    {/if}
+    <!-- Stays mounted behind the provider step, so Back and Change keep the typed input. -->
+    {#if providersState.connectionStep === 'details' || providersState.connectionDefaultProvider}
+      <div class="drawer-form-host" hidden={providersState.connectionStep === 'pick'}>
+      <ProviderConnectionForm
+        editing={providersState.editingConn}
+        defaultProvider={providersState.connectionDefaultProvider}
+        defaultBaseUrl={providersState.connectionDefaultBaseUrl}
+        providerOptions={providersState.providerFormOptions}
+        pickedCard={providersState.findCard(providersState.connectionDefaultProvider ?? null)}
+        saving={providersState.connectionSaving}
+        errorMsg={providersState.envForm ? '' : providersState.ui.errorMsg}
+        envVars={providersState.envVars}
+        envLoading={providersState.envLoading}
+        envLoadError={providersState.envLoadError}
+        oncreateVariable={() => providersState.openEnvForm(null)}
+        onback={providersState.backToProviderPick}
+        onsubmitConnection={providersState.saveConnection}
+        oncancel={providersState.closeConnectionModal}
+        {prefixFor}
+        onchangePrefix={changePrefix}
+      />
+      </div>
+    {/if}
   </ModalDialog>
 
   <ModalDialog
+    placement="drawer"
     open={providersState.showNodeModal}
     title={providersState.editingNode ? `Edit Node (${providersState.editingNode.name})` : 'Add Provider Node'}
     onclose={providersState.closeNodeModal}
@@ -200,6 +336,55 @@
       onsubmitNode={providersState.saveNode}
       oncancel={providersState.closeNodeModal}
     />
+  </ModalDialog>
+
+  <ModalDialog
+    open={providersState.envForm !== null}
+    title={providersState.envForm?.name
+      ? `Set new value (${providersState.envForm.name})`
+      : 'Add variable'}
+    onclose={providersState.closeEnvForm}
+    closeDisabled={providersState.envSaving}
+  >
+    {#if providersState.envForm}
+      <EnvVarForm
+        editingName={providersState.envForm.name}
+        saving={providersState.envSaving}
+        errorMsg={providersState.ui.errorMsg}
+        onsubmitVar={providersState.saveEnvVar}
+        oncancel={providersState.closeEnvForm}
+      />
+    {/if}
+  </ModalDialog>
+
+  <ModalDialog
+    open={providersState.envDelete !== null}
+    title={`Delete ${providersState.envDelete?.name ?? 'variable'}`}
+    onclose={cancelEnvDelete}
+    closeDisabled={providersState.envDeleting}
+  >
+    {#if providersState.envDelete}
+      <form class="rx-form-grid" onsubmit={submitEnvDelete}>
+        <div class="span-all">
+          <ReauthPasswordField
+            bind:value={envDeletePassword}
+            reason={providersState.envDelete.step.reason}
+            error={providersState.envDelete.step.error}
+            disabled={providersState.envDeleting}
+          />
+        </div>
+        <div class="rx-actions rx-modal-actions span-all">
+          <div class="rx-modal-actions-right">
+            <Button variant="secondary" disabled={providersState.envDeleting} onclick={cancelEnvDelete}>
+              Cancel
+            </Button>
+            <Button variant="danger" type="submit" loading={providersState.envDeleting}>
+              Delete variable
+            </Button>
+          </div>
+        </div>
+      </form>
+    {/if}
   </ModalDialog>
 
   <ModalDialog

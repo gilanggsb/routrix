@@ -60,6 +60,8 @@ pub struct ExecutionCandidate {
     pub api_key: Option<String>,
     pub format: FormatLabel,
     pub proxy: Option<ProxyEndpointConfig>,
+    /// The connection's `data.headers`, references unresolved.
+    pub headers: serde_json::Value,
 }
 
 impl ExecutionCandidate {

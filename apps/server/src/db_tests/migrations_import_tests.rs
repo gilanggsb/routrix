@@ -54,6 +54,7 @@ async fn fresh_open_migrate_creates_restrictive_modes_and_v2_tables() {
             "privacyHeuristicPrefixes",
             "privacyNerPartialDaily",
             "providerConnections",
+            "providerEnvVars",
             "providerNodes",
             "proxyPools",
             "requestDetails",

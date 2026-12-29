@@ -5,6 +5,7 @@ import {
   type ProviderConnection,
   type ProviderNode
 } from '../../../lib/api-client.ts';
+import type { ModelMetaMap } from '../logic/providers-pure.ts';
 import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes.ts';
 
 export interface ProviderConnectionPayload {
@@ -49,7 +50,7 @@ export async function fetchProvidersAndNodes(): Promise<{
  * Options for a write that the server may gate with the dashboard password. A wrong password
  * answers 401, which must not sign the user out.
  */
-function reauthOptions(reauthPassword: string) {
+export function reauthOptions(reauthPassword: string) {
   return reauthPassword
     ? {
         extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
@@ -70,7 +71,8 @@ export async function saveProviderConnection(
       )
     : apiRequest<{ connection: ProviderConnection }>(API_ROUTES.providers, {
         method: 'POST',
-        body: payload
+        body: payload,
+        ...reauthOptions(reauthPassword)
       });
 }
 
@@ -123,14 +125,19 @@ export async function validateProviderConnection(
   });
 }
 
-export async function validateConnectionDraft(payload: {
-  connectionId?: string;
-  baseUrl?: string;
-  apiKey?: string;
-}): Promise<ApiCallResult<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>> {
+export async function validateConnectionDraft(
+  payload: {
+    connectionId?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    headers?: { name: string; value: string }[];
+  },
+  reauthPassword = ''
+): Promise<ApiCallResult<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>> {
   return apiRequest<{ valid: boolean; status: number; fallback?: 'models' | null; baseStatus?: number | null }>(API_ROUTES.providersValidate, {
     method: 'POST',
-    body: payload
+    body: payload,
+    ...reauthOptions(reauthPassword)
   });
 }
 
@@ -146,14 +153,21 @@ export async function validateProviderNode(
 export async function fetchProviderModelCatalog(): Promise<{
   aliases: Record<string, string>;
   models: string[];
+  meta: ModelMetaMap;
+  prefixes: Record<string, string>;
   error: string;
 }> {
-  const res = await apiRequest<{ aliases: Record<string, string>; models: string[] }>(
-    API_ROUTES.models
-  );
+  const res = await apiRequest<{
+    aliases: Record<string, string>;
+    models: string[];
+    modelMeta?: ModelMetaMap;
+    providerPrefixes?: Record<string, string>;
+  }>(API_ROUTES.models);
   return {
     aliases: res.ok && res.data.aliases ? res.data.aliases : {},
     models: res.ok && Array.isArray(res.data.models) ? res.data.models : [],
+    meta: (res.ok && res.data.modelMeta) || {},
+    prefixes: (res.ok && res.data.providerPrefixes) || {},
     error: res.ok ? '' : formatApiError(res)
   };
 }
@@ -165,12 +179,23 @@ export async function fetchProviderUpstreamModels(
 }
 
 export async function saveProviderModel(
-  fullModel: string
+  fullModel: string,
+  capabilities?: string[]
 ): Promise<ApiCallResult<{ alias: string; model: string }>> {
   return apiRequest<{ alias: string; model: string }>(API_ROUTES.models, {
     method: 'PUT',
-    body: { alias: fullModel, model: fullModel }
+    body: { alias: fullModel, model: fullModel, ...(capabilities ? { capabilities } : {}) }
   });
+}
+
+export async function saveProviderPrefix(
+  providerId: string,
+  prefix: string
+): Promise<ApiCallResult<{ provider: string; prefix: string }>> {
+  return apiRequest<{ provider: string; prefix: string }>(
+    API_ROUTES.providerPrefixById(providerId),
+    { method: 'PUT', body: { prefix } }
+  );
 }
 
 export async function deleteProviderModel(aliasKey: string): Promise<ApiCallResult<unknown>> {
@@ -185,6 +210,8 @@ export async function testProviderModel(
 ): Promise<ApiCallResult<Record<string, unknown>>> {
   return apiRequest<Record<string, unknown>>(API_ROUTES.dashboardChatCompletions, {
     method: 'POST',
+    // The server keeps the outcome as the model's last test.
+    extraHeaders: { 'x-routrix-model-test': '1' },
     body: {
       model: fullModel,
       messages: [{ role: 'user', content: 'ping' }],

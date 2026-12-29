@@ -1,6 +1,7 @@
 pub(crate) mod candidate_repo;
 pub(crate) mod combo_handlers;
 pub(crate) mod handlers;
+pub(crate) mod meta;
 pub(crate) mod repo;
 
 pub(crate) use combo_handlers::{

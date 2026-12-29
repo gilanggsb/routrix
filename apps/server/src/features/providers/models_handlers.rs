@@ -9,7 +9,10 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    features::proxy_pools::resolve_candidate_proxy,
+    features::{
+        models::meta::{capabilities_from_id, capabilities_from_metadata, family_from_id},
+        proxy_pools::resolve_candidate_proxy,
+    },
     outbound::{OutboundProxyConfig, OutboundRequest},
     shared::{
         db_core::{ProviderNodeRecord, default_provider_base_url},
@@ -20,6 +23,8 @@ use crate::{
     },
     translate::FormatLabel,
 };
+
+use super::custom_headers::resolve_headers;
 
 pub(crate) async fn providers_models_get_id_route(
     State(state): State<ProductionState>,
@@ -57,6 +62,10 @@ async fn import_provider_models(state: &ProductionState, id: &str) -> Result<Res
         .await
         .map_err(map_outbound_error)?;
 
+    let custom = match resolve_headers(&db, keys.as_ref(), &conn.data["headers"]).await {
+        Ok(custom) => custom,
+        Err(error) => return Ok(error.into_response()),
+    };
     let req = build_models_request(
         state,
         &models_url,
@@ -64,7 +73,8 @@ async fn import_provider_models(state: &ProductionState, id: &str) -> Result<Res
         extract_connection_api_key(data_obj),
         resolve_candidate_proxy(data_obj, &active_pools),
     )
-    .await?;
+    .await?
+    .with_custom_headers(custom.headers);
 
     let response = state
         .outbound
@@ -233,7 +243,13 @@ fn extract_models(payload: &Value) -> Vec<Value> {
             continue;
         };
         if seen.insert(id.to_ascii_lowercase()) {
-            models.push(json!({ "id": id }));
+            let capabilities =
+                capabilities_from_metadata(item).unwrap_or_else(|| capabilities_from_id(id));
+            models.push(json!({
+                "id": id,
+                "capabilities": capabilities,
+                "family": family_from_id(id),
+            }));
         }
     }
     models

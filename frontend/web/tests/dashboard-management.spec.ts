@@ -132,52 +132,72 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.locator('[data-provider-card="glm"]')).toHaveCount(0);
   await showAllBtn.click();
   await expect(page.locator('[data-provider-card="glm"]')).toBeVisible();
+  await expect(page.locator('[data-provider-card="openai-compatible"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add OpenAI Compatible' })).toBeVisible();
   await expect(showAllBtn).toHaveCount(0);
 
   const providerSecret = 'sk-e2e-upstream-provider-secret';
+  // A tile opens the add drawer on the details step, and Change keeps the typed input.
   await page.locator('[data-provider-card="openai"]').click();
-  await expect(page).toHaveURL(/\/dashboard\/providers\?provider=openai$/);
-  await page.getByRole('button', { name: 'Add Connection' }).first().click();
+  await expect(page.locator('#conn-prefix')).toHaveValue('openai/');
+  await page.locator('#conn-name').fill('Typed first');
+  await page.getByRole('dialog').getByRole('button', { name: 'Change', exact: true }).click();
+  await expect(page.locator('[data-provider-pick="openai-compatible"]')).toHaveCount(0);
+  await page.locator('[data-provider-pick="openai"]').click();
+  await expect(page.locator('#conn-name')).toHaveValue('Typed first');
+  await page.getByRole('dialog').getByRole('button', { name: 'Close modal' }).click();
+  await page.goto('/dashboard/providers?provider=openai');
+  await page.getByRole('button', { name: 'Add connection' }).first().click();
 
-  // Verify modal layout: no manual ID input, aligned Proxy/API key inputs, bounded Provider select, and Test Connection button.
+  // Verify drawer layout: no manual ID input, picked provider, folded Advanced fields, and test button.
   await expect(page.locator('#conn-id')).toHaveCount(0);
-  const modalBox = await page.locator('.rx-modal').boundingBox();
-  const selectBox = await page.locator('#conn-provider').boundingBox();
+  const drawer = page.locator('.rx-modal');
+  await expect(drawer.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
+  await expect(page.locator('#conn-base-url')).toBeHidden();
+  await drawer.getByText('Advanced', { exact: true }).click();
+  // The drawer slides in, so wait until it rests against the right edge.
+  await expect.poll(async () => {
+    const box = await drawer.boundingBox();
+    return box!.x + box!.width;
+  }).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const modalBox = await drawer.boundingBox();
   const proxyBox = await page.locator('#conn-proxy-url').boundingBox();
   const apiKeyBox = await page.locator('#conn-api-key').boundingBox();
-  expect(modalBox && selectBox).toBeTruthy();
-  expect(selectBox!.x + selectBox!.width).toBeLessThanOrEqual(modalBox!.x + modalBox!.width + 1);
-  expect(proxyBox && apiKeyBox).toBeTruthy();
-  expect(Math.abs(proxyBox!.y - apiKeyBox!.y)).toBeLessThanOrEqual(2);
-  expect(Math.abs(proxyBox!.height - apiKeyBox!.height)).toBeLessThanOrEqual(2);
-
+  for (const box of [proxyBox, apiKeyBox]) {
+    expect(box!.x).toBeGreaterThanOrEqual(modalBox!.x);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(modalBox!.x + modalBox!.width);
+  }
   await page.locator('#conn-name').fill('UI OpenAI');
   await page.locator('#conn-base-url').fill('http://127.0.0.1:8080/v1');
-  const testBtnBox = await page.getByRole('button', { name: 'Test Connection' }).boundingBox();
-  const createBtnBox = await page.getByRole('button', { name: 'Create Connection' }).boundingBox();
-  expect(testBtnBox && createBtnBox).toBeTruthy();
-  expect(Math.abs(testBtnBox!.y - createBtnBox!.y)).toBeLessThanOrEqual(2);
+  // Creating a variable stacks its dialog on the drawer and keeps the draft. Escape closes the top one only.
+  await drawer.getByRole('button', { name: 'Create variable' }).click();
+  const envDialog = page.getByRole('dialog', { name: 'Add variable' });
+  await expect(envDialog.locator('#env-name')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(envDialog).toHaveCount(0);
+  await expect(page.locator('#conn-name')).toHaveValue('UI OpenAI');
+  await expect(drawer.getByRole('button', { name: 'Create variable' })).toBeFocused();
 
-  await page.getByRole('button', { name: 'Test Connection' }).click();
+  await page.getByRole('button', { name: 'Run test' }).click();
   await expect(page.locator('.rx-modal').getByRole('alert')).toContainText(/Request rejected \(400\)/i);
 
   await page.locator('#conn-base-url').fill('https://93.184.216.34/v1');
   await page.locator('#conn-api-key').fill(providerSecret);
-  await page.getByRole('button', { name: 'Create Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add connection' }).click();
   const connRow = page.locator('.conn-row', { hasText: 'UI OpenAI' });
   await expect(connRow).toBeVisible();
   await expect(connRow).not.toContainText(/conn-[0-9a-f]{8}-/i);
-  await expect(connRow).toContainText('apiKey: [REDACTED]');
-  await expect(page.getByLabel('Select All')).toBeVisible();
+  await expect(connRow).not.toContainText('apiKey');
+  await expect(page.getByLabel('Select All')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
   // Partial edit of existing connection without re-entering apiKey preserves redacted secret.
-  await connRow.getByRole('button', { name: 'Edit' }).click();
+  await connRow.getByRole('button', { name: 'More actions for UI OpenAI' }).click();
+  await connRow.getByRole('menuitem', { name: 'Edit' }).click();
   await page.locator('#conn-name').fill('UI OpenAI Updated');
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   const updatedConnRow = page.locator('.conn-row', { hasText: 'UI OpenAI Updated' });
   await expect(updatedConnRow).toContainText('UI OpenAI Updated');
-  await expect(updatedConnRow).toContainText('apiKey: [REDACTED]');
   await expect(updatedConnRow.getByRole('button', { name: 'Test' })).toBeVisible();
   await expect(page.locator('body')).not.toContainText(providerSecret);
 
@@ -185,10 +205,11 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   const movedBaseUrl = 'https://93.184.216.35/v1';
   const dialog = page.getByRole('dialog');
   const reauthField = dialog.getByLabel('Dashboard Password');
-  await updatedConnRow.getByRole('button', { name: 'Edit' }).click();
+  await updatedConnRow.getByRole('button', { name: 'More actions for UI OpenAI Updated' }).click();
+  await updatedConnRow.getByRole('menuitem', { name: 'Edit' }).click();
   await page.locator('#conn-base-url').fill(movedBaseUrl);
   await expect(reauthField).toHaveCount(0);
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(reauthField).toBeFocused();
   await expect(reauthField).toHaveAttribute('autocomplete', 'current-password');
   await expect(reauthField).toHaveAccessibleDescription(/saved API key to a new address/);
@@ -201,23 +222,24 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize({ width: 1440, height: 900 });
   await reauthField.fill('wrong-password');
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByRole('alert')).toContainText('password was not accepted');
   await expect(page.locator('#conn-base-url')).toHaveValue(movedBaseUrl);
   await expect(reauthField).toHaveValue('');
   await expect(reauthField).toBeFocused();
   await reauthField.fill(password);
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
-  await updatedConnRow.getByRole('button', { name: 'Edit' }).click();
+  await updatedConnRow.getByRole('button', { name: 'More actions for UI OpenAI Updated' }).click();
+  await updatedConnRow.getByRole('menuitem', { name: 'Edit' }).click();
   await expect(page.locator('#conn-base-url')).toHaveValue(movedBaseUrl);
   await expect(reauthField).toHaveCount(0);
 
   // A save error shows inside the form, keeps the input, and is gone after Cancel.
   await page.locator('#conn-base-url').fill('https://missing.invalid/v1');
   await page.locator('#conn-api-key').fill('typed-before-error');
-  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByRole('alert')).toContainText('Could not find this host');
   await expect(page.getByRole('alert')).toHaveCount(1);
   await expect(page.locator('#conn-base-url')).toHaveValue('https://missing.invalid/v1');
@@ -225,17 +247,20 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
 
-  // Available Models card: manual Add + Delete model under provider prefix and Import button availability.
-  await expect(page.getByRole('button', { name: 'Import from /models' })).toBeEnabled();
+  // Models panel: manual add and remove under the provider prefix, and Import availability.
+  await expect(page.getByRole('button', { name: 'Import', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Add ID' }).click();
   await page.locator('#provider-model-input').fill('gpt-4o-mini');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'Add model' }).click();
   const addedModelRow = page.locator('[data-model-row="openai/gpt-4o-mini"]');
-  await expect(addedModelRow).toBeVisible();
+  await expect(addedModelRow).toContainText('Not tested');
+  await expect(addedModelRow.getByTitle('Vision')).toBeVisible();
   await addedModelRow.getByRole('button', { name: 'Remove gpt-4o-mini' }).click();
   await expect(addedModelRow).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Back to Providers' }).click();
-  await expect(page.locator('[data-provider-card="openai"]')).toContainText('1 Connected');
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: /Providers/ }).click();
+  await expect(page.locator('[data-provider-card="openai"]')).toContainText('1 connection');
+  await expect(page.locator('[data-provider-card="openai"] .provider-row-status')).toHaveText('Not tested');
 
   await page.getByRole('button', { name: 'Add OpenAI Compatible' }).click();
   await expect(page.locator('#node-id')).toHaveCount(0);
@@ -246,11 +271,23 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   const nodeCard = page.locator('[data-provider-card^="openai-compatible-chat-"]', { hasText: 'UI Node' });
   await expect(nodeCard).toBeVisible();
   await nodeCard.click();
-  await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Test Node' })).toBeVisible();
-  await expect(page.getByText('prefix: uinode')).toBeVisible();
+  // A custom node uses the same detail layout as a built-in provider.
+  await expect(page.getByRole('heading', { name: 'UI Node' })).toBeVisible();
+  await expect(page.locator('.detail-subtitle')).toHaveText('OpenAI compatible · Chat');
+  await expect(page.locator('.detail-url')).toHaveAttribute('title', 'https://93.184.216.34/v1');
+  await expect(page.getByRole('button', { name: 'Copy base URL' })).toBeVisible();
+  await expect(page.locator('.detail-last-test')).toHaveText('Not tested');
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator('.detail-hero').getByRole('button', { name: 'Test node' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'OpenAI Compatible Details' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Models' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Model prefix uinode/, edit' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions for UI Node' }).click();
+  await page.getByRole('menuitem', { name: 'Edit node' }).click();
   await page.locator('#node-base-url').fill('https://missing.invalid/v1');
   await page.getByRole('button', { name: 'Save Node' }).click();
   await expect(dialog.getByRole('alert')).toContainText('Could not find this host');
@@ -268,14 +305,15 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
         : { status: 401, json: { error: 'unauthorized' } }
     );
   });
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions for UI Node' }).click();
+  await page.getByRole('menuitem', { name: 'Delete node' }).click();
   await expect(reauthField).toBeFocused();
   await reauthField.fill('wrong-password');
   await dialog.getByRole('button', { name: 'Delete Node' }).click();
   await expect(dialog.getByRole('alert')).toContainText('password was not accepted');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText('prefix: uinode')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Model prefix uinode/, edit' })).toBeVisible();
   await page.unroute('**/api/provider-nodes/*');
 
   // API Keys: endpoint card, generated key modal (shown once), restrict access picker modal, toggle, and delete.
@@ -635,7 +673,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await importedNodeCard.click();
   const importedConnRow = page.locator('[data-connection-id="conn-9router-weize"]');
   await expect(importedConnRow).toBeVisible();
-  await expect(importedConnRow).toContainText('[REDACTED]');
+  await expect(importedConnRow).not.toContainText('apiKey');
   await expect(page.locator('body')).not.toContainText(nineRouterSecret);
 
   await page.goto('/dashboard/models');

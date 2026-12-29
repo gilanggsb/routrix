@@ -1,4 +1,4 @@
-import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
+import type { ProviderConnection, ProviderNode, StoredTest } from '../../../lib/api-client';
 import type { ProviderConnectionPayload, ProviderNodePayload } from '../services/providers-api';
 import {
   BUILTIN_PROVIDER_DEFS,
@@ -18,6 +18,18 @@ export interface ConnectionDraft {
   apiKey: string;
   priority: number;
   isActive: boolean;
+  headers: HeaderRow[];
+}
+
+/** A custom upstream header. The value may refer to a variable as `{{NAME}}`. */
+export interface ConnectionHeader {
+  name: string;
+  value: string;
+}
+
+/** One row of the headers editor. `secret` rows pick a variable instead of typing a value. */
+export interface HeaderRow extends ConnectionHeader {
+  secret: boolean;
 }
 
 export interface NodeDraft {
@@ -91,7 +103,8 @@ export function connectionDraftFromModel(
       proxyUrl: '',
       apiKey: '',
       priority: 1,
-      isActive: true
+      isActive: true,
+      headers: []
     };
   }
   return {
@@ -103,29 +116,97 @@ export function connectionDraftFromModel(
     proxyUrl: typeof editing.data.proxyUrl === 'string' ? editing.data.proxyUrl : '',
     apiKey: '',
     priority: editing.priority,
-    isActive: editing.isActive
+    isActive: editing.isActive,
+    headers: storedHeaders(editing.data).map((header) => ({
+      ...header,
+      secret: /^\{\{[A-Z][A-Z0-9_]{0,63}\}\}$/.test(header.value)
+    }))
   };
 }
 
 /** Build validation payload for testing a connection draft in the modal before or after saving. */
 export function buildDraftConnectionValidationPayload(
   editing: ProviderConnection | null,
-  draft: Pick<ConnectionDraft, 'baseUrl'>,
+  draft: Pick<ConnectionDraft, 'baseUrl'> & { headers?: HeaderRow[] },
   secretApiKey: string
-): { connectionId?: string; baseUrl?: string; apiKey?: string } {
+): { connectionId?: string; baseUrl?: string; apiKey?: string; headers?: ConnectionHeader[] } {
   const secret = secretApiKey.trim();
   const baseUrl = draft.baseUrl.trim();
   const existingBaseUrl =
     editing && typeof editing.data.baseUrl === 'string' ? editing.data.baseUrl.trim() : '';
 
   if (editing && !secret && baseUrl === existingBaseUrl) {
-    return { connectionId: editing.id };
+    // Unchanged headers stay out, so the server uses the stored ones without a password.
+    const headers = draft.headers && buildHeaders(draft.headers);
+    const changed =
+      headers && JSON.stringify(headers) !== JSON.stringify(storedHeaders(editing.data));
+    return { connectionId: editing.id, ...(changed ? { headers } : {}) };
   }
+  const headers = buildHeaders(draft.headers ?? []);
 
   return {
     baseUrl,
-    ...(secret ? { apiKey: secret } : {})
+    ...(secret ? { apiKey: secret } : {}),
+    ...(headers.length ? { headers } : {})
   };
+}
+
+export const MAX_CONNECTION_HEADERS = 20;
+
+/** Headers that Routrix or the HTTP client sets itself. */
+const RESERVED_HEADER_NAMES = [
+  'authorization',
+  'x-api-key',
+  'anthropic-version',
+  'host',
+  'content-length',
+  'content-type',
+  'transfer-encoding'
+];
+
+/** True when the name looks like it carries a secret, so the value must be a variable. */
+export function isSensitiveHeaderName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return (
+    lower.startsWith('x-routrix-') || /token|secret|password|api-key|apikey|authorization|cookie/.test(lower)
+  );
+}
+
+export function hasHeaderRef(value: string): boolean {
+  return /\{\{[A-Z][A-Z0-9_]{0,63}\}\}/.test(value);
+}
+
+function storedHeaders(data: Record<string, unknown>): ConnectionHeader[] {
+  if (!Array.isArray(data.headers)) return [];
+  return data.headers
+    .filter((item) => typeof item?.name === 'string' && typeof item?.value === 'string')
+    .map(({ name, value }) => ({ name, value }));
+}
+
+/** The headers to send. Rows that are fully blank are dropped. */
+export function buildHeaders(rows: ReadonlyArray<HeaderRow>): ConnectionHeader[] {
+  return rows
+    .map(({ name, value }) => ({ name: name.trim(), value }))
+    .filter((header) => header.name || header.value);
+}
+
+/** The field error of one header row, or '' when the row is valid or still blank. */
+export function headerRowError(rows: ReadonlyArray<HeaderRow>, index: number): string {
+  const name = rows[index].name.trim();
+  const { value } = rows[index];
+  if (!name && !value) return '';
+  if (!name) return 'Enter a header name.';
+  const lower = name.toLowerCase();
+  if (RESERVED_HEADER_NAMES.includes(lower)) return `${name} is reserved and cannot be set.`;
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) return 'This is not a valid header name.';
+  if (rows.some((row, i) => i < index && row.name.trim().toLowerCase() === lower)) {
+    return `${name} is already in the list.`;
+  }
+  if (isSensitiveHeaderName(name) && !hasHeaderRef(value)) {
+    return 'This name looks sensitive. Pick a variable.';
+  }
+  if (!value) return rows[index].secret ? 'Pick a variable.' : 'Enter a value.';
+  return '';
 }
 
 /** Build trimmed API payload for provider connection create/update, passing captured secret explicitly. */
@@ -138,6 +219,8 @@ export function buildConnectionPayload(
   if (proxyUrl) data.proxyUrl = proxyUrl;
   const secret = secretApiKey.trim();
   if (secret) data.apiKey = secret;
+  const headers = buildHeaders(draft.headers);
+  if (headers.length) data.headers = headers;
 
   return {
     id: draft.id.trim(),
@@ -295,7 +378,8 @@ function sortProviderCards(cards: ReadonlyArray<ProviderCardItem>): ProviderCard
 /** Group provider connections and custom nodes into 9router-style Custom + Free Tier + API Key provider cards. */
 export function buildProviderCatalog(
   connections: ReadonlyArray<ProviderConnection>,
-  nodes: ReadonlyArray<ProviderNode>
+  nodes: ReadonlyArray<ProviderNode>,
+  prefixes: Readonly<Record<string, string>> = {}
 ): ProviderCatalog {
   const nodeIds = new Set(nodes.map((node) => node.id));
   const byProvider = new Map<string, ProviderConnection[]>();
@@ -352,7 +436,7 @@ export function buildProviderCatalog(
       iconId: def.iconId,
       color: def.color,
       priority: def.priority,
-      prefix: extractConnectionPrefix(providerConns),
+      prefix: prefixes[def.id] ?? extractConnectionPrefix(providerConns),
       defaultBaseUrl: def.defaultBaseUrl,
       node: null,
       connections: providerConns,
@@ -375,7 +459,7 @@ export function buildProviderCatalog(
       iconId: providerId,
       color: '',
       priority: 999,
-      prefix: extractConnectionPrefix(providerConns),
+      prefix: prefixes[providerId] ?? extractConnectionPrefix(providerConns),
       defaultBaseUrl: typeof firstUrl === 'string' ? firstUrl : 'https://api.openai.com/v1',
       node: null,
       connections: providerConns,
@@ -612,4 +696,276 @@ export function computeReorderedConnectionPriorities(
     }
   }
   return updates;
+}
+
+/** A typed variable name in the stored form: upper case, with _ for spaces and dashes. */
+export function normalizeEnvVarName(name: string): string {
+  return name.toUpperCase().replace(/[\s-]/g, '_');
+}
+
+/** The message for an invalid environment variable name, or '' when the name is valid. */
+export function envVarNameError(name: string): string {
+  if (!name) return 'Name is required.';
+  if (name.length > 64) return 'Name must be 64 characters or fewer.';
+  if (!/^[A-Z][A-Z0-9_]*$/.test(name)) {
+    return 'Use A-Z, 0-9 and _ only, and start with a letter.';
+  }
+  return '';
+}
+
+export type EnvViewState = 'loading' | 'error' | 'empty' | 'list';
+
+/** A loaded list stays on screen while it reloads or when a reload fails. */
+export function envViewState(loading: boolean, error: string, count: number): EnvViewState {
+  if (count > 0) return 'list';
+  if (loading) return 'loading';
+  return error ? 'error' : 'empty';
+}
+
+/** Why a variable cannot be deleted, with the names of the connections that use it. */
+export function envInUseMessage(name: string, usedBy: ReadonlyArray<{ name: string }>): string {
+  const users = usedBy.map((user) => user.name).join(', ') || 'a connection';
+  return `${name} is used by ${users}. Remove it there first.`;
+}
+
+/** The result of the last test of a connection or node. */
+export interface ConnectionTestResult {
+  ok: boolean;
+  message: string;
+  testedAt?: string;
+}
+
+export type ConnectionTestResults = Readonly<Record<string, ConnectionTestResult>>;
+
+export interface ConnectionStatus {
+  tone: 'ok' | 'err' | 'off' | 'idle';
+  text: string;
+  /** The full error of a failed test, for the tooltip. */
+  detail?: string;
+}
+
+/** The status dot of a connection row. A connection is healthy only after a test passed. */
+export function connectionStatus(isActive: boolean, result?: ConnectionTestResult): ConnectionStatus {
+  if (!isActive) return { tone: 'off', text: 'Paused' };
+  if (!result) return { tone: 'idle', text: 'Not tested' };
+  if (result.ok) return { tone: 'ok', text: 'Healthy' };
+  const code = /HTTP (\d{3})\)\.$/.exec(result.message);
+  return { tone: 'err', text: code ? `Failed · ${code[1]}` : 'Failed', detail: result.message };
+}
+
+/** A stored result in the form of a test run on this page. */
+export function storedTestResult(test: StoredTest): ConnectionTestResult {
+  // `connectionStatus` reads the code from the end of the message.
+  const message = test.ok ? '' : test.status ? `Check failed (HTTP ${test.status}).` : test.error;
+  return { ok: test.ok, message, testedAt: test.testedAt };
+}
+
+export function storedConnectionTests(
+  connections: ReadonlyArray<ProviderConnection>
+): Record<string, ConnectionTestResult> {
+  return Object.fromEntries(
+    connections.flatMap((conn) =>
+      conn.lastTest ? [[conn.id, storedTestResult(conn.lastTest)]] : []
+    )
+  );
+}
+
+/** The most recent stored test of the node or one of its connections. */
+export function latestStoredTest(
+  card: Pick<ProviderCardItem, 'node' | 'connections'>
+): ConnectionTestResult | undefined {
+  let latest: StoredTest | undefined;
+  for (const test of [card.node?.lastTest, ...card.connections.map((conn) => conn.lastTest)]) {
+    if (test && (!latest || Date.parse(test.testedAt) > Date.parse(latest.testedAt))) latest = test;
+  }
+  return latest && storedTestResult(latest);
+}
+
+function testAge(testedAt: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(testedAt)) / 60_000);
+  if (!(minutes >= 1)) return 'just now';
+  if (minutes < 60) return `${minutes} m ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
+}
+
+/** The "Last test" fact of the provider header. */
+export function providerLastTest(
+  result?: ConnectionTestResult,
+  now = Date.now()
+): ConnectionStatus {
+  const status = connectionStatus(true, result);
+  const text = status.tone === 'ok' ? 'Passed' : status.text;
+  const age = result?.testedAt ? ` · ${testAge(result.testedAt, now)}` : '';
+  return { ...status, text: text + age };
+}
+
+/** A base URL without its scheme, for a narrow cell. */
+export function displayBaseUrl(url: string): string {
+  return url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+}
+
+/** Short notes for a connection row: custom headers and proxy. */
+export function connectionMeta(data: Record<string, unknown>): string[] {
+  const notes: string[] = [];
+  const count = storedHeaders(data).length;
+  if (count) notes.push(`${count} header${count === 1 ? '' : 's'}`);
+  if (typeof data.proxyUrl === 'string' && data.proxyUrl.trim()) notes.push('Proxy');
+  return notes;
+}
+
+/** The badge of a provider list row. Null when nothing is wrong. */
+export function providerProblem(
+  card: Pick<ProviderCardItem, 'connections' | 'stats'>,
+  results: ConnectionTestResults
+): { tone: 'err' | 'warn'; text: string } | null {
+  if (card.stats.totalCount === 0) return { tone: 'warn', text: 'Setup needed' };
+  if (card.stats.allDisabled) return { tone: 'warn', text: 'Paused' };
+  const errors = card.connections.filter(
+    (conn) => conn.isActive && results[conn.id]?.ok === false
+  ).length;
+  return errors ? { tone: 'err', text: `${errors} error${errors === 1 ? '' : 's'}` } : null;
+}
+
+/** The status of a provider list row with no problem. */
+export function providerHealth(
+  card: Pick<ProviderCardItem, 'connections'>,
+  results: ConnectionTestResults
+): 'Healthy' | 'Not tested' {
+  const passed = card.connections.some((conn) => conn.isActive && results[conn.id]?.ok);
+  return passed ? 'Healthy' : 'Not tested';
+}
+
+/** The second line of a provider list row. */
+export function providerHostLabel(
+  card: Pick<ProviderCardItem, 'kind' | 'prefix' | 'defaultBaseUrl' | 'connections'>
+): string {
+  if (card.kind === 'custom' && card.prefix) return `node · ${card.prefix}/`;
+  const stored = card.connections[0]?.data.baseUrl;
+  const url = typeof stored === 'string' && stored ? stored : card.defaultBaseUrl;
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
+export interface ModelLastTest {
+  ok: boolean;
+  at: string;
+  error: string;
+}
+
+/** What the server keeps about one routed model ID. */
+export interface ModelMeta {
+  capabilities: string[];
+  family: string;
+  lastTest: ModelLastTest | null;
+}
+
+export type ModelMetaMap = Readonly<Record<string, ModelMeta>>;
+
+export const MODEL_CAPABILITIES = [
+  { id: 'chat', label: 'Chat' },
+  { id: 'reasoning', label: 'Reasoning' },
+  { id: 'vision', label: 'Vision' },
+  { id: 'audio', label: 'Audio' },
+  { id: 'embedding', label: 'Embedding' }
+] as const;
+
+/** Known capabilities in display order. A model with none is shown as Chat. */
+export function modelCapabilities(capabilities?: ReadonlyArray<string>) {
+  const known = MODEL_CAPABILITIES.filter((item) => capabilities?.includes(item.id));
+  return known.length ? known : [MODEL_CAPABILITIES[0]];
+}
+
+export interface ModelFilter {
+  query: string;
+  /** '' shows every family. */
+  family: string;
+  /** A row must have all of these. */
+  capabilities: ReadonlyArray<string>;
+}
+
+export function filterModelRows(
+  rows: ReadonlyArray<ProviderModelRow>,
+  meta: ModelMetaMap,
+  filter: ModelFilter
+): ProviderModelRow[] {
+  const needle = filter.query.trim().toLowerCase();
+  return rows.filter((row) => {
+    const item = meta[row.fullModel];
+    if (filter.family && (item?.family ?? 'Other') !== filter.family) return false;
+    const owned: string[] = modelCapabilities(item?.capabilities).map((cap) => cap.id);
+    if (!filter.capabilities.every((cap) => owned.includes(cap))) return false;
+    return !needle || row.fullModel.toLowerCase().includes(needle);
+  });
+}
+
+/** Families of the rows with their sizes, by name, "Other" last. */
+export function modelFamilies(
+  rows: ReadonlyArray<ProviderModelRow>,
+  meta: ModelMetaMap
+): Array<{ family: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const family = meta[row.fullModel]?.family ?? 'Other';
+    counts.set(family, (counts.get(family) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([family, count]) => ({ family, count }))
+    .sort(
+      (a, b) =>
+        Number(a.family === 'Other') - Number(b.family === 'Other') ||
+        a.family.localeCompare(b.family)
+    );
+}
+
+export function lastTestStatus(
+  test: ModelLastTest | null | undefined,
+  now: number
+): { tone: 'idle' | 'ok' | 'err'; text: string } {
+  if (!test) return { tone: 'idle', text: 'Not tested' };
+  if (!test.ok) return { tone: 'err', text: test.error || 'Failed' };
+  const minutes = Math.floor((now - Date.parse(test.at)) / 60_000);
+  if (!(minutes >= 1)) return { tone: 'ok', text: 'Passed just now' };
+  if (minutes < 60) return { tone: 'ok', text: `Passed ${minutes} min ago` };
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return { tone: 'ok', text: `Passed ${hours} h ago` };
+  return { tone: 'ok', text: `Passed ${Math.floor(hours / 24)} d ago` };
+}
+
+/** Test the models with a few in flight. After a stop, no further test starts. */
+export async function runModelTests(
+  models: ReadonlyArray<string>,
+  options: {
+    test: (model: string) => Promise<boolean>;
+    stopped: () => boolean;
+    onStart: (model: string) => void;
+    onResult: (model: string, ok: boolean) => void;
+    concurrency?: number;
+  }
+): Promise<void> {
+  let next = 0;
+  async function worker() {
+    while (next < models.length && !options.stopped()) {
+      const model = models[next++];
+      options.onStart(model);
+      options.onResult(model, await options.test(model).catch(() => false));
+    }
+  }
+  await Promise.all(Array.from({ length: options.concurrency ?? 3 }, worker));
+}
+
+/** Capabilities of an upstream `/models` answer, keyed by lowercase model ID. */
+export function parseFetchedCapabilities(payload: unknown): Map<string, string[]> {
+  const list = (payload as { models?: unknown } | null)?.models;
+  const found = new Map<string, string[]>();
+  if (!Array.isArray(list)) return found;
+  for (const item of list) {
+    if (typeof item?.id === 'string' && Array.isArray(item.capabilities)) {
+      found.set(item.id.trim().toLowerCase(), item.capabilities);
+    }
+  }
+  return found;
 }

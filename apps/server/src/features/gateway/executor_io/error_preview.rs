@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 
 use crate::{
     db::{ExecutionCandidate, UsageRecordInput},
-    features::privacy::{RuleSet, known::KnownCredentials, mask_text},
+    features::{
+        privacy::{RuleSet, known::KnownCredentials, mask_text},
+        providers::custom_headers::redact_secrets,
+    },
     outbound::OutboundByteStream,
     shared::{
         console_log::{LogEntry, console_log},
@@ -24,6 +27,7 @@ const MAX_ERROR_BODY_PREVIEW_BYTES: usize = 4096;
 pub(crate) async fn record_client_error_detail(
     ctx: &ExecutionContext<'_>,
     candidate: &ExecutionCandidate,
+    secrets: &[String],
     byte_stream: OutboundByteStream,
 ) -> Option<String> {
     let status = byte_stream.status;
@@ -33,6 +37,7 @@ pub(crate) async fn record_client_error_detail(
         MAX_ERROR_BODY_PREVIEW_BYTES,
         &ctx.rules,
         &ctx.known,
+        secrets,
     )
     .await;
     // Preview is already scrubbed by `collect_error_body_preview`.
@@ -203,12 +208,14 @@ async fn collect_error_body_preview(
     max_bytes: usize,
     rules: &RuleSet,
     known: &KnownCredentials,
+    secrets: &[String],
 ) -> Option<Value> {
     let (mut buf, read_cut) = read_capped(stream, max_bytes + PREVIEW_MASK_MARGIN_BYTES).await;
     if read_cut {
         buf.truncate(buf.len().saturating_sub(PREVIEW_TAIL_GUARD_BYTES));
     }
-    let raw_text = String::from_utf8_lossy(&buf);
+    // Custom header secrets first: the known-credential matcher does not hold them.
+    let raw_text = redact_secrets(&String::from_utf8_lossy(&buf), secrets);
     let mut trimmed = raw_text.trim();
     if read_cut {
         // The tail may hold a value that was cut in half. Drop the last token whole.
