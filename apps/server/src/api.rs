@@ -64,7 +64,7 @@ use crate::{
             database_export_route, database_import_route, health_route, require_login_route,
             settings_get_route, settings_patch_route,
         },
-        system::system_restart_route,
+        system::{system_restart_route, system_version_route},
         usage::{
             pricing_delete_route, pricing_get_route, pricing_patch_route, pricing_sync_get_route,
             pricing_sync_post_route, spawn_pricing_sync_scheduler as start_pricing_sync_scheduler,
@@ -135,6 +135,7 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::SETTINGS_DATABASE, get(database_export_route))
         .route(routes::SETTINGS_DATABASE, post(database_import_route))
         .route(routes::SYSTEM_RESTART, post(system_restart_route))
+        .route(routes::SYSTEM_VERSION, get(system_version_route))
         .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
         .route(routes::PRIVACY_FINDINGS, get(privacy_findings_route))
         .route(routes::PRIVACY_RULES, get(privacy_rules_route))

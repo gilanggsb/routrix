@@ -6,14 +6,28 @@ use axum::{
 };
 use serde_json::json;
 
-use super::restart::RESTART_SUPPORTED;
+use super::{restart::RESTART_SUPPORTED, version::current_build};
 use crate::shared::{
     console_log::{LogEntry, console_log},
-    http::{ProductionState, authorize_mutation, reauth_header_gate},
+    http::{
+        ProductionState, authenticate_production, authorize_mutation, clear_cookie_on_denied,
+        reauth_header_gate,
+    },
 };
 
 fn message(status: StatusCode, text: &str) -> Response {
     (status, Json(json!({ "error": text }))).into_response()
+}
+
+/// `GET /api/system/version`: needs a session.
+pub(crate) async fn system_version_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    Json(current_build()).into_response()
 }
 
 /// `POST /api/system/restart`: needs a session, Origin and CSRF, and a fresh re-auth.

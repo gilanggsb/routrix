@@ -3,6 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Check for updates dan Update now
+
+**Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`
+**Plan:** `.grimoire/plans/20261229-03-in-app-update.md`
+**Next:** T2
+
 ## Done: CI PR lebih cepat
 
 **Completed:** 2026-12-29 (WIB) | **Started:** 2026-12-29 20:45 WIB | **Branch:** `ci/faster-pr-checks`
