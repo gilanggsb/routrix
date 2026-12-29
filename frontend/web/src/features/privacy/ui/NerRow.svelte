@@ -147,7 +147,6 @@
     gap: 0.5rem 1rem;
     align-items: center;
     justify-content: space-between;
-    max-width: 46rem;
     padding: 0.8rem 0.9rem;
     border: 1px solid var(--rx-border);
     border-radius: 0.6rem;
