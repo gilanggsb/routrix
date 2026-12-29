@@ -297,9 +297,14 @@ export async function openTab(page: Page, name: PrivacyTabName) {
 
 /** Open the Try it drawer from the page header and return it. */
 export async function openTry(page: Page) {
-  await page.getByRole('button', { name: 'Try it', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Try it' });
-  await expect(drawer).toBeVisible();
+  // A click before hydration does nothing on slow CI runners, so retry it.
+  await expect(async () => {
+    if (!(await drawer.isVisible())) {
+      await page.getByRole('button', { name: 'Try it', exact: true }).click();
+    }
+    await expect(drawer).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10000 });
   return drawer;
 }
 
