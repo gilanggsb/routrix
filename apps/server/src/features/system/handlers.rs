@@ -30,6 +30,25 @@ pub(crate) async fn system_version_route(
     Json(current_build()).into_response()
 }
 
+/// `POST /api/system/update/check`: needs a session, Origin and CSRF. It only
+/// reads the latest release, so no re-auth.
+pub(crate) async fn system_update_check_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let checked = state
+        .update_check
+        .check(&state.outbound, state.clock.now(), current_build().version)
+        .await;
+    match checked {
+        Ok(result) => Json(result).into_response(),
+        Err(error) => message(error.status(), &error.message()),
+    }
+}
+
 /// `POST /api/system/restart`: needs a session, Origin and CSRF, and a fresh re-auth.
 /// Answers 202; the serve loop then drains and re-executes the binary.
 pub(crate) async fn system_restart_route(

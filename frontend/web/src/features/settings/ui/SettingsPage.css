@@ -91,6 +91,21 @@
   gap: 0.7rem;
 }
 
+.settings-release-link {
+  align-self: flex-start;
+  font-size: 0.85rem;
+  color: var(--rx-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.settings-command {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  color: var(--rx-text-soft);
+  overflow-wrap: anywhere;
+}
+
 .settings-modal-form {
   display: grid;
   gap: 0.9rem;

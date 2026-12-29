@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`
 **Plan:** `.grimoire/plans/20261229-03-in-app-update.md`
-**Next:** T2
+**Next:** T3
 
 ## Done: CI PR lebih cepat
 

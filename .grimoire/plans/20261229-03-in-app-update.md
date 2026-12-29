@@ -37,7 +37,8 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: tanpa build arg -> `channel: "local"`, `version: null`.
 - Verify: `cargo test -p server` -> test release, local, dan tanpa session lulus.
 
-### [ ] T2. Check for updates (backend dan UI)
+### [x] T2. Check for updates (backend dan UI)
+- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md; skills: none
 - CODER: native. Waits on: T1. Read first: `references/code-rules.md`, `references/ui-design.md`, `references/ui-design-rules.md`
 - Files: `features/system/update_check.rs` (new), `UpdateCard.svelte` (new), `SettingsPage.svelte`, `settings-api.ts`, `lib/routes.ts`, test unit dan E2E
 - Interface: `POST /api/system/update/check` -> `{current, latest, updateAvailable, notesUrl}`. URL GitHub di-hardcode, hasil di-cache 10 menit.

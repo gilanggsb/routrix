@@ -11,7 +11,7 @@ pub(super) enum Channel {
 
 #[derive(Serialize)]
 pub(super) struct BuildInfo {
-    version: Option<&'static str>,
+    pub(super) version: Option<&'static str>,
     commit: Option<&'static str>,
     channel: Channel,
 }

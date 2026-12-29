@@ -181,3 +181,26 @@ export async function pingHealth(timeoutMs = 2000): Promise<boolean> {
     return false;
   }
 }
+
+export interface BuildInfo {
+  version: string | null;
+  commit: string | null;
+  channel: 'release' | 'local';
+}
+
+export interface UpdateCheck {
+  /** null on a local build. */
+  current: string | null;
+  latest: string;
+  updateAvailable: boolean;
+  notesUrl: string;
+}
+
+export async function fetchBuildInfo(): Promise<ApiCallResult<BuildInfo>> {
+  return apiRequest<BuildInfo>(API_ROUTES.systemVersion);
+}
+
+/** Ask the server to look up the latest release. */
+export async function checkForUpdate(): Promise<ApiCallResult<UpdateCheck>> {
+  return apiRequest<UpdateCheck>(API_ROUTES.systemUpdateCheck, { method: 'POST' });
+}
