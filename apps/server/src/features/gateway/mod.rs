@@ -1,6 +1,11 @@
 mod admission;
+mod dashboard_tools;
 pub(crate) mod executor;
 mod executor_io;
 pub(crate) mod handlers;
+mod monitoring;
+mod response_meta;
+mod stream_peek;
 pub(crate) mod streaming;
+mod token_estimate;
 pub mod translate;

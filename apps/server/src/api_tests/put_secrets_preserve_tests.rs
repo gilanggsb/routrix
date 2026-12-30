@@ -180,3 +180,113 @@ async fn put_updates_preserve_existing_sealed_secrets_and_seal_new_secrets() {
     db.close().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn proxy_password_is_sealed_and_redacted() {
+    let (root, db, keys, router) = setup_outbound_db_router(
+        "proxy-password-seal",
+        0x68u8,
+        1_765_330_000,
+        "127.0.0.1:4313",
+        vec![(
+            "public.example.test",
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(93, 184, 216, 34)),
+        )],
+        vec![],
+    )
+    .await;
+    let cookie = cookie_from(&login(&router, PASSWORD).await);
+    let csrf = csrf_for(&router, &cookie).await;
+
+    let create_conn = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/providers",
+            &cookie,
+            &csrf,
+            r#"{"id":"conn-proxy","provider":"openai","authType":"apikey","name":"Proxied","priority":1,"isActive":true,"data":{"baseUrl":"https://public.example.test/v1","apiKey":"sk-fixture","proxyUrl":"https://public.example.test:8443","proxyPassword":"conn-proxy-fixture","providerSpecificData":{"proxy_password":"nested-proxy-fixture"}}}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_conn.status(), StatusCode::CREATED);
+    let create_pool = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/proxy-pools",
+            &cookie,
+            &csrf,
+            r#"{"id":"pool-proxy","isActive":true,"testStatus":"ok","data":{"proxyUrl":"https://public.example.test:8443","proxyPassword":"pool-proxy-fixture"}}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_pool.status(), StatusCode::CREATED);
+
+    let raw_conn = db
+        .get_provider_connection_raw_data("conn-proxy")
+        .await
+        .unwrap()
+        .unwrap();
+    let raw_pool = db
+        .get_proxy_pool_raw_data("pool-proxy")
+        .await
+        .unwrap()
+        .unwrap();
+    for stored in [
+        &raw_conn["proxyPassword"],
+        &raw_conn["providerSpecificData"]["proxy_password"],
+        &raw_pool["proxyPassword"],
+    ] {
+        assert!(
+            stored.as_str().unwrap().starts_with("rtxe:v1:"),
+            "proxy password not sealed"
+        );
+    }
+
+    let mut opened = raw_conn.clone();
+    crate::storage::open_sensitive_json_fields(&mut opened, keys.as_ref(), false).unwrap();
+    assert!(
+        opened["proxyPassword"] == "conn-proxy-fixture"
+            && opened["providerSpecificData"]["proxy_password"] == "nested-proxy-fixture",
+        "sealed proxy password does not open"
+    );
+
+    let get_conn = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/providers/conn-proxy",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(get_conn.status(), StatusCode::OK);
+    let conn = response_json(get_conn).await;
+    assert!(
+        conn["connection"]["data"]["proxyPassword"] == "[REDACTED]"
+            && conn["connection"]["data"]["providerSpecificData"]["proxy_password"] == "[REDACTED]",
+        "connection proxy password not redacted"
+    );
+    let get_pool = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/proxy-pools/pool-proxy",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(get_pool.status(), StatusCode::OK);
+    assert!(
+        response_json(get_pool).await["proxyPool"]["data"]["proxyPassword"] == "[REDACTED]",
+        "pool proxy password not redacted"
+    );
+
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

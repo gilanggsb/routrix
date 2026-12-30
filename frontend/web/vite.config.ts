@@ -4,8 +4,18 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
-const BACKEND_ORIGIN = 'http://127.0.0.1:20127';
-const DEV_ALLOWED_ORIGINS = new Set(['http://127.0.0.1:5173', 'http://localhost:5173']);
+// @types/node is not installed; declare only what this file reads.
+declare const process: { env: Record<string, string | undefined> };
+
+function envPort(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n > 0 && n <= 65535 ? n : fallback;
+}
+
+const BACKEND_PORT = envPort('ROUTRIX_DEV_BACKEND_PORT', 20127);
+const WEB_PORT = envPort('ROUTRIX_DEV_WEB_PORT', 5173);
+const BACKEND_ORIGIN = `http://127.0.0.1:${BACKEND_PORT}`;
+const DEV_ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${WEB_PORT}`, `http://localhost:${WEB_PORT}`]);
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase();
@@ -27,7 +37,7 @@ function isAllowedDevOrigin(origin: string): boolean {
   if (DEV_ALLOWED_ORIGINS.has(origin)) return true;
   try {
     const parsed = new URL(origin);
-    return parsed.protocol === 'http:' && parsed.port === '5173' && isPrivateOrLocalHostname(parsed.hostname);
+    return parsed.protocol === 'http:' && parsed.port === String(WEB_PORT) && isPrivateOrLocalHostname(parsed.hostname);
   } catch {
     return false;
   }
@@ -76,7 +86,7 @@ export default defineConfig({
   ],
   server: {
     host: true,
-    port: 5173,
+    port: WEB_PORT,
     strictPort: true,
     allowedHosts: ['.local'],
     proxy: {

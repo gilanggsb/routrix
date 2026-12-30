@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Pencil, Tag, Trash2 } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
   import type { AliasEntry } from '../logic/models-pure';
 
@@ -7,22 +8,27 @@
     entry: AliasEntry;
     selected?: boolean;
     busy?: boolean;
+    /** This row's own delete (or save) runs. Shows a spinner on Delete. */
+    deleting?: boolean;
     ontoggleSelect: (alias: string, checked: boolean) => void;
     onedit: (entry: AliasEntry) => void;
     ondelete: (alias: string) => void;
+    highlighted?: boolean;
   }
 
   let {
     entry,
     selected = false,
     busy = false,
+    deleting = false,
     ontoggleSelect,
     onedit,
-    ondelete
+    ondelete,
+    highlighted = false
   }: Props = $props();
 </script>
 
-<div class="combo-row-card rx-card" data-alias-row={entry.alias}>
+<div class="combo-row-card rx-card" id={`alias-${entry.alias}`} class:models-target-highlight={highlighted} data-alias-row={entry.alias}>
   <div class="combo-row-left">
     <input
       type="checkbox"
@@ -50,26 +56,22 @@
         title="Copy alias name"
         ariaLabel={`Copy ${entry.alias}`}
       />
-      <button
-        type="button"
-        class="rx-icon-btn"
-        title="Edit alias"
-        aria-label={`Edit ${entry.alias}`}
+      <Button
+        iconOnly
+        icon={Pencil}
+        label={`Edit ${entry.alias}`}
         disabled={busy}
         onclick={() => onedit(entry)}
-      >
-        <Pencil size={16} />
-      </button>
-      <button
-        type="button"
-        class="rx-icon-btn danger"
-        title="Delete alias"
-        aria-label={`Delete ${entry.alias}`}
+      />
+      <Button
+        iconOnly
+        class="danger"
+        icon={Trash2}
+        label={`Delete ${entry.alias}`}
+        loading={deleting}
         disabled={busy}
         onclick={() => ondelete(entry.alias)}
-      >
-        <Trash2 size={16} />
-      </button>
+      />
     </div>
   </div>
 </div>

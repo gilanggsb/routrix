@@ -145,13 +145,13 @@ pub(super) fn hex_encode(bytes: &[u8]) -> String {
 }
 
 pub(super) fn hex_decode(encoded: &str) -> Result<Vec<u8>, AuthError> {
-    if encoded.is_empty() || encoded.len() % 2 != 0 {
+    if encoded.is_empty() || !encoded.len().is_multiple_of(2) {
         return Err(AuthError::InvalidSession);
     }
     let mut decoded = Vec::with_capacity(encoded.len() / 2);
-    for pair in encoded.as_bytes().chunks_exact(2) {
-        let high = decode_nibble(pair[0]).ok_or(AuthError::InvalidSession)?;
-        let low = decode_nibble(pair[1]).ok_or(AuthError::InvalidSession)?;
+    for &[high, low] in encoded.as_bytes().as_chunks::<2>().0 {
+        let high = decode_nibble(high).ok_or(AuthError::InvalidSession)?;
+        let low = decode_nibble(low).ok_or(AuthError::InvalidSession)?;
         decoded.push((high << 4) | low);
     }
     Ok(decoded)

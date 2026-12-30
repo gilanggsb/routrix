@@ -461,7 +461,12 @@ async fn preheader_failure_holds_admission(timeout_failure: bool) {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let expected = if timeout_failure {
+        StatusCode::GATEWAY_TIMEOUT
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    assert_eq!(response.status(), expected);
     let _ = to_bytes(response.into_body(), 65536).await.unwrap();
     if timeout_failure {
         close_tx.take().unwrap().send(()).unwrap();
@@ -604,11 +609,11 @@ async fn preheader_cancel_holds_admission_until_connection_termination() {
     let server = tokio::spawn(async move {
         let (mut first, _) = listener.accept().await.unwrap();
         let mut buf = [0; 4096];
-        first.read(&mut buf).await.unwrap();
+        let _bytes_read = first.read(&mut buf).await.unwrap();
         server_dispatches.fetch_add(1, Ordering::SeqCst);
         let _ = request_seen.send(());
         let (mut next, _) = listener.accept().await.unwrap();
-        next.read(&mut buf).await.unwrap();
+        let _bytes_read = next.read(&mut buf).await.unwrap();
         server_dispatches.fetch_add(1, Ordering::SeqCst);
         let body = json!({"id":"chatcmpl-test","object":"chat.completion","model":"gpt-primary","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}).to_string();
         let response = format!(
@@ -719,6 +724,13 @@ async fn fallback_consumes_one_admission_and_local_rejection_never_dispatches() 
     let value: serde_json::Value =
         serde_json::from_slice(&to_bytes(second.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(value["code"], "rpm_limit");
+    assert!(
+        crate::shared::console_log::console_log()
+            .snapshot()
+            .iter()
+            .any(|e| e.status == Some(429) && e.message.contains("ditolak limit lokal")),
+        "local 429 must be logged to the console"
+    );
     assert_eq!(hits1.lock().unwrap().len(), 1);
     assert_eq!(hits2.lock().unwrap().len(), 1);
     h1.abort();

@@ -32,6 +32,11 @@ const ROUTE_LABEL_MAX_CHARS: usize = 128;
 static SYSTEM_RANDOM: OnceLock<SystemRandom> = OnceLock::new();
 static FALLBACK_REQUEST_ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Response extension set by a handler that already logged under its own request ID.
+/// The 5xx log line reuses it, so both lines group as one request in the console.
+#[derive(Debug, Clone)]
+pub struct ConsoleRequestId(pub String);
+
 /// Server-generated request correlation identifier stored as a request extension
 /// and returned in the `x-request-id` response header.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -156,6 +161,7 @@ async fn request_id_and_error_logging(mut request: Request, next: Next) -> Respo
     );
 
     let matched_route = response.extensions_mut().remove::<MatchedRoute>();
+    let console_id = response.extensions_mut().remove::<ConsoleRequestId>();
     let status = response.status();
     if status.is_server_error() {
         let route_label = matched_route
@@ -173,7 +179,11 @@ async fn request_id_and_error_logging(mut request: Request, next: Next) -> Respo
             LogEntry::error("http", message)
                 .operation(route_label)
                 .category(category)
-                .request_id(request_id.as_str())
+                .request_id(
+                    console_id
+                        .map(|id| id.0)
+                        .unwrap_or_else(|| request_id.as_str().to_owned()),
+                )
                 .status(status.as_u16())
                 .duration_ms(duration_ms),
         );
@@ -202,13 +212,17 @@ mod tests {
         Extension, Router,
         body::Body,
         http::{Method, Request, StatusCode},
+        response::IntoResponse,
         routing::{get, post},
     };
     use http_body_util::BodyExt;
     use tokio::task::JoinSet;
     use tower::ServiceExt;
 
-    use super::{REQUEST_ID_HEADER, RequestId, is_valid_request_id, with_http_observability};
+    use super::{
+        ConsoleRequestId, REQUEST_ID_HEADER, RequestId, is_valid_request_id,
+        with_http_observability,
+    };
     use crate::{
         api::production_router,
         shared::{
@@ -247,6 +261,15 @@ mod tests {
                 .route("/unauthorized", get(|| async { StatusCode::UNAUTHORIZED }))
                 .route("/fail-500", get(echo_request_id_500))
                 .route("/fail-503", get(echo_request_id_503))
+                .route(
+                    "/fail-tagged",
+                    get(|| async {
+                        let mut res = StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        res.extensions_mut()
+                            .insert(ConsoleRequestId("gw-tagged-test".to_owned()));
+                        res
+                    }),
+                )
                 .route(
                     "/api/items/{id}",
                     post(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
@@ -307,6 +330,38 @@ mod tests {
             let ext_id = response_text(res).await;
             assert_eq!(server_id, ext_id);
         }
+    }
+
+    #[tokio::test]
+    async fn server_error_reuses_console_request_id_from_handler() {
+        let res = test_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/fail-tagged")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let header_id = res
+            .headers()
+            .get(REQUEST_ID_HEADER)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let entries = console_log().snapshot();
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.source == "http" && e.request_id.as_deref() == Some("gw-tagged-test"))
+        );
+        assert!(
+            !entries
+                .iter()
+                .any(|e| e.request_id.as_deref() == Some(header_id.as_str()))
+        );
     }
 
     #[tokio::test]

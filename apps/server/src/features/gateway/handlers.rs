@@ -6,33 +6,57 @@ use axum::{
     http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     outbound::OutboundRequest,
     routes,
+    shared::console_log::{LogEntry, console_log},
     shared::http::{
-        ApiError, ProductionState, authenticate_v1_api_key, authorize_mutation, gateway_body_bytes,
-        gateway_request_json, map_db_error, map_outbound_error, req_json_str, request_json,
-        require_json,
+        ApiError, ProductionState, authenticate_v1_api_key, authorize_mutation, format_epoch_utc,
+        gateway_body_bytes, gateway_request_json, map_db_error, map_outbound_error, req_json_str,
+        request_json, require_json,
     },
 };
 
-use super::{executor::execute_gateway_chat, translate::FormatLabel};
+use super::{
+    dashboard_tools::{
+        Answer, ApprovalAnswer, DashboardChat, ToolAccess, privacy_access_enabled, run_tool_loop,
+        usage_access_enabled,
+    },
+    executor::execute_gateway_chat,
+    translate::FormatLabel,
+};
+
+/// Marks a dashboard chat request as a model test.
+const MODEL_TEST_HEADER: &str = "x-routrix-model-test";
+
+/// Removes the approval answer from the request. A turn answers one approval at most.
+fn take_answer(body: &mut Map<String, Value>) -> Result<Option<Answer>, ApiError> {
+    let parse =
+        |value| serde_json::from_value::<ApprovalAnswer>(value).map_err(|_| ApiError::InvalidInput);
+    match (body.remove("approveError"), body.remove("approvePrivacy")) {
+        (None, None) => Ok(None),
+        (Some(value), None) => Ok(Some(Answer::ErrorBody(parse(value)?))),
+        (None, Some(value)) => Ok(Some(Answer::Privacy(parse(value)?))),
+        (Some(_), Some(_)) => Err(ApiError::InvalidInput),
+    }
+}
 
 pub(crate) async fn production_chat_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let session = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated.claims.id().to_vec(),
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    let mut value = match gateway_request_json(request).await {
+    let (mut value, ingress) = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -61,17 +85,82 @@ pub(crate) async fn production_chat_route(
         },
         None => None,
     };
-    execute_gateway_chat(
+    // Never forwarded upstream. The server still checks the global opt-ins below.
+    let attach_usage = obj.remove("attachUsage").and_then(|v| v.as_bool()) == Some(true);
+    let attach_privacy = obj.remove("attachPrivacy").and_then(|v| v.as_bool()) == Some(true);
+    // Never forwarded upstream either.
+    let answer = match take_answer(obj) {
+        Ok(answer) => answer,
+        Err(error) => return error.into_response(),
+    };
+    if attach_usage || attach_privacy {
+        let settings = match db.get_settings_projected().await {
+            Ok(settings) => settings,
+            Err(error) => return map_db_error(error).into_response(),
+        };
+        let access = ToolAccess {
+            usage: usage_access_enabled(&settings, attach_usage),
+            privacy: privacy_access_enabled(&settings, attach_privacy),
+        };
+        if access.usage || access.privacy {
+            let chat = DashboardChat {
+                state,
+                db,
+                keys,
+                api_key: api_key_record,
+                headers,
+                ingress,
+                session,
+            };
+            return run_tool_loop(chat, value, answer, access).await;
+        }
+    }
+    if answer.is_some() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Tool access is off, so the approval was rejected." })),
+        )
+            .into_response();
+    }
+    // A model test from the providers page keeps its result with the model.
+    let tested = headers
+        .contains_key(MODEL_TEST_HEADER)
+        .then(|| {
+            value
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .flatten();
+    let response = execute_gateway_chat(
         &state,
         &db,
         keys.as_ref(),
         api_key_record.as_ref(),
         FormatLabel::OpenAi,
         &headers,
+        ingress,
         value,
         routes::DASHBOARD_CHAT_COMPLETIONS,
     )
-    .await
+    .await;
+    if let Some(model) = tested {
+        // Only the status is kept: an upstream error body may echo a secret.
+        let status = response.status();
+        let error = (!status.is_success()).then(|| {
+            let reason = status.canonical_reason().unwrap_or("error");
+            format!("{} {}", status.as_u16(), reason.to_ascii_lowercase())
+        });
+        let (_, now) = format_epoch_utc(state.clock.now());
+        if let Err(error) = db.record_model_test(&model, &now, error.as_deref()).await {
+            // The test itself ran; only keeping its result failed.
+            console_log().push_stderr(LogEntry::warn(
+                "gateway",
+                format!("model test result was not saved: {error}"),
+            ));
+        }
+    }
+    response
 }
 
 pub(crate) async fn v1_chat_completions_route(
@@ -130,7 +219,7 @@ async fn v1_dispatch_route(
         Ok(tuple) => tuple,
         Err(error) => return error.into_response(),
     };
-    let body = match gateway_request_json(request).await {
+    let (body, ingress) = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -141,6 +230,7 @@ async fn v1_dispatch_route(
         Some(&key_record),
         client_format,
         &headers,
+        ingress,
         body,
         endpoint,
     )
@@ -186,10 +276,7 @@ pub(crate) async fn v1_messages_count_tokens_route(
     if !value.is_object() {
         return ApiError::InvalidInput.into_response();
     }
-    let char_count = std::str::from_utf8(&bytes)
-        .map(|s| s.chars().count())
-        .unwrap_or(bytes.len());
-    let input_tokens = char_count.div_ceil(4);
+    let input_tokens = super::token_estimate::estimate_input_tokens(&bytes, &value);
     (
         StatusCode::OK,
         Json(json!({ "input_tokens": input_tokens })),
@@ -206,7 +293,7 @@ pub(crate) async fn v1_responses_compact_route(
         Ok(tuple) => tuple,
         Err(error) => return error.into_response(),
     };
-    let mut body = match gateway_request_json(request).await {
+    let (mut body, ingress) = match gateway_request_json(request).await {
         Ok(val) => val,
         Err(error) => return error.into_response(),
     };
@@ -221,6 +308,7 @@ pub(crate) async fn v1_responses_compact_route(
         Some(&key_record),
         FormatLabel::OpenAiResponses,
         &headers,
+        ingress,
         body,
         routes::V1_RESPONSES_COMPACT,
     )

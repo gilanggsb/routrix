@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Held when another run has the lock.
+[ ! -e "$FAKE/lock-held" ]

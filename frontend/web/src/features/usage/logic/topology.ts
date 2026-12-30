@@ -66,15 +66,15 @@ export interface TopologyLayout {
 }
 
 const PROVIDER_PALETTE: Record<string, { color: string; shortCode: string; label?: string }> = {
-  openai: { color: '#10b981', shortCode: 'OP', label: 'OpenAI' },
-  codex: { color: '#38bdf8', shortCode: 'CX', label: 'Codex' },
-  claude: { color: '#f97316', shortCode: 'AN', label: 'Claude' },
-  anthropic: { color: '#f97316', shortCode: 'AN', label: 'Anthropic' },
-  gemini: { color: '#60a5fa', shortCode: 'GM', label: 'Gemini' },
-  deepseek: { color: '#818cf8', shortCode: 'DS', label: 'DeepSeek' },
-  openrouter: { color: '#a78bfa', shortCode: 'OR', label: 'OpenRouter' },
-  groq: { color: '#f59e0b', shortCode: 'GQ', label: 'Groq' },
-  ollama: { color: '#94a3b8', shortCode: 'OL', label: 'Ollama' }
+  openai: { color: 'var(--rx-success)', shortCode: 'OP', label: 'OpenAI' },
+  codex: { color: 'var(--rx-accent)', shortCode: 'CX', label: 'Codex' },
+  claude: { color: 'var(--rx-warning)', shortCode: 'AN', label: 'Claude' },
+  anthropic: { color: 'var(--rx-warning)', shortCode: 'AN', label: 'Anthropic' },
+  gemini: { color: 'var(--rx-accent)', shortCode: 'GM', label: 'Gemini' },
+  deepseek: { color: 'var(--rx-purple)', shortCode: 'DS', label: 'DeepSeek' },
+  openrouter: { color: 'var(--rx-purple)', shortCode: 'OR', label: 'OpenRouter' },
+  groq: { color: 'var(--rx-warning)', shortCode: 'GQ', label: 'Groq' },
+  ollama: { color: 'var(--rx-slate-bar)', shortCode: 'OL', label: 'Ollama' }
 };
 
 export function providerVisual(providerId: string): { color: string; shortCode: string; label?: string } {
@@ -86,7 +86,7 @@ export function providerVisual(providerId: string): { color: string; shortCode: 
     }
   }
   const clean = providerId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return { color: '#38bdf8', shortCode: (clean.slice(0, 2) || 'PR') };
+  return { color: 'var(--rx-accent)', shortCode: (clean.slice(0, 2) || 'PR') };
 }
 
 export function deduplicateTopologyProviders(
@@ -228,7 +228,7 @@ export function buildTopologyLayout(
       provider: p.provider,
       path: cubicEdgePath(sx, sy, tx, ty, side),
       state,
-      color: state === 'active' ? '#22d3ee' : state === 'error' ? '#f87171' : state === 'last' ? '#f59e0b' : '#334e6e'
+      color: state === 'active' ? 'var(--rx-accent)' : state === 'error' ? 'var(--rx-danger)' : state === 'last' ? 'var(--rx-warning)' : 'var(--rx-border)'
     });
   });
 

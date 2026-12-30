@@ -1,10 +1,11 @@
 use serde_json::{Value, json};
 use sqlx::Row;
 
+use crate::features::providers::env_vars::export_env_vars;
 use crate::shared::{
     db_core::{
-        Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION, helpers::fetch_json_rows,
-        sanitize_request_details_json,
+        CHECKPOINT_SCOPE, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
+        helpers::fetch_json_rows, sanitize_request_details_json,
     },
     keys::{ExternalKeyProvider, KeyMaterial},
     storage::{open_sensitive_json_fields, project_settings_json, seal_sensitive_json_fields},
@@ -39,6 +40,7 @@ impl Database {
 
         let settings = get_settings_projected_tx(&mut tx).await?;
         let connections = export_connections(&mut tx, key_provider, &active_key, portable).await?;
+        let env_vars = export_env_vars(&mut tx, key_provider, &active_key, portable).await?;
         let api_keys = export_api_keys(&mut tx).await?;
         let provider_nodes =
             export_provider_nodes(&mut tx, key_provider, &active_key, portable).await?;
@@ -57,6 +59,7 @@ impl Database {
             "settings": settings,
             "providerConnections": connections,
             "providerNodes": provider_nodes,
+            "providerEnvVars": env_vars,
             "proxyPools": proxy_pools,
             "apiKeys": api_keys,
             "combos": combos,
@@ -116,7 +119,7 @@ async fn export_api_keys(
 ) -> Result<Vec<Value>, DbError> {
     fetch_json_rows(
         tx,
-        "SELECT id, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit FROM apiKeys ORDER BY id",
+        "SELECT id, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy FROM apiKeys ORDER BY id",
         |row| {
             Ok(json!({
                 "id": row.get::<String, _>("id"),
@@ -132,7 +135,7 @@ async fn export_api_keys(
                 "lifetimeTokenLimit": row.get::<Option<i64>, _>("lifetimeTokenLimit"),
                 "rpmLimit": row.get::<Option<i64>, _>("rpmLimit"),
                 "concurrentLimit": row.get::<Option<i64>, _>("concurrentLimit"),
-
+                "privacyPolicy": super::key_policy_io::key_policy_value(row.get("privacyPolicy")),
             }))
         },
     )
@@ -223,18 +226,22 @@ async fn export_combos(
 }
 
 async fn export_kv(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<Vec<Value>, DbError> {
-    fetch_json_rows(
-        tx,
-        "SELECT scope, key, value FROM kv WHERE scope != 'pricing_catalog' ORDER BY scope, key",
-        |row| {
-            Ok(json!({
+    let rows = sqlx::query(
+        "SELECT scope, key, value FROM kv WHERE scope NOT IN ('pricing_catalog', ?) ORDER BY scope, key",
+    )
+    .bind(CHECKPOINT_SCOPE)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            json!({
                 "scope": row.get::<String, _>("scope"),
                 "key": row.get::<String, _>("key"),
                 "value": row.get::<String, _>("value"),
-            }))
-        },
-    )
-    .await
+            })
+        })
+        .collect())
 }
 
 async fn export_usage_history(

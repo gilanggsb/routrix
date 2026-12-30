@@ -306,7 +306,7 @@ export class ProductionAuthLauncher {
     this.checkActive();
     await this.requirePortFree();
     this.checkActive();
-    const args = ['--auth-config', configPath];
+    const args = ['--auth-config', configPath, '--bind', `${this.options.host}:${this.options.port}`];
     if (this.options.enablePersistence && this.keyProvisioned && this.dataDir && this.keyFile) {
       args.push('--data-dir', this.dataDir, '--key-file', this.keyFile);
     }
@@ -377,7 +377,7 @@ export class ProductionAuthLauncher {
     const credentialPath = join(this.ownedRoot, 'credential.input');
     await this.options.writeCredential(credentialPath);
     this.checkActive();
-    const args = [path, credentialPath];
+    const args = [path, credentialPath, '--origin', `http://${this.options.host}:${this.options.port}`];
     if (this.options.enablePersistence && !this.keyProvisioned) {
       this.dataDir = join(this.ownedRoot, 'data');
       await mkdir(this.dataDir, { mode: 0o700, recursive: true });

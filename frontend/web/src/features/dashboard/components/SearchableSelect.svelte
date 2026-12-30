@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   import { tick } from 'svelte';
   import { Check, ChevronDown, Search } from '@lucide/svelte';
 
@@ -86,7 +87,8 @@
 <svelte:window onpointerdown={handleWindowPointerDown} />
 
 <div class="searchable-select" class:is-open={open} bind:this={containerEl}>
-  <button
+  <Button
+    unstyled
     {id}
     type="button"
     role="combobox"
@@ -107,7 +109,7 @@
       {/if}
       <ChevronDown size={15} class="trigger-chevron" />
     </span>
-  </button>
+  </Button>
 
   {#if open}
     <div id={`${id}-listbox`} class="searchable-select-menu" role="listbox">
@@ -130,12 +132,12 @@
         {:else}
           {#each filteredOptions as option (option.value)}
             {@const selected = option.value === value}
-            <button
+            <Button
+              unstyled
               type="button"
               role="option"
               aria-selected={selected}
-              class="searchable-select-option"
-              class:is-selected={selected}
+              class={`searchable-select-option${selected ? ' is-selected' : ''}`}
               onclick={() => selectOption(option.value)}
             >
               <span class="option-main">
@@ -147,7 +149,7 @@
               {#if option.meta}
                 <span class="option-category">{option.meta}</span>
               {/if}
-            </button>
+            </Button>
           {/each}
         {/if}
       </div>

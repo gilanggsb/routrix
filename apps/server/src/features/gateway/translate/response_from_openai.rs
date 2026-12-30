@@ -113,14 +113,26 @@ fn openai_to_responses_body(openai: &Value) -> Value {
             json!({ "cached_tokens": cached_tok }),
         );
     }
-    json!({
+    let cut_reason = match openai
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+    {
+        Some("length") => Some("max_output_tokens"),
+        Some("content_filter") => Some("content_filter"),
+        _ => None,
+    };
+    let mut response = json!({
         "id": id,
         "object": "response",
-        "status": "completed",
+        "status": if cut_reason.is_some() { "incomplete" } else { "completed" },
         "model": model,
         "output": output,
         "usage": Value::Object(usage)
-    })
+    });
+    if let Some(reason) = cut_reason {
+        response["incomplete_details"] = json!({ "reason": reason });
+    }
+    response
 }
 
 fn openai_msg_to_responses_output(m: &serde_json::Map<String, Value>) -> Vec<Value> {

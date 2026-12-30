@@ -1,3 +1,11 @@
+:root {
+  --rx-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --rx-safe-right: env(safe-area-inset-right, 0px);
+  --rx-safe-left: env(safe-area-inset-left, 0px);
+  --rx-toast-bottom: max(1.5rem, var(--rx-safe-bottom));
+  --rx-toast-max-h: min(18rem, calc(50dvh - 1.5rem - var(--rx-safe-bottom)));
+}
+
 .rx-shell {
   min-height: 100vh;
   display: grid;
@@ -31,7 +39,15 @@
     scroll-padding-top: 4.5rem;
   }
 
-  .rx-shell {
+  :root {
+  --rx-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --rx-safe-right: env(safe-area-inset-right, 0px);
+  --rx-safe-left: env(safe-area-inset-left, 0px);
+  --rx-toast-bottom: max(1.5rem, var(--rx-safe-bottom));
+  --rx-toast-max-h: min(18rem, calc(50dvh - 1.5rem - var(--rx-safe-bottom)));
+}
+
+.rx-shell {
     grid-template-columns: 1fr;
   }
 
@@ -59,6 +75,18 @@
     align-items: center;
     gap: 0.55rem;
     min-width: 0;
+  }
+
+  .rx-mobile-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    flex-shrink: 0;
+    border-radius: 0.45rem;
+    border: 1px solid rgba(120, 212, 255, 0.32);
+    background: var(--rx-input-bg);
   }
 
   .rx-mobile-title {
@@ -143,6 +171,33 @@
   .rx-picker-chip {
     transition: none;
   }
+
+  .rx-error-toast,
+  .rx-success-toast {
+    animation: none;
+  }
+}
+
+.rx-brand-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.rx-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex-shrink: 0;
+  border-radius: 0.55rem;
+  border: 1px solid rgba(120, 212, 255, 0.32);
+  background: var(--rx-input-bg);
+}
+
+.rx-brand-copy {
+  min-width: 0;
 }
 
 .rx-brand strong {
@@ -235,6 +290,18 @@
 
 .rx-main > * {
   min-width: 0;
+}
+
+.rx-header:has(.rx-header-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.rx-header-actions {
+  flex: none;
 }
 
 .rx-header h1 {
@@ -400,6 +467,30 @@
   cursor: wait;
 }
 
+.rx-btn.ghost {
+  color: var(--rx-text);
+  background: transparent;
+}
+
+@keyframes rx-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rx-spin {
+  animation: rx-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rx-spin {
+    animation: none;
+  }
+}
+
 .rx-banner {
   border-left: 0.25rem solid var(--rx-accent);
   padding: 0.75rem 1rem;
@@ -419,6 +510,275 @@
   border-left-color: var(--rx-success);
   background: var(--rx-success-bg);
   color: #d6fbe8;
+}
+
+.rx-error-toast {
+  position: fixed;
+  z-index: 35;
+  right: max(1.5rem, var(--rx-safe-right));
+  bottom: var(--rx-toast-bottom);
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 0.75rem;
+  row-gap: 0;
+  width: min(27rem, calc(100vw - 2rem - var(--rx-safe-left) - var(--rx-safe-right)));
+  max-height: var(--rx-toast-max-h);
+  padding: 1rem;
+  border: 1px solid var(--rx-danger);
+  border-radius: 0.75rem;
+  background: var(--rx-surface-solid);
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.45);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.rx-error-toast.has-action {
+  grid-template-rows: minmax(2.75rem, 1fr) auto;
+  row-gap: 0.4rem;
+}
+
+.rx-error-toast-body {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 0.15rem;
+}
+
+.rx-error-toast-body:focus-visible {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: 2px;
+  border-radius: 0.35rem;
+}
+
+.rx-error-toast-title {
+  margin: 0 0 0.25rem;
+  color: var(--rx-danger);
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.rx-error-toast-message {
+  margin: 0;
+  color: var(--rx-text);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.rx-error-toast-close {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin: -0.5rem -0.5rem 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--rx-text);
+  cursor: pointer;
+}
+
+.rx-error-toast-close:hover {
+  color: #fff;
+  background: rgba(41, 65, 95, 0.45);
+}
+
+.rx-error-toast-close:focus-visible {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: 2px;
+}
+
+.rx-error-toast-actions {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: end;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 0.25rem;
+}
+
+.rx-error-toast-actions .rx-btn {
+  min-height: 2.75rem;
+  height: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.45rem 0.85rem;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+@media (max-width: 860px) {
+  :root {
+    --rx-toast-bottom: max(1rem, var(--rx-safe-bottom));
+  }
+
+  .rx-error-toast {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
+
+/* Fixed toast clearance applies only when the toast stays in fixed overlay mode. */
+@media (min-height: 30.0625rem) {
+  html:has(.rx-error-toast) {
+    scroll-padding-bottom: calc(var(--rx-toast-max-h) + var(--rx-toast-bottom) + 1rem);
+  }
+
+  .rx-main:has(.rx-error-toast) {
+    padding-bottom: calc(var(--rx-toast-max-h) + var(--rx-toast-bottom) + 1rem);
+  }
+}
+
+/* Very short viewports switch the toast to normal flow so sticky bar, toast, and bottom controls never occlude each other. */
+@media (max-height: 30rem) {
+  .rx-error-toast {
+    position: static;
+    inset: auto;
+    transform: none;
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .rx-error-toast-body {
+    overflow-y: visible;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rx-error-toast,
+  .rx-success-toast {
+    animation: rx-toast-appear 180ms ease-out;
+  }
+
+  @keyframes rx-toast-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+.rx-success-toast {
+  position: fixed;
+  z-index: 35;
+  right: max(1.5rem, var(--rx-safe-right));
+  bottom: var(--rx-toast-bottom);
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 2.75rem;
+  column-gap: 0.65rem;
+  align-items: start;
+  width: min(27rem, calc(100vw - 2rem - var(--rx-safe-left) - var(--rx-safe-right)));
+  max-height: var(--rx-toast-max-h);
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--rx-success);
+  border-radius: 0.75rem;
+  background: var(--rx-surface-solid);
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.45);
+  overflow-wrap: anywhere;
+}
+
+.rx-success-toast-icon {
+  color: var(--rx-success);
+  margin-top: 0.1rem;
+  display: inline-flex;
+}
+
+.rx-success-toast-body {
+  min-width: 0;
+}
+
+.rx-success-toast-title {
+  margin: 0 0 0.2rem;
+  color: var(--rx-success);
+  font-size: 0.9rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.rx-success-toast-message {
+  margin: 0;
+  color: var(--rx-text);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.rx-success-toast-close {
+  justify-self: end;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin: -0.45rem -0.5rem 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--rx-text);
+  cursor: pointer;
+}
+
+.rx-success-toast-close:hover {
+  color: #fff;
+  background: rgba(41, 65, 95, 0.45);
+}
+
+.rx-success-toast-close:focus-visible {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 860px) {
+  .rx-success-toast {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
+
+@media (min-height: 30.0625rem) {
+  .rx-main:has(.rx-error-toast) .rx-success-toast,
+  :has(.rx-error-toast) .rx-success-toast {
+    bottom: calc(var(--rx-toast-bottom) + 5.75rem);
+  }
+}
+
+@media (max-height: 30rem) {
+  .rx-success-toast {
+    position: static;
+    inset: auto;
+    transform: none;
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
+  }
 }
 
 .rx-table-wrap {
@@ -754,4 +1114,78 @@
   color: var(--rx-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.82rem;
+}
+
+/* One chevron for every single-value select, with the same gap from the right edge.
+   !important: feature styles set the `background` and `padding` shorthands on selects,
+   which would otherwise drop the chevron or let text run under it. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%239fb3c8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 0.75rem center !important;
+  background-size: 0.75rem !important;
+  padding-right: 2.25rem !important;
+}
+
+/* Right drawer variant of the shared dialog */
+.rx-modal-backdrop.drawer {
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  backdrop-filter: none;
+  overflow: hidden;
+}
+
+.rx-modal.drawer {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 34rem);
+  height: 100dvh;
+  padding: 0;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+  animation: rx-drawer-in 200ms ease;
+}
+
+.rx-modal.drawer .rx-modal-header {
+  margin: 0;
+  padding: 1rem 1.25rem;
+}
+
+.rx-modal.drawer .rx-modal-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.25rem 1.25rem 0;
+}
+
+.rx-drawer-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin: auto -1.25rem 0;
+  padding: 0.9rem 1.25rem;
+  border-top: 1px solid var(--rx-border);
+  background: var(--rx-surface-solid);
+}
+
+@keyframes rx-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rx-modal.drawer {
+    animation: none;
+  }
 }

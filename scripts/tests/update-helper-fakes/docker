@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Fake docker for scripts/tests/update-helper.sh. State lives in $FAKE. The
+# shell scripts of the tools containers really run, with /data and /backup
+# mapped to temp folders.
+# shellcheck disable=SC2016 # commands in single quotes are evaluated later
+set -uo pipefail
+
+log() { echo "docker $*" >>"$FAKE/log"; }
+[ ! -e "$FAKE/daemon-down" ] || exit 1
+
+# Simulates a signal or a power loss while a matching command runs.
+maybe_kill() {
+  [ -e "$FAKE/kill-on" ] || return 0
+  local pattern signal
+  read -r pattern signal <"$FAKE/kill-on"
+  case "$1" in *"$pattern"*) ;; *) return 0 ;; esac
+  rm "$FAKE/kill-on"
+  # What the command leaves behind when it is cut off halfway.
+  [ -z "${2:-}" ] || eval "$2"
+  kill "-$signal" "$(cat "$FAKE/helper-pid")"
+  exit 1
+}
+
+which_image() { # which_image <ref or id>: prints old or new
+  case "$1" in
+    id-new | *:1.1.0 | *"$(cut -d' ' -f3 "$FAKE/image-new")" | 1.1.0@*) echo new ;;
+    *:latest | latest) cat "$FAKE/latest-local" 2>/dev/null || echo old ;;
+    *) echo old ;;
+  esac
+}
+
+env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
+
+compose_up() {
+  local ref image volume
+  ref="${ROUTRIX_VERSION:-$(env_value ROUTRIX_VERSION)}"
+  image="$(which_image "${ref:-latest}")"
+  volume="$(cat "$FAKE/mounted-volume")"
+  # A newer version migrates the database as soon as it starts.
+  [ "$image" = old ] || echo new-data >"$FAKE/volumes/$volume/db"
+  echo "$image" >"$FAKE/container-image"
+  echo running >"$FAKE/container-state"
+  [ ! -e "$FAKE/request-during-up" ] || touch "$(cat "$FAKE/request-during-up")"
+  maybe_kill "up:$image"
+  [ ! -e "$FAKE/unhealthy-$image" ]
+}
+
+compose() {
+  local project=""
+  if [ "$1" = -p ]; then project="$2" && shift 2; fi
+  log "compose $* project=$project ref=${ROUTRIX_VERSION:-}"
+  case "$1" in
+    version) echo "Docker Compose version v2.40.0" ;;
+    ps) [ "$(cat "$FAKE/container-state")" != running ] || echo cid-routrix ;;
+    stop)
+      [ ! -e "$FAKE/stop-fails" ] || return 1
+      echo stopped >"$FAKE/container-state"
+      ;;
+    up)
+      [ ! -e "$FAKE/daemon-dies-on-up" ] || { mv "$FAKE/daemon-dies-on-up" "$FAKE/daemon-down" && return 1; }
+      compose_up
+      ;;
+    *) exit 1 ;;
+  esac
+}
+
+inspect() { # inspect -f <format> cid
+  case "$2" in
+    *Mounts*) cat "$FAKE/mounted-volume" ;;
+    *Image*) echo "id-$(cat "$FAKE/container-image")" ;;
+  esac
+}
+
+image_inspect() { # image_inspect -f <format> <ref>
+  local image version revision digest
+  image="$(which_image "$3")"
+  read -r version revision digest <"$FAKE/image-$image"
+  case "$2" in
+    *org.opencontainers.image.version*) echo "$version" ;;
+    *io.routrix.bundle-revision*) echo "$revision" ;;
+    *RepoDigests*) echo "ghcr.io/gilanggsb/routrix@$digest" ;;
+    *.Id*) echo "id-$image" ;;
+  esac
+}
+
+run_tool() { # the script of a tools container: sh -c <script>
+  local script="$1" data="$2" backup="$3"
+  case "$script" in
+    *-czf*)
+      maybe_kill "backup" 'echo half >"$backup/$NAME.partial"'
+      [ ! -e "$FAKE/backup-fails" ] || return 1
+      ;;
+    *-xzf*)
+      maybe_kill "restore" 'rm "$data/db"'
+      [ ! -e "$FAKE/restore-fails" ] || return 1
+      ;;
+  esac
+  script="${script//\/data/$data}"
+  script="${script//\/backup/$backup}"
+  sh -c "$script"
+}
+
+run() {
+  local data="" backup=""
+  log "run $*"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --rm) shift ;;
+      --network | --cap-drop | --security-opt) shift 2 ;;
+      -e) export "${2?}" && shift 2 ;;
+      -v)
+        case "$2" in
+          *:/data | *:/data:ro) data="$FAKE/volumes/${2%%:*}" ;;
+          *:/backup | *:/backup:ro) backup="${2%%:/backup*}" ;;
+          *) exit 1 ;;
+        esac
+        shift 2
+        ;;
+      -*) exit 1 ;;
+      *) break ;;
+    esac
+  done
+  local image="$1"
+  shift
+  case "$image" in
+    *cosign*) [ ! -e "$FAKE/cosign-fails" ] ;;
+    *)
+      case "$1" in
+        du) echo "$(cat "$FAKE/du-kb" 2>/dev/null || echo 100) /data" ;;
+        sh) run_tool "$3" "$data" "$backup" ;;
+      esac
+      ;;
+  esac
+}
+
+case "$1" in
+  compose) shift && compose "$@" ;;
+  info) log info ;;
+  inspect) shift && inspect "$@" ;;
+  image) shift 2 && image_inspect "$@" ;;
+  pull) log "$*" && [ ! -e "$FAKE/pull-fails" ] ;;
+  run) shift && run "$@" ;;
+  *) exit 1 ;;
+esac

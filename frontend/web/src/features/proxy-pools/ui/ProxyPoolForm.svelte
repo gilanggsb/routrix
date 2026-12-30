@@ -1,16 +1,17 @@
 <script lang="ts">
   import type { ProxyPool } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
   import { buildProxyPoolPayload, poolDraftFromModel } from '../logic/proxy-pools-pure';
   import type { ProxyPoolPayload } from '../services/proxy-pools-api';
 
   interface Props {
     editing: ProxyPool | null;
-    busy: boolean;
+    saving: boolean;
     onsubmitPool: (payload: ProxyPoolPayload) => Promise<void>;
     oncancel: () => void;
   }
 
-  let { editing, busy, onsubmitPool, oncancel }: Props = $props();
+  let { editing, saving, onsubmitPool, oncancel }: Props = $props();
   let draft = $state(poolDraftFromModel(null));
 
   $effect(() => {
@@ -54,11 +55,11 @@
       <span>Pool active</span>
     </label>
     <div class="rx-actions span-all">
-      <button class="rx-btn" type="submit" disabled={busy}>
+      <Button type="submit" loading={saving} loadingLabel="Saving…">
         {editing ? 'Save Proxy Pool' : 'Create Proxy Pool'}
-      </button>
+      </Button>
       {#if editing}
-        <button class="rx-btn secondary" type="button" onclick={oncancel}>Cancel</button>
+        <Button variant="secondary" onclick={oncancel}>Cancel</Button>
       {/if}
     </div>
   </form>

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The real awk, except when a test simulates a full disk while .env is written.
+if [ -e "$FAKE/disk-full-on-env" ]; then
+  case "${MODE:-}" in active | append | comment) echo ROUTRIX_VERSION=half && exit 1 ;; esac
+fi
+exec /usr/bin/awk "$@"

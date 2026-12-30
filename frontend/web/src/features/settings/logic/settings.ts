@@ -1,13 +1,15 @@
-import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner';
+import { runApiAction, type ActionState } from '../../dashboard/logic/action-runner.ts';
 import {
   exportDatabaseSnapshot,
   importDatabaseSnapshot,
   patchSettings,
   triggerPricingSync,
   type PricingSyncStatus
-} from '../services/settings-api';
+} from '../services/settings-api.ts';
 import {
   buildExportSummary,
+  buildChatPrivacyAccessPatch,
+  buildChatUsageAccessPatch,
   buildPricingSyncPatch,
   buildSettingsPatch,
   detectImportBundleFormat,
@@ -17,11 +19,12 @@ import {
   parseImportPayload,
   parseSettingsObject,
   summarizeImportCandidate,
+  validateBackupExportInput,
   type PricingSyncFormValues,
   type SettingsFormValues
-} from './settings-pure';
+} from './settings-pure.ts';
 
-export * from './settings-pure';
+export * from './settings-pure.ts';
 
 /** Save structured settings form fields (plus optional advanced JSON), refreshing on success. */
 export async function saveSettingsFormAction(
@@ -31,12 +34,13 @@ export async function saveSettingsFormAction(
   advancedJsonText?: string
 ): Promise<boolean> {
   const patch = buildSettingsPatch(values, advancedJsonText);
+  const key = advancedJsonText === undefined ? 'save:config' : 'save:json';
   if (!patch.ok) {
     ui.errorMsg = patch.error;
     ui.notice = '';
     return false;
   }
-  const result = await runApiAction(ui, () => patchSettings(patch.value), {
+  const result = await runApiAction(ui, key, () => patchSettings(patch.value), {
     successNotice: 'Saved server settings.',
     onSuccess
   });
@@ -55,30 +59,27 @@ export async function saveSettingsAction(
     ui.notice = '';
     return false;
   }
-  const result = await runApiAction(ui, () => patchSettings(parsed.value), {
+  const result = await runApiAction(ui, 'save:json', () => patchSettings(parsed.value), {
     successNotice: 'Saved non-secret settings patch.',
     onSuccess
   });
   return result.ok;
 }
 
-/** Export the passphrase-encrypted database bundle after checking password and passphrase. */
+/** Export the passphrase-encrypted database bundle after checking password and passphrase confirmation. */
 export async function exportDatabaseAction(
   ui: ActionState,
   password: string,
-  passphrase: string
+  passphrase: string,
+  confirmPassphrase: string
 ): Promise<{ summary: Record<string, unknown>; jsonText: string } | null> {
-  if (!password) {
-    ui.errorMsg = 'Re-authentication password is required for database export.';
+  const validationError = validateBackupExportInput(password, passphrase, confirmPassphrase);
+  if (validationError) {
+    ui.errorMsg = validationError;
     ui.notice = '';
     return null;
   }
-  if (!isValidBackupPassphrase(passphrase)) {
-    ui.errorMsg = `Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters.`;
-    ui.notice = '';
-    return null;
-  }
-  const result = await runApiAction(ui, () => exportDatabaseSnapshot(password, passphrase), {
+  const result = await runApiAction(ui, 'export:db', () => exportDatabaseSnapshot(password, passphrase), {
     successNotice: 'Exported passphrase-encrypted database bundle. Keep the passphrase safe.'
   });
   if (!result.ok || !result.data) return null;
@@ -112,7 +113,7 @@ export async function importDatabaseAction(
     ui.notice = '';
     return false;
   }
-  const result = await runApiAction(ui, () => importDatabaseSnapshot(password, parsed.value, passphrase), {
+  const result = await runApiAction(ui, 'import:db', () => importDatabaseSnapshot(password, parsed.value, passphrase), {
     successNotice: 'Imported encrypted database snapshot atomically.',
     onSuccess
   });
@@ -124,7 +125,7 @@ export async function loadImportJsonFile(ui: ActionState, file: File): Promise<s
   ui.errorMsg = '';
   ui.notice = '';
   if (file.size > MAX_IMPORT_FILE_BYTES) {
-    ui.errorMsg = 'Selected JSON file exceeds the 16 MiB import limit.';
+    ui.errorMsg = 'Selected JSON file exceeds the 32 MiB import limit.';
     return null;
   }
   const text = await file.text();
@@ -148,10 +149,41 @@ export async function savePricingSyncAction(
   ui: ActionState,
   values: PricingSyncFormValues,
   onSuccess: () => Promise<void>,
-  successNotice = 'Saved pricing catalog sync settings.'
+  successNotice = 'Saved pricing catalog sync settings.',
+  key = 'save:pricing-sync'
 ): Promise<boolean> {
-  const result = await runApiAction(ui, () => patchSettings(buildPricingSyncPatch(values)), {
+  const result = await runApiAction(ui, key, () => patchSettings(buildPricingSyncPatch(values)), {
     successNotice,
+    onSuccess
+  });
+  return result.ok;
+}
+
+/** Save the Playground usage tool opt-in and refresh state. */
+export async function saveChatUsageAccessAction(
+  ui: ActionState,
+  enabled: boolean,
+  onSuccess: () => Promise<void>
+): Promise<boolean> {
+  const result = await runApiAction(ui, 'save:chat-usage', () => patchSettings(buildChatUsageAccessPatch(enabled)), {
+    successNotice: enabled
+      ? 'Playground can now read usage when you attach it.'
+      : 'Playground usage access is off.',
+    onSuccess
+  });
+  return result.ok;
+}
+
+/** Save the Playground privacy tools opt-in and refresh state. */
+export async function saveChatPrivacyAccessAction(
+  ui: ActionState,
+  enabled: boolean,
+  onSuccess: () => Promise<void>
+): Promise<boolean> {
+  const result = await runApiAction(ui, 'save:chat-privacy', () => patchSettings(buildChatPrivacyAccessPatch(enabled)), {
+    successNotice: enabled
+      ? 'Playground can now use the privacy tools when you attach Privacy.'
+      : 'Playground privacy access is off.',
     onSuccess
   });
   return result.ok;
@@ -162,7 +194,7 @@ export async function triggerPricingSyncAction(
   ui: ActionState,
   onSuccess: () => Promise<void>
 ): Promise<PricingSyncStatus | null> {
-  const result = await runApiAction(ui, () => triggerPricingSync(), {
+  const result = await runApiAction(ui, 'sync:pricing', () => triggerPricingSync(), {
     successNotice: 'Pricing catalog sync completed.',
     onSuccess
   });

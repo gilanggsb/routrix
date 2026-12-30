@@ -13,6 +13,11 @@ import type {
 } from '../logic/topology';
 import { clampUsagePage } from '../logic/usage';
 import {
+  createChatUsageAccessModel,
+  loadChatUsageAccessSetting,
+  saveChatUsageAccessSetting
+} from '../logic/chat-usage-access';
+import {
   fetchTopologyProviders,
   fetchUsageBreakdown,
   fetchUsageDetails,
@@ -64,6 +69,7 @@ export class UsageState {
   detailsError = $state('');
   breakdownError = $state('');
   ui = $state(createActionState());
+  chatUsage = $state(createChatUsageAccessModel());
 
   private statsRequest = 0;
   private historyRequest = 0;
@@ -87,10 +93,14 @@ export class UsageState {
 
   mount = (): (() => void) => {
     void this.refresh();
+    void loadChatUsageAccessSetting(this.chatUsage);
     return subscribeUsageStream((snapshot) => {
       this.liveSnapshot = snapshot;
     });
   };
+
+  saveChatUsageAccess = (enabled: boolean): Promise<boolean> =>
+    saveChatUsageAccessSetting(this.chatUsage, enabled);
 
   refreshTopology = async (): Promise<void> => {
     this.topologyLoading = true;

@@ -15,6 +15,7 @@ export interface RequestDetailBlocks {
   requestData: unknown;
   responseData: unknown;
   rawJson: string;
+  responseRows: ResponseSummaryRow[] | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -45,6 +46,62 @@ function formatBodyValue(value: unknown): string | null {
   } catch {
     return String(value);
   }
+}
+
+const DASH = '—';
+
+function numOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function fmtNum(value: unknown): string {
+  const n = numOrNull(value);
+  return n === null ? DASH : String(n);
+}
+
+export interface ResponseSummaryRow {
+  label: string;
+  value: string;
+}
+
+/** Parse data.response and data.privacy.restore into display rows. Returns null when neither exists (old rows). */
+export function extractResponseSummary(data: unknown): ResponseSummaryRow[] | null {
+  const root = asRecord(data);
+  const response = asRecord(root?.response);
+  const restore = asRecord(asRecord(root?.privacy)?.restore);
+  const hasResponse = response !== null && ('latencyMs' in response || 'usage' in response || 'stream' in response || 'finishReason' in response);
+  if (!hasResponse && !restore) return null;
+
+  const rows: ResponseSummaryRow[] = [];
+  if (hasResponse && response) {
+    const status = numOrNull(response.status);
+    rows.push({ label: 'Status', value: status === null ? DASH : `HTTP ${status}` });
+    rows.push({
+      label: 'Finish reason',
+      value: typeof response.finishReason === 'string' && response.finishReason ? response.finishReason : DASH
+    });
+    const usage = asRecord(response.usage);
+    rows.push({
+      label: 'Tokens',
+      value: usage
+        ? `${fmtNum(usage.prompt)} / ${fmtNum(usage.completion)} / ${fmtNum(usage.cached)}`
+        : DASH
+    });
+    const latency = numOrNull(response.latencyMs);
+    const firstByte = numOrNull(response.firstByteMs);
+    const isStream = typeof response.stream === 'boolean' ? response.stream : null;
+    let latencyText = latency === null ? DASH : `${latency} ms`;
+    if (isStream === true && firstByte !== null) latencyText += ` · first byte ${firstByte} ms`;
+    rows.push({ label: 'Latency', value: latencyText });
+    rows.push({ label: 'Stream', value: isStream === null ? DASH : isStream ? 'yes' : 'no' });
+  }
+  if (restore) {
+    rows.push({
+      label: 'Restore',
+      value: `${fmtNum(restore.restored)} restored / ${fmtNum(restore.unresolved)} unresolved / ${fmtNum(restore.restoreInvalid)} invalid`
+    });
+  }
+  return rows;
 }
 
 /** Extract collapsible Provider, Request, Response, and Raw JSON blocks from a RequestDetailItem. */
@@ -95,6 +152,7 @@ export function extractRequestDetailBlocks(detail: RequestDetailItem): RequestDe
     providerData: providerObj ?? (detail.provider ? { id: detail.provider } : null),
     requestData: requestObj,
     responseData: responseObj,
-    rawJson: JSON.stringify(detail.data ?? {}, null, 2)
+    rawJson: JSON.stringify(detail.data ?? {}, null, 2),
+    responseRows: extractResponseSummary(detail.data)
   };
 }

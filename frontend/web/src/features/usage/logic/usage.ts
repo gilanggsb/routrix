@@ -30,6 +30,9 @@ export function loadUsageHistory(period: UsagePeriod, page: number, pageSize = 1
   return fetchUsageHistory(period, page, pageSize);
 }
 
+/** Pending key for saving a pricing override. */
+export const SAVE_PRICING_KEY = 'save:pricing';
+
 /** Save or update a per-1M-token pricing override and refresh usage/pricing state on success. */
 export function savePricingAction(
   ui: ActionState,
@@ -37,7 +40,7 @@ export function savePricingAction(
   rate: PricingRate,
   onSuccess: () => Promise<void>
 ) {
-  return runApiAction(ui, () => patchPricingRates({ [model]: rate }), {
+  return runApiAction(ui, SAVE_PRICING_KEY, () => patchPricingRates({ [model]: rate }), {
     successNotice: `Saved pricing override for "${model}".`,
     onSuccess
   });
@@ -49,7 +52,7 @@ export function resetPricingAction(
   model: string,
   onSuccess: () => Promise<void>
 ) {
-  return runApiAction(ui, () => deletePricingOverride(model), {
+  return runApiAction(ui, `reset:pricing:${model}`, () => deletePricingOverride(model), {
     successNotice: `Reset pricing override for "${model}".`,
     onSuccess
   });

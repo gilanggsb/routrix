@@ -7,7 +7,7 @@ pub fn sanitize_request_details_json(value: &mut Value) {
     scrub_nested_headers_recursive(value, false);
 }
 
-fn is_sensitive_header_name(name: &str) -> bool {
+pub(crate) fn is_sensitive_header_name(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     matches!(
         lower.as_str(),
@@ -24,6 +24,8 @@ fn is_sensitive_header_name(name: &str) -> bool {
         || lower.contains("password")
         || lower.contains("api-key")
         || lower.contains("apikey")
+        || lower.contains("authorization")
+        || lower.contains("cookie")
 }
 
 fn is_explicit_sensitive_header(lower: &str) -> bool {

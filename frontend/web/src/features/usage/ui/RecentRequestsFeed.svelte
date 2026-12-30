@@ -30,7 +30,13 @@
   {:else if requests.length === 0}
     <div class="recent-feed-empty">No requests yet.</div>
   {:else}
-    <div class="recent-feed-scroll">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div
+      class="recent-feed-scroll"
+      role="region"
+      aria-label="Recent request results"
+      tabindex="0"
+    >
       <table class="recent-feed-table">
         <colgroup>
           <col class="recent-col-dot" />

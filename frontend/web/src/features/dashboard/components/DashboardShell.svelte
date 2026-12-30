@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from './Button.svelte';
   import { onMount, tick, type Component, type Snippet } from 'svelte';
   import { page } from '$app/state';
   import type { DashboardState } from '../../auth/logic/session';
@@ -9,6 +10,7 @@
     type NavIconKey
   } from '../logic/shell';
   import { dashboardSession } from '../state/dashboard-session.svelte';
+  import RoutrixMark from '../../../lib/components/RoutrixMark.svelte';
   import {
     Activity,
     Cpu,
@@ -17,9 +19,11 @@
     LayoutDashboard,
     LogOut,
     Menu,
+    Radar,
     MessageSquare,
     Network,
     Settings,
+    ShieldAlert,
     SquareTerminal,
     X
   } from '@lucide/svelte';
@@ -28,6 +32,8 @@
   interface Props {
     title: string;
     subtitle: string;
+    /** Buttons at the right of the page header. */
+    headerActions?: Snippet;
     children: Snippet<[DashboardState]>;
   }
 
@@ -38,16 +44,16 @@
     models: Cpu,
     'proxy-pools': Network,
     usage: Activity,
+    privacy: ShieldAlert,
     'console-log': SquareTerminal,
+    'live-monitoring': Radar,
     settings: Settings,
     chat: MessageSquare
   };
 
-  let { title, subtitle, children }: Props = $props();
+  let { title, subtitle, headerActions, children }: Props = $props();
   let isMobile = $state(false);
   let mobileNavOpen = $state(false);
-  let menuButtonEl: HTMLButtonElement | undefined = $state();
-  let closeButtonEl: HTMLButtonElement | undefined = $state();
   let drawerHiddenOnMobile = $derived.by(
     () => isMobile && (!mobileNavOpen || dashboardSession.mustChangePassword)
   );
@@ -89,13 +95,13 @@
     if (dashboardSession.mustChangePassword) return;
     mobileNavOpen = true;
     await tick();
-    closeButtonEl?.focus();
+    document.getElementById('rx-drawer-close')?.focus();
   }
 
   function closeMobileNav(restoreFocus = true) {
     mobileNavOpen = false;
     if (restoreFocus) {
-      queueMicrotask(() => menuButtonEl?.focus());
+      queueMicrotask(() => document.getElementById('rx-mobile-menu')?.focus());
     }
   }
 
@@ -117,6 +123,9 @@
 <div class="rx-shell rx-drawer-shell rx-dark-page">
   <header class="rx-mobile-bar">
     <div class="rx-mobile-brand">
+      <span class="rx-mobile-mark" aria-hidden="true">
+        <RoutrixMark size={18} />
+      </span>
       <span
         class="rx-dot"
         class:ok={dashboardSession.healthOk === true}
@@ -128,18 +137,19 @@
     </div>
 
     {#if dashboardSession.mustChangePassword}
-      <button
+      <Button
         type="button"
-        class="rx-btn secondary small rx-mobile-signout"
+        variant="secondary" size="sm" class="rx-mobile-signout"
         onclick={handleSignOut}
         disabled={dashboardSession.signingOut}
       >
         <LogOut size={15} aria-hidden="true" />
         <span>Sign out</span>
-      </button>
+      </Button>
     {:else}
-      <button
-        bind:this={menuButtonEl}
+      <Button
+        unstyled
+        id="rx-mobile-menu"
         type="button"
         class="rx-icon-btn rx-mobile-menu-btn"
         aria-label="Navigation menu"
@@ -148,7 +158,7 @@
         onclick={() => (mobileNavOpen ? closeMobileNav(true) : openMobileNav())}
       >
         <Menu size={20} aria-hidden="true" />
-      </button>
+      </Button>
     {/if}
   </header>
 
@@ -165,8 +175,15 @@
   >
     <div class="rx-sidebar-head">
       <div class="rx-brand">
-        <p class="rx-eyebrow">Routrix Gateway</p>
-        <strong>Core Control</strong>
+        <div class="rx-brand-head">
+          <span class="rx-brand-mark" aria-hidden="true">
+            <RoutrixMark size={22} />
+          </span>
+          <div class="rx-brand-copy">
+            <p class="rx-eyebrow">Routrix Gateway</p>
+            <strong>Core Control</strong>
+          </div>
+        </div>
         <div class="rx-health">
           <span
             class="rx-dot"
@@ -178,15 +195,16 @@
       </div>
 
       {#if isMobile}
-        <button
-          bind:this={closeButtonEl}
+        <Button
+          unstyled
+          id="rx-drawer-close"
           type="button"
           class="rx-icon-btn rx-drawer-close"
           aria-label="Close menu"
           onclick={() => closeMobileNav(true)}
         >
           <X size={18} aria-hidden="true" />
-        </button>
+        </Button>
       {/if}
     </div>
 
@@ -211,15 +229,15 @@
     {/if}
 
     <div class="rx-sidebar-foot">
-      <button
+      <Button
         type="button"
-        class="rx-btn secondary full"
+        variant="secondary" class="full"
         onclick={handleSignOut}
         disabled={dashboardSession.signingOut}
       >
         <LogOut size={15} aria-hidden="true" />
         <span>Sign out</span>
-      </button>
+      </Button>
     </div>
   </aside>
 
@@ -234,6 +252,9 @@
             : subtitle}
         </p>
       </div>
+      {#if headerActions && !dashboardSession.mustChangePassword}
+        <div class="rx-header-actions">{@render headerActions()}</div>
+      {/if}
     </header>
 
     {#if dashboardSession.sessionState === 'checking'}

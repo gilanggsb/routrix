@@ -154,7 +154,8 @@ export async function authenticatedMutation(
   path: string,
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   body?: unknown,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  signal?: AbortSignal
 ): Promise<MutationResult> {
   const sendWithCsrf = async (token: string): Promise<Response> => {
     const headers: Record<string, string> = {
@@ -168,7 +169,8 @@ export async function authenticatedMutation(
       method,
       credentials: 'same-origin',
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body)
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal
     });
   };
 

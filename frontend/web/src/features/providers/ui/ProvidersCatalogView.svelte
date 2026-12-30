@@ -1,36 +1,43 @@
 <script lang="ts">
-  import { ChevronDown, KeyRound, Plus, Puzzle, Sparkles } from '@lucide/svelte';
+  import { ChevronDown, Plus } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
   import {
     filterProviderCards,
+    type ConnectionTestResults,
     type ProviderCardItem,
     type ProviderCatalog,
     type ProviderStatusFilter
   } from '../logic/providers';
   import ProviderCard from './ProviderCard.svelte';
+  import ProviderIcon from './ProviderIcon.svelte';
   import SsrfTargetValidator from './SsrfTargetValidator.svelte';
 
   interface Props {
     catalog: ProviderCatalog;
+    /** Shows the custom node section only. */
+    nodesOnly?: boolean;
     loading: boolean;
-    busy: boolean;
+    testResults: ConnectionTestResults;
+    modelCount: (card: ProviderCardItem) => number;
     showAllApiKey?: boolean;
     onopenProvider: (id: string) => void;
-    onaddConnection: () => void;
+    /** With a card, the drawer opens with that provider picked. */
+    onaddConnection: (card?: ProviderCardItem) => void;
     onaddNode: (nodeType: 'openai-compatible' | 'anthropic-compatible') => void;
-    ontoggleProvider: (card: ProviderCardItem, nextActive: boolean) => void;
     ontoggleShowAllApiKey?: () => void;
   }
 
   let {
     catalog,
+    nodesOnly = false,
     loading,
-    busy,
+    testResults,
+    modelCount,
     showAllApiKey = false,
     onopenProvider,
     onaddConnection,
     onaddNode,
-    ontoggleProvider,
     ontoggleShowAllApiKey
   }: Props = $props();
 
@@ -42,23 +49,39 @@
   let effectiveShowAllApiKey = $derived(showAllApiKey || localShowAllApiKey);
 
   let isFiltering = $derived(searchQuery.trim().length > 0 || statusFilter !== 'all');
-  let filteredCustomCards = $derived(
-    filterProviderCards(catalog.customCards, searchQuery, statusFilter)
+  // A custom node is configured even before it has a connection.
+  let listCards = $derived(
+    nodesOnly
+      ? catalog.customCards
+      : [
+          ...[...catalog.freeTierCards, ...catalog.apiKeyCards].filter(
+            (card) => card.stats.totalCount > 0
+          ),
+          ...catalog.customCards
+        ]
   );
-  let filteredFreeTierCards = $derived(
-    filterProviderCards(catalog.freeTierCards, searchQuery, statusFilter)
+  // The Nodes tab has no search toolbar, so a hidden filter must not apply there.
+  let filteredListCards = $derived(
+    nodesOnly ? listCards : filterProviderCards(listCards, searchQuery, statusFilter)
   );
-  let filteredApiKeyCards = $derived(
-    filterProviderCards(catalog.apiKeyCards, searchQuery, statusFilter)
+  let availableFreeCards = $derived(
+    filterProviderCards(catalog.freeTierCards, searchQuery, statusFilter).filter(
+      (card) => card.stats.totalCount === 0
+    )
+  );
+  // The "Add OpenAI Compatible" tile already covers the generic built-in entry.
+  let availableApiKeyCards = $derived(
+    filterProviderCards(catalog.apiKeyCards, searchQuery, statusFilter).filter(
+      (card) => card.stats.totalCount === 0 && card.id !== 'openai-compatible'
+    )
   );
   let visibleApiKeyCards = $derived(
     isFiltering || effectiveShowAllApiKey
-      ? filteredApiKeyCards
-      : filteredApiKeyCards.slice(0, APIKEY_INITIAL_VISIBLE)
+      ? availableApiKeyCards
+      : availableApiKeyCards.slice(0, APIKEY_INITIAL_VISIBLE)
   );
-  let hiddenApiKeyCount = $derived(
-    Math.max(0, filteredApiKeyCards.length - visibleApiKeyCards.length)
-  );
+  let hiddenApiKeyCount = $derived(availableApiKeyCards.length - visibleApiKeyCards.length);
+  let availableCards = $derived([...availableFreeCards, ...visibleApiKeyCards]);
 
   function handleShowAllClick(event: MouseEvent) {
     event.preventDefault();
@@ -69,156 +92,139 @@
       localShowAllApiKey = true;
     }
   }
+
 </script>
 
-<SsrfTargetValidator {busy} />
+{#snippet nodeTiles()}
+  <Button
+    unstyled
+    class="provider-tile custom"
+    onclick={() => onaddNode('openai-compatible')}
+  >
+    <Plus size={16} aria-hidden="true" />
+    <span class="provider-tile-name">Add OpenAI Compatible</span>
+  </Button>
+  <Button
+    unstyled
+    class="provider-tile custom"
+    onclick={() => onaddNode('anthropic-compatible')}
+  >
+    <Plus size={16} aria-hidden="true" />
+    <span class="provider-tile-name">Add Anthropic Compatible</span>
+  </Button>
+{/snippet}
 
-<div class="providers-toolbar">
-  <SearchInput
-    bind:value={searchQuery}
-    placeholder="Search providers..."
-    ariaLabel="Search providers"
-    className="providers-search-box"
-  />
+{#if !nodesOnly}
+  <div class="providers-toolbar">
+    <SearchInput
+      bind:value={searchQuery}
+      placeholder="Search providers..."
+      ariaLabel="Search providers"
+      className="providers-search-box"
+    />
 
-  <div class="toolbar-actions">
-    <select
-      class="toolbar-select"
-      bind:value={statusFilter}
-      aria-label="Filter providers by connection status"
-    >
-      <option value="all">All Status</option>
-      <option value="connected">Connected</option>
-      <option value="disabled">Disabled</option>
-      <option value="empty">No connections</option>
-    </select>
+    <div class="toolbar-actions">
+      <select
+        class="toolbar-select"
+        bind:value={statusFilter}
+        aria-label="Filter providers by connection status"
+      >
+        <option value="all">All Status</option>
+        <option value="connected">Connected</option>
+        <option value="disabled">Disabled</option>
+        <option value="empty">No connections</option>
+      </select>
 
-    <button
-      type="button"
-      class="rx-btn small"
-      disabled={busy}
-      onclick={onaddConnection}
-    >
-      <Plus size={15} />
-      <span>Add Connection</span>
-    </button>
+      <Button size="sm" icon={Plus} onclick={() => onaddConnection()}>Add Connection</Button>
+    </div>
   </div>
-</div>
+{/if}
 
 {#if loading}
   <section class="rx-card">
     <p class="rx-muted">Loading providers and nodes…</p>
   </section>
 {:else}
-  <section class="provider-section" aria-labelledby="custom-providers-heading">
+  <section class="provider-section" aria-labelledby="provider-list-heading">
     <div class="section-header">
-      <h2 id="custom-providers-heading">Custom Providers (Compatible Nodes)</h2>
-      <div class="section-actions">
-        <button
-          type="button"
-          class="rx-btn small"
-          disabled={busy}
-          onclick={() => onaddNode('anthropic-compatible')}
-        >
-          <Plus size={15} />
-          <span>Add Anthropic Compatible</span>
-        </button>
-        <button
-          type="button"
-          class="rx-btn secondary small"
-          disabled={busy}
-          onclick={() => onaddNode('openai-compatible')}
-        >
-          <Plus size={15} />
-          <span>Add OpenAI Compatible</span>
-        </button>
+      <div class="card-header-title">
+        <h2 id="provider-list-heading">
+          {nodesOnly ? 'Custom Providers (Compatible Nodes)' : 'Connected'}
+        </h2>
+        <span class="rx-badge">{filteredListCards.length}</span>
       </div>
     </div>
 
-    {#if catalog.customCards.length === 0}
+    {#if filteredListCards.length === 0}
       <div class="empty-dashed-box">
-        <Puzzle size={18} />
-        <span>No custom provider nodes — use buttons above to add OpenAI/Anthropic compatible endpoints</span>
-      </div>
-    {:else if filteredCustomCards.length === 0}
-      <div class="empty-dashed-box">
-        <span class="rx-muted">No custom providers match your search or status filter.</span>
+        <span>
+          {#if isFiltering && !nodesOnly && listCards.length > 0}
+            No providers match your search or status filter.
+          {:else if nodesOnly}
+            No custom provider nodes yet.
+          {:else}
+            No providers connected yet. Pick one below.
+          {/if}
+        </span>
       </div>
     {:else}
-      <div class="providers-grid">
-        {#each filteredCustomCards as card (card.id)}
-          <ProviderCard
-            {card}
-            {busy}
-            onopen={onopenProvider}
-            {ontoggleProvider}
-          />
+      <div class="rx-card provider-list">
+        <div class="provider-list-head" aria-hidden="true">
+          <span></span>
+          <span>Provider</span>
+          <span>Connections</span>
+          <span>Status</span>
+          <span class="provider-row-models">Models</span>
+          <span></span>
+        </div>
+        {#each filteredListCards as card (card.id)}
+          <ProviderCard {card} modelCount={modelCount(card)} {testResults} onopen={onopenProvider} />
         {/each}
       </div>
     {/if}
   </section>
 
-  <section class="provider-section" aria-labelledby="free-tier-providers-heading">
+  <section class="provider-section" aria-labelledby="add-provider-heading">
     <div class="section-header">
-      <div class="card-header-title">
-        <Sparkles size={17} class="card-header-icon" />
-        <h2 id="free-tier-providers-heading">Free Tier Providers</h2>
-        <span class="rx-badge">{filteredFreeTierCards.length}</span>
-      </div>
+      <h2 id="add-provider-heading">{nodesOnly ? 'Add a node' : 'Add a provider'}</h2>
     </div>
 
-    {#if filteredFreeTierCards.length === 0}
-      <div class="empty-dashed-box">
-        <span class="rx-muted">No free tier providers match your search or status filter.</span>
-      </div>
-    {:else}
-      <div class="providers-grid">
-        {#each filteredFreeTierCards as card (card.id)}
-          <ProviderCard
-            {card}
-            {busy}
-            onopen={onopenProvider}
-            {ontoggleProvider}
-          />
+    <div class="provider-tiles">
+      {#if !nodesOnly}
+        {#each availableCards as card (card.id)}
+          <Button
+            unstyled
+            class="provider-tile"
+            data-provider-card={card.id}
+            onclick={() => onaddConnection(card)}
+          >
+            <ProviderIcon
+              providerId={card.iconId}
+              alt=""
+              shortCode={card.shortCode}
+              color={card.color}
+            />
+            <span class="provider-tile-name" title={card.name}>{card.name}</span>
+            {#if card.category === 'free-tier'}<small>free tier</small>{/if}
+          </Button>
         {/each}
-      </div>
-    {/if}
-  </section>
-
-  <section class="provider-section" aria-labelledby="apikey-providers-heading">
-    <div class="section-header">
-      <div class="card-header-title">
-        <KeyRound size={17} class="card-header-icon" />
-        <h2 id="apikey-providers-heading">API Key Providers</h2>
-        <span class="rx-badge">{filteredApiKeyCards.length}</span>
-      </div>
-    </div>
-
-    {#if filteredApiKeyCards.length === 0}
-      <div class="empty-dashed-box">
-        <span class="rx-muted">No API key providers match your search or status filter.</span>
-      </div>
-    {:else}
-      <div class="providers-grid">
-        {#each visibleApiKeyCards as card (card.id)}
-          <ProviderCard
-            {card}
-            {busy}
-            onopen={onopenProvider}
-            {ontoggleProvider}
-          />
-        {/each}
-      </div>
-      {#if hiddenApiKeyCount > 0}
-        <button
-          type="button"
-          class="show-all-providers-btn"
-          onclick={handleShowAllClick}
-        >
-          <ChevronDown size={16} />
-          <span>Show all {filteredApiKeyCards.length} API key providers</span>
-        </button>
       {/if}
+      {@render nodeTiles()}
+    </div>
+
+    {#if !nodesOnly && hiddenApiKeyCount > 0}
+      <Button
+        variant="ghost"
+        class="show-all-providers-btn"
+        icon={ChevronDown}
+        onclick={handleShowAllClick}
+      >
+        Show all {availableApiKeyCards.length} API key providers
+      </Button>
     {/if}
   </section>
+
+  {#if !nodesOnly}
+    <SsrfTargetValidator />
+  {/if}
 {/if}

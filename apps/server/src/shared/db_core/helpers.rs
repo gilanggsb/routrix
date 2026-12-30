@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::shared::security::validate_private_path;
 
-use super::{DbError, MAX_IMPORT_ROWS};
+use super::{CHECKPOINT_SCOPE, DbError, MAX_IMPORT_ROWS};
 
 /// Plain SHA-256 (lowercase hex) of a gateway key. Unkeyed on purpose so the
 /// hash stays valid across machines and master keys.
@@ -29,6 +29,13 @@ pub(crate) fn require_array<'a>(
         return Err(DbError::InvalidInput);
     }
     Ok(arr)
+}
+
+pub(crate) fn is_monitoring_kv_row(value: &Value) -> bool {
+    value
+        .get("scope")
+        .and_then(Value::as_str)
+        .is_some_and(|scope| scope == CHECKPOINT_SCOPE)
 }
 
 pub(crate) fn req_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, DbError> {

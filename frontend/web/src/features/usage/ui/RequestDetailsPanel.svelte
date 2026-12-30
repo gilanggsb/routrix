@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Calendar, RefreshCw } from '@lucide/svelte';
+  import Button from '../../dashboard/components/Button.svelte';
+  import { RefreshCw } from '@lucide/svelte';
   import type { RequestDetailItem } from '../../../lib/api-client';
-  import { formatUserDateTime, formatUserTimeZoneLabel } from '../../../lib/datetime';
-  import { toggleSelectedDetail } from '../logic/usage-pure';
   import type { UsageDetailsFilters, UsageHistoryPagination } from '../services/usage-api';
   import RequestDetailModal from './RequestDetailModal.svelte';
+  import UsageDetailsFilterBar from './UsageDetailsFilterBar.svelte';
+  import UsageDetailsTable from './UsageDetailsTable.svelte';
   import UtcCalendarModal from './UtcCalendarModal.svelte';
 
   interface Props {
@@ -28,8 +29,6 @@
   let statusError = $state('');
   let calendarOpen = $state(false);
   let calendarTarget = $state<'start' | 'end'>('start');
-
-  const timeZoneLabel = formatUserTimeZoneLabel();
 
   $effect(() => {
     details;
@@ -110,15 +109,16 @@
       </p>
     </div>
     <div class="detail-header-actions">
-      <button
-        class="rx-btn secondary small"
+      <Button
+        variant="secondary" size="sm"
         type="button"
         onclick={resetFilters}
         disabled={loading || Object.keys(filters).length === 0}
       >
         Reset filters
-      </button>
-      <button
+      </Button>
+      <Button
+        unstyled
         class="rx-icon-btn"
         type="button"
         onclick={onrefresh}
@@ -127,7 +127,7 @@
         title="Refresh"
       >
         <RefreshCw size={15} />
-      </button>
+      </Button>
     </div>
   </div>
 
@@ -136,7 +136,7 @@
   {:else if optionsError}
     <div class="rx-banner error" role="alert">
       <span>{optionsError}</span>
-      <button class="rx-btn secondary small" type="button" onclick={onoptionsrefresh}>Retry filter options</button>
+      <Button variant="secondary" size="sm" type="button" onclick={onoptionsrefresh}>Retry filter options</Button>
     </div>
   {:else if providerOptions.length === 0 && modelOptions.length === 0}
     <p class="rx-muted">No provider or model options available.</p>
@@ -144,134 +144,37 @@
 
   <p class="sr-only" aria-live="polite">{resultAnnouncement()}</p>
 
-  <div class="usage-detail-filters" aria-label="Request detail filters">
-    <label>
-      Provider
-      <select value={filters.provider ?? ''} disabled={optionsLoading || !!optionsError} onchange={(event) => updateFilter('provider', (event.currentTarget as HTMLSelectElement).value)}>
-        <option value="">All providers</option>
-        {#each providerOptions as provider}
-          <option value={provider}>{provider}</option>
-        {/each}
-      </select>
-    </label>
-    <label>
-      Model
-      <select value={filters.model ?? ''} disabled={optionsLoading || !!optionsError} onchange={(event) => updateFilter('model', (event.currentTarget as HTMLSelectElement).value)}>
-        <option value="">All models</option>
-        {#each modelOptions as model}
-          <option value={model}>{model}</option>
-        {/each}
-      </select>
-    </label>
-    <label>
-      <span>Status (100–599)</span>
-      <input
-        id="request-detail-status"
-        type="number"
-        min="100"
-        max="599"
-        step="1"
-        inputmode="numeric"
-        placeholder="100–599"
-        value={filters.status?.toString() ?? ''}
-        aria-describedby={statusError ? 'request-detail-status-error' : undefined}
-        onchange={(event) => updateStatus((event.currentTarget as HTMLInputElement).value)}
-      />
-      {#if statusError}<span id="request-detail-status-error" class="field-error">{statusError}</span>{/if}
-    </label>
-    <div class="detail-date-field">
-      <span class="detail-field-label" id="detail-start-date-label">Start date (UTC)</span>
-      <button
-        type="button"
-        class="detail-date-trigger"
-        aria-labelledby="detail-start-date-label"
-        aria-haspopup="dialog"
-        onclick={() => openCalendar('start')}
-      >
-        <span class:placeholder={!filters.startDate}>{filters.startDate ?? 'YYYY-MM-DD'}</span>
-        <Calendar size={15} />
-      </button>
-    </div>
-    <div class="detail-date-field">
-      <span class="detail-field-label" id="detail-end-date-label">End date (UTC)</span>
-      <button
-        type="button"
-        class="detail-date-trigger"
-        aria-labelledby="detail-end-date-label"
-        aria-haspopup="dialog"
-        onclick={() => openCalendar('end')}
-      >
-        <span class:placeholder={!filters.endDate}>{filters.endDate ?? 'YYYY-MM-DD'}</span>
-        <Calendar size={15} />
-      </button>
-    </div>
-  </div>
+  <UsageDetailsFilterBar
+    {filters}
+    {providerOptions}
+    {modelOptions}
+    {optionsLoading}
+    {optionsError}
+    {statusError}
+    onupdate={updateFilter}
+    onstatus={updateStatus}
+    onopencalendar={openCalendar}
+  />
 
   {#if error}
     <div class="rx-banner error" role="alert">
       <span>{error}</span>
-      <button class="rx-btn secondary small" type="button" onclick={onrefresh} disabled={loading}>Try again</button>
+      <Button variant="secondary" size="sm" type="button" onclick={onrefresh} disabled={loading}>Try again</Button>
     </div>
   {:else if loading}
     <p class="rx-muted">Loading sanitized request details…</p>
   {:else if details.length === 0}
     <p class="rx-muted">No request details match these filters.</p>
   {:else}
-    <div class="rx-table-wrap details-table-wrap">
-      <table class="rx-table usage-details-table">
-        <thead>
-          <tr>
-            <th>Detail ID</th>
-            <th title={`Local time (${timeZoneLabel})`}>Time</th>
-            <th>Provider</th>
-            <th>Model</th>
-            <th class="center">Status</th>
-            <th class="right">Inspect</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each details as det}
-            {@const reqMeta = det.data && typeof det.data === 'object' ? (det.data as Record<string, unknown>).request : null}
-            {@const requestedModel = reqMeta && typeof reqMeta === 'object' && typeof (reqMeta as Record<string, unknown>).requestedModel === 'string' ? ((reqMeta as Record<string, unknown>).requestedModel as string) : null}
-            <tr>
-              <td class="rx-mono detail-id-cell" title={det.id}>{det.id}</td>
-              <td class="rx-mono usage-time-cell" title={det.timestamp}>
-                {formatUserDateTime(det.timestamp)}
-              </td>
-              <td class="rx-mono detail-provider-cell" title={det.provider ?? '-'}>
-                {det.provider ?? '-'}
-              </td>
-              <td class="rx-mono">
-                <div class="usage-model-inline">
-                  <span class="usage-model-text" title={det.model ?? '-'}>{det.model ?? '-'}</span>
-                  {#if requestedModel && requestedModel !== det.model}
-                    <span class="via-badge">via {requestedModel}</span>
-                  {/if}
-                </div>
-              </td>
-              <td class="center"><span class="rx-badge">{det.status}</span></td>
-              <td class="right">
-                <button
-                  class="rx-btn secondary small detail-inspect-btn"
-                  type="button"
-                  onclick={() => (selectedDetail = toggleSelectedDetail(selectedDetail, det))}
-                >
-                  Inspect JSON
-                </button>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <UsageDetailsTable {details} bind:selectedDetail />
   {/if}
 
   {#if pagination}
     <nav class="usage-pagination" aria-label="Request details pages">
       <span class="sr-only" aria-live="polite">Page {pagination.page} of {pagination.totalPages || 1}, {pagination.total} total request details.</span>
       <span class="rx-muted">Page {pagination.page} of {pagination.totalPages || 1} · {pagination.total} total</span>
-      <button class="rx-btn secondary small" type="button" onclick={() => onpage(pagination.page - 1)} disabled={loading || pagination.page <= 1}>Previous</button>
-      <button class="rx-btn secondary small" type="button" onclick={() => onpage(pagination.page + 1)} disabled={loading || pagination.totalPages === 0 || pagination.page >= pagination.totalPages}>Next</button>
+      <Button variant="secondary" size="sm" type="button" onclick={() => onpage(pagination.page - 1)} disabled={loading || pagination.page <= 1}>Previous</Button>
+      <Button variant="secondary" size="sm" type="button" onclick={() => onpage(pagination.page + 1)} disabled={loading || pagination.totalPages === 0 || pagination.page >= pagination.totalPages}>Next</Button>
     </nav>
   {/if}
 </section>

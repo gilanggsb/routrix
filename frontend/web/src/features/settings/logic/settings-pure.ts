@@ -1,8 +1,17 @@
 export const DATABASE_EXPORT_FILENAME = 'routrix-database-export.json';
-export const MAX_IMPORT_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_IMPORT_FILE_BYTES = 32 * 1024 * 1024;
 export const MIN_BACKUP_PASSPHRASE_LENGTH = 12;
 
 export type DefaultFallbackStrategy = 'fallback' | 'round-robin';
+export type UpstreamHandshakeTimeoutSecs = 30 | 60 | 120 | 180;
+export type UpstreamIdleTimeoutSecs = 60 | 120 | 300 | 600;
+
+export const UPSTREAM_HANDSHAKE_TIMEOUT_OPTIONS: readonly UpstreamHandshakeTimeoutSecs[] = [
+  30, 60, 120, 180
+];
+export const UPSTREAM_IDLE_TIMEOUT_OPTIONS: readonly UpstreamIdleTimeoutSecs[] = [
+  60, 120, 300, 600
+];
 
 export type PricingSyncIntervalHours = 6 | 12 | 24 | 168;
 
@@ -20,7 +29,15 @@ export const DEFAULT_PRICING_SYNC_VALUES: PricingSyncFormValues = {
 
 export interface SettingsFormValues {
   fallbackStrategy: DefaultFallbackStrategy;
+  upstreamHandshakeTimeoutSecs: UpstreamHandshakeTimeoutSecs;
+  upstreamIdleTimeoutSecs: UpstreamIdleTimeoutSecs;
 }
+
+export const DEFAULT_SETTINGS_FORM_VALUES: SettingsFormValues = {
+  fallbackStrategy: 'fallback',
+  upstreamHandshakeTimeoutSecs: 60,
+  upstreamIdleTimeoutSecs: 120
+};
 
 /** Validate that a value is one of the allowed pricing sync intervals in hours. */
 export function isValidPricingSyncInterval(value: unknown): value is PricingSyncIntervalHours {
@@ -53,6 +70,26 @@ export function buildPricingSyncPatch(values: PricingSyncFormValues): Record<str
     pricingSyncEnabled: values.pricingSyncEnabled,
     pricingSyncIntervalHours: values.pricingSyncIntervalHours
   };
+}
+
+/** Read the opt-in flag for the Playground usage tool. Anything but `true` is off. */
+export function extractChatUsageAccess(settingsBody: Record<string, unknown>): boolean {
+  return settingsBody.chatUsageAccess === true;
+}
+
+/** Build a settings PATCH payload for the Playground usage tool opt-in. */
+export function buildChatUsageAccessPatch(enabled: boolean): Record<string, unknown> {
+  return { chatUsageAccess: enabled };
+}
+
+/** Read the opt-in flag for the Playground privacy tools. Anything but `true` is off. */
+export function extractChatPrivacyAccess(settingsBody: Record<string, unknown>): boolean {
+  return settingsBody.chatPrivacyAccess === true;
+}
+
+/** Build a settings PATCH payload for the Playground privacy tools opt-in. */
+export function buildChatPrivacyAccessPatch(enabled: boolean): Record<string, unknown> {
+  return { chatPrivacyAccess: enabled };
 }
 
 export type ImportFormatKind = 'routrix-v1' | 'routrix-v2' | 'legacy-9router' | 'unknown';
@@ -104,8 +141,20 @@ export function extractSettingsFormValues(
   settingsBody: Record<string, unknown>
 ): SettingsFormValues {
   const strategy = settingsBody.fallbackStrategy;
+  const handshake = settingsBody.upstreamHandshakeTimeoutSecs;
+  const idle = settingsBody.upstreamIdleTimeoutSecs;
   return {
-    fallbackStrategy: strategy === 'round-robin' ? 'round-robin' : 'fallback'
+    fallbackStrategy: strategy === 'round-robin' ? 'round-robin' : 'fallback',
+    upstreamHandshakeTimeoutSecs:
+      typeof handshake === 'number' &&
+      (UPSTREAM_HANDSHAKE_TIMEOUT_OPTIONS as readonly number[]).includes(handshake)
+        ? (handshake as UpstreamHandshakeTimeoutSecs)
+        : DEFAULT_SETTINGS_FORM_VALUES.upstreamHandshakeTimeoutSecs,
+    upstreamIdleTimeoutSecs:
+      typeof idle === 'number' &&
+      (UPSTREAM_IDLE_TIMEOUT_OPTIONS as readonly number[]).includes(idle)
+        ? (idle as UpstreamIdleTimeoutSecs)
+        : DEFAULT_SETTINGS_FORM_VALUES.upstreamIdleTimeoutSecs
   };
 }
 
@@ -117,18 +166,24 @@ export function buildSettingsPatch(
   if (advancedJsonText !== undefined && advancedJsonText.trim() !== '') {
     const parsed = parseSettingsObject(advancedJsonText);
     if (!parsed.ok) return parsed;
+    // Owned by the Usage and Privacy pages. The loaded JSON may be stale and would reset them.
+    const { chatUsageAccess: _usage, chatPrivacyAccess: _privacy, ...advanced } = parsed.value;
     return {
       ok: true,
       value: {
-        ...parsed.value,
-        fallbackStrategy: values.fallbackStrategy
+        ...advanced,
+        fallbackStrategy: values.fallbackStrategy,
+        upstreamHandshakeTimeoutSecs: values.upstreamHandshakeTimeoutSecs,
+        upstreamIdleTimeoutSecs: values.upstreamIdleTimeoutSecs
       }
     };
   }
   return {
     ok: true,
     value: {
-      fallbackStrategy: values.fallbackStrategy
+      fallbackStrategy: values.fallbackStrategy,
+      upstreamHandshakeTimeoutSecs: values.upstreamHandshakeTimeoutSecs,
+      upstreamIdleTimeoutSecs: values.upstreamIdleTimeoutSecs
     }
   };
 }
@@ -147,6 +202,24 @@ export function parseImportPayload(
 /** Backup passphrases need at least 12 characters (the server enforces the same rule). */
 export function isValidBackupPassphrase(passphrase: string): boolean {
   return Array.from(passphrase).length >= MIN_BACKUP_PASSPHRASE_LENGTH;
+}
+
+/** Validate dashboard password, backup passphrase length, and passphrase confirmation. */
+export function validateBackupExportInput(
+  password: string,
+  passphrase: string,
+  confirmPassphrase: string
+): string {
+  if (!password) {
+    return 'Re-authentication password is required for database export.';
+  }
+  if (!isValidBackupPassphrase(passphrase)) {
+    return `Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters.`;
+  }
+  if (passphrase !== confirmPassphrase) {
+    return 'Backup passphrase and confirmation do not match.';
+  }
+  return '';
 }
 
 /** Summarize counts of key collections inside an exported database bundle. */
@@ -189,7 +262,7 @@ export function downloadJsonFile(filename: string, text: string): void {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /** Detect whether a parsed JSON value matches Routrix export v1 or legacy 9router db.json. */

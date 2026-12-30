@@ -160,6 +160,7 @@ impl AuthConfig {
         Self::parse(&bytes)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn provision(
         path: &Path,
         password: &[u8],
@@ -395,8 +396,7 @@ impl AuthConfig {
 
     pub fn refresh_lifetime_secs(&self) -> u64 {
         self.session_lifetime_secs
-            .max(DEFAULT_REFRESH_LIFETIME_SECS)
-            .min(MAX_SESSION_LIFETIME_SECS)
+            .clamp(DEFAULT_REFRESH_LIFETIME_SECS, MAX_SESSION_LIFETIME_SECS)
     }
 
     pub fn refresh_codec(&self) -> RefreshCodec {

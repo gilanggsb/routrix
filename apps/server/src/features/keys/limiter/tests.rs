@@ -119,10 +119,11 @@ async fn reduced_rpm_waits_for_the_first_event_below_the_limit() {
         admit(&limiter, "a", policy(Some(2), None), 50).await,
         Err(AdmissionError::Rpm { retry_after }) if retry_after == Duration::from_secs(40)
     ));
-    assert!(matches!(
-        admit(&limiter, "a", policy(Some(2), None), 90).await,
-        Ok(_)
-    ));
+    assert!(
+        admit(&limiter, "a", policy(Some(2), None), 90)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -226,10 +227,11 @@ async fn drop_does_not_block_on_limiter_mutex_and_restores_once_after_contention
         .release()
         .await
         .unwrap();
-    assert!(matches!(
-        admit(&*limiter, "a", policy(None, Some(1)), 1).await,
-        Ok(_)
-    ));
+    assert!(
+        admit(&*limiter, "a", policy(None, Some(1)), 1)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]

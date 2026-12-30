@@ -42,9 +42,11 @@ async fn production_unavailable_precedes_malformed_login_body() {
 
 #[test]
 fn production_limits_are_explicit() {
-    assert!(MAX_LOGIN_BODY_BYTES <= 8 * 1024);
-    assert!(LOGIN_FAILURE_THRESHOLD > 1);
-    assert!(PBKDF2_MAX_CONCURRENCY > 0);
+    const {
+        assert!(MAX_LOGIN_BODY_BYTES <= 8 * 1024);
+        assert!(LOGIN_FAILURE_THRESHOLD > 1);
+        assert!(PBKDF2_MAX_CONCURRENCY > 0);
+    }
 }
 
 #[tokio::test]

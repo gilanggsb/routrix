@@ -151,7 +151,7 @@ pub(super) async fn verify_usage_and_legacy_ssrf(
             expected_count,
             "unexpected requestDetails count for status {expected_status}"
         );
-        if matches!(expected_status, 401 | 402 | 403) {
+        if matches!(expected_status, 401..=403) {
             for row in &matching {
                 assert_eq!(
                     row["data"]["provider"]["response"]["status"].as_i64(),

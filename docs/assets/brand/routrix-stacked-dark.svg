@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 340" width="440" height="340" role="img" aria-labelledby="title">
+  <title id="title">Routrix stacked logo (dark mode)</title>
+  <g id="symbol" transform="translate(132.0 22.0) scale(0.6875)">
+    <path fill="#ffffff" d="M 37 26 H 81 V 230 H 37 Z"/>
+    <path fill="#ffffff" d="M 99 86 V 26 H 179 L 219 66 V 92 L 173 138 L 145 110 L 175 80 L 161 66 H 119 Z"/>
+    <path fill="#78d4ff" d="M 99 152 L 123 128 H 137 L 219 210 V 230 H 179 L 121 172 H 99 Z"/>
+  </g>
+  <g transform="translate(48.3 186.0) scale(0.68)">
+  <g id="wordmark" fill="#ffffff">
+    <path fill-rule="evenodd" d="M 0.0 190.0 V 66.0 H 64.0 L 82.0 84.0 V 120.0 L 64.0 138.0 H 52.0 L 82.0 190.0 H 58.0 L 28.0 138.0 H 20.0 V 190.0 Z M 20.0 83.5 V 120.5 H 54.0 L 62.0 112.5 V 91.5 L 54.0 83.5 Z"/>
+    <path fill-rule="evenodd" d="M 133.0 97.0 A 38.0 48.0 0 1 1 132.9 97.0 Z M 133.0 114.5 A 18.0 30.5 0 1 0 133.1 114.5 Z"/>
+    <path d="M 186.0 100.0 H 206.0 V 155.0 A 16.0 20.5 0 0 0 238.0 155.0 V 100.0 H 258.0 V 155.0 A 36.0 38.0 0 0 1 186.0 155.0 Z M 238.0 155.0 H 258.0 V 190.0 H 238.0 Z"/>
+    <path d="M 284.0 74.0 H 304.0 V 100.0 H 323.0 V 117.5 H 304.0 V 172.5 H 323.0 V 190.0 H 296.0 L 284.0 178.0 V 117.5 H 273.0 V 100.0 H 284.0 Z"/>
+    <path d="M 337.0 190.0 V 100.0 H 357.0 V 128.0 A 28.0 28.0 0 0 1 385.0 100.0 V 117.5 A 28.0 28.0 0 0 0 357.0 145.5 V 190.0 Z"/>
+    <path d="M 395.0 66.0 H 415.0 V 86.0 H 395.0 Z M 395.0 100.0 H 415.0 V 190.0 H 395.0 Z"/>
+    <path d="M 430.0 100.0 H 453.0 L 505.0 190.0 H 482.0 Z M 482.0 100.0 H 505.0 L 453.0 190.0 H 430.0 Z"/>
+  </g>
+  </g>
+</svg>

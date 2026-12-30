@@ -18,13 +18,13 @@ use crate::{
     shared::{
         keys::{ExternalKeyProvider, KeyMaterial},
         security::{create_new_private_file, validate_private_path, verify_existing_private_file},
-        storage::write_backup,
+        storage::{seal_plaintext_proxy_passwords, write_backup},
     },
 };
 
 use super::{
     Database, DbError, MAX_LEGACY_JSON_BYTES,
-    helpers::{read_bounded_private_source, table_row_count},
+    helpers::{is_monitoring_kv_row, read_bounded_private_source, table_row_count},
     legacy_backup::{insert_legacy_api_key, insert_legacy_connection, sanitize_legacy_db_backup},
     migrations::MigrationFailpoint,
 };
@@ -91,6 +91,7 @@ impl Database {
         }
 
         tx.commit().await?;
+        self.pricing_cache.invalidate();
         for (name, bytes) in raw_backups {
             write_backup(&self.backups_dir.join(format!("legacy-{name}")), &bytes)?;
         }
@@ -122,17 +123,27 @@ impl Database {
     }
 }
 
+/// Parsed legacy documents plus the raw file bytes kept for backup.
+type LegacyDocs = (Map<String, Value>, Vec<(&'static str, Vec<u8>)>);
+
 fn load_legacy_docs(
     present: Vec<(&'static str, PathBuf)>,
     key_provider: &dyn ExternalKeyProvider,
     active_key: &KeyMaterial,
-) -> Result<(Map<String, Value>, Vec<(&'static str, Vec<u8>)>), DbError> {
+) -> Result<LegacyDocs, DbError> {
     let mut parsed_docs = Map::new();
     let mut raw_backups = Vec::with_capacity(present.len());
     for (name, path) in present {
         let bytes = read_bounded_private_source(&path, MAX_LEGACY_JSON_BYTES)?;
         let doc: Value = serde_json::from_slice(&bytes).map_err(|_| DbError::InvalidInput)?;
         if name == "db.json" {
+            if doc
+                .get("kv")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(is_monitoring_kv_row))
+            {
+                return Err(DbError::InvalidInput);
+            }
             let sanitized = sanitize_legacy_db_backup(&doc, key_provider, active_key)?;
             let encoded = serde_json::to_vec(&sanitized).map_err(|_| DbError::InvalidInput)?;
             raw_backups.push((name, encoded));
@@ -164,10 +175,14 @@ async fn apply_legacy_db_doc(
     }
     apply_legacy_credentials(tx, db_doc, key_provider, active_key, expected_counts).await?;
     for item in legacy_array(db_doc, "providerNodes", expected_counts)? {
-        insert_provider_node_row(tx, &normalize_9router_node(item)?).await?;
+        let mut node = normalize_9router_node(item)?;
+        seal_plaintext_proxy_passwords(&mut node["data"], active_key)?;
+        insert_provider_node_row(tx, &node).await?;
     }
     for item in legacy_array(db_doc, "proxyPools", expected_counts)? {
-        insert_proxy_pool_row(tx, &normalize_9router_proxy_pool(item)?).await?;
+        let mut pool = normalize_9router_proxy_pool(item)?;
+        seal_plaintext_proxy_passwords(&mut pool["data"], active_key)?;
+        insert_proxy_pool_row(tx, &pool).await?;
     }
     for item in legacy_array(db_doc, "combos", expected_counts)? {
         insert_combo_row(tx, &normalize_9router_combo(item)?).await?;

@@ -67,6 +67,7 @@ from the logs; the first login has to choose a new one (see [Auth flow](auth-flo
 | `make password` | Print the first password from the logs |
 | `make reset-password` | Set a new random password, printed once; all other data stays |
 | `make update VERSION=0.1.1` | Pull the image, back up the volume, pin the version, restart |
+| `sudo make install-updater` | Allow **Update now** in Settings; see [Updates from Settings](updates.md) |
 | `make backup` | Write `backups/routrix-<date>.tar.gz` with the database and the master key |
 | `make restore FILE=backups/…` | Replace the volume with a backup (asks you to type `yes`) |
 
@@ -331,6 +332,48 @@ docker restart routrix
 
 The tool prints a new random password, which has to be changed at the next login. Add
 `--default` before the path to set `routrix-password` instead.
+
+### Memory
+
+The image sets `MALLOC_ARENA_MAX=2`. It limits how many memory pools ("arenas") glibc
+malloc keeps. By default glibc makes up to 8 per CPU core and gives busy threads their
+own. After a burst of large requests each pool keeps its freed memory instead of giving it
+back to the system, so the server looks bigger than it is. With 2 pools the freed memory is
+reused.
+
+In a test with 3 bursts of 50 parallel requests of 100 KB to 1 MB, idle RSS after the
+bursts was 51–53 MB with `2` and 100–107 MB with the glibc default.
+
+Routrix spends most of its time waiting on the network, so the extra lock contention is
+not visible in latency.
+
+To change it, set the variable in Compose (`environment:`) or with `docker run -e`:
+
+- Back to the glibc default: set a value of 8 per core (`MALLOC_ARENA_MAX=32` on 4 cores),
+  or unset it in a derived image (`ENV MALLOC_ARENA_MAX=`).
+- Fewer pools for the smallest footprint: `MALLOC_ARENA_MAX=1` (more contention under load).
+- More pools for very high concurrency on many cores: `MALLOC_ARENA_MAX=4` or more.
+
+```yaml
+services:
+  routrix:
+    environment:
+      - MALLOC_ARENA_MAX=4
+```
+
+The server also returns freed memory to the system (`malloc_trim`) after the pricing
+catalog sync and after each dashboard password check. Sizing (256 MB minimum, 512 MB
+recommended), measured peaks and how to measure are in
+[Performance and RAM](performance.md).
+
+### Restart from the dashboard
+
+**Settings -> Server -> Restart server** restarts the server inside the running
+container. The process keeps its PID, so Docker does not see the container exit: the
+container start time and the restart count stay the same, and no `restart:` policy is
+involved. Running requests get up to 10 seconds; longer ones are cut. The listening port
+and the volume stay as they are. The dashboard polls `/api/health` and reloads when the
+server answers again (it gives up after 60 seconds).
 
 ### Things to know
 

@@ -1,14 +1,10 @@
 <script lang="ts">
   import { ShieldCheck } from '@lucide/svelte';
-  import { createActionState } from '../../dashboard/logic/action-runner';
+  import Button from '../../dashboard/components/Button.svelte';
+  import { createActionState, isPending } from '../../dashboard/logic/action-runner';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { validateTargetAction } from '../logic/providers';
 
-  interface Props {
-    busy: boolean;
-  }
-
-  let { busy }: Props = $props();
   let validateUrl = $state('https://api.openai.com/v1');
   let ui = $state(createActionState());
 
@@ -36,7 +32,14 @@
       aria-label="Target Base URL"
       required
     />
-    <button class="rx-btn small" type="submit" disabled={busy || ui.busy}>Validate Target</button>
+    <Button
+      size="sm"
+      type="submit"
+      loading={isPending(ui, 'validate:target')}
+      loadingLabel="Validating…"
+    >
+      Validate Target
+    </Button>
   </form>
 
   <StatusBanner errorMsg={ui.errorMsg} />

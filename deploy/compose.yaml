@@ -9,6 +9,10 @@
 # certificate from Let's Encrypt and forwards to Routrix.
 name: routrix
 
+# Revision of this bundle. The release puts it on the image as the label
+# io.routrix.bundle-revision. See docs/releasing.md for when to bump it.
+x-bundle-revision: 1
+
 services:
   routrix:
     image: ${ROUTRIX_IMAGE:-ghcr.io/gilanggsb/routrix}:${ROUTRIX_VERSION:-latest}
@@ -19,7 +23,12 @@ services:
       ROUTRIX_ORIGIN: ${ROUTRIX_ORIGIN:?Set ROUTRIX_ORIGIN in .env (run ./setup.sh)}
       # Proxies whose X-Forwarded-For names the client for login lockout.
       # The default is the Caddy service below; nothing else holds that address.
-      ROUTRIX_TRUSTED_PROXY: ${ROUTRIX_TRUSTED_PROXY:-172.31.240.10}
+      ROUTRIX_TRUSTED_PROXY: ${ROUTRIX_TRUSTED_PROXY:-${ROUTRIX_SUBNET_PREFIX:-172.31.240}.10}
+      # Limits for provider responses; empty uses the built-in default.
+      ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS: ${ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS:-}
+      ROUTRIX_STREAM_IDLE_TIMEOUT_SECS: ${ROUTRIX_STREAM_IDLE_TIMEOUT_SECS:-}
+      ROUTRIX_STREAM_MAX_EVENT_BYTES: ${ROUTRIX_STREAM_MAX_EVENT_BYTES:-}
+      ROUTRIX_STREAM_MAX_TOTAL_BYTES: ${ROUTRIX_STREAM_MAX_TOTAL_BYTES:-}
     ports:
       # Loopback by default: reach it through Caddy, another reverse proxy on
       # this host, or an SSH tunnel.
@@ -55,20 +64,21 @@ services:
     networks:
       routrix:
         # Fixed so Routrix can trust this address, and only this one, as a proxy.
-        ipv4_address: 172.31.240.10
+        ipv4_address: ${ROUTRIX_SUBNET_PREFIX:-172.31.240}.10
 
 volumes:
   # Fixed names, so backups and restores find them whatever the folder is called.
+  # A second deployment sets its own project name, data volume and subnet.
   routrix-data:
-    name: routrix-data
+    name: ${ROUTRIX_DATA_VOLUME:-routrix-data}
   caddy-data:
-    name: routrix-caddy-data
+    name: ${COMPOSE_PROJECT_NAME:-routrix}-caddy-data
   caddy-config:
-    name: routrix-caddy-config
+    name: ${COMPOSE_PROJECT_NAME:-routrix}-caddy-config
 
 networks:
   routrix:
-    name: routrix
+    name: ${COMPOSE_PROJECT_NAME:-routrix}
     ipam:
       config:
-        - subnet: 172.31.240.0/24
+        - subnet: ${ROUTRIX_SUBNET_PREFIX:-172.31.240}.0/24

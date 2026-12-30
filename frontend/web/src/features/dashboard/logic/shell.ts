@@ -7,7 +7,9 @@ export type NavIconKey =
   | 'models'
   | 'proxy-pools'
   | 'usage'
+  | 'privacy'
   | 'console-log'
+  | 'live-monitoring'
   | 'settings'
   | 'chat';
 
@@ -24,9 +26,11 @@ export const DASHBOARD_NAV_ITEMS: ReadonlyArray<DashboardNavItem> = [
   { href: APP_ROUTES.models, label: 'Combos & Model Alias', iconKey: 'models' },
   { href: APP_ROUTES.proxyPools, label: 'Proxy Pools', iconKey: 'proxy-pools' },
   { href: APP_ROUTES.usage, label: 'Usage', iconKey: 'usage' },
+  { href: APP_ROUTES.privacy, label: 'Privacy', iconKey: 'privacy' },
   { href: APP_ROUTES.consoleLog, label: 'Console Log', iconKey: 'console-log' },
+  { href: APP_ROUTES.liveMonitoring, label: 'Live Monitoring', iconKey: 'live-monitoring' },
   { href: APP_ROUTES.settings, label: 'Settings', iconKey: 'settings' },
-  { href: APP_ROUTES.chat, label: 'Local Chat', iconKey: 'chat' }
+  { href: APP_ROUTES.playground, label: 'Playground', iconKey: 'chat' }
 ];
 
 /** Map health probe status to sidebar status indicator copy. */

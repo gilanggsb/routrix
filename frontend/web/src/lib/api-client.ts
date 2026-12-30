@@ -5,6 +5,14 @@ import {
   type getSession
 } from '../features/auth/services/auth-api.ts';
 
+/** The last test of a saved connection or node, as the server keeps it. */
+export interface StoredTest {
+  ok: boolean;
+  status: number | null;
+  error: string;
+  testedAt: string;
+}
+
 export interface ProviderConnection {
   id: string;
   provider: string;
@@ -16,6 +24,7 @@ export interface ProviderConnection {
   data: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  lastTest?: StoredTest | null;
 }
 
 export interface ProviderNode {
@@ -25,6 +34,7 @@ export interface ProviderNode {
   data: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  lastTest?: StoredTest | null;
 }
 
 export interface ApiKeyUsageSummary {
@@ -46,7 +56,18 @@ export interface ApiKeyMeta {
   lifetimeTokenLimit?: number | null;
   rpmLimit?: number | null;
   concurrentLimit?: number | null;
+  /** Per-key privacy override. null = the key follows the global policy. */
+  privacyPolicy?: ApiKeyPrivacyPolicy | null;
   usage?: ApiKeyUsageSummary;
+}
+
+/** Only the fields a key may override. Allowlist and custom rules stay global. */
+export interface ApiKeyPrivacyPolicy {
+  mode?: string;
+  categories?: Record<string, string>;
+  disabledRules?: string[];
+  ruleActions?: Record<string, string>;
+  onGuardFailure?: string;
 }
 
 export interface ComboItem {
@@ -157,6 +178,20 @@ export type ApiCallResult<T> =
   | { ok: true; status: number; data: T }
   | { ok: false; status: number; error: string };
 
+/** Add the fixed `reason` (and rule id) of a privacy policy 400 to its error text. */
+function withPolicyDetail(error: string, body: unknown): string {
+  if (typeof body !== 'object' || body === null) return error;
+  const { reason, ruleId, field } = body as { reason?: unknown; ruleId?: unknown; field?: unknown };
+  if (typeof reason !== 'string' || reason === '') return error;
+  if (typeof ruleId === 'string' && ruleId !== '') {
+    return `${error}: custom rule '${ruleId}': ${reason}`;
+  }
+  // A rule-control field (allowlist, disabledRules, ...) is named so the UI can show it under that input.
+  return typeof field === 'string' && field !== ''
+    ? `${error}: field '${field}': ${reason}`
+    : `${error}: ${reason}`;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -212,7 +247,7 @@ export async function apiRequest<T>(
       typeof (parsed as { error: unknown }).error === 'string'
         ? (parsed as { error: string }).error
         : `Request failed with status ${response.status}`;
-    return { ok: false, status: response.status, error: serverError };
+    return { ok: false, status: response.status, error: withPolicyDetail(serverError, parsed) };
   }
 
   return { ok: true, status: response.status, data: parsed as T };

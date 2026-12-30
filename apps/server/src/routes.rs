@@ -19,11 +19,24 @@ pub const MODELS_ALIAS_BY_NAME: &str = "/api/models/alias/{alias}";
 
 pub const SETTINGS: &str = "/api/settings";
 pub const SETTINGS_DATABASE: &str = "/api/settings/database";
+pub const SYSTEM_RESTART: &str = "/api/system/restart";
+pub const SYSTEM_VERSION: &str = "/api/system/version";
+pub const SYSTEM_UPDATE: &str = "/api/system/update";
+pub const SYSTEM_UPDATE_CHECK: &str = "/api/system/update/check";
+
+pub const PRIVACY_SCAN: &str = "/api/privacy/scan";
+pub const PRIVACY_FINDINGS: &str = "/api/privacy/findings";
+pub const PRIVACY_RULES: &str = "/api/privacy/rules";
 
 pub const PROVIDERS: &str = "/api/providers";
 pub const PROVIDER_BY_ID: &str = "/api/providers/{id}";
 pub const PROVIDER_MODELS_BY_ID: &str = "/api/providers/{id}/models";
 pub const PROVIDERS_VALIDATE: &str = "/api/providers/validate";
+
+pub const PROVIDER_PREFIX_BY_ID: &str = "/api/provider-prefix/{id}";
+
+pub const PROVIDER_ENV: &str = "/api/provider-env";
+pub const PROVIDER_ENV_BY_NAME: &str = "/api/provider-env/{name}";
 
 pub const PROVIDER_NODES: &str = "/api/provider-nodes";
 pub const PROVIDER_NODE_BY_ID: &str = "/api/provider-nodes/{id}";
@@ -39,6 +52,8 @@ pub const PRICING_SYNC: &str = "/api/pricing/sync";
 pub const USAGE: &str = "/api/usage";
 pub const USAGE_STATS: &str = "/api/usage/stats";
 pub const USAGE_STREAM: &str = "/api/usage/stream";
+pub const MONITORING_STREAM: &str = "/api/monitoring/stream";
+pub const MONITORING_HISTORY: &str = "/api/monitoring/history";
 pub const USAGE_HISTORY: &str = "/api/usage/history";
 pub const USAGE_BREAKDOWN: &str = "/api/usage/breakdown";
 pub const USAGE_REQUEST_DETAILS: &str = "/api/usage/request-details";
@@ -90,6 +105,7 @@ pub const V1_ADVERTISED_ENDPOINTS: &[&str] = &[
 pub const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
     ("/dashboard", "dashboard.html"),
     ("/dashboard/chat", "dashboard/chat.html"),
+    ("/dashboard/playground", "dashboard/playground.html"),
     ("/dashboard/login", "dashboard/login.html"),
     ("/dashboard/fixture", "dashboard/fixture.html"),
     ("/dashboard/providers", "dashboard/providers.html"),
@@ -97,7 +113,12 @@ pub const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
     ("/dashboard/models", "dashboard/models.html"),
     ("/dashboard/proxy-pools", "dashboard/proxy-pools.html"),
     ("/dashboard/usage", "dashboard/usage.html"),
+    (
+        "/dashboard/live-monitoring",
+        "dashboard/live-monitoring.html",
+    ),
     ("/dashboard/console-log", "dashboard/console-log.html"),
+    ("/dashboard/privacy", "dashboard/privacy.html"),
     ("/dashboard/settings", "dashboard/settings.html"),
 ];
 

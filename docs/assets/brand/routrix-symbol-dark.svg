@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Routrix logo symbol (dark mode)</title>
+  <g id="symbol">
+    <path fill="#ffffff" d="M 37 26 H 81 V 230 H 37 Z"/>
+    <path fill="#ffffff" d="M 99 86 V 26 H 179 L 219 66 V 92 L 173 138 L 145 110 L 175 80 L 161 66 H 119 Z"/>
+    <path fill="#78d4ff" d="M 99 152 L 123 128 H 137 L 219 210 V 230 H 179 L 121 172 H 99 Z"/>
+  </g>
+</svg>

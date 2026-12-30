@@ -6,10 +6,6 @@ set -eu
 HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ENV_FILE=$HERE/.env
 EXAMPLE_FILE=$HERE/.env.example
-DATA_VOLUME=routrix-data
-# Address of the compose network's gateway: what Routrix sees for connections
-# that a proxy on this host makes to the published loopback port.
-HOST_GATEWAY=172.31.240.1
 
 die() { echo "setup.sh: $*" >&2; exit 1; }
 
@@ -33,6 +29,10 @@ if [ ! -f "$ENV_FILE" ]; then
 	[ -f "$EXAMPLE_FILE" ] || die ".env.example is missing; download the whole bundle again"
 	cp "$EXAMPLE_FILE" "$ENV_FILE"
 fi
+
+# Address of the compose network's gateway: what Routrix sees for connections
+# that a proxy on this host makes to the published loopback port.
+HOST_GATEWAY=$(current ROUTRIX_SUBNET_PREFIX 172.31.240).1
 
 port=$(current ROUTRIX_PORT 20127)
 domain=$(current ROUTRIX_DOMAIN "")
@@ -110,11 +110,12 @@ set_env_value ROUTRIX_TRUSTED_PROXY "$trusted"
 
 echo
 echo "Saved to .env (dashboard: $origin)."
+volume=$(current ROUTRIX_DATA_VOLUME routrix-data)
 if [ "$choice" = 2 ]; then
 	echo "Open ports 80 and 443 in the server's firewall so Caddy can get a certificate."
 fi
-if command -v docker >/dev/null 2>&1 && docker volume inspect "$DATA_VOLUME" >/dev/null 2>&1; then
-	echo "Note: the volume $DATA_VOLUME already holds data. Routrix switches it to this dashboard"
+if command -v docker >/dev/null 2>&1 && docker volume inspect "$volume" >/dev/null 2>&1; then
+	echo "Note: the volume $volume already holds data. Routrix switches it to this dashboard"
 	echo "address at the next start; everyone signs in again."
 fi
 echo "Start Routrix with: make up   (or: docker compose up -d)"

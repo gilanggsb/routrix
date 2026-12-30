@@ -22,4 +22,7 @@ You can expect a first answer within about 7 days.
   expose it to a network. See [docs/deployment.md](docs/deployment.md).
 - Keep `master.key` and `auth.json` private. Back up `master.key` together with the
   database, because secrets cannot be read without it.
+- The optional [update helper](deploy/README.md#update-from-settings) runs as root on the
+  host. It trusts releases signed by this repository's release workflow on `main`, so
+  someone who takes over the GitHub repository or its CI could sign a bad release.
 - Change the default password at first login.

@@ -1,18 +1,16 @@
 <script lang="ts">
-  import DashboardShell from '../../../features/dashboard/components/DashboardShell.svelte';
-  import DashboardChatPanel from '../../../features/dashboard/ui/DashboardChatPanel.svelte';
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { APP_ROUTES } from '../../../lib/routes';
+
+  // Old URL: keep bookmarks working.
+  onMount(() => {
+    void goto(APP_ROUTES.playground + window.location.search + window.location.hash, {
+      replaceState: true
+    });
+  });
 </script>
 
 <svelte:head>
   <title>Playground | Routrix</title>
-  <meta name="description" content="Authenticated local dashboard chat playground." />
 </svelte:head>
-
-<DashboardShell
-  title="Playground"
-  subtitle="Chat directly with your configured providers, combos, and model aliases."
->
-  {#snippet children(sessionState)}
-    <DashboardChatPanel initialSessionState={sessionState} />
-  {/snippet}
-</DashboardShell>

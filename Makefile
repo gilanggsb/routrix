@@ -14,11 +14,18 @@ DEFAULT_DEV_PASSWORD ?= routrix-password
 # Dashboard origin baked into the auth config. Use https://<your-host> for a
 # server behind a TLS reverse proxy; http:// is accepted only for loopback.
 ORIGIN ?= http://127.0.0.1:20127
+# Port the Playwright e2e suites bind. Override when the dev server holds 20127.
+ROUTRIX_E2E_PORT ?= 20127
+export ROUTRIX_E2E_PORT
+# Ports for make dev. Empty = first free port from 20127 (backend) / 5173 (Vite).
+# Set one to force it; make dev then fails if that port is busy.
+DEV_BACKEND_PORT ?=
+DEV_WEB_PORT ?=
 
 DOCKER_SH := ./scripts/docker.sh
 
 .PHONY: help build build-web build-server provision reset-password run dev dev-backend dev-frontend \
-	check test-rust test-unit test-e2e test test-all clean-local \
+	check test-rust test-unit test-e2e test-e2e-fixture test-e2e-production test test-all clean-local \
 	docker-setup docker-config docker-build docker-provision docker-run docker-logs docker-stop docker-reset-password docker-clean
 
 help: ## Show available Make targets
@@ -75,15 +82,18 @@ dev-backend: provision ## Run Rust backend only on http://127.0.0.1:20127
 dev-frontend: ## Run the Vite HMR dev server on port 5173, all interfaces (proxies API to :20127)
 	npm --prefix frontend/web run dev
 
-dev: build-server provision ## Run Rust backend (:20127) and Vite HMR frontend (:5173) together
+dev: build-server provision ## Run Rust backend and Vite HMR together; picks free ports (from :20127 and :5173)
 	@mkdir -p "$(DATA_DIR)"
-	@echo "Starting Routrix backend (http://127.0.0.1:20127) and Vite HMR frontend (http://127.0.0.1:5173)..."
-	@echo "Default password on new install: $(DEFAULT_DEV_PASSWORD) (reset with 'make reset-password')"
 	@sh -c ' \
-		./target/debug/server --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)" & \
+		set -e; \
+		back=$$(./scripts/dev-free-port.sh backend 20127 "$(DEV_BACKEND_PORT)"); \
+		web=$$(./scripts/dev-free-port.sh "web (Vite)" 5173 "$(DEV_WEB_PORT)"); \
+		echo "Starting Routrix backend (http://127.0.0.1:$$back) and Vite HMR frontend (http://127.0.0.1:$$web)..."; \
+		echo "Default password on new install: $(DEFAULT_DEV_PASSWORD) (reset with '"'"'make reset-password'"'"')"; \
+		ROUTRIX_ORIGIN="http://127.0.0.1:$$back" ./target/debug/server --bind "127.0.0.1:$$back" --auth-config "$(AUTH_CONFIG)" --data-dir "$(DATA_DIR)" --key-file "$(KEY_FILE)" & \
 		BACK_PID=$$!; \
 		trap "kill $$BACK_PID 2>/dev/null || true" EXIT INT TERM; \
-		npm --prefix frontend/web run dev \
+		ROUTRIX_DEV_BACKEND_PORT="$$back" ROUTRIX_DEV_WEB_PORT="$$web" npm --prefix frontend/web run dev \
 	'
 
 check: ## Run cargo fmt --check, cargo check and the Svelte typecheck
@@ -100,8 +110,16 @@ test-unit: ## Run frontend typecheck and Node unit tests
 	npm --prefix frontend/web run check
 	npm --prefix frontend/web run test:unit
 
-test-e2e: build-web ## Run all Playwright E2E suites sequentially on port 20127
+# The suites share a port and target/release/server, so they never run side by side here.
+test-e2e: ## Run all Playwright E2E suites sequentially on port $(ROUTRIX_E2E_PORT)
+	$(MAKE) test-e2e-fixture
+	$(MAKE) test-e2e-production
+
+# Each suite builds the dashboard itself, so these need no build-web.
+test-e2e-fixture: ## Run the Playwright suite against the fixture server
 	npm --prefix frontend/web run test:e2e
+
+test-e2e-production: ## Run the production-auth and dashboard Playwright suites
 	npm --prefix frontend/web run test:e2e:production-auth
 	npm --prefix frontend/web run test:e2e:dashboard
 

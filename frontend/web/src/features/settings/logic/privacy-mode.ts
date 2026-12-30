@@ -1,0 +1,48 @@
+import type { ModeChangeCopy, PrivacyMode } from './privacy-types.ts';
+
+/** True when the persistent warning should be shown (any mode other than off). */
+export function shouldShowPrivacyWarning(mode: PrivacyMode): boolean {
+  return mode !== 'off';
+}
+
+/** Human-readable label for a firewall mode. */
+export function privacyModeLabel(mode: PrivacyMode): string {
+  if (mode === 'off') return 'Off';
+  if (mode === 'block') return 'Block';
+  if (mode === 'redact') return 'Redact';
+  return 'Log only';
+}
+
+/** Confirmation dialog copy for switching to the target mode. */
+export function getModeChangeCopy(nextMode: PrivacyMode): ModeChangeCopy {
+  if (nextMode === 'block') {
+    return {
+      title: 'Switch to Block mode?',
+      body: 'Every category is set to Block. Requests containing sensitive data will be rejected with HTTP 400. Clients may fail until sensitive data is removed. Prompts are scanned and findings are recorded without values.',
+      confirmLabel: 'Enable Block mode',
+      danger: true
+    };
+  }
+  if (nextMode === 'redact') {
+    return {
+      title: 'Switch to Redact mode?',
+      body: 'Every category is set to Redact. Sensitive values are replaced with placeholders such as <RTX_EMAIL_1> before the request reaches the provider. Routrix puts the original values back in the response. NIK and card numbers keep their last 4 digits in the placeholder. If a privacy check fails, the request is rejected and the reason is shown in Usage.',
+      confirmLabel: 'Enable Redact mode',
+      danger: false
+    };
+  }
+  if (nextMode === 'off') {
+    return {
+      title: 'Turn off Privacy Firewall?',
+      body: 'Prompts will no longer be scanned for secrets or personal data. Existing finding counts remain in past request details.',
+      confirmLabel: 'Turn off firewall',
+      danger: true
+    };
+  }
+  return {
+    title: 'Switch to Log only mode?',
+    body: 'Every category is set to Log only. Prompts are scanned and finding counts are recorded without storing values. Traffic is sent unchanged.',
+    confirmLabel: 'Switch to Log only',
+    danger: false
+  };
+}

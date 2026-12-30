@@ -56,6 +56,26 @@ impl Default for OutboundClientConfig {
     }
 }
 
+/// Limits where a redirect may lead: only to these hosts (an exact name or a subdomain of
+/// it), and only over https unless `allow_http` is set (tests).
+#[derive(Debug, Clone, Default)]
+pub struct RedirectAllow {
+    pub hosts: Vec<String>,
+    pub allow_http: bool,
+}
+
+impl RedirectAllow {
+    pub fn permits(&self, url: &url::Url) -> bool {
+        let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
+        let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+        scheme_ok
+            && self
+                .hosts
+                .iter()
+                .any(|h| host == *h || host.ends_with(&format!(".{h}")))
+    }
+}
+
 #[derive(Clone)]
 pub struct OutboundProxyConfig {
     pub target: PinnedTarget,
@@ -110,6 +130,8 @@ pub struct OutboundRequest {
     pub method: Method,
     pub url: String,
     pub headers: Vec<(String, String)>,
+    /// Names in `headers` that a redirect to another origin must drop.
+    pub private_header_names: Vec<String>,
     pub body: Vec<u8>,
     pub timeout: Option<Duration>,
     pub max_response_bytes: Option<usize>,
@@ -136,6 +158,7 @@ impl OutboundRequest {
             method: Method::POST,
             url: url.into(),
             headers: Vec::new(),
+            private_header_names: Vec::new(),
             body,
             timeout: None,
             max_response_bytes: None,
@@ -148,6 +171,7 @@ impl OutboundRequest {
             method: Method::GET,
             url: url.into(),
             headers: Vec::new(),
+            private_header_names: Vec::new(),
             body: Vec::new(),
             timeout: None,
             max_response_bytes: None,
@@ -157,6 +181,14 @@ impl OutboundRequest {
 
     pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
         self.headers = headers;
+        self
+    }
+
+    /// Appends user-defined headers. Call after `with_headers`.
+    pub fn with_custom_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.private_header_names
+            .extend(headers.iter().map(|(name, _)| name.clone()));
+        self.headers.extend(headers);
         self
     }
 

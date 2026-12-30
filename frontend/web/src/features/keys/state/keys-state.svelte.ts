@@ -1,9 +1,15 @@
 import type { ApiKeyMeta } from '../../../lib/api-client';
-import { createActionState } from '../../dashboard/logic/action-runner';
+import { createActionState, isPending } from '../../dashboard/logic/action-runner';
+import {
+  defaultPrivacyFirewall,
+  type PrivacyFirewallConfig
+} from '../../settings/logic/privacy-pure';
 import {
   buildKeyAccessCatalog,
+  CREATE_KEY_KEY,
   createGeneratedKeyAction,
   deleteKeyAction,
+  keyActionKey,
   parseAllowList,
   serializeAllowList,
   toggleAllowEntry,
@@ -11,7 +17,12 @@ import {
   updateKeyMetadataAction,
   type KeyAccessGroup
 } from '../logic/keys';
-import { fetchKeyAccessCatalog, listApiKeys, type ApiKeyLimitsPayload } from '../services/keys-api';
+import {
+  fetchKeyAccessCatalog,
+  listApiKeys,
+  fetchGlobalPrivacyPolicy,
+  type ApiKeyUpdatePayload
+} from '../services/keys-api';
 
 /** Reactive state and CRUD actions for API keys, access allow-lists, and usage limits. */
 export class KeysState {
@@ -26,6 +37,7 @@ export class KeysState {
   accessCatalogGroups = $state<KeyAccessGroup[]>([]);
   loadingCatalog = $state(false);
   limitsModalKeyId = $state<string | null>(null);
+  globalPrivacy = $state<PrivacyFirewallConfig>(defaultPrivacyFirewall());
 
   accessPickerKey = $derived(
     this.accessPickerKeyId
@@ -37,6 +49,14 @@ export class KeysState {
     this.limitsModalKeyId
       ? (this.apiKeys.find((k) => k.id === this.limitsModalKeyId) ?? null)
       : null
+  );
+
+  /** The Create modal saves. Locks that dialog's close and Create only. */
+  creating = $derived(isPending(this.ui, CREATE_KEY_KEY));
+
+  /** The open limits modal saves. Locks that dialog's close only. */
+  limitsSaving = $derived(
+    this.limitsModalKeyId ? isPending(this.ui, keyActionKey(this.limitsModalKeyId, 'limits')) : false
   );
 
   loadKeys = async (): Promise<void> => {
@@ -63,7 +83,13 @@ export class KeysState {
     });
   };
 
-  saveLimits = async (key: ApiKeyMeta, payload: ApiKeyLimitsPayload): Promise<string | null> => {
+  /** Load the global privacy policy first, so the modal opens with it. */
+  openLimits = async (key: ApiKeyMeta): Promise<void> => {
+    this.globalPrivacy = await fetchGlobalPrivacyPolicy();
+    this.limitsModalKeyId = key.id;
+  };
+
+  saveLimits = async (key: ApiKeyMeta, payload: ApiKeyUpdatePayload): Promise<string | null> => {
     return updateKeyLimitsAction(this.ui, key, payload, async () => {
       this.limitsModalKeyId = null;
       await this.loadKeys();
@@ -71,11 +97,11 @@ export class KeysState {
   };
 
   toggleActive = async (key: ApiKeyMeta, nextActive: boolean): Promise<void> => {
-    await updateKeyMetadataAction(this.ui, key, { isActive: nextActive }, this.loadKeys);
+    await updateKeyMetadataAction(this.ui, key, { isActive: nextActive }, this.loadKeys, 'active');
   };
 
   toggleRestrict = async (key: ApiKeyMeta, nextRestricted: boolean): Promise<void> => {
-    await updateKeyMetadataAction(this.ui, key, { accessRestricted: nextRestricted }, this.loadKeys);
+    await updateKeyMetadataAction(this.ui, key, { accessRestricted: nextRestricted }, this.loadKeys, 'restrict');
   };
 
   openAccessPicker = async (key: ApiKeyMeta): Promise<void> => {
@@ -92,7 +118,8 @@ export class KeysState {
       this.ui,
       key,
       { accessRestricted: true, accessAllow: serializeAllowList(next) },
-      this.loadKeys
+      this.loadKeys,
+      'allow'
     );
   }
 

@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, HeaderValue};
 use tokio::sync::Semaphore;
 
 use crate::features::auth::{AuthConfig, LEGACY_SYNTHETIC_CLI_TOKEN, MAX_SECRET_BYTES};
+use crate::shared::alloc::release_free_memory_blocking;
 
 use super::{ApiError, Authenticated, CLI_TOKEN_HEADER, ProductionState, REAUTH_PASSWORD_HEADER};
 
@@ -75,10 +76,12 @@ pub(crate) async fn verify_reauth_credential(
         .map_err(|_| ApiError::Limited)?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        match credential {
+        let verified = match credential {
             ReauthCredential::Password(value) => config.verify_password(&value),
             ReauthCredential::CliToken(value) => config.verify_cli_token(&value),
-        }
+        };
+        release_free_memory_blocking();
+        verified
     })
     .await
     .map_err(|_| ApiError::Unavailable)?

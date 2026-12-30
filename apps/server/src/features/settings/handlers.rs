@@ -57,7 +57,7 @@ fn ensure_restorable_size(envelope: &Value) -> Result<(), ApiError> {
         .map_err(|_| ApiError::Internal)?
         .len();
     if size > MAX_DATABASE_IMPORT_BYTES {
-        return Err(ApiError::TooLarge);
+        return Err(ApiError::BackupTooLarge);
     }
     Ok(())
 }
@@ -134,7 +134,39 @@ pub(crate) async fn settings_patch_route(
     let result = async {
         let value = request_json(request).await?;
         let object = value.as_object().ok_or(ApiError::InvalidInput)?;
-        let projected = db.patch_settings(object).await.map_err(map_db_error)?;
+        if let Err(error) = crate::features::privacy::policy::validate_settings_patch_detail(object)
+        {
+            // Names the rule id and a fixed reason, never keyword or regex text.
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "invalid privacy policy",
+                    "ruleId": error.rule_id,
+                    "field": error.field,
+                    "reason": error.reason,
+                })),
+            )
+                .into_response());
+        }
+        crate::features::settings::repo::validate_monitoring_settings_patch(object)
+            .map_err(map_db_error)?;
+        let projected = if let Some(coordinator) = state.monitoring_persistence.as_ref()
+            && (object.contains_key("monitoringFlushIntervalMinutes")
+                || object.contains_key("monitoringRecentRetentionHours"))
+        {
+            coordinator
+                .reconfigure(object.clone())
+                .await
+                .map_err(|error| match error {
+                    crate::features::monitoring::persistence::PersistenceError::Database(error) => {
+                        map_db_error(error)
+                    }
+                    _ => ApiError::Unavailable,
+                })?
+        } else {
+            db.patch_settings(object).await.map_err(map_db_error)?
+        };
+        state.invalidate_privacy_policy();
         Ok::<Response, ApiError>((StatusCode::OK, Json(projected)).into_response())
     }
     .await;
@@ -207,7 +239,15 @@ pub(crate) async fn database_import_route(
         Err(error) => return error.into_response(),
     };
     let result = async {
-        let payload = request_json_limited(request, MAX_DATABASE_IMPORT_BYTES).await?;
+        let payload = request_json_limited(request, MAX_DATABASE_IMPORT_BYTES)
+            .await
+            .map_err(|error| {
+                if error == ApiError::TooLarge {
+                    ApiError::BackupTooLarge
+                } else {
+                    error
+                }
+            })?;
         if is_bundle_v2(&payload) {
             // Open the envelope first: a wrong passphrase must fail before the DB is touched.
             let passphrase = backup_passphrase(&headers)?;
@@ -228,14 +268,42 @@ pub(crate) async fn database_import_route(
             })?;
             let inner: Value =
                 serde_json::from_slice(&plaintext).map_err(|_| ApiError::PassphraseInvalid)?;
-            db.import_database_portable(keys.as_ref(), &inner)
+            if let Some(coordinator) = state.monitoring_persistence.as_ref() {
+                coordinator
+                    .import(keys.clone(), inner, true)
+                    .await
+                    .map_err(|error| match error {
+                        crate::features::monitoring::persistence::PersistenceError::Database(
+                            error,
+                        ) => map_db_error(error),
+                        _ => ApiError::Unavailable,
+                    })?;
+            } else {
+                db.import_database_portable(keys.as_ref(), &inner)
+                    .await
+                    .map_err(map_db_error)?;
+            }
+        } else if let Some(coordinator) = state.monitoring_persistence.as_ref() {
+            if let Some(settings) = payload.get("settings").and_then(Value::as_object) {
+                crate::features::settings::repo::validate_monitoring_settings_patch(settings)
+                    .map_err(map_db_error)?;
+            }
+            coordinator
+                .import(keys.clone(), payload, false)
                 .await
-                .map_err(map_db_error)?;
+                .map_err(|error| match error {
+                    crate::features::monitoring::persistence::PersistenceError::Database(error) => {
+                        map_db_error(error)
+                    }
+                    _ => ApiError::Unavailable,
+                })?;
         } else {
             db.import_database(keys.as_ref(), &payload)
                 .await
                 .map_err(map_db_error)?;
         }
+        state.invalidate_privacy_policy();
+        state.invalidate_known_credentials();
         state.live_usage.notify_update();
         Ok::<Response, ApiError>((StatusCode::OK, Json(json!({"imported": true}))).into_response())
     }
@@ -252,6 +320,9 @@ mod tests {
         let fits = json!({"ciphertext": "a".repeat(MAX_DATABASE_IMPORT_BYTES - 64)});
         assert!(ensure_restorable_size(&fits).is_ok());
         let too_big = json!({"ciphertext": "a".repeat(MAX_DATABASE_IMPORT_BYTES)});
-        assert_eq!(ensure_restorable_size(&too_big), Err(ApiError::TooLarge));
+        assert_eq!(
+            ensure_restorable_size(&too_big),
+            Err(ApiError::BackupTooLarge)
+        );
     }
 }

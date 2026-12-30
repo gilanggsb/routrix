@@ -62,6 +62,25 @@ your network can open the dev dashboard too. Stopping `make dev` (Ctrl+C) also s
 To run the two halves in separate terminals, use `make dev-backend` and
 `make dev-frontend`.
 
+### Ports and a second checkout
+
+`make dev` uses the first free port from `20127` for the backend and from `5173` for Vite,
+and prints the URLs it picked. A second checkout (for example a git worktree) running
+`make dev` at the same time gets `20128` and `5174`. The backend starts with
+`ROUTRIX_ORIGIN` set to its own port, so the origin stored in that checkout's
+`.routrix/auth.json` follows the port on every start.
+
+To force ports, pass them; `make dev` stops with a message when one is busy:
+
+```sh
+make dev DEV_BACKEND_PORT=20200 DEV_WEB_PORT=5200
+```
+
+Sign-in cookies are kept per host, not per port. With two dashboards open on
+`127.0.0.1`, signing in to one can sign you out of the other. Open one on `127.0.0.1`
+and the other on `localhost`. `make dev-backend` and `make dev-frontend` keep the
+fixed ports `20127` and `5173`.
+
 ## State directory
 
 `make provision` (run by `make run`, `make dev` and `make dev-backend`) creates
@@ -129,7 +148,9 @@ npx playwright install chromium
 | `make check` | `cargo fmt --check`, `cargo check --workspace --offline --locked`, `npm run check` (svelte-check) |
 | `make test-rust` | `cargo fmt --check`, then `cargo test --workspace` with and without the `server/e2e-fixture` feature |
 | `make test-unit` | svelte-check and the Node unit tests (`npm run test:unit`) |
-| `make test-e2e` | Builds the dashboard, then the three Playwright suites: `test:e2e` (fixture server), `test:e2e:production-auth` and `test:e2e:dashboard` (real server with a provisioned auth config) |
+| `make test-e2e-fixture` | The `test:e2e` Playwright suite (fixture server) |
+| `make test-e2e-production` | The `test:e2e:production-auth` and `test:e2e:dashboard` Playwright suites (real server with a provisioned auth config) |
+| `make test-e2e` | Both of the above, one after the other. Do not run them side by side: they share a port and `target/release/server` |
 | `make test` | All of the above |
 
 The Rust commands use `--offline --locked`, so fetch crates once first (any
@@ -137,12 +158,12 @@ The Rust commands use `--offline --locked`, so fetch crates once first (any
 stop `make run` or `make dev` before running them.
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `main` and `development` and on pull
-requests, with four jobs:
+requests. [CI and releases](ci.md) lists every job and when it runs. The main ones:
 
-- `rust`: `cargo fmt --check` and both `cargo test` variants.
+- `rust`: `cargo fmt --check` and both `cargo test` variants, one job per variant.
 - `supply-chain`: `cargo deny check` and `npm audit --omit=dev --audit-level=high`.
 - `frontend`: `npm ci`, `check`, `test:unit` and `build`.
-- `e2e`: prebuilds the server binaries, then runs the three Playwright suites.
+- `e2e`: prebuilds the server, then runs the Playwright suites, in one job for `fixture` and one for `production`.
 
 Pushing a `v*` tag runs `release.yml`, which reruns CI and attaches a
 `routrix-<tag>-linux-x86_64.tar.gz` (server binary plus `web/`) to a GitHub release.

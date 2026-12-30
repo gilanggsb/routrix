@@ -2,7 +2,10 @@ use super::{
     DEFAULT_KEY_CONCURRENT_LIMIT, DEFAULT_KEY_RPM_LIMIT, Database, DbError, SCHEMA_VERSION,
     helpers::gateway_key_hash,
 };
-use crate::shared::keys::{ExternalKeyProvider, open_string};
+use crate::shared::{
+    keys::{ExternalKeyProvider, open_string},
+    storage::seal_plaintext_proxy_passwords,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MigrationFailpoint {
@@ -17,12 +20,30 @@ pub(crate) const DELETE_ALL_TABLES: &[&str] = &[
     "DELETE FROM proxyPools",
     "DELETE FROM apiKeys",
     "DELETE FROM combos",
-    "DELETE FROM kv",
     "DELETE FROM usageHistory",
     "DELETE FROM usageDaily",
     "DELETE FROM apiKeyUsage",
+    "DELETE FROM privacyFindingsDaily",
+    "DELETE FROM privacyNerPartialDaily",
+    "DELETE FROM privacyHeuristicPrefixes",
     "DELETE FROM requestDetails",
     "DELETE FROM settings",
+];
+
+/// (select, update) pairs for the tables whose `data` can hold a proxy password.
+const PROXY_PASSWORD_TABLES: &[(&str, &str)] = &[
+    (
+        "SELECT id, data FROM providerConnections",
+        "UPDATE providerConnections SET data = ? WHERE id = ?",
+    ),
+    (
+        "SELECT id, data FROM providerNodes",
+        "UPDATE providerNodes SET data = ? WHERE id = ?",
+    ),
+    (
+        "SELECT id, data FROM proxyPools",
+        "UPDATE proxyPools SET data = ? WHERE id = ?",
+    ),
 ];
 
 const SCHEMA_V3_STATEMENTS: &[&str] = &[
@@ -30,6 +51,7 @@ const SCHEMA_V3_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL, authType TEXT NOT NULL, name TEXT NOT NULL, email TEXT, priority INTEGER NOT NULL DEFAULT 0, isActive INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS providerNodes (id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS providerEnvVars (name TEXT PRIMARY KEY, value TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS proxyPools (id TEXT PRIMARY KEY, isActive INTEGER NOT NULL DEFAULT 1, testStatus TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS apiKeys (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, machineId TEXT, isActive INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL, accessRestricted INTEGER NOT NULL DEFAULT 0, accessAllow TEXT)",
     "CREATE TABLE IF NOT EXISTS combos (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'fallback', models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
@@ -65,7 +87,8 @@ impl Database {
     }
 
     /// `key_provider` opens sealed gateway keys once so the v6 migration can
-    /// backfill their SHA-256 `keyHash` and replace them with it (v7).
+    /// backfill their SHA-256 `keyHash` and replace them with it (v7). The v8
+    /// migration seals plaintext proxy passwords with its active key.
     pub async fn migrate(&self, key_provider: &dyn ExternalKeyProvider) -> Result<(), DbError> {
         self.migrate_inner(key_provider, MigrationFailpoint::None)
             .await
@@ -114,6 +137,10 @@ impl Database {
                 .execute(&mut *tx)
                 .await?;
         }
+        if current > 0 && current < 8 {
+            seal_stored_proxy_passwords(&mut tx, key_provider).await?;
+        }
+        super::migrations_v9::ensure_privacy_schema(&mut tx).await?;
         sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash ON apiKeys(keyHash)")
             .execute(&mut *tx)
             .await?;
@@ -206,6 +233,33 @@ async fn backfill_api_key_hashes(
             .bind(id)
             .execute(&mut **tx)
             .await?;
+    }
+    Ok(())
+}
+
+async fn seal_stored_proxy_passwords(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+) -> Result<(), DbError> {
+    use sqlx::Row;
+    let active_key = key_provider.active_key()?;
+    for &(select_sql, update_sql) in PROXY_PASSWORD_TABLES {
+        let rows = sqlx::query(select_sql).fetch_all(&mut **tx).await?;
+        for row in rows {
+            let id: String = row.get("id");
+            let raw_data: String = row.get("data");
+            let mut data: serde_json::Value =
+                serde_json::from_str(&raw_data).map_err(|_| DbError::UnsupportedVersion)?;
+            if !seal_plaintext_proxy_passwords(&mut data, &active_key)? {
+                continue;
+            }
+            let encoded = serde_json::to_string(&data).map_err(|_| DbError::InvalidInput)?;
+            sqlx::query(update_sql)
+                .bind(encoded)
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
+        }
     }
     Ok(())
 }

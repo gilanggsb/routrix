@@ -5,6 +5,7 @@ pub(crate) mod helpers;
 mod legacy_backup;
 mod legacy_import;
 mod migrations;
+mod migrations_v9;
 mod models;
 mod routing_models;
 mod sanitize;
@@ -13,7 +14,7 @@ mod usage_models;
 use std::{
     fmt, fs,
     path::{Path, PathBuf},
-    sync::atomic::AtomicU64,
+    sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -23,6 +24,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 
+use crate::features::usage::pricing_cache::PricingCache;
 use crate::shared::{
     keys::KeyError,
     security::{
@@ -32,7 +34,7 @@ use crate::shared::{
     storage::StorageError,
 };
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 9;
 /// Default per-key limits applied to new keys and backfilled onto existing
 /// keys with NULL limits by the v5 migration.
 pub const DEFAULT_KEY_RPM_LIMIT: i64 = 120;
@@ -40,6 +42,7 @@ pub const DEFAULT_KEY_CONCURRENT_LIMIT: i64 = 10;
 pub const EXPORT_FORMAT_V1: &str = "routrix-encrypted-export-v1";
 pub(crate) const MAX_LEGACY_JSON_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_IMPORT_ROWS: usize = 50_000;
+pub(crate) const CHECKPOINT_SCOPE: &str = "monitoring";
 pub(crate) static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(1);
 
 #[allow(unused_imports)]
@@ -52,6 +55,7 @@ pub use models::{
 pub use routing_models::{
     ComboInput, ComboRecord, ExecutionCandidate, PricingRate, ProxyEndpointConfig,
 };
+pub(crate) use sanitize::is_sensitive_header_name;
 pub use sanitize::sanitize_request_details_json;
 pub use usage_models::{
     ApiKeyUsage, UsageBreakdown, UsageBreakdownDimension, UsageBreakdownItem, UsageDailyRecord,
@@ -124,6 +128,9 @@ pub struct Database {
     pub(crate) db_path: PathBuf,
     pub(crate) backups_dir: PathBuf,
     pub(crate) pool: SqlitePool,
+    /// Shared by every clone; see `features::usage::pricing_cache` for the
+    /// invalidation points.
+    pub(crate) pricing_cache: Arc<PricingCache>,
 }
 
 impl fmt::Debug for Database {
@@ -169,6 +176,7 @@ impl Database {
             db_path,
             backups_dir,
             pool,
+            pricing_cache: Arc::default(),
         };
         db.enforce_sidecar_modes()?;
         Ok(db)

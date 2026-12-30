@@ -1,16 +1,23 @@
 <script lang="ts">
   import type { ProxyPool } from '../../../lib/api-client';
+  import Button from '../../dashboard/components/Button.svelte';
+  import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
+  import {
+    isProxyPoolRowLocked,
+    proxyPoolDeleteKey,
+    proxyPoolTestKey
+  } from '../logic/proxy-pools';
 
   interface Props {
     pools: ProxyPool[];
     loading: boolean;
-    busy?: boolean;
+    ui: ActionState;
     ontest: (id: string) => void;
     onedit: (item: ProxyPool) => void;
     ondelete: (id: string) => void;
   }
 
-  let { pools, loading, busy = false, ontest, onedit, ondelete }: Props = $props();
+  let { pools, loading, ui, ontest, onedit, ondelete }: Props = $props();
 </script>
 
 <section class="rx-card" aria-labelledby="pool-list-heading">
@@ -34,6 +41,9 @@
         </thead>
         <tbody>
           {#each pools as item}
+            {@const rowLocked = isProxyPoolRowLocked(ui, item.id)}
+            {@const rowTesting = isPending(ui, proxyPoolTestKey(item.id))}
+            {@const rowDeleting = isPending(ui, proxyPoolDeleteKey(item.id))}
             <tr>
               <td class="rx-mono">{item.id}</td>
               <td class="rx-mono">{item.data.proxyUrl ?? '-'}</td>
@@ -58,20 +68,34 @@
               </td>
               <td>
                 <div class="pool-actions">
-                  <button
-                    class="rx-btn secondary small"
-                    type="button"
-                    disabled={busy}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={rowLocked}
+                    loading={rowTesting}
+                    loadingLabel="Testing…"
                     onclick={() => ontest(item.id)}
                   >
                     Test
-                  </button>
-                  <button class="rx-btn secondary small" type="button" onclick={() => onedit(item)}>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={rowLocked}
+                    onclick={() => onedit(item)}
+                  >
                     Edit
-                  </button>
-                  <button class="rx-btn danger small" type="button" onclick={() => ondelete(item.id)}>
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={rowLocked}
+                    loading={rowDeleting}
+                    loadingLabel="Deleting…"
+                    onclick={() => ondelete(item.id)}
+                  >
                     Delete
-                  </button>
+                  </Button>
                 </div>
               </td>
             </tr>

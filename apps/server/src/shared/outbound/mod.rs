@@ -25,7 +25,7 @@ pub use dns::{
 };
 pub use types::{
     OutboundByteStream, OutboundClientConfig, OutboundError, OutboundProxyConfig, OutboundRequest,
-    OutboundResponse,
+    OutboundResponse, RedirectAllow,
 };
 
 pub(super) const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -39,6 +39,8 @@ pub struct OutboundClient {
     pub(super) resolver: Arc<dyn DnsResolver>,
     pub(super) config: OutboundClientConfig,
     pub(super) tls_config: Arc<ClientConfig>,
+    /// When set, every redirect hop must pass this check (host list, https).
+    pub(super) redirect_allow: Option<Arc<RedirectAllow>>,
     #[cfg(test)]
     pub(super) test_loopback_ports: Vec<u16>,
     #[cfg(test)]
@@ -68,11 +70,19 @@ impl OutboundClient {
             resolver,
             config,
             tls_config: Arc::new(tls_config),
+            redirect_allow: None,
             #[cfg(test)]
             test_loopback_ports: Vec::new(),
             #[cfg(test)]
             termination_barrier: None,
         })
+    }
+
+    /// A copy of this client that follows a redirect only to a host the policy allows.
+    pub fn with_redirect_allow(&self, allow: RedirectAllow) -> Self {
+        let mut client = self.clone();
+        client.redirect_allow = Some(Arc::new(allow));
+        client
     }
 
     #[cfg(test)]

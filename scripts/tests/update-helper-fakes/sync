@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# A real sync flushes every disk, which the tests do not need.
+echo sync >>"$FAKE/log"

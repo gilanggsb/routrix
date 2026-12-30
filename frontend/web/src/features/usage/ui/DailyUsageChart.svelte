@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../../dashboard/components/Button.svelte';
   import type { UsageStatsResponse } from '../../../lib/api-client';
   import {
     buildAreaChartGeometry,
@@ -84,20 +85,20 @@
 </script>
 
 <section class="rx-card daily-usage-card" aria-labelledby="daily-usage-heading">
-  <div class="daily-chart-header">
-    <h2 id="daily-usage-heading" class="sr-only">Daily Usage</h2>
+  <div class="daily-chart-header usage-section-heading compact">
+    <h2 id="daily-usage-heading">Daily Usage</h2>
     <div class="usage-segmented" role="tablist" aria-label="Daily usage metric">
       {#each METRIC_TABS as tab}
-        <button
+        <Button
+          unstyled
           type="button"
           role="tab"
-          class="usage-seg-btn"
-          class:active={metric === tab.key}
+          class={`usage-seg-btn${metric === tab.key ? ' active' : ''}`}
           aria-selected={metric === tab.key}
           onclick={() => (metric = tab.key)}
         >
           {tab.label}
-        </button>
+        </Button>
       {/each}
     </div>
     {#if activePoint}
@@ -128,8 +129,8 @@
       >
         <defs>
           <linearGradient id="usage-daily-area-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--rx-accent, #78d4ff)" stop-opacity="0.34" />
-            <stop offset="100%" stop-color="var(--rx-accent, #78d4ff)" stop-opacity="0.02" />
+            <stop offset="0%" stop-color="var(--rx-accent)" stop-opacity="0.34" />
+            <stop offset="100%" stop-color="var(--rx-accent)" stop-opacity="0.02" />
           </linearGradient>
         </defs>
 

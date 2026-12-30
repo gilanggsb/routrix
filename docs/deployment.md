@@ -109,9 +109,17 @@ Started with none of them, it runs but warns that login and every API route answ
 | `--trusted-proxy LIST` | `ROUTRIX_TRUSTED_PROXY` | none | Addresses or CIDR ranges of reverse proxies, separated by commas or spaces, whose `X-Forwarded-For` header names the client for login lockout. See [Login lockout behind a proxy](#login-lockout-behind-a-proxy). |
 | | `ROUTRIX_ORIGIN` | none | Dashboard origin. Used for [first-run setup](#first-run-setup) and applied to `auth.json` on every start; it always wins over the stored origin. |
 | | `ROUTRIX_INITIAL_PASSWORD_FILE` | none | File with the first dashboard password for [first-run setup](#first-run-setup). Without it a random password is printed. |
+| | `ROUTRIX_STREAM_HANDSHAKE_TIMEOUT_SECS` | `60` | Seconds to wait for a provider's response headers before the next candidate is tried. |
+| | `ROUTRIX_STREAM_IDLE_TIMEOUT_SECS` | `120` | Longest silence from a provider during a response. |
+| | `ROUTRIX_STREAM_MAX_EVENT_BYTES` | `16777216` (16 MiB) | Largest single server-sent event from a provider. |
+| | `ROUTRIX_STREAM_MAX_TOTAL_BYTES` | unlimited | Total size of a response streamed to the client. Non-streaming requests keep their built-in limits. |
+| | `MALLOC_ARENA_MAX` | glibc default (8 per core) | Read by glibc, not by Routrix. `2` is recommended on Linux; see [Memory](#memory). |
+
+The four `ROUTRIX_STREAM_*` values are whole numbers above zero; an empty value means
+the default.
 
 Flags win over environment variables. If the auth config, key file, database,
-migration, static directory or listen address is unusable, the server prints
+migration, static directory, listen address or a `ROUTRIX_STREAM_*` value is unusable, the server prints
 `routrix: startup failed: …` on stderr and exits with status 1. It prints a warning,
 and keeps running, when the dashboard assets are missing or when it listens on a
 non-loopback address with a loopback-only origin.
@@ -153,7 +161,7 @@ routrix.example.com {
 
 For nginx, also:
 
-- allow large bodies: inference routes take up to 32 MiB (`client_max_body_size 32m;`),
+- allow large bodies: inference routes take up to 128 MiB (`client_max_body_size 128m;`),
 - turn off buffering for streamed responses (`proxy_buffering off;`), since chat
   completions and the live usage and console log pages use server-sent events,
 - forward the browser's `Origin` header unchanged (nginx does by default).
@@ -168,7 +176,7 @@ server {
     server_name routrix.example.com;
     # ssl_certificate and ssl_certificate_key here
 
-    client_max_body_size 32m;
+    client_max_body_size 128m;
 
     location / {
         proxy_pass http://127.0.0.1:20127;
@@ -234,11 +242,56 @@ falls back to the peer. `/0` ranges are refused; keep the list to your own proxi
 answers a query; otherwise `503 unavailable`. `GET /api/health` only shows that the
 process is up: it always answers `204`.
 
+### Memory
+
+On Linux, set `MALLOC_ARENA_MAX=2` in the server's environment (the Docker image already
+does). glibc otherwise keeps up to 8 memory pools per CPU core, and each pool holds on to
+memory freed after a burst of large requests. In a test with 50 parallel requests of up to
+1 MB, idle RSS stayed at 100–107 MB with the default and returned to 51–53 MB with `2`. The
+reasons, the numbers and how to choose another value are in
+[Running with Docker: Memory](docker.md#memory). With systemd:
+
+```ini
+[Service]
+Environment=MALLOC_ARENA_MAX=2
+```
+
+macOS does not use glibc, so the variable has no effect there.
+
+How much RAM to give the server and how to measure it:
+[Performance and RAM](performance.md).
+
+### Restart from the dashboard
+
+**Settings -> Server -> Restart server** (it asks for the dashboard password) restarts
+Routrix in place. The server stops taking new requests, waits up to 10 seconds for the
+running ones, flushes monitoring history, and then replaces its own process image with the
+same binary, arguments and environment (`exec`, Unix only). The process ID does not change,
+so systemd and Docker see no exit and no restart count. Dashboard sessions are kept
+in memory, so every session signs in again, as after any restart. A request still running after 10 seconds, such as a long
+stream, is cut. Use it to give back memory that stays high (see
+[Performance and RAM](performance.md#troubleshooting-high-ram)). If the restart fails, the
+server logs the error in the console log and keeps serving. Windows builds answer `501`.
+
+### Updates from the dashboard
+
+**Settings -> Updates -> Check for updates** asks GitHub for the newest release, only when
+you click. **Update now** works only for the Docker Compose bundle with its update helper
+installed; see [Updates from Settings](updates.md). A server
+installed as described on this page is updated by hand, and a build without a release
+version shows `local build`.
+
+The server never updates itself: it has no access to Docker, and `/api/version/update`
+stays removed. `POST /api/system/update` needs a session, a matching `Origin`, the CSRF
+token and the dashboard password again. It takes no input and only creates an empty
+request file, so through this path a compromised server can at most start an update to the
+newest signed release.
+
 ### Request size limits
 
 Inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,
 `/v1/responses`, `/v1/responses/compact`, their `/api/v1/*` aliases and the dashboard
-chat) accept JSON bodies up to 32 MiB, read only after the API key or session check;
+chat) accept JSON bodies up to 128 MiB, read only after the API key or session check;
 larger bodies get `413`. Management routes keep a 64 KiB limit.
 
 ### Security headers

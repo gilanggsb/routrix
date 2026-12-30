@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../components/Button.svelte';
   import { onMount } from 'svelte';
   import { ChevronDown, ChevronRight, Plus } from '@lucide/svelte';
   import type { DashboardState } from '../../auth/logic/session';
@@ -16,6 +17,15 @@
   let { initialSessionState = 'authenticated' }: Props = $props();
 
   const state = new ChatState();
+  function attachToggles(key: 'usageAttached' | 'privacyAttached') {
+    return (state.compareMode ? (['A', 'B'] as const) : (['A'] as const)).map((pane) => ({
+      pane,
+      suffix: state.compareMode ? ` (${pane})` : '',
+      attached: (pane === 'A' ? state.paneA : state.paneB)[key]
+    }));
+  }
+  let usageToggles = $derived(attachToggles('usageAttached'));
+  let privacyToggles = $derived(attachToggles('privacyAttached'));
   let sessionState = $derived(state.sessionOverride ?? initialSessionState);
 
   onMount(() => {
@@ -26,7 +36,7 @@
 <div class="chat-playground">
   <div class="playground-topbar">
     <div class="playground-topbar-left">
-      <h2 id="playground-heading" class="playground-section-title">Gateway Chat Playground</h2>
+      <h2 id="playground-heading" class="sr-only">Chat controls</h2>
       <div class="playground-session-pill rx-badge" role="status" aria-live="polite">
         {#if sessionState === 'checking'}
           Checking session…
@@ -43,15 +53,15 @@
     </div>
 
     <div class="playground-topbar-actions">
-      <button
-        class="rx-btn secondary small"
+      <Button
+        variant="secondary" size="sm"
         type="button"
         onclick={state.clearConversation}
         disabled={state.sending}
       >
         <Plus size={14} />
         <span>New Chat</span>
-      </button>
+      </Button>
     </div>
   </div>
 
@@ -128,7 +138,8 @@
     {/if}
 
     <div class="playground-subcontrols">
-      <button
+      <Button
+        unstyled
         type="button"
         class="system-prompt-toggle"
         aria-expanded={state.showSystemPrompt}
@@ -144,7 +155,7 @@
         {#if state.systemPrompt.trim()}
           <span class="rx-badge ok">active</span>
         {/if}
-      </button>
+      </Button>
 
       <label class="stream-toggle">
         <input id="chat-stream" type="checkbox" bind:checked={state.streamEnabled} disabled={state.sending} />
@@ -174,9 +185,19 @@
       turns={state.paneA.turns}
       pendingPrompt={state.pendingPrompt}
       streamingDraft={state.paneA.streamingDraft}
+      streamingReasoning={state.paneA.streamingReasoning}
+      failedReply={state.paneA.failedReply}
       failedPrompt={state.paneA.failedPrompt}
       errorMsg={state.paneA.errorMsg}
       usage={state.paneA.usage}
+      usageReading={state.paneA.usageReading}
+      privacyReading={state.paneA.privacyReading}
+      liveMeta={state.paneA.liveMeta}
+      busy={state.sending}
+      onApproval={(allow) => state.answerApproval('A', allow)}
+      usageAttached={state.chatUsageAccess === true && state.paneA.usageAttached}
+      privacyAttached={state.chatPrivacyAccess === true && state.paneA.privacyAttached}
+      onExample={(prompt) => (state.userPrompt = prompt)}
     />
 
     {#if state.compareMode}
@@ -186,17 +207,34 @@
         turns={state.paneB.turns}
         pendingPrompt={state.pendingPrompt}
         streamingDraft={state.paneB.streamingDraft}
+        streamingReasoning={state.paneB.streamingReasoning}
+        failedReply={state.paneB.failedReply}
         failedPrompt={state.paneB.failedPrompt}
         errorMsg={state.paneB.errorMsg}
         usage={state.paneB.usage}
+        usageReading={state.paneB.usageReading}
+        privacyReading={state.paneB.privacyReading}
+        liveMeta={state.paneB.liveMeta}
+        busy={state.sending}
+        onApproval={(allow) => state.answerApproval('B', allow)}
+        usageAttached={state.chatUsageAccess === true && state.paneB.usageAttached}
+        privacyAttached={state.chatPrivacyAccess === true && state.paneB.privacyAttached}
+        onExample={(prompt) => (state.userPrompt = prompt)}
       />
     {/if}
   </div>
 
   <ChatComposer
     bind:value={state.userPrompt}
-    streamEnabled={state.streamEnabled}
+    usageAccess={state.chatUsageAccess}
+    {usageToggles}
+    ontoggleusage={state.toggleUsage}
+    privacyAccess={state.chatPrivacyAccess}
+    {privacyToggles}
+    ontoggleprivacy={state.togglePrivacy}
     disabled={state.sending || sessionState === 'submitting'}
+    sending={state.sending}
     onsubmit={state.sendMessage}
+    onstop={state.stop}
   />
 </div>

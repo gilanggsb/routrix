@@ -26,12 +26,38 @@ const SENSITIVE_FIELD_NAMES: &[&str] = &[
     "privatekey",
     "private_key",
     "password",
+    "proxypassword",
+    "proxy_password",
     "token",
 ];
 
 pub(super) fn is_sensitive_field(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     SENSITIVE_FIELD_NAMES.contains(&lower.as_str())
+}
+
+/// Calls `visit` with every non-empty string stored in a sensitive field, at any depth.
+pub fn for_each_sensitive_string(value: &Value, visit: &mut dyn FnMut(&str)) {
+    match value {
+        Value::Object(map) => {
+            for (field, inner) in map {
+                match inner {
+                    Value::String(text) if is_sensitive_field(field) => {
+                        if !text.is_empty() {
+                            visit(text);
+                        }
+                    }
+                    _ => for_each_sensitive_string(inner, visit),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                for_each_sensitive_string(item, visit);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn seal_sensitive_json_fields(
@@ -61,6 +87,38 @@ pub fn seal_sensitive_json_fields(
         }
         _ => Ok(()),
     }
+}
+
+/// Seals plaintext proxy passwords at any depth and leaves every other field as
+/// it is. Sealed and empty values are skipped. Returns whether `value` changed.
+pub fn seal_plaintext_proxy_passwords(
+    value: &mut Value,
+    key: &KeyMaterial,
+) -> Result<bool, StorageError> {
+    let mut changed = false;
+    match value {
+        Value::Object(map) => {
+            for (field, inner) in map.iter_mut() {
+                let is_proxy_password = field.eq_ignore_ascii_case("proxypassword")
+                    || field.eq_ignore_ascii_case("proxy_password");
+                if is_proxy_password && let Value::String(text) = inner {
+                    if !text.is_empty() && !is_encrypted_value(text) {
+                        *text = seal_string(key, text)?;
+                        changed = true;
+                    }
+                    continue;
+                }
+                changed |= seal_plaintext_proxy_passwords(inner, key)?;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                changed |= seal_plaintext_proxy_passwords(item, key)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(changed)
 }
 
 pub fn open_sensitive_json_fields(

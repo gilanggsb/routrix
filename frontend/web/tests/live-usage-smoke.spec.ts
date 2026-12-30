@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 declare const process: { env: Record<string, string | undefined> };
 import { safePasswordSubmit } from './auth-test-helpers';
 
-const origin = 'http://127.0.0.1:20127';
+const origin = `http://127.0.0.1:${process.env.ROUTRIX_E2E_PORT ?? '20127'}`;
 
 test('authenticated real dashboard reads isolated imported usage', async () => {
   const mark = (phase: string) => console.log(`ROUTRIX_SMOKE_PHASE:${phase}`);
@@ -34,7 +34,7 @@ test('authenticated real dashboard reads isolated imported usage', async () => {
     await page.goto('/dashboard/login');
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
     await safePasswordSubmit(page, password);
-    await expect(page).toHaveURL(/\/dashboard\/chat$/);
+    await expect(page).toHaveURL(/\/dashboard$/);
 
     mark('csrf');
     const csrfResponse = await page.request.get('/api/auth/csrf');

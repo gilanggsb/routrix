@@ -5,6 +5,10 @@ name: CI
 # this workflow as its gate, which runs every job before publishing. When
 # called that way, github.event_name is the caller's event (push), so the
 # conditions below check github.ref, not only the event.
+#
+# Caches: only development and main write the Rust and Docker caches; pull
+# requests read them. A cache saved by a pull request is invisible to every
+# other one, and those copies push the shared ones out of the repository limit.
 on:
   push:
     branches: [development]
@@ -27,17 +31,29 @@ env:
 
 jobs:
   rust:
+    name: rust (${{ matrix.variant }})
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [default, e2e-fixture]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo test --workspace --locked
-      - run: cargo test --workspace --features server/e2e-fixture --locked
+        with:
+          # Both variants build the same dependencies, so one of them saves.
+          shared-key: test
+          save-if: ${{ matrix.variant == 'default' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main') }}
+      - if: matrix.variant == 'default'
+        run: cargo fmt --check
+      - if: matrix.variant == 'default'
+        run: cargo test --workspace --locked
+      - if: matrix.variant == 'e2e-fixture'
+        run: cargo test --workspace --features server/e2e-fixture --locked
 
   supply-chain:
     if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/development') }}
@@ -65,6 +81,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Tests of the release and deploy scripts; no Docker, root or network needed.
+      - name: Test the scripts
+        run: for test in scripts/tests/*.sh; do "$test"; done
       - uses: actions/setup-node@v4
         with:
           node-version: 22.17
@@ -80,12 +99,25 @@ jobs:
         working-directory: frontend/web
 
   e2e:
+    name: e2e (${{ matrix.suite }})
     if: ${{ github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/development') }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: fixture
+            build: --features server/e2e-fixture
+          - suite: production
+            build: --bin server --bin provision_test_auth
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.94
+      # warm-cache fills this on development; main (the release gate) saves its own.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e-release
+          save-if: ${{ matrix.suite == 'fixture' && github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22.17
@@ -99,10 +131,16 @@ jobs:
       - run: cargo fetch --locked
       # The Playwright web server and the launcher scripts compile the server on
       # demand, and a cold release build outlasts their startup timeouts on CI.
-      # Build both feature variants up front so those builds are no-ops.
-      - run: cargo build --release --locked --features server/e2e-fixture
-      - run: cargo build --release --locked --bin server --bin provision_test_auth
-      - run: make test-e2e
+      # Build this suite's variant up front so those builds are no-ops.
+      - run: cargo build --release --locked ${{ matrix.build }}
+      - run: make test-e2e-${{ matrix.suite }}
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-${{ matrix.suite }}
+          path: frontend/web/test-results
+          retention-days: 7
 
   docker-smoke:
     if: ${{ github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/development') }}
@@ -117,7 +155,38 @@ jobs:
           load: true
           tags: routrix:smoke
           cache-from: type=gha,scope=routrix-image
-          cache-to: type=gha,scope=routrix-image,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=routrix-image,mode=max' || '' }}
+      # Reports the uncompressed image size (runner arch, linux/amd64) in the
+      # job summary so size changes show up per PR. Never fails the job.
+      - name: Report image size
+        continue-on-error: true
+        run: |
+          size=$(docker image inspect routrix:smoke --format '{{.Size}}')
+          arch=$(docker image inspect routrix:smoke --format '{{.Os}}/{{.Architecture}}')
+          echo "Image routrix:smoke ($arch): $((size / 1024 / 1024)) MiB ($size bytes)" >> "$GITHUB_STEP_SUMMARY"
       # Runs the deploy/ bundle against the image: first start, generated
       # password, forced change, backup, reset-password and restore.
       - run: scripts/ci/docker-smoke.sh routrix:smoke
+
+  # Fills the release and image caches that e2e and docker-smoke read, because
+  # those jobs do not run on development.
+  warm-cache:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94
+      - uses: Swatinem/rust-cache@v2
+        id: rust-cache
+        with:
+          shared-key: e2e-release
+      # The cache holds dependencies only, so an exact hit leaves nothing to save.
+      - if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked --features server/e2e-fixture
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image to fill its layer cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          cache-from: type=gha,scope=routrix-image
+          cache-to: type=gha,scope=routrix-image,mode=max

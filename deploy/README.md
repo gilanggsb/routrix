@@ -11,6 +11,7 @@ Rust or Node.
 | `setup.sh` | Asks how you reach the dashboard and writes `.env`. |
 | `Makefile` | Short commands for start, stop, password, backup, restore and update. |
 | `Caddyfile` | Caddy's config, used only with `COMPOSE_PROFILES=caddy`. |
+| `update-*`, `compose.updater.yaml` | The optional helper behind [Update now](#update-from-settings). Not used until you install it. |
 
 ## Requirements
 
@@ -70,6 +71,8 @@ If you lose it before signing in, run `make reset-password`.
 | `make backup` | see [Backup and restore](#backup-and-restore) | Save all data to `backups/`. |
 | `make restore FILE=...` | see [Backup and restore](#backup-and-restore) | Replace all data with a backup. |
 | `make update VERSION=...` | see [Update](#update) | Back up, then move to another version. |
+| `sudo make install-updater` | `sudo ./update-install.sh install` | Allow [updates from Settings](#update-from-settings). |
+| `sudo make uninstall-updater` | `sudo ./update-install.sh uninstall` | Remove the update helper. Backups are kept. |
 
 ## Settings
 
@@ -81,6 +84,8 @@ If you lose it before signing in, run `make reset-password`.
 | `ROUTRIX_PORT` | `20127` | Host port. |
 | `COMPOSE_PROFILES` | empty | `caddy` starts Caddy on ports 80 and 443. |
 | `ROUTRIX_DOMAIN` | empty | Domain Caddy serves and gets a certificate for. |
+| `ROUTRIX_DATA_VOLUME` | `routrix-data` | Volume that holds the data. |
+| `COMPOSE_PROJECT_NAME`, `ROUTRIX_SUBNET_PREFIX` | `routrix`, `172.31.240` | Set these and `ROUTRIX_DATA_VOLUME` (and another `ROUTRIX_PORT`) only for a [second deployment](#a-second-deployment-for-testing). |
 | `ROUTRIX_TRUSTED_PROXY` | the Caddy service | Addresses or ranges of reverse proxies whose `X-Forwarded-For` header is trusted for login lockout. |
 
 Routrix locks out a client for two minutes after five failed logins in a minute. It
@@ -95,7 +100,7 @@ host arrive from. The proxy must:
 
 - forward to `http://127.0.0.1:20127` and pass the browser's `Origin` header unchanged,
 - set `X-Forwarded-For`,
-- allow request bodies up to 32 MiB,
+- allow request bodies up to 128 MiB,
 - not buffer responses, because chat and the live pages use server-sent events.
 
 For nginx:
@@ -107,7 +112,7 @@ location / {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_http_version 1.1;
     proxy_buffering off;
-    client_max_body_size 32m;
+    client_max_body_size 128m;
 }
 ```
 
@@ -129,6 +134,65 @@ ROUTRIX_VERSION=0.1.1 docker compose pull
 # back up as below, then set ROUTRIX_VERSION=0.1.1 in .env
 docker compose up -d --wait
 ```
+
+## Update from Settings
+
+**Settings -> Updates** always has **Check for updates**. **Update now** appears there
+only after you install the update helper, once, in this folder:
+
+```sh
+sudo make install-updater
+```
+
+It needs Linux with systemd, and restarts Routrix once. The container never gets access
+to Docker. It can only leave an empty request file in a folder; the helper, a root
+service on the host, decides what happens:
+
+1. It finds the newest official release. It never installs an older or equal version,
+   and waits 10 minutes between attempts.
+2. It checks that the image is signed by this repository's release workflow, and pulls
+   exactly the image that was checked.
+3. It stops Routrix, saves `backups/routrix-<date>-update-<old version>.tar.gz`, and
+   starts the new version.
+4. If the new version is not healthy, it puts back the previous version **and** its
+   data. Everything up to step 3 leaves the running Routrix untouched.
+
+Every dashboard session signs in again after an update. Chats and API calls that are
+running when Routrix stops are cut.
+
+Good to know:
+
+- The log is in `journalctl -u routrix-updater` (`<project>-updater` for another
+  `COMPOSE_PROJECT_NAME`).
+- Update backups are never deleted for you. They hold the master key; remove old ones
+  yourself.
+- A release that needs new bundle files is refused with a message. Download that bundle,
+  copy your `.env` into it, run `make up`, then `sudo make install-updater` again.
+- Run `sudo make install-updater` again as well when you move this folder.
+- Do not run `make backup`, `make restore` or `make update` while an update runs.
+- The helper runs Docker as root with the `compose.yaml` and `.env` in this folder.
+  Whoever can change these files controls the server, so keep the folder writable only
+  for people you trust with root.
+
+### If the rollback failed too
+
+The log and Settings then say that the rollback failed. The backup is kept, and the
+helper does not try again by itself. The file below names the version (`OLD_REF`) and
+the backup (`BACKUP`):
+
+```sh
+sudo cat /var/lib/routrix-updater/private/failed-update
+```
+
+Set `ROUTRIX_VERSION` in `.env` to the `OLD_REF` value first, then run
+`make restore FILE=backups/<BACKUP value>`.
+
+### A second deployment for testing
+
+To try an update without touching your real data, unpack the bundle in another folder and
+set `COMPOSE_PROJECT_NAME`, `ROUTRIX_DATA_VOLUME`, `ROUTRIX_SUBNET_PREFIX` and
+`ROUTRIX_PORT` in its `.env` to values the first one does not use. It gets its own
+helper, for example `routrix-test-updater`.
 
 ## Backup and restore
 
@@ -188,5 +252,6 @@ initial-password`. Delete both files after the first start.
 
 ## Remove Routrix
 
-`docker compose down` stops it and keeps the data. To delete the data as well, after a
+Run `sudo make uninstall-updater` first if you installed the update helper.
+`docker compose down` stops Routrix and keeps the data. To delete the data as well, after a
 backup if you want one: `docker volume rm routrix-data routrix-caddy-data routrix-caddy-config`.

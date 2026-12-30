@@ -83,6 +83,7 @@ impl OutboundClient {
         let mut body = request.body;
         let mut redirects_followed = 0usize;
         let proxy = request.proxy;
+        let private_header_names = request.private_header_names;
 
         loop {
             let (response, mut conn_handle) = self
@@ -110,12 +111,14 @@ impl OutboundClient {
                     &target,
                     &mut method,
                     &mut headers,
+                    &private_header_names,
                     &mut body,
                 )
                 .await?;
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn advance_redirect(
         &self,
         response: hyper::Response<hyper::body::Incoming>,
@@ -123,6 +126,7 @@ impl OutboundClient {
         target: &PinnedTarget,
         method: &mut Method,
         headers: &mut Vec<(String, String)>,
+        private_header_names: &[String],
         body: &mut Vec<u8>,
     ) -> Result<PinnedTarget, OutboundError> {
         let location = response
@@ -141,9 +145,14 @@ impl OutboundClient {
             .url
             .join(&location)
             .map_err(|_| OutboundError::UnsafeUrl)?;
+        if let Some(allow) = &self.redirect_allow
+            && !allow.permits(&next_url)
+        {
+            return Err(OutboundError::UnsafeUrl);
+        }
         let next_target = self.validate_target(next_url.as_str()).await?;
         if next_target.origin_key != target.origin_key {
-            strip_sensitive_headers(headers);
+            strip_sensitive_headers(headers, private_header_names);
         }
         if (status == StatusCode::SEE_OTHER && !matches!(*method, Method::GET | Method::HEAD))
             || (matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND)

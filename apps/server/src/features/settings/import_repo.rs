@@ -5,7 +5,10 @@ use serde_json::{Map, Value};
 use crate::{
     features::{
         models::insert_combo_row,
-        providers::{insert_provider_node_row_with_data, validate_outbound_urls_in_json},
+        providers::{
+            env_vars::{replace_env_vars, validate_env_var_rows},
+            insert_provider_node_row_with_data, validate_outbound_urls_in_json,
+        },
         proxy_pools::insert_proxy_pool_row_with_data,
         usage::{
             insert_request_detail_row, insert_usage_daily_row, insert_usage_history_row,
@@ -14,21 +17,29 @@ use crate::{
     },
     shared::{
         db_core::{
-            DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1, SCHEMA_VERSION,
-            helpers::{bool_int, gateway_key_hash, opt_str, req_str, require_array},
+            CHECKPOINT_SCOPE, DELETE_ALL_TABLES, Database, DbError, EXPORT_FORMAT_V1,
+            SCHEMA_VERSION,
+            helpers::{
+                bool_int, gateway_key_hash, is_monitoring_kv_row, opt_str, req_str, require_array,
+            },
         },
         keys::{ExternalKeyProvider, KeyMaterial, open_string},
         storage::{open_sensitive_json_fields, seal_sensitive_json_fields},
     },
 };
 
-use super::legacy_9router::{is_legacy_9router_payload, normalize_9router_import_payload};
+use super::{
+    legacy_9router::{is_legacy_9router_payload, normalize_9router_import_payload},
+    repo::validate_monitoring_settings_patch,
+};
 
 struct ValidatedImport<'a> {
     settings: &'a Map<String, Value>,
     connections: Vec<(&'a Map<String, Value>, Value)>,
     provider_nodes: Vec<(&'a Map<String, Value>, Value)>,
     proxy_pools: Vec<(&'a Map<String, Value>, Value)>,
+    /// `None` when the bundle predates the env store; the stored values then stay.
+    env_vars: Option<Vec<[String; 4]>>,
     api_keys: Vec<(&'a Map<String, Value>, String)>,
     combos: &'a [Value],
     kv: &'a [Value],
@@ -63,25 +74,50 @@ impl Database {
         payload: &Value,
         trusted_plaintext: bool,
     ) -> Result<(), DbError> {
-        let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
-        let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
-        let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
-        let object = normalized_payload
-            .as_object()
-            .ok_or(DbError::InvalidInput)?;
-        let validated = validate_import_bundle(object, key_provider, allow_legacy_plaintext)?;
-
         let mut tx = self.pool.begin().await?;
-        let existing_mitm = load_existing_mitm_sudo(&mut tx).await?;
-        for &statement in DELETE_ALL_TABLES {
-            sqlx::query(statement).execute(&mut *tx).await?;
-        }
-        insert_settings_preserving_mitm(&mut tx, validated.settings, existing_mitm).await?;
-        insert_validated_entities(&mut tx, &validated).await?;
+        import_payload_in(
+            &mut tx,
+            key_provider,
+            payload,
+            trusted_plaintext,
+            |_| Ok(()),
+        )
+        .await?;
         tx.commit().await?;
+        self.pricing_cache.invalidate();
         self.enforce_sidecar_modes()?;
         Ok(())
     }
+}
+
+pub(crate) async fn import_payload_in<T>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key_provider: &dyn ExternalKeyProvider,
+    payload: &Value,
+    trusted_plaintext: bool,
+    policy: impl FnOnce(&Map<String, Value>) -> Result<T, DbError> + Send,
+) -> Result<T, DbError> {
+    let raw_object = payload.as_object().ok_or(DbError::InvalidInput)?;
+    let (normalized_payload, legacy_plaintext) = resolve_import_payload(payload, raw_object)?;
+    let allow_legacy_plaintext = legacy_plaintext || trusted_plaintext;
+    let object = normalized_payload
+        .as_object()
+        .ok_or(DbError::InvalidInput)?;
+    let validated = validate_import_bundle(object, key_provider, allow_legacy_plaintext)?;
+    validate_monitoring_settings_patch(validated.settings)?;
+
+    let policy = policy(validated.settings)?;
+    let existing_mitm = load_existing_mitm_sudo(tx).await?;
+    for &statement in DELETE_ALL_TABLES {
+        sqlx::query(statement).execute(&mut **tx).await?;
+    }
+    sqlx::query("DELETE FROM kv WHERE scope != ?")
+        .bind(CHECKPOINT_SCOPE)
+        .execute(&mut **tx)
+        .await?;
+    insert_settings_preserving_mitm(tx, validated.settings, existing_mitm).await?;
+    insert_validated_entities(tx, &validated).await?;
+    Ok(policy)
 }
 
 fn resolve_import_payload<'a>(
@@ -91,7 +127,7 @@ fn resolve_import_payload<'a>(
     if raw_object.contains_key("format") || raw_object.contains_key("schemaVersion") {
         let version = raw_object.get("schemaVersion").and_then(Value::as_i64);
         if raw_object.get("format").and_then(Value::as_str) != Some(EXPORT_FORMAT_V1)
-            || !matches!(version, Some(v) if v == SCHEMA_VERSION || (2..=6).contains(&v))
+            || !matches!(version, Some(v) if (2..=SCHEMA_VERSION).contains(&v))
         {
             return Err(DbError::UnsupportedVersion);
         }
@@ -111,6 +147,10 @@ fn validate_import_bundle<'a>(
     key_provider: &dyn ExternalKeyProvider,
     allow_legacy_plaintext: bool,
 ) -> Result<ValidatedImport<'a>, DbError> {
+    let kv = require_array(object, "kv")?;
+    if kv.iter().any(is_monitoring_kv_row) {
+        return Err(DbError::InvalidInput);
+    }
     let settings = object
         .get("settings")
         .and_then(Value::as_object)
@@ -143,27 +183,42 @@ fn validate_import_bundle<'a>(
         allow_legacy_plaintext,
     )?;
     let api_keys = validate_api_key_rows(raw_api_keys, key_provider, allow_legacy_plaintext)?;
+    let env_vars = object
+        .get("providerEnvVars")
+        .map(|_| {
+            validate_env_var_rows(
+                require_array(object, "providerEnvVars")?,
+                key_provider,
+                &active_key,
+                allow_legacy_plaintext,
+            )
+        })
+        .transpose()?;
 
     Ok(ValidatedImport {
         settings,
         connections,
         provider_nodes: sealed_nodes,
         proxy_pools,
+        env_vars,
         api_keys,
         combos: require_array(object, "combos")?,
-        kv: require_array(object, "kv")?,
+        kv,
         usage_history: require_array(object, "usageHistory")?,
         usage_daily: require_array(object, "usageDaily")?,
         request_details: require_array(object, "requestDetails")?,
     })
 }
 
+/// Validated import row: source object plus its re-sealed value.
+type ValidatedRow<'a, T> = (&'a Map<String, Value>, T);
+
 fn validate_json_secret_rows<'a>(
     items: &'a [Value],
     key_provider: &dyn ExternalKeyProvider,
     active_key: &KeyMaterial,
     allow_legacy_plaintext: bool,
-) -> Result<Vec<(&'a Map<String, Value>, Value)>, DbError> {
+) -> Result<Vec<ValidatedRow<'a, Value>>, DbError> {
     let mut validated = Vec::with_capacity(items.len());
     for item in items {
         let obj = item.as_object().ok_or(DbError::InvalidInput)?;
@@ -183,7 +238,7 @@ fn validate_api_key_rows<'a>(
     items: &'a [Value],
     key_provider: &dyn ExternalKeyProvider,
     allow_legacy_plaintext: bool,
-) -> Result<Vec<(&'a Map<String, Value>, String)>, DbError> {
+) -> Result<Vec<ValidatedRow<'a, String>>, DbError> {
     let mut validated = Vec::with_capacity(items.len());
     for item in items {
         let row = item.as_object().ok_or(DbError::InvalidInput)?;
@@ -203,6 +258,7 @@ fn validate_api_key_rows<'a>(
                 _ => return Err(DbError::InvalidInput),
             }
         }
+        super::key_policy_io::validate_key_policy(row)?;
         let key_hash = if let Some(hash) = row.get("keyHash") {
             let hash = hash.as_str().ok_or(DbError::InvalidInput)?;
             if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -266,6 +322,9 @@ async fn insert_validated_entities(
     validated: &ValidatedImport<'_>,
 ) -> Result<(), DbError> {
     insert_validated_connections_and_keys(tx, validated).await?;
+    if let Some(env_vars) = &validated.env_vars {
+        replace_env_vars(tx, env_vars).await?;
+    }
     for (obj, sealed_data) in &validated.provider_nodes {
         insert_provider_node_row_with_data(tx, obj, sealed_data).await?;
     }
@@ -321,7 +380,7 @@ async fn insert_validated_connections_and_keys(
     }
     for (row, key_hash) in &validated.api_keys {
         sqlx::query(
-            "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, createdAt, accessRestricted, accessAllow, dailyTokenLimit, monthlyTokenLimit, lifetimeTokenLimit, rpmLimit, concurrentLimit, privacyPolicy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(req_str(row, "id")?)
         .bind(key_hash)
@@ -337,6 +396,7 @@ async fn insert_validated_connections_and_keys(
         .bind(row.get("lifetimeTokenLimit").and_then(Value::as_i64))
         .bind(row.get("rpmLimit").and_then(Value::as_i64))
         .bind(row.get("concurrentLimit").and_then(Value::as_i64))
+        .bind(super::key_policy_io::key_policy_text(row)?)
         .execute(&mut **tx)
         .await?;
     }

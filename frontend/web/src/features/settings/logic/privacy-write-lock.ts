@@ -1,0 +1,23 @@
+import { isPending, type ActionState } from '../../dashboard/logic/action-runner.ts';
+
+/**
+ * Resource keys of every action that PATCHes the whole `privacyFirewall` object. The server
+ * replaces it as one value, so two overlapping writes would lose one update.
+ */
+export const PRIVACY_WRITE_KEYS = ['save:privacy'] as const;
+
+export type PrivacyWriteKey = (typeof PRIVACY_WRITE_KEYS)[number];
+
+/**
+ * True while any privacyFirewall write is pending. Read it from the page-level action state,
+ * which stays mounted during a settings reload.
+ */
+export function isPrivacyWritePending(state: ActionState): boolean {
+  return PRIVACY_WRITE_KEYS.some((key) => isPending(state, key));
+}
+
+/** Outcome of a privacyFirewall write. `blocked` means it never started because another write was pending. */
+export type PrivacyWriteResult = 'saved' | 'failed' | 'blocked';
+
+export const PRIVACY_WRITE_BLOCKED_NOTICE =
+  'Another privacy save is still running. Wait for it to finish, then try again.';

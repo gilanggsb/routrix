@@ -7,7 +7,7 @@ use crate::shared::{
     storage::seal_preserving_sensitive_json_fields,
 };
 
-use super::repo::validate_outbound_urls_in_json;
+use super::{prefix::rename_model_prefix, repo::validate_outbound_urls_in_json};
 
 impl Database {
     /// Stores a node. Sensitive fields in `data` are sealed with the active
@@ -17,6 +17,20 @@ impl Database {
         key_provider: &dyn ExternalKeyProvider,
         input: &ProviderNodeInput,
     ) -> Result<(), DbError> {
+        self.upsert_provider_node_renaming(key_provider, input, None)
+            .await
+            .map(drop)
+    }
+
+    /// Saves the node and moves its saved models from the old prefixes to the
+    /// new one in one transaction. `false` means a new model name is taken and
+    /// nothing was written.
+    pub(crate) async fn upsert_provider_node_renaming(
+        &self,
+        key_provider: &dyn ExternalKeyProvider,
+        input: &ProviderNodeInput,
+        rename: Option<(&[&str], &str)>,
+    ) -> Result<bool, DbError> {
         if input.id.trim().is_empty()
             || input.node_type.trim().is_empty()
             || input.name.trim().is_empty()
@@ -37,6 +51,12 @@ impl Database {
         let mut data = input.data.clone();
         seal_preserving_sensitive_json_fields(existing.as_ref(), &mut data, &active_key)?;
         let encoded_data = serde_json::to_string(&data).map_err(|_| DbError::InvalidInput)?;
+        let mut tx = self.pool.begin().await?;
+        if let Some((old, new)) = rename
+            && !rename_model_prefix(&mut tx, old, new).await?
+        {
+            return Ok(false);
+        }
         sqlx::query(
             "INSERT OR REPLACE INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
         )
@@ -46,10 +66,11 @@ impl Database {
         .bind(encoded_data)
         .bind(&input.created_at)
         .bind(&input.updated_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         self.enforce_sidecar_modes()?;
-        Ok(())
+        Ok(true)
     }
 
     pub async fn list_provider_nodes(&self) -> Result<Vec<ProviderNodeRecord>, DbError> {
@@ -118,8 +139,8 @@ fn provider_node_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ProviderNodeR
     })
 }
 
-/// Inserts a node row as given (legacy migration path: secrets stay as they
-/// are and get sealed the next time the node is rewritten).
+/// Inserts a node row as given (legacy migration path: the caller seals proxy
+/// passwords; other secrets get sealed the next time the node is rewritten).
 pub(crate) async fn insert_provider_node_row(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &Value,

@@ -1,5 +1,6 @@
 <script lang="ts">
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
 
   interface Props {
@@ -36,6 +37,6 @@
       />
     </div>
 
-    <button type="button" class="rx-btn full" onclick={onclose}>Done</button>
+    <Button class="full" onclick={onclose}>Done</Button>
   </div>
 </ModalDialog>

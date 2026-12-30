@@ -1,9 +1,18 @@
 pub(crate) mod breakdown_repo;
+pub(crate) mod catalog_parse;
 pub(crate) mod catalog_sync;
+pub(crate) mod chat_approval;
+#[allow(dead_code)] // used by the dashboard chat tool loop (T2)
+pub(crate) mod chat_tool;
+#[cfg(test)]
+mod chat_tool_tests;
+pub(crate) mod context_windows;
 pub(crate) mod handlers;
 pub(crate) mod key_usage;
 pub(crate) mod pricing;
+pub(crate) mod pricing_cache;
 pub(crate) mod pricing_catalog;
+pub(crate) mod pricing_resolve;
 pub(crate) mod repo;
 pub(crate) mod stream;
 

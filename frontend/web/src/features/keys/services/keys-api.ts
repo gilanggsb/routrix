@@ -2,10 +2,15 @@ import {
   apiRequest,
   formatApiError,
   type ApiCallResult,
-  type ApiKeyMeta
-} from '../../../lib/api-client';
-import { API_ROUTES } from '../../../lib/routes';
-export { fetchModelPickerCatalog as fetchKeyAccessCatalog } from '../../dashboard/services/model-picker-api';
+  type ApiKeyMeta,
+  type ApiKeyPrivacyPolicy
+} from '../../../lib/api-client.ts';
+import { API_ROUTES } from '../../../lib/routes.ts';
+import {
+  extractPrivacyFirewallConfig,
+  type PrivacyFirewallConfig
+} from '../../settings/logic/privacy-pure.ts';
+export { fetchModelPickerCatalog as fetchKeyAccessCatalog } from '../../dashboard/services/model-picker-api.ts';
 
 export interface CreateApiKeyPayload {
   id: string;
@@ -61,9 +66,14 @@ export async function saveApiKey(
   });
 }
 
+/** Limits plus the optional privacy override: omit to keep it, null to clear it, an object to set it. */
+export interface ApiKeyUpdatePayload extends ApiKeyLimitsPayload {
+  privacyPolicy?: ApiKeyPrivacyPolicy | null;
+}
+
 export async function updateApiKeyLimits(
   id: string,
-  payload: ApiKeyLimitsPayload
+  payload: ApiKeyUpdatePayload
 ): Promise<ApiCallResult<{ apiKey: ApiKeyMeta }>> {
   return apiRequest<{ apiKey: ApiKeyMeta }>(API_ROUTES.keyById(id), {
     method: 'PUT',
@@ -73,4 +83,10 @@ export async function updateApiKeyLimits(
 
 export async function deleteApiKey(id: string): Promise<ApiCallResult<unknown>> {
   return apiRequest(API_ROUTES.keyById(id), { method: 'DELETE' });
+}
+
+/** Global privacy policy, for the key modal. Falls back to the default policy when the call fails. */
+export async function fetchGlobalPrivacyPolicy(): Promise<PrivacyFirewallConfig> {
+  const res = await apiRequest<Record<string, unknown>>(API_ROUTES.settings);
+  return extractPrivacyFirewallConfig(res.ok ? res.data : {});
 }

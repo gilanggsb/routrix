@@ -1,3 +1,11 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/routrix-horizontal-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/routrix-horizontal-light.svg" />
+    <img alt="Routrix" src="docs/assets/brand/routrix-horizontal-light.svg" height="56" />
+  </picture>
+</p>
+
 # Routrix
 
 A self-hosted, local gateway for AI/LLM APIs. Point your tools at one endpoint and
@@ -22,7 +30,7 @@ manage upstream providers, API keys, routing and usage from a single dashboard.
 - **Usage tracking:** stats, history, breakdowns, request details and a live request
   stream, plus a live console log.
 - **Dashboard:** chat, providers, API keys, combos and aliases, proxy pools, usage,
-  console log and settings (SvelteKit).
+  live monitoring, console log and settings (SvelteKit).
 - **Secure by default:** listens on loopback only, cookie sessions with CSRF and
   origin checks, Argon2id password hashing, provider secrets sealed with AES-256-GCM
   under a master key kept outside the database, and encrypted database backups.
@@ -91,8 +99,7 @@ hot reload, the state directory and tests.
 
 ### First login
 
-Open <http://127.0.0.1:20127/dashboard> and sign in with the default password
-`routrix-password`. Routrix makes you change it first: until you do, every data route
+Open <http://127.0.0.1:20127/dashboard> and sign in with the default password `routrix-password`. Live gateway telemetry is available at `/dashboard/live-monitoring`. Routrix makes you change it first: until you do, every data route
 answers `403 password_change_required`. Forgot the password? `make reset-password`
 sets it back to the default and keeps your data; `make docker-reset-password` prints a
 new random password instead.
@@ -118,6 +125,40 @@ also answers under `/api/v1/*`. To pin a provider, write the model as
 `<provider-or-prefix>/<model>`. [Request flow](docs/request-flow.md) explains how a
 request is routed, limited and failed over.
 
+### Live monitoring persistence
+
+Live gateway telemetry at `/dashboard/live-monitoring` can optionally persist a
+bounded metadata-only checkpoint in SQLite (`kv` row `monitoring` / `checkpoint.v1`),
+configured under **Settings → Monitoring history retention**:
+
+- **Defaults:** disk flush interval **5 minutes** (`monitoringFlushIntervalMinutes`),
+  recent history TTL **24 hours** (`monitoringRecentRetentionHours`). Allowed
+  intervals are `{0, 1, 5, 15, 30, 60}` minutes (`0` = Off) and TTL values are
+  `{1, 6, 12, 24, 72, 168}` hours.
+- **Stored data:** metadata only (model and provider names, API key labels,
+  recognized client names, time to first token,
+  output token count and rate, request and response sizes, chunk count, estimated
+  context size, allowlisted stage timings, error status and reason,
+  concurrency bucket peaks with downtime gap markers, and health history samples).
+  Prompts, tool payloads, raw API keys, headers, and
+  active in-flight requests are never written to the checkpoint.
+- **Logical caps vs file size:** recent history holds up to **100** completed
+  requests and the checkpoint value is capped at **1 MiB** (`1,048,576` UTF-8
+  bytes). This is a logical value cap, not the physical SQLite database or WAL
+  file size. The monitoring checkpoint is excluded from database backups/exports.
+- **Crash & expiry behavior:** updates between flushes may be lost on crash, and
+  samples shorter than the flush interval may expire before recovery. Expired
+  recent requests are pruned by TTL even when disk persistence is **Off**.
+- **Off and Clear:** switching to **Off** or clicking **Clear history** removes the
+  `checkpoint.v1` row (and **Clear** resets in-memory recent history) without
+  deleting billing usage or interrupting active requests. It is **not** a secure
+  erase of SQLite WAL pages or prior backups.
+- **Status & troubleshooting:** `GET /api/monitoring/history` reports `off`,
+  `empty`, `saved`, `error`, or `unavailable` (when the DB is absent). Invalid
+  legacy settings disable persistence without deleting data until fixed; foreign
+  or oversized checkpoint revisions are preserved with warnings; shutdown waits
+  at most a bounded window if SQLite is write-locked.
+
 ## Make targets
 
 Run `make` or `make help` for the full list.
@@ -125,7 +166,7 @@ Run `make` or `make help` for the full list.
 | Target | What it does |
 | --- | --- |
 | `make run` | Build the dashboard, provision `.routrix/` and run the server |
-| `make dev` | Backend on `:20127` plus Vite hot reload on `:5173` |
+| `make dev` | Backend on `:20127` plus Vite hot reload on `:5173` (next free ports when busy, see [Local development](docs/local-development.md#ports-and-a-second-checkout)) |
 | `make provision` | Create `.routrix/auth.json`, `master.key` and `cli-token` |
 | `make reset-password` | Set the dashboard password back to the default, keep data |
 | `make check` | `cargo fmt --check`, `cargo check` and the Svelte typecheck |
@@ -150,6 +191,8 @@ Settings for both local and Docker targets can live in `.env` (see `.env.example
 - [Running with Docker](docs/docker.md): image, volume, ports and origin.
 - [Deploying on a server](docs/deployment.md): release binary, TLS reverse proxy,
   server flags, health check.
+- [Updates from Settings](docs/updates.md): how Check for updates, Update now and the
+  rollback work, with diagrams.
 - [CI and releases](docs/ci.md): what each workflow job checks, with diagrams of
   the flow from a branch to a release.
 - [Releasing](docs/releasing.md): how a merge into `main` becomes a versioned
@@ -161,6 +204,8 @@ Settings for both local and Docker targets can live in `.env` (see `.env.example
 - [Usage API](docs/usage-api.md): periods, history and breakdown queries.
 - [Pricing resolution & catalog sync](docs/pricing-sync.md): 6-step cost fallback,
   `models.dev` ETag sync flow, Settings controls and zero-cost backfill.
+- [Performance and RAM](docs/performance.md): load test results (p50/p90/p99, peak RAM), RAM sizing,
+  measured peaks, settings that change RAM, how to measure, high-RAM troubleshooting.
 - [Logging and diagnostics](docs/logging.md): log fields, `x-request-id`
   correlation, console-log filters, Docker logs.
 - [DESIGN.md](DESIGN.md): dashboard visual design notes.

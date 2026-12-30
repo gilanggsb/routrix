@@ -6,6 +6,14 @@ pub(crate) mod extractors;
 pub(crate) mod guards;
 pub(crate) mod legacy_fixture;
 pub(crate) mod live_usage;
+pub(crate) mod model_caps;
+pub(crate) mod monitoring;
+pub(crate) mod monitoring_loop;
+mod monitoring_metadata;
+#[cfg(test)]
+mod monitoring_metadata_tests;
+#[cfg(test)]
+mod monitoring_tests;
 pub(crate) mod observability;
 pub(crate) mod reauth;
 pub(crate) mod sse;
@@ -27,7 +35,7 @@ pub(crate) use clock::{
 };
 pub(crate) use extractors::{
     gateway_body_bytes, gateway_request_json, headers_to_json, map_db_error, map_outbound_error,
-    opt_json_non_empty_str, optional_request_json, req_json_str, request_json,
+    map_url_check_error, opt_json_non_empty_str, optional_request_json, req_json_str, request_json,
     request_json_limited, require_json,
 };
 pub(crate) use guards::{
@@ -42,8 +50,10 @@ pub use legacy_fixture::{AliasService, ChatCompletionsRequest, DashboardAuthVeri
 #[cfg(test)]
 pub(crate) use legacy_fixture::{ApiState, router_with_state};
 pub(crate) use live_usage::{ActiveRequestGuard, UsageLiveTracker};
+pub use monitoring::{MonitoringRequest, MonitoringTracker, RequestOutcome};
 pub use observability::{
-    REQUEST_ID_HEADER, RequestId, http_error_category, is_valid_request_id, with_http_observability,
+    ConsoleRequestId, REQUEST_ID_HEADER, RequestId, http_error_category, is_valid_request_id,
+    with_http_observability,
 };
 pub(crate) use reauth::reauth_header_gate;
 pub use reauth::{ReauthCredential, strict_reauth_credential};
@@ -56,8 +66,8 @@ pub(crate) use state::production_state;
 pub(crate) use state::production_state_with_outbound_and_limiter;
 pub use state::resolve_auth_config_path;
 pub(crate) use state::{
-    Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
-    production_state_with_persistence,
+    ActivePrivacy, Authenticated, ProductionState, RefreshEntry, production_state_with_outbound,
+    production_state_with_persistence, production_state_with_persistence_and_monitoring,
 };
 pub use trusted_proxy::TrustedProxies;
 
@@ -71,11 +81,13 @@ pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 /// dashboard chat). Coding agents such as Claude Code or Codex resend the whole
 /// conversation, tool schemas and pasted images on every turn, so these bodies
 /// are routinely far above the 64 KB management limit. The body is read only
-/// after the API key or dashboard session has been checked.
-pub const MAX_GATEWAY_BODY_BYTES: usize = 32 * 1024 * 1024;
-/// Large enough for a base64 v2 backup envelope (about 4/3 of the bundle) of a
-/// realistic database. Export refuses to produce a backup above this size.
-pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 16 * 1024 * 1024;
+/// after the API key or dashboard session has been checked. Matches nginx
+/// `client_max_body_size 128m;`.
+pub const MAX_GATEWAY_BODY_BYTES: usize = 128 * 1024 * 1024;
+/// Enforced in the app: nginx allows 128m for all routes, so this is the real
+/// import cap. Export compresses bundles with
+/// gzip before encryption and refuses envelopes above this size.
+pub(crate) const MAX_DATABASE_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
 /// Concurrent password hash jobs. Each Argon2id hash uses about 19 MiB, so this
 /// caps hashing memory near 76 MiB.
@@ -99,13 +111,16 @@ pub enum ApiError {
     Denied,
     Forbidden,
     PasswordChangeRequired,
+    ReauthRequired,
     InvalidInput,
     PassphraseRequired,
     PassphraseInvalid,
     TooLarge,
+    BackupTooLarge,
     Limited,
     NotFound,
     BadGateway,
+    HostNotFound,
     GatewayTimeout,
     Internal,
 }
@@ -115,37 +130,48 @@ impl ApiError {
         match self {
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Denied => StatusCode::UNAUTHORIZED,
-            Self::Forbidden | Self::PasswordChangeRequired => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::PasswordChangeRequired | Self::ReauthRequired => {
+                StatusCode::FORBIDDEN
+            }
             Self::InvalidInput | Self::PassphraseRequired | Self::PassphraseInvalid => {
                 StatusCode::BAD_REQUEST
             }
-            Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::TooLarge | Self::BackupTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Limited => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::BadGateway => StatusCode::BAD_GATEWAY,
+            Self::BadGateway | Self::HostNotFound => StatusCode::BAD_GATEWAY,
             Self::GatewayTimeout => StatusCode::GATEWAY_TIMEOUT,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 }
 
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        let message = match self {
+impl ApiError {
+    /// The fixed error text of the response body.
+    pub fn message(self) -> &'static str {
+        match self {
             Self::Unavailable => "dashboard auth unavailable",
             Self::Denied => "dashboard auth denied",
             Self::Forbidden => "model access denied",
             Self::PasswordChangeRequired => "password_change_required",
+            Self::ReauthRequired => "reauth_required",
             Self::InvalidInput => "invalid request",
             Self::PassphraseRequired => "backup passphrase of at least 12 characters is required",
             Self::PassphraseInvalid => "backup passphrase is wrong or the backup is damaged",
             Self::TooLarge => "request too large",
+            Self::BackupTooLarge => "backup exceeds the 32 MiB size limit",
             Self::Limited => "request limited",
             Self::NotFound => "alias not found",
             Self::BadGateway => "upstream request failed",
+            Self::HostNotFound => "Could not find this host. Check the URL.",
             Self::GatewayTimeout => "upstream request timed out",
             Self::Internal => "internal server error",
-        };
-        (self.status(), Json(json!({"error": message}))).into_response()
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status(), Json(json!({"error": self.message()}))).into_response()
     }
 }

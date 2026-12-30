@@ -58,11 +58,16 @@ impl Database {
     }
 
     pub async fn delete_alias(&self, alias: &str) -> Result<bool, DbError> {
-        self.delete_row_by_id(
-            "DELETE FROM kv WHERE scope = 'model_aliases' AND key = ?",
-            alias,
-        )
-        .await
+        let deleted = self
+            .delete_row_by_id(
+                "DELETE FROM kv WHERE scope = 'model_aliases' AND key = ?",
+                alias,
+            )
+            .await?;
+        if deleted {
+            self.delete_model_meta(alias).await?;
+        }
+        Ok(deleted)
     }
 
     pub async fn list_available_model_ids(&self) -> Result<Vec<String>, DbError> {
@@ -93,7 +98,13 @@ impl Database {
                 .fetch_all(&self.pool)
                 .await?;
         let nodes = self.list_provider_nodes().await?;
-        let connections = self.list_provider_connections_redacted().await?;
+        let mut connections = self.list_provider_connections_redacted().await?;
+        let prefixes = self.list_provider_prefixes().await?;
+        for conn in &mut connections {
+            if let Some(prefix) = prefixes.get(&conn.provider) {
+                conn.data["prefix"] = Value::String(prefix.clone());
+            }
+        }
 
         let mut entries = Vec::with_capacity(rows.len());
         for row in rows {
@@ -223,7 +234,7 @@ impl Database {
     }
 }
 
-fn non_empty_str<'a>(value: Option<&'a Value>) -> Option<&'a str> {
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .map(str::trim)

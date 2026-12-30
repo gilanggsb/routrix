@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Fake curl: GitHub's latest release and the ghcr.io registry.
+url="${*: -1}"
+echo "curl $url" >>"$FAKE/log"
+case "$url" in
+  https://api.github.com/repos/gilanggsb/routrix/releases/latest)
+    [ ! -e "$FAKE/github-down" ] || exit 22
+    printf '{"url":"x","tag_name": "%s","body":"say \\"tag_name\\": \\"v9.9.9\\""}\n' "$(cat "$FAKE/latest-tag")"
+    ;;
+  https://ghcr.io/token*) echo '{"token":"anonymous"}' ;;
+  https://ghcr.io/v2/gilanggsb/routrix/manifests/*)
+    [ ! -e "$FAKE/registry-down" ] || exit 22
+    printf 'HTTP/2 200\r\ndocker-content-digest: %s\r\n\r\n' "$(cat "$FAKE/registry-digest")"
+    ;;
+  *) exit 22 ;;
+esac

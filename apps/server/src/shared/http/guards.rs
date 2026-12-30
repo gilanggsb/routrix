@@ -98,10 +98,9 @@ pub(crate) fn clear_all_cookies_on_denied(
         .iter()
         .collect::<Vec<_>>()
         .is_empty()
+        && let Some(config) = state.optional_config()
     {
-        if let Some(config) = state.optional_config() {
-            clear_both_auth_cookies(&config, response.headers_mut());
-        }
+        clear_both_auth_cookies(&config, response.headers_mut());
     }
     response
 }
@@ -118,12 +117,10 @@ pub(crate) fn clear_cookie_on_denied(
             .iter()
             .collect::<Vec<_>>()
             .is_empty()
+        && let Some(config) = state.optional_config()
+        && let Ok(value) = HeaderValue::from_str(&config.clear_session_cookie())
     {
-        if let Some(config) = state.optional_config() {
-            if let Ok(value) = HeaderValue::from_str(&config.clear_session_cookie()) {
-                response.headers_mut().append(SET_COOKIE, value);
-            }
-        }
+        response.headers_mut().append(SET_COOKIE, value);
     }
     response
 }

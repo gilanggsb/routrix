@@ -1,0 +1,7 @@
+Signature: checkpoint_ordering_import_commit_and_rollback / checkpoint_busy_preserves_commit_point_and_retries_next_interval panic with Database(Sqlx); catalog_100kb_scan_within_budget "cold scan took"
+Symptom: tests pass alone, fail intermittently under full `make test-rust` load.
+Reproduce: branch feat/privacy-firewall-phase4; run 12 copies of `server-<hash> monitoring::persistence --test-threads 16` at once, 5 rounds (before: 5/60 runs failed; after: 0/60). Bench: 16 copies of `catalog_100kb_scan_within_budget` at once (before: wall time ~900ms vs 500ms budget; after: CPU time ~100-120ms, 0/64 failed).
+Cause: SQLite "database is locked" (code 5). A failed sqlx tx is rolled back lazily on drop, so its write lock is still held when the next read-then-write tx upgrades; SQLite fails that upgrade at once (no busy_timeout wait). Bench: wall-clock budget grows with CPU contention.
+Fix: `finish_tx` (commit, or rollback now on error) in checkpoint_repo.rs, used by upsert/delete/reconfigure/import. Bench times thread CPU time (CLOCK_THREAD_CPUTIME_ID), same 500ms budget.
+Same pattern: load_monitoring_checkpoint and other `pool.begin()` + `?` paths in settings/keys repos not changed. monitoring_restart production_launcher_* not reproduced (0/4 full runs under 24+ procs of load); unchanged.
+Files: apps/server/src/features/monitoring/checkpoint_repo.rs, apps/server/src/features/monitoring/persistence/worker.rs, apps/server/src/features/privacy/bench_tests.rs.

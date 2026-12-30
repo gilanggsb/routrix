@@ -53,6 +53,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo chef cook --release --locked -p server --bins --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY apps/server apps/server
+# Shown by GET /api/system/version. Declared here so a new commit keeps the layers above cached.
+ARG ROUTRIX_VERSION
+ARG ROUTRIX_GIT_SHA
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p server --bins \
  && mkdir -p /out/data \
@@ -65,8 +68,11 @@ COPY --from=server /out/server /out/provision_test_auth /out/reset_password /app
 COPY --from=web /src/frontend/web/build /app/web
 # Empty, nonroot-owned state dir so a named volume starts with the right owner.
 COPY --from=server --chown=65532:65532 --chmod=700 /out/data /data
+# MALLOC_ARENA_MAX=2 caps glibc malloc arenas so memory freed after a burst is reused
+# instead of held per thread (about half the idle RSS). See docs/docker.md#memory.
 ENV ROUTRIX_BIND=0.0.0.0:20127 \
-    ROUTRIX_STATIC_DIR=/app/web
+    ROUTRIX_STATIC_DIR=/app/web \
+    MALLOC_ARENA_MAX=2
 EXPOSE 20127
 VOLUME ["/data"]
 ENTRYPOINT ["/app/server"]

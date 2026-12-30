@@ -7,10 +7,10 @@ use axum::{
 use serde_json::{Value, json};
 
 use crate::shared::{
-    db_core::{Database, ProviderConnectionInput, ProviderConnectionRecord},
+    db_core::{Database, DbError, ProviderConnectionInput, ProviderConnectionRecord},
     http::{
-        ApiError, ProductionState, authenticate_production, authorize_mutation,
-        clear_cookie_on_denied, format_epoch_utc, map_db_error, map_outbound_error, req_json_str,
+        ApiError, Authenticated, ProductionState, authenticate_production, authorize_mutation,
+        clear_cookie_on_denied, format_epoch_utc, map_db_error, map_url_check_error, req_json_str,
         request_json,
     },
     keys::ExternalKeyProvider,
@@ -18,7 +18,12 @@ use crate::shared::{
     storage::{preserve_missing_sensitive_json_fields, redact_sensitive_json_fields},
 };
 
-use super::repo::collect_outbound_url_strings;
+use super::{
+    credential_destination::{connection_update_moves_secret, lock_destination, require_reauth},
+    custom_headers::{header_refs, validate_headers},
+    repo::collect_outbound_url_strings,
+    test_results::TestSubject,
+};
 
 pub(crate) async fn validate_outbound_data_urls(
     outbound: &OutboundClient,
@@ -30,7 +35,7 @@ pub(crate) async fn validate_outbound_data_urls(
         outbound
             .validate_target(&url)
             .await
-            .map_err(map_outbound_error)?;
+            .map_err(map_url_check_error)?;
     }
     Ok(())
 }
@@ -54,6 +59,8 @@ pub(crate) fn provider_connection_json(record: ProviderConnectionRecord) -> Valu
 
 async fn upsert_provider_connection_request(
     state: &ProductionState,
+    authenticated: &Authenticated,
+    headers: &HeaderMap,
     db: &Database,
     keys: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
@@ -64,28 +71,102 @@ async fn upsert_provider_connection_request(
         Some(id) => id.to_owned(),
         None => req_json_str(obj, "id")?.to_owned(),
     };
-    let (existing_created_at, existing_raw) =
-        load_existing_connection(db, path_id.is_some(), &id).await?;
+    let (_, existing_raw) = load_existing_connection(db, path_id.is_some(), &id).await?;
     let data = obj.get("data").cloned().ok_or(ApiError::InvalidInput)?;
     if !data.is_object() {
         return Err(ApiError::InvalidInput);
     }
+    validate_headers(&data["headers"])?;
     let mut merged_for_ssrf = data.clone();
     if let Some(raw_existing) = existing_raw.as_ref() {
         preserve_missing_sensitive_json_fields(raw_existing, &mut merged_for_ssrf);
     }
     validate_outbound_data_urls(&state.outbound, &merged_for_ssrf).await?;
     let (_, now) = format_epoch_utc(state.clock.now());
-    let input = build_connection_input(obj, &id, data, existing_created_at, now)?;
+    let mut input = build_connection_input(obj, &id, data, None, now)?;
+    let _destination = match path_id {
+        Some(_) => {
+            lock_destination(state, authenticated, headers, || {
+                update_moves_secret(db, &input)
+            })
+            .await?
+        }
+        // A new connection carries only the secrets sent with it, except the
+        // stored ones its headers refer to.
+        None => {
+            if !header_refs(&input.data["headers"]).is_empty() {
+                require_reauth(state, authenticated, headers).await?;
+            }
+            state.credential_destination_lock.lock().await
+        }
+    };
+    // Read again under the lock: the row may have changed since the check above.
+    let (existing_created_at, existing_raw) =
+        load_existing_connection(db, path_id.is_some(), &id).await?;
+    if let Some(created_at) = existing_created_at {
+        input.created_at = created_at;
+    }
+    let previous_provider = db
+        .get_provider_connection_redacted(&id)
+        .await
+        .map_err(map_db_error)?
+        .map(|record| record.provider);
     db.upsert_provider_connection_with_existing(keys, &input, existing_raw.as_ref())
         .await
         .map_err(map_db_error)?;
+    state.invalidate_known_credentials();
+    // Pausing and reordering keep the last test; new settings do not.
+    let unchanged = path_id.is_some()
+        && previous_provider.as_deref() == Some(input.provider.as_str())
+        && db
+            .get_provider_connection_raw_data(&id)
+            .await
+            .map_err(map_db_error)?
+            == existing_raw;
+    if !unchanged {
+        db.forget_provider_test(TestSubject::Connection, &id).await;
+    }
     let saved = db
         .get_provider_connection_redacted(&id)
         .await
         .map_err(map_db_error)?
         .ok_or(ApiError::NotFound)?;
     Ok(provider_connection_json(saved))
+}
+
+/// The response objects of `records`, each with its stored `lastTest`.
+async fn connections_with_tests(
+    db: &Database,
+    records: Vec<ProviderConnectionRecord>,
+) -> Result<Vec<Value>, DbError> {
+    let mut items: Vec<Value> = records.into_iter().map(provider_connection_json).collect();
+    db.attach_provider_tests(TestSubject::Connection, &mut items)
+        .await?;
+    Ok(items)
+}
+
+async fn update_moves_secret(
+    db: &Database,
+    input: &ProviderConnectionInput,
+) -> Result<bool, ApiError> {
+    let stored = db
+        .get_provider_connection_redacted(&input.id)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::NotFound)?;
+    let stored_data = db
+        .get_provider_connection_raw_data(&input.id)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(ApiError::NotFound)?;
+    let nodes = db.list_provider_nodes().await.map_err(map_db_error)?;
+    let mut merged = input.data.clone();
+    preserve_missing_sensitive_json_fields(&stored_data, &mut merged);
+    Ok(connection_update_moves_secret(
+        (&stored.provider, &stored_data),
+        (&input.provider, &merged),
+        &nodes,
+    ))
 }
 
 async fn load_existing_connection(
@@ -152,9 +233,11 @@ pub(crate) async fn providers_get_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.list_provider_connections_redacted().await {
-        Ok(items) => {
-            let connections: Vec<Value> = items.into_iter().map(provider_connection_json).collect();
+    let listed =
+        async { connections_with_tests(&db, db.list_provider_connections_redacted().await?).await }
+            .await;
+    match listed {
+        Ok(connections) => {
             (StatusCode::OK, Json(json!({ "connections": connections }))).into_response()
         }
         Err(error) => map_db_error(error).into_response(),
@@ -166,17 +249,26 @@ pub(crate) async fn providers_post_route(
     headers: HeaderMap,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let connection =
-            upsert_provider_connection_request(&state, &db, keys.as_ref(), None, value).await?;
+        let connection = upsert_provider_connection_request(
+            &state,
+            &authenticated,
+            &headers,
+            &db,
+            keys.as_ref(),
+            None,
+            value,
+        )
+        .await?;
         Ok::<Response, ApiError>(
             (
                 StatusCode::CREATED,
@@ -201,12 +293,15 @@ pub(crate) async fn providers_get_id_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.get_provider_connection_redacted(&id).await {
-        Ok(Some(rec)) => (
-            StatusCode::OK,
-            Json(json!({ "connection": provider_connection_json(rec) })),
-        )
-            .into_response(),
+    let found = async {
+        let record = db.get_provider_connection_redacted(&id).await?;
+        connections_with_tests(&db, record.into_iter().collect()).await
+    }
+    .await;
+    match found.map(|mut items| items.pop()) {
+        Ok(Some(connection)) => {
+            (StatusCode::OK, Json(json!({ "connection": connection }))).into_response()
+        }
         Ok(None) => ApiError::NotFound.into_response(),
         Err(error) => map_db_error(error).into_response(),
     }
@@ -218,18 +313,26 @@ pub(crate) async fn providers_put_id_route(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Err(error) = authorize_mutation(&state, &headers) {
-        return error.into_response();
-    }
+    let authenticated = match authorize_mutation(&state, &headers) {
+        Ok(authenticated) => authenticated,
+        Err(error) => return error.into_response(),
+    };
     let (db, keys) = match state.persistence() {
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
     let result = async {
         let value = request_json(request).await?;
-        let connection =
-            upsert_provider_connection_request(&state, &db, keys.as_ref(), Some(&id), value)
-                .await?;
+        let connection = upsert_provider_connection_request(
+            &state,
+            &authenticated,
+            &headers,
+            &db,
+            keys.as_ref(),
+            Some(&id),
+            value,
+        )
+        .await?;
         Ok::<Response, ApiError>(
             (StatusCode::OK, Json(json!({ "connection": connection }))).into_response(),
         )
@@ -250,8 +353,13 @@ pub(crate) async fn providers_delete_id_route(
         Ok(pair) => pair,
         Err(error) => return error.into_response(),
     };
-    match db.delete_provider_connection(&id).await {
-        Ok(true) => (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response(),
+    let deleted = db.delete_provider_connection(&id).await;
+    state.invalidate_known_credentials();
+    match deleted {
+        Ok(true) => {
+            db.forget_provider_test(TestSubject::Connection, &id).await;
+            (StatusCode::OK, Json(json!({ "deleted": true, "id": id }))).into_response()
+        }
         Ok(false) => ApiError::NotFound.into_response(),
         Err(error) => map_db_error(error).into_response(),
     }

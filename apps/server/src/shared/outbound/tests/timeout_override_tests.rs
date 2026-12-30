@@ -25,7 +25,7 @@ async fn buffered_request_timeout_override_exceeds_client_default() {
         for _ in 0..2 {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0; 1024];
-            socket.read(&mut request).await.unwrap();
+            let _bytes_read = socket.read(&mut request).await.unwrap();
             release_tx.send(()).await.unwrap();
             release_for_server.notified().await;
             socket
@@ -99,7 +99,7 @@ async fn buffered_request_default_timeout_expires_while_response_is_held() {
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = [0; 1024];
-        socket.read(&mut request).await.unwrap();
+        let _bytes_read = socket.read(&mut request).await.unwrap();
         seen_tx.send(()).unwrap();
         release_for_server.notified().await;
     });

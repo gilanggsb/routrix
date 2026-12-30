@@ -1,5 +1,79 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  buildMonitoringRetentionPatch,
+  extractMonitoringRetentionValues,
+  formatMonitoringBytes,
+  formatMonitoringStorageStatus,
+  needsOffConfirmation,
+  type MonitoringRetentionValues
+} from '../src/features/settings/logic/monitoring-retention-pure.ts';
+import { clientBaseUrl, configurationChecklist, copyApiPath, overviewCost, topModels } from '../src/features/dashboard/logic/overview-pure.ts';
+
+it('keeps ambiguous pricing unknown and ranks truncated models by requests', () => {
+  assert.equal(overviewCost(0, 2), '—');
+  assert.equal(overviewCost(0, 0), '$0.0000');
+  assert.equal(overviewCost(0.5, 2), '$0.5000');
+  const items = [{ label: 'b', requests: 2 }, { label: 'a', requests: 8 }];
+  assert.deepEqual(topModels(items), [items[1], items[0]]);
+  assert.deepEqual(topModels([]), []);
+});
+
+import { providerOverview, displayProvider, displayRequestModel, recentOverviewRequests, validateLiveSnapshot } from '../src/features/dashboard/logic/overview-live.ts';
+
+it('summarizes enabled connections and limits snapshot activity without inventing model routes', () => {
+  assert.deepEqual(providerOverview([{ provider: 'a', isActive: true }, { provider: 'a', isActive: false }, { provider: 'b', isActive: false }]), [
+    { provider: 'a', enabled: 1, total: 2 }, { provider: 'b', enabled: 0, total: 1 }
+  ]);
+  assert.equal(displayRequestModel('alias', 'model'), 'alias → model');
+  assert.equal(displayRequestModel('model', 'model'), 'model');
+  assert.equal(displayRequestModel('alias', null), 'alias');
+  assert.equal(displayRequestModel(null, null), 'Unknown model');
+  assert.equal(displayRequestModel('alias', 'raw-id', [{ model: 'raw-id', requestedModel: 'alias' }]), 'alias → raw-id');
+  assert.equal(displayProvider('ALPHA', { alpha: 'Alpha Connection' }), 'Alpha Connection');
+  assert.equal(displayProvider('unknown', { alpha: 'Alpha Connection' }), 'unknown');
+  assert.equal(displayProvider('alpha', { ALPHA: 42, alpha: '  ' }), 'alpha');
+  assert.equal(displayProvider(null), 'Unknown provider');
+  const entries = Array.from({ length: 7 }, (_, i) => ({ timestamp: String(i), provider: null, model: 'm', status: 200, promptTokens: 0, completionTokens: 0, cachedTokens: 0 }));
+  assert.deepEqual(recentOverviewRequests(entries), entries.slice(0, 5));
+});
+
+it('validates every required stream field without rejecting nullable server fields', () => {
+  const active = { provider: '', model: '', requestedModel: null, startedAt: 0 };
+  const recent = { timestamp: '', provider: null, model: null, requestedModel: null, promptTokens: 0, completionTokens: 0, cachedTokens: 0, status: 0 };
+  const valid = { activeRequests: [active], recentRequests: [recent], lastProvider: null, errorProvider: null };
+  assert.equal(validateLiveSnapshot(valid), true);
+  for (const key of Object.keys(active)) assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(recent)) assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, [key]: undefined }] }), false, key);
+  for (const key of Object.keys(valid)) assert.equal(validateLiveSnapshot({ ...valid, [key]: undefined }), false, key);
+  assert.equal(validateLiveSnapshot({ ...valid, recentRequests: [{ ...recent, status: NaN }] }), false);
+  assert.equal(validateLiveSnapshot({ ...valid, activeRequests: [{ ...active, startedAt: Infinity }] }), false);
+});
+
+describe('dashboard overview', () => {
+
+  it('shows configuration checklist only with known incomplete counts', () => {
+    assert.deepEqual(configurationChecklist(0, 0), { providers: true, keys: true });
+    assert.deepEqual(configurationChecklist(1, 0), { providers: false, keys: true });
+    assert.equal(configurationChecklist(1, 1), null);
+    assert.equal(configurationChecklist(null, 0), null);
+    assert.equal(configurationChecklist(0, null), null);
+  });
+
+  it('reports clipboard failure instead of pretending success', async () => {
+    assert.equal(await copyApiPath('/v1', { writeText: async () => {} }), true);
+    assert.equal(await copyApiPath('/v1', { writeText: async () => { throw new Error('denied'); } }), false);
+    assert.equal(await copyApiPath('/v1', undefined), false);
+  });
+
+  it('derives Base URL only from pure http/https origins and falls back to /v1', () => {
+    assert.deepEqual(clientBaseUrl('https://routrix.example.com'), { label: 'Base URL', value: 'https://routrix.example.com/v1' });
+    assert.deepEqual(clientBaseUrl('http://127.0.0.1:20127/'), { label: 'Base URL', value: 'http://127.0.0.1:20127/v1' });
+    for (const invalid of [null, undefined, '', 'not-a-url', 'ftp://routrix.example.com', 'https://routrix.example.com/api', 'https://user:pass@routrix.example.com', 'https://routrix.example.com?x=1', 'https://routrix.example.com#hash']) {
+      assert.deepEqual(clientBaseUrl(invalid), { label: 'API Path', value: '/v1' }, String(invalid));
+    }
+  });
+});
 
 import { dailyBarWidths, dailyUsage, formatEstimatedUsd } from '../src/features/usage/logic/daily-usage.ts';
 import { buildTopologyLayout, deduplicateTopologyProviders, formatRelativeAge, normalizeLiveSnapshot } from '../src/features/usage/logic/topology.ts';
@@ -41,7 +115,12 @@ import {
   parseFetchedModelIds,
   resolveBaseUrlForProviderChange,
   resolveProviderModelPrefix,
-  summarizeProviderStats
+  summarizeProviderStats,
+  connectionMeta,
+  connectionStatus,
+  providerHostLabel,
+  providerProblem,
+  providerHealth
 } from '../src/features/providers/logic/providers-pure.ts';
 import {
   buildApiKeyPayload,
@@ -120,8 +199,10 @@ import {
   extractSettingsFormValues,
   parseImportPayload,
   parseSettingsObject,
-  summarizeImportCandidate
+  summarizeImportCandidate,
+  validateBackupExportInput
 } from '../src/features/settings/logic/settings-pure.ts';
+import { exportDatabaseAction } from '../src/features/settings/logic/settings.ts';
 import {
   buildChatCompletionRequest,
   collectPlaygroundModelOptions,
@@ -145,6 +226,56 @@ import {
 import { requireSession, submitChat } from '../src/features/auth/logic/session.ts';
 import { submitPasswordChange, validatePasswordChange } from '../src/features/auth/logic/password.ts';
 import { sendGatewayChatAction } from '../src/features/dashboard/logic/chat.ts';
+import {
+  deleteNodeAction,
+  saveConnectionAction,
+  saveNodeAction
+} from '../src/features/providers/logic/providers.ts';
+
+describe('monitoring retention helpers', () => {
+  it('uses safe defaults and builds the non-secret patch', () => {
+    assert.deepEqual(extractMonitoringRetentionValues({}), { flushMinutes: 5, retentionHours: 24 });
+    const values: MonitoringRetentionValues = { flushMinutes: 0, retentionHours: 168 };
+    assert.deepEqual(buildMonitoringRetentionPatch(values), {
+      monitoringFlushIntervalMinutes: 0,
+      monitoringRecentRetentionHours: 168
+    });
+  });
+
+  it('formats all storage states including errors without hiding zero values', () => {
+    assert.equal(formatMonitoringStorageStatus('off'), 'Off');
+    assert.equal(formatMonitoringStorageStatus('empty'), 'Empty');
+    assert.equal(formatMonitoringStorageStatus('saved'), 'Saved');
+    assert.equal(formatMonitoringStorageStatus('error'), 'Error');
+    assert.equal(formatMonitoringStorageStatus('unavailable'), 'Unavailable');
+    assert.equal(formatMonitoringStorageStatus('unexpected'), 'Unknown');
+    assert.equal(formatMonitoringBytes(0), '0 B');
+    assert.equal(formatMonitoringBytes(1536), '1.5 KB');
+    assert.equal(formatMonitoringBytes(1_048_576), '1.00 MB');
+    assert.equal(formatMonitoringBytes(null), 'Unavailable');
+    assert.equal(needsOffConfirmation(5, 0), true);
+    assert.equal(needsOffConfirmation(0, 0), false);
+    assert.equal(needsOffConfirmation(5, 15), false);
+  });
+});
+
+describe('settings advanced JSON precedence', () => {
+  it('keeps structured card values authoritative over Advanced JSON duplicates', () => {
+    const patch = buildSettingsPatch(
+      {
+        fallbackStrategy: 'round-robin',
+        upstreamHandshakeTimeoutSecs: 60,
+        upstreamIdleTimeoutSecs: 120
+      },
+      JSON.stringify({ fallbackStrategy: 'fallback', monitoringFlushIntervalMinutes: 1 })
+    );
+    assert.equal(patch.ok, true);
+    if (patch.ok) {
+      assert.equal(patch.value.fallbackStrategy, 'round-robin');
+      assert.equal(patch.value.monitoringFlushIntervalMinutes, 1);
+    }
+  });
+});
 
 describe('dashboard action runner and shell logic', () => {
   it('formats 400 errors with prefix and keeps other status errors as-is', () => {
@@ -152,13 +283,14 @@ describe('dashboard action runner and shell logic', () => {
     assert.equal(formatActionError({ status: 500, error: 'Internal failure' }), 'Internal failure');
   });
 
-  it('runApiAction manages busy, notice, errorMsg, and onSuccess across outcomes', async () => {
+  it('runApiAction manages pending keys, notice, errorMsg, and onSuccess across outcomes', async () => {
     const ui = createActionState();
     ui.errorMsg = 'stale error';
     let reloaded = false;
 
     const okResult = await runApiAction(
       ui,
+      'test:action',
       async () => ({ ok: true, status: 200, data: { id: 'conn-1' } }),
       {
         successNotice: (data) => `Saved ${data.id}`,
@@ -170,13 +302,14 @@ describe('dashboard action runner and shell logic', () => {
 
     assert.equal(okResult.ok, true);
     assert.equal(reloaded, true);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
     assert.equal(ui.errorMsg, '');
     assert.equal(ui.notice, 'Saved conn-1');
 
     let calledOnFailure = false;
     const failResult = await runApiAction(
       ui,
+      'test:action',
       async () => ({ ok: false, status: 400, error: 'SSRF blocked' }),
       {
         successNotice: 'Should not appear',
@@ -188,14 +321,14 @@ describe('dashboard action runner and shell logic', () => {
 
     assert.equal(failResult.ok, false);
     assert.equal(calledOnFailure, false);
-    assert.equal(ui.busy, false);
+    assert.deepEqual(ui.pending, []);
     assert.equal(ui.notice, '');
     assert.equal(ui.errorMsg, 'Request rejected (400): SSRF blocked');
   });
 
   it('exposes all dashboard nav items and maps health status copy & 204 probe', async () => {
-    assert.equal(DASHBOARD_NAV_ITEMS.length, 9);
-    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 9);
+    assert.equal(DASHBOARD_NAV_ITEMS.length, 11);
+    assert.equal(new Set(DASHBOARD_NAV_ITEMS.map((i) => i.href)).size, 11);
     assert.equal(healthStatusText(null), 'Checking…');
     assert.equal(healthStatusText(true), 'API Healthy (204)');
     assert.equal(healthStatusText(false), 'Health Unreachable');
@@ -737,14 +870,45 @@ describe('usage and settings pure logic', () => {
     );
 
     assert.deepEqual(extractSettingsFormValues({ fallbackStrategy: 'round-robin' }), {
-      fallbackStrategy: 'round-robin'
+      fallbackStrategy: 'round-robin',
+      upstreamHandshakeTimeoutSecs: 60,
+      upstreamIdleTimeoutSecs: 120
     });
-    assert.deepEqual(extractSettingsFormValues({}), { fallbackStrategy: 'fallback' });
-    assert.deepEqual(buildSettingsPatch({ fallbackStrategy: 'round-robin' }, '{"custom":true}'), {
-      ok: true,
-      value: { custom: true, fallbackStrategy: 'round-robin' }
+    assert.deepEqual(extractSettingsFormValues({}), {
+      fallbackStrategy: 'fallback',
+      upstreamHandshakeTimeoutSecs: 60,
+      upstreamIdleTimeoutSecs: 120
     });
-    assert.equal(buildSettingsPatch({ fallbackStrategy: 'fallback' }, '{invalid').ok, false);
+    assert.deepEqual(
+      buildSettingsPatch(
+        {
+          fallbackStrategy: 'round-robin',
+          upstreamHandshakeTimeoutSecs: 120,
+          upstreamIdleTimeoutSecs: 300
+        },
+        '{"custom":true}'
+      ),
+      {
+        ok: true,
+        value: {
+          custom: true,
+          fallbackStrategy: 'round-robin',
+          upstreamHandshakeTimeoutSecs: 120,
+          upstreamIdleTimeoutSecs: 300
+        }
+      }
+    );
+    assert.equal(
+      buildSettingsPatch(
+        {
+          fallbackStrategy: 'fallback',
+          upstreamHandshakeTimeoutSecs: 60,
+          upstreamIdleTimeoutSecs: 120
+        },
+        '{invalid'
+      ).ok,
+      false
+    );
   });
 });
 
@@ -977,7 +1141,8 @@ describe('centralized route and endpoint constants', () => {
     const appValues = Object.values(APP_ROUTES);
     assert.equal(new Set(appValues).size, appValues.length);
     assert.equal(APP_ROUTES.login, '/dashboard/login');
-    assert.equal(APP_ROUTES.chat, '/dashboard/chat');
+    assert.equal(APP_ROUTES.playground, '/dashboard/playground');
+    assert.equal(APP_ROUTES.legacyChat, '/dashboard/chat');
 
     assert.equal(API_ROUTES.auth.login, '/api/auth/login');
     assert.equal(API_ROUTES.auth.refresh, '/api/auth/refresh');
@@ -1042,6 +1207,49 @@ describe('encrypted backup v2 helpers', () => {
     assert.equal(isValidBackupPassphrase('short'), false);
     assert.equal(isValidBackupPassphrase('exactly12chr'), true);
     assert.equal(isValidBackupPassphrase('a long backup passphrase'), true);
+  });
+
+  it('validates password, passphrase length, and passphrase confirmation before export', async () => {
+    assert.ok(/password is required/i.test(validateBackupExportInput('', 'exactly12chr', 'exactly12chr')));
+    assert.ok(/at least 12 characters/i.test(validateBackupExportInput('pwd', 'short', 'short')));
+    assert.ok(/do not match/i.test(validateBackupExportInput('pwd', 'exactly12chr', '')));
+    assert.ok(/do not match/i.test(validateBackupExportInput('pwd', 'exactly12chr', 'Exactly12chr')));
+    assert.ok(/do not match/i.test(validateBackupExportInput('pwd', 'exactly12chr', 'exactly12chr ')));
+    assert.equal(validateBackupExportInput('pwd', 'exactly12chr', 'exactly12chr'), '');
+    assert.equal(validateBackupExportInput('pwd', 'kata-sandi-🔐1', 'kata-sandi-🔐1'), '');
+
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    try {
+      globalThis.fetch = (async () => {
+        fetchCalls += 1;
+        return new Response(
+          JSON.stringify({
+            format: 'routrix-encrypted-export-v2',
+            schemaVersion: 7,
+            summary: { providerConnections: 1, providerNodes: 0, proxyPools: 0, apiKeys: 2, requestDetails: 0 },
+            ciphertext: 'AAAA'
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const ui = createActionState();
+      ui.notice = 'stale notice';
+      const rejected = await exportDatabaseAction(ui, 'pwd', 'long-passphrase', 'different-passphrase');
+      assert.equal(rejected, null);
+      assert.equal(fetchCalls, 0);
+      assert.equal(ui.notice, '');
+      assert.ok(/do not match/i.test(ui.errorMsg));
+
+      const exported = await exportDatabaseAction(ui, 'pwd', 'long-passphrase', 'long-passphrase');
+      assert.ok(exported);
+      assert.equal(fetchCalls, 1);
+      assert.equal(ui.errorMsg, '');
+      assert.equal(exported.summary.apiKeys, 2);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it('detects v2 envelopes and reads counts from the clear-text summary', () => {
@@ -1837,5 +2045,333 @@ describe('pricing catalog sync settings helpers', () => {
       pricingSyncEnabled: true,
       pricingSyncIntervalHours: 24
     });
+  });
+});
+
+describe('playground stream outcomes', () => {
+  const payload = { model: 'fast', messages: [{ role: 'user' as const, content: 'hi' }], stream: true };
+  const sse = (data: unknown) => `data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
+  const delta = (value: Record<string, unknown>, finish: string | null = null) =>
+    sse({ choices: [{ delta: value, finish_reason: finish }] });
+
+  function send(chunks: string[], failure?: Error, onDelta?: Parameters<typeof sendGatewayChatAction>[1]) {
+    const queue = [...chunks];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = queue.shift();
+        if (next !== undefined) controller.enqueue(new TextEncoder().encode(next));
+        else if (failure) controller.error(failure);
+        else controller.close();
+      }
+    });
+    return sendGatewayChatAction(payload, onDelta, {
+      mutate: async () => ({
+        kind: 'response',
+        response: new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+      })
+    });
+  }
+
+  const ok = { kind: 'ok', status: 200, content: 'Hel', model: null, usage: null };
+
+  it('keeps partial text and the reason when the gateway reports an error mid-stream', async () => {
+    const outcome = await send([
+      delta({ content: 'Hel' }),
+      sse({ error: { message: 'Upstream stalled.', type: 'api_error', code: 'idle_timeout' } }),
+      sse('[DONE]')
+    ]);
+    assert.deepEqual(outcome, {
+      kind: 'error',
+      status: 504,
+      error: 'Upstream stalled.',
+      code: 'idle_timeout',
+      partial: { content: 'Hel', reasoning: '' }
+    });
+  });
+
+  it('catches an accounting error that follows [DONE]', async () => {
+    const outcome = await send([
+      delta({ content: 'Hel' }, 'stop'),
+      sse('[DONE]'),
+      `event: error\n${sse({ error: 'usage accounting persistence failed', code: 'usage_persistence_failed' })}`
+    ]);
+    assert.equal(outcome.kind, 'error');
+    assert.equal(outcome.kind === 'error' && outcome.code, 'usage_persistence_failed');
+    assert.equal(outcome.kind === 'error' && outcome.partial?.content, 'Hel');
+  });
+
+  it('treats EOF without [DONE] or finish_reason as an interrupted stream', async () => {
+    for (const chunks of [[delta({ content: 'Hel' })], [delta({ content: 'Hel' }), 'data: {"cho']]) {
+      assert.deepEqual(await send(chunks), {
+        kind: 'error',
+        status: 502,
+        error: 'The response stream was interrupted before it finished.',
+        partial: { content: 'Hel', reasoning: '' }
+      });
+    }
+    assert.deepEqual(await send([delta({ content: 'Hel' }, 'stop')]), ok);
+    assert.deepEqual(await send([delta({ content: 'Hel' }), sse('[DONE]')]), ok);
+  });
+
+  it('keeps partial text when the network read throws, and treats a user abort as success', async () => {
+    const broken = await send([delta({ content: 'Hel' })], new TypeError('network error'));
+    assert.equal(broken.kind, 'error');
+    assert.equal(broken.kind === 'error' && broken.partial?.content, 'Hel');
+
+    const abort = new DOMException('stopped', 'AbortError');
+    assert.deepEqual(await send([delta({ content: 'Hel' })], abort), ok);
+  });
+
+  it('stops a request before any answer, whether it streams or not', async () => {
+    for (const stream of [true, false]) {
+      const controller = new AbortController();
+      const outcome = await sendGatewayChatAction({ ...payload, stream }, undefined, {
+        signal: controller.signal,
+        mutate: async (_path, _method, _body, _headers, signal) => {
+          assert.equal(signal, controller.signal);
+          controller.abort();
+          return { kind: 'unavailable' };
+        }
+      });
+      assert.deepEqual(outcome, { kind: 'stopped' });
+    }
+
+    const controller = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        controller.signal.addEventListener('abort', () => stream.error(controller.signal.reason));
+      }
+    });
+    const pending = sendGatewayChatAction({ ...payload, stream: false }, undefined, {
+      signal: controller.signal,
+      mutate: async () => ({ kind: 'response', response: new Response(body) })
+    });
+    setTimeout(() => controller.abort(), 5);
+    assert.deepEqual(await pending, { kind: 'stopped' });
+  });
+
+  it('separates reasoning from the answer and shows a refusal as the answer', async () => {
+    assert.equal(extractSseDelta('{"choices":[{"delta":{"reasoning_content":"think"}}]}').reasoningDelta, 'think');
+    assert.equal(extractSseDelta('{"choices":[{"delta":{"refusal":"No."}}]}').refusalDelta, 'No.');
+
+    const seen: (string | undefined)[] = [];
+    const outcome = await send(
+      [delta({ reasoning_content: 'a' }), delta({ reasoning: 'b' }), delta({ refusal: 'No.' }, 'stop'), sse('[DONE]')],
+      undefined,
+      (value) => seen.push(value.reasoning)
+    );
+    assert.deepEqual(outcome, { ...ok, content: 'No.', reasoning: 'ab' });
+    assert.deepEqual(seen, ['a', 'ab', 'ab']);
+  });
+
+  it('reads reasoning and refusal from non-stream responses', () => {
+    const reasoned = extractChatResponse({
+      choices: [{ message: { content: null, reasoning_content: 'think' } }]
+    });
+    assert.equal(reasoned.ok && reasoned.reasoning, 'think');
+    assert.equal(reasoned.content, '');
+    assert.equal(extractChatResponse({ choices: [{ message: { content: null, refusal: 'No.' } }] }).content, 'No.');
+  });
+
+  it('never sends reasoning back in the next request', () => {
+    const history = [{ role: 'assistant' as const, content: 'Answer', reasoning: 'secret' }];
+    assert.deepEqual(buildChatCompletionRequest('fast', 'next', '', history)?.messages, [
+      { role: 'assistant', content: 'Answer' },
+      { role: 'user', content: 'next' }
+    ]);
+  });
+});
+
+describe('provider writes that need the dashboard password', () => {
+  const typed = 'unit-reauth-value';
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const connection = buildConnectionPayload(
+    { ...connectionDraftFromModel(null), name: 'Moved', baseUrl: 'https://other.example.test/v1' },
+    'sk-unit-typed-key'
+  );
+  const node = buildNodePayload({ ...nodeDraftFromModel(null), name: 'Moved' });
+
+  type Sent = { url: string; method: string; password: string | null; body: string };
+
+  /** Fake server with a live session. `answer` replies to each provider write. */
+  async function withServer(answer: (sent: Sent) => Response, run: (writes: Sent[], calls: string[]) => Promise<void>) {
+    const origFetch = globalThis.fetch;
+    const writes: Sent[] = [];
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === API_ROUTES.auth.csrf) return json({ csrfToken: 'csrf' });
+      if (url === API_ROUTES.auth.session || url === API_ROUTES.auth.refresh) return json({});
+      const sent = {
+        url,
+        method: init?.method ?? 'GET',
+        password: new Headers(init?.headers).get(AUTH_HEADERS.reauthPassword),
+        body: String(init?.body ?? '')
+      };
+      writes.push(sent);
+      return answer(sent);
+    }) as typeof fetch;
+    try {
+      await run(writes, calls);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
+
+  /** 403 without the header, 401 for a wrong password, success for the right one. */
+  const guarded = (success: unknown) => (sent: Sent) => {
+    if (sent.password === null) return json({ error: 'reauth_required' }, 403);
+    return sent.password === typed ? json(success) : json({ error: 'unauthorized' }, 401);
+  };
+
+  const flows = [
+    {
+      name: 'connection update',
+      success: { connection: { id: 'c1', name: 'Moved' } },
+      method: 'PUT',
+      url: API_ROUTES.providerById('c1'),
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        saveConnectionAction(ui, 'c1', connection, done, password)
+    },
+    {
+      name: 'node create',
+      success: { node: { id: node.id, name: 'Moved' } },
+      method: 'POST',
+      url: API_ROUTES.providerNodes,
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        saveNodeAction(ui, null, node, done, password)
+    },
+    {
+      name: 'node update',
+      success: { node: { id: 'n1', name: 'Moved' } },
+      method: 'PUT',
+      url: API_ROUTES.providerNodeById('n1'),
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        saveNodeAction(ui, 'n1', node, done, password)
+    },
+    {
+      name: 'node delete',
+      success: { deleted: true },
+      method: 'DELETE',
+      url: API_ROUTES.providerNodeById('n1'),
+      run: (ui: ReturnType<typeof createActionState>, done: () => Promise<void>, password?: string) =>
+        deleteNodeAction(ui, 'n1', done, 'Node', password)
+    }
+  ];
+
+  for (const flow of flows) {
+    it(`${flow.name}: asks for the password, then retries with the header`, async () => {
+      await withServer(guarded(flow.success), async (writes, calls) => {
+        const ui = createActionState();
+        let saved = 0;
+        const done = async () => {
+          saved += 1;
+        };
+
+        const asked = await flow.run(ui, done);
+        assert.ok(asked?.reason.endsWith('Confirm your dashboard password.'));
+        assert.equal(asked?.error, '');
+        assert.equal(ui.errorMsg, '');
+        assert.deepEqual(ui.pending, []);
+
+        const rejected = await flow.run(ui, done, 'not-the-password');
+        assert.equal(rejected?.error, 'The password was not accepted. Nothing was changed.');
+        assert.equal(ui.errorMsg, '');
+        assert.equal(saved, 0);
+        assert.ok(!calls.includes(API_ROUTES.auth.session), 'a wrong password must not end the session');
+
+        assert.equal(await flow.run(ui, done, typed), null);
+        assert.equal(saved, 1);
+        assert.ok(ui.notice !== '');
+
+        const last = writes.at(-1);
+        assert.equal(last?.method, flow.method);
+        assert.equal(last?.url, flow.url);
+        assert.equal(last?.password, typed);
+        assert.equal(writes[0].password, null);
+        assert.equal(last?.body, writes[0].body);
+        for (const sent of writes) {
+          assert.ok(!sent.url.includes(typed) && !sent.body.includes(typed));
+        }
+      });
+    });
+  }
+
+  it('keeps the password step when the retry fails for another reason', async () => {
+    await withServer(() => json({ error: 'bad target' }, 400), async () => {
+      const ui = createActionState();
+      const step = await saveConnectionAction(ui, 'c1', connection, async () => {}, typed);
+      assert.equal(step?.error, 'Request rejected (400): bad target');
+      assert.equal(ui.errorMsg, '');
+    });
+  });
+
+  it('shows other errors in the banner when no password was asked for', async () => {
+    await withServer(() => json({ error: 'forbidden' }, 403), async () => {
+      const ui = createActionState();
+      assert.equal(await saveConnectionAction(ui, 'c1', connection, async () => {}), null);
+      assert.equal(ui.errorMsg, 'forbidden');
+    });
+  });
+});
+
+describe('providers list and connection rows', () => {
+  const conn = (id: string, isActive = true, data: Record<string, unknown> = {}) =>
+    ({ id, isActive, data }) as never;
+
+  it('shows a connection as healthy only after a passed test', () => {
+    assert.deepEqual(connectionStatus(true), { tone: 'idle', text: 'Not tested' });
+    assert.deepEqual(connectionStatus(true, { ok: true, message: '' }), { tone: 'ok', text: 'Healthy' });
+    assert.deepEqual(
+      connectionStatus(true, { ok: false, message: 'Connection "A" check failed (HTTP 401).' }),
+      { tone: 'err', text: 'Failed · 401', detail: 'Connection "A" check failed (HTTP 401).' }
+    );
+    assert.deepEqual(connectionStatus(true, { ok: false, message: 'Network error.' }), {
+      tone: 'err',
+      text: 'Failed',
+      detail: 'Network error.'
+    });
+    assert.equal(connectionStatus(false, { ok: true, message: '' }).text, 'Paused');
+  });
+
+  it('notes custom headers and a proxy', () => {
+    assert.deepEqual(connectionMeta({}), []);
+    assert.deepEqual(
+      connectionMeta({ proxyUrl: 'http://p', headers: [{ name: 'x-a', value: '1' }] }),
+      ['1 header', 'Proxy']
+    );
+  });
+
+  it('marks a provider only when something is wrong', () => {
+    const card = (connections: never[], totalCount: number, allDisabled = false) => ({
+      connections,
+      stats: { totalCount, allDisabled, connectedCount: 0, disabledCount: 0 }
+    });
+    const failed = { a: { ok: false, message: 'x' } };
+    assert.equal(providerProblem(card([conn('a')], 1), {}), null);
+    assert.deepEqual(providerProblem(card([conn('a')], 1), failed), { tone: 'err', text: '1 error' });
+    assert.equal(providerProblem(card([], 0), {})?.text, 'Setup needed');
+    assert.equal(providerProblem(card([conn('a', false)], 1, true), failed)?.text, 'Paused');
+  });
+
+  it('gives a provider with no problem a status text', () => {
+    const card = { connections: [conn('a')] };
+    assert.equal(providerHealth(card, {}), 'Not tested');
+    assert.equal(providerHealth(card, { a: { ok: true, message: '' } }), 'Healthy');
+  });
+
+  it('labels a provider row with its host or node prefix', () => {
+    const base = { kind: 'builtin' as const, prefix: '', defaultBaseUrl: 'https://api.openai.com/v1' };
+    assert.equal(providerHostLabel({ ...base, connections: [] }), 'api.openai.com');
+    assert.equal(
+      providerHostLabel({ ...base, connections: [conn('a', true, { baseUrl: 'http://gw:8080/v1' })] }),
+      'gw:8080'
+    );
+    assert.equal(
+      providerHostLabel({ ...base, kind: 'custom', prefix: 'vllm', connections: [] }),
+      'node · vllm/'
+    );
   });
 });

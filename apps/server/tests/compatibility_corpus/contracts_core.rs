@@ -125,6 +125,7 @@ pub(super) async fn login_and_get_csrf(router: &Router) -> (String, String) {
     )
     .await;
     assert_eq!(session_body["authenticated"], true);
+    assert_eq!(session_body["origin"], ORIGIN_VALUE);
 
     let csrf_body = response_json(
         router

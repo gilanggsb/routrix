@@ -52,6 +52,8 @@ const periodGroup = (page: Page) => page.getByRole('group', { name: 'Usage perio
 const selectPeriod = (page: Page, label: 'Today' | '24h' | '7D' | '30D' | '60D' | 'All') =>
   periodGroup(page).getByRole('button', { name: label, exact: true }).click();
 const openDetailsTab = (page: Page) => page.getByRole('tab', { name: 'Details' }).click();
+const openHistory = (page: Page) => page.getByRole('group', { name: 'Details table' }).getByRole('button', { name: 'Usage history' }).click();
+const openRequestDetails = (page: Page) => page.getByRole('group', { name: 'Details table' }).getByRole('button', { name: 'Request details' }).click();
 
 async function monitorProcessedResponses(page: Page) {
   await page.addInitScript(() => {
@@ -104,6 +106,66 @@ test('live topology renders active edge without feTurbulence and updates recent 
   await expect(recentFeedPanel(page)).toContainText('45↓');
 });
 
+test('recent requests feed is bounded, scrollable, and keeps its header visible', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const recentRequests = Array.from({ length: 20 }, (_, index) => ({
+    timestamp: '2026-01-01T00:00:00Z', provider: 'openai', model: `model-${index}`,
+    promptTokens: 120, completionTokens: 45, cachedTokens: 0, status: 200
+  }));
+  await mockApi(page, { sseBody: `data: ${JSON.stringify({ activeRequests: [], recentRequests, lastProvider: null, errorProvider: null })}\n\n` });
+  await page.goto('/tests/usage-harness.html');
+  await expect(recentFeedPanel(page).locator('tbody tr')).toHaveCount(20);
+  const feed = recentFeedPanel(page).locator('.recent-feed-scroll');
+  const layout = await page.evaluate(() => {
+    const grid = document.querySelector('.usage-live-grid')!;
+    const topology = document.querySelector('.topology-card')!;
+    const feed = document.querySelector('.recent-feed-card')!;
+    const scroll = document.querySelector('.recent-feed-scroll')!;
+    const table = document.querySelector('.recent-feed-table')!;
+    const header = table.querySelector('th')!;
+    const wrapper = document.querySelector('.breakdown-table-card .rx-table-wrap')!;
+    const totals = document.querySelector('.usage-kpi-grid')!;
+    return {
+      stacked: feed.getBoundingClientRect().top >= topology.getBoundingClientRect().bottom,
+      gridWidth: grid.clientWidth,
+      feedWidth: feed.clientWidth,
+      feedHeight: feed.getBoundingClientRect().height,
+      scrollHeight: scroll.scrollHeight,
+      clientHeight: scroll.clientHeight,
+      overflowY: getComputedStyle(scroll).overflowY,
+      scrollbarWidth: getComputedStyle(scroll).scrollbarWidth,
+      headerPosition: getComputedStyle(header).position,
+      overflowX: getComputedStyle(wrapper).overflowX,
+      wrapperWidth: wrapper.clientWidth,
+      tableWidth: wrapper.scrollWidth,
+      kpiColumns: getComputedStyle(totals).gridTemplateColumns.split(' ').length
+    };
+  });
+  expect(layout.stacked).toBe(true);
+  expect(layout.feedWidth).toBeGreaterThan(layout.gridWidth - 4);
+  expect(layout.feedHeight).toBeCloseTo(440, 0);
+  expect(layout.scrollHeight).toBeGreaterThan(layout.clientHeight);
+  expect(layout.overflowY).toBe('auto');
+  expect(layout.scrollbarWidth).toBe('none');
+  expect(layout.headerPosition).toBe('sticky');
+  expect(layout.overflowX).toBe('auto');
+  expect(layout.tableWidth).toBeGreaterThan(layout.wrapperWidth);
+  expect(layout.kpiColumns).toBeLessThan(5);
+
+  await feed.evaluate((element) => { element.scrollTop = 0; });
+  await feed.hover();
+  await page.mouse.wheel(0, 240);
+  await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  await feed.evaluate((element) => { element.scrollTop = 0; });
+  await feed.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  await page.setViewportSize({ width: 980, height: 900 });
+  await expect.poll(() => recentFeedPanel(page).evaluate((element) => element.getBoundingClientRect().height)).toBeCloseTo(320, 0);
+});
+
 test('loading, empty history and refresh use the seven-column table', async ({ page }) => {
   let release!: () => void;
   const wait = new Promise<void>((resolve) => { release = resolve; });
@@ -111,6 +173,7 @@ test('loading, empty history and refresh use the seven-column table', async ({ p
   await page.goto('/tests/usage-harness.html');
   await expect(chart(page).getByText('Loading daily usage…')).toBeVisible();
   await openDetailsTab(page);
+  await openHistory(page);
   const cell = historyPanel(page).getByText('Loading usage history…');
   await expect(cell).toHaveAttribute('colspan', '7');
   await expect(historyPanel(page).getByRole('button', { name: 'Refresh' })).toBeDisabled();
@@ -119,6 +182,7 @@ test('loading, empty history and refresh use the seven-column table', async ({ p
   await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(chart(page).getByText('No daily usage recorded yet.')).toBeVisible();
   await openDetailsTab(page);
+  await openHistory(page);
   const beforeRefresh = calls();
   await historyPanel(page).getByRole('button', { name: 'Refresh' }).click();
   await expect.poll(calls).toBeGreaterThan(beforeRefresh);
@@ -317,6 +381,7 @@ test('inspected JSON opens in modal without horizontal scroll and clears when re
   }));
   expect(detailsOverflow.scrollWidth).toBeLessThanOrEqual(detailsOverflow.clientWidth);
 
+  await openHistory(page);
   const historyOverflow = await historyPanel(page).locator('.history-table-wrap').evaluate((el) => ({
     clientWidth: el.clientWidth,
     scrollWidth: el.scrollWidth
@@ -386,7 +451,9 @@ test('breakdown loading does not block other panels', async ({ page }) => {
   await expect(breakdownPanel(page).getByText('Loading usage breakdown…')).toBeVisible();
   await expect(page.getByLabel('Usage Totals')).toContainText('3');
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText('history-model')).toBeVisible();
+  await openRequestDetails(page);
   await expect(page.getByText('detail-one')).toBeVisible();
   await page.getByRole('button', { name: 'Inspect JSON' }).click();
   const modal = page.getByRole('dialog', { name: /Request Detail/ });
@@ -404,7 +471,9 @@ test('request details failure is independent and retryable', async ({ page }) =>
   await openDetailsTab(page);
   const panel = detailPanel(page);
   await expect(panel.getByRole('alert')).toContainText('Request details');
+  await openHistory(page);
   await expect(historyPanel(page).getByText('history-model')).toBeVisible();
+  await openRequestDetails(page);
   const beforeRetry = calls();
   await panel.getByRole('button', { name: 'Try again' }).click();
   await expect.poll(calls).toBe(beforeRetry + 1);
@@ -446,7 +515,9 @@ test('breakdown failure leaves other panels available', async ({ page }) => {
   await page.goto('/tests/usage-harness.html');
   await expect(page.getByRole('region', { name: 'Top Usage Breakdown' }).getByText('Usage breakdown is unavailable.')).toBeVisible();
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText('history-model')).toBeVisible();
+  await openRequestDetails(page);
   await expect(detailPanel(page).getByText('detail-one')).toBeVisible();
 });
 
@@ -456,7 +527,9 @@ test('stats failure leaves history and details available', async ({ page }) => {
   await expect(chart(page).getByText('Daily usage is unavailable.')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveText('Usage summary: Server is unavailable.');
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText('history-model')).toBeVisible();
+  await openRequestDetails(page);
   await expect(page.getByText('detail-one')).toBeVisible();
   await page.getByRole('button', { name: 'Inspect JSON' }).click();
   const modal = page.getByRole('dialog', { name: /Request Detail/ });
@@ -531,8 +604,9 @@ test('period resets history page while request details keep independent filters'
   await page.goto('/tests/usage-harness.html');
   await expect(periodGroup(page).getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await openDetailsTab(page);
-  await expect(historyPanel(page).getByText('all-1')).toBeVisible();
   await expect(page.getByText(/Detail filters are independent from the Usage period selector/)).toBeVisible();
+  await openHistory(page);
+  await expect(historyPanel(page).getByText('all-1')).toBeVisible();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
   await expect(historyPanel(page).getByText('all-2')).toBeVisible();
   expect(calls.at(-1)).toBe('/api/usage/history?page=2&pageSize=10');
@@ -594,6 +668,7 @@ test('older period responses cannot replace the latest selection', async ({ page
   await expect(periodGroup(page).getByRole('button', { name: '30D' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('Usage Totals')).toContainText('30');
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText(/Page 1 of 1/)).toBeVisible();
   await expect(historyPanel(page).getByText('30d', { exact: true })).toBeVisible();
 });
@@ -644,6 +719,7 @@ test('each period is sent to summary and history and history failures remain exp
   });
   await page.goto('/tests/usage-harness.html');
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText('history-model')).toBeVisible();
   for (const [label, period] of [['Today', 'today'], ['24h', '24h'], ['7D', '7d'], ['30D', '30d'], ['60D', '60d']] as const) {
     await selectPeriod(page, label);
@@ -652,6 +728,7 @@ test('each period is sent to summary and history and history failures remain exp
   }
   await expect(page.getByRole('alert')).toHaveText('Usage history: History failed');
   await expect(historyPanel(page).getByText('Usage history is unavailable.')).toBeVisible();
+  await openRequestDetails(page);
   await expect(page.getByText('detail-one')).toBeVisible();
 });
 
@@ -680,6 +757,7 @@ test('refresh clamps an out-of-range page after the history total shrinks', asyn
   });
   await page.goto('/tests/usage-harness.html');
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByRole('button', { name: 'Next' })).toBeEnabled();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
   await expect(historyPanel(page).getByText(/Page 2 of 3/)).toBeVisible();
@@ -723,6 +801,7 @@ test('an older page response cannot overwrite a newer period', async ({ page }) 
   });
   await page.goto('/tests/usage-harness.html');
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText('all-1')).toBeVisible();
   await historyPanel(page).getByRole('button', { name: 'Next' }).click();
   await pending;
@@ -741,6 +820,7 @@ test('mobile dashboard confines wide tables and live grid to viewport', async ({
   await page.goto('/tests/usage-harness.html');
   await expect(topologyPanel(page)).toBeVisible();
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText('history-model')).toBeVisible();
   const dimensions = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
@@ -791,6 +871,7 @@ test('delayed refresh cannot replace the subsequently selected period and page',
   });
   await page.goto('/tests/usage-harness.html');
   await openDetailsTab(page);
+  await openHistory(page);
   await expect(historyPanel(page).getByText('all-1')).toBeVisible();
   blockRefresh = true;
   await historyPanel(page).getByRole('button', { name: 'Refresh' }).click();

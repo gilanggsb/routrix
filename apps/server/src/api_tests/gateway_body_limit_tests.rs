@@ -67,6 +67,12 @@ fn chat_body(size: usize) -> Vec<u8> {
     .unwrap()
 }
 
+/// A body of exactly `len` bytes that is cheap to build. It is not valid JSON, so
+/// use it only where the size check runs before parsing.
+fn blank_body(len: usize) -> Vec<u8> {
+    vec![b' '; len]
+}
+
 async fn json_body(response: axum::response::Response) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
         .unwrap_or(Value::Null)
@@ -103,6 +109,18 @@ async fn gateway_accepts_bodies_far_above_the_management_limit() {
 }
 
 #[tokio::test]
+async fn gateway_accepts_a_body_exactly_at_the_gateway_limit() {
+    let router = gateway_router("api-body-at-limit").await;
+    let body = chat_body(MAX_GATEWAY_BODY_BYTES - chat_body(0).len());
+    assert_eq!(body.len(), MAX_GATEWAY_BODY_BYTES);
+    let response = router
+        .oneshot(post("/v1/messages/count_tokens", Some(API_KEY), body))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn gateway_rejects_bodies_over_the_gateway_limit_with_413() {
     let router = gateway_router("api-body-over").await;
     for uri in [
@@ -114,7 +132,11 @@ async fn gateway_rejects_bodies_over_the_gateway_limit_with_413() {
     ] {
         let response = router
             .clone()
-            .oneshot(post(uri, Some(API_KEY), chat_body(MAX_GATEWAY_BODY_BYTES)))
+            .oneshot(post(
+                uri,
+                Some(API_KEY),
+                blank_body(MAX_GATEWAY_BODY_BYTES + 1),
+            ))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{uri}");
@@ -128,7 +150,7 @@ async fn gateway_checks_the_api_key_before_reading_a_large_body() {
         .oneshot(post(
             "/v1/chat/completions",
             None,
-            chat_body(MAX_GATEWAY_BODY_BYTES),
+            blank_body(MAX_GATEWAY_BODY_BYTES),
         ))
         .await
         .unwrap();

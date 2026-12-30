@@ -91,6 +91,13 @@ impl Database {
             .await?;
         }
         upsert_daily_usage_rollup(&mut tx, input).await?;
+        crate::features::privacy::rollup::record_findings(
+            &mut tx,
+            &sanitized_detail,
+            input.api_key_id.as_deref(),
+            &input.timestamp,
+        )
+        .await;
 
         sqlx::query(
             "INSERT OR REPLACE INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -241,6 +248,25 @@ impl Database {
         ))
     }
 
+    pub(crate) async fn list_request_detail_ids(&self) -> Result<Vec<String>, DbError> {
+        Ok(sqlx::query_scalar("SELECT id FROM requestDetails")
+            .fetch_all(&self.pool)
+            .await?)
+    }
+
+    pub(crate) async fn get_request_detail_sanitized(
+        &self,
+        id: &str,
+    ) -> Result<Option<RequestDetailRecord>, DbError> {
+        let row = sqlx::query(
+            "SELECT id, timestamp, provider, model, connectionId, status, data FROM requestDetails WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(request_detail_from_row).transpose()
+    }
+
     pub(crate) async fn list_request_details_sanitized_page(
         &self,
         filters: &RequestDetailFilters,
@@ -322,8 +348,7 @@ impl Database {
     /// and syncs affected `usageDaily` cost rollups. Idempotent: rows that already
     /// have `cost > 0` or still resolve to `0` are left untouched.
     pub async fn backfill_zero_usage_costs(&self) -> Result<usize, DbError> {
-        let overrides = self.load_pricing_overrides().await?;
-        let synced = self.load_synced_pricing_catalog().await?;
+        let table = self.pricing_table().await?;
         let rows = sqlx::query(
             "SELECT id, substr(timestamp, 1, 10) AS dateKey, provider, model, promptTokens, completionTokens, cachedTokens FROM usageHistory WHERE cost = 0.0 AND (promptTokens > 0 OR completionTokens > 0)",
         )
@@ -339,8 +364,8 @@ impl Database {
             let completion: i64 = row.get("completionTokens");
             let cached: i64 = row.get("cachedTokens");
             let Some(rate) = resolve_pricing_rate_with_catalog(
-                &overrides,
-                &synced,
+                &table.overrides,
+                &table.synced,
                 provider.as_deref().unwrap_or(""),
                 model.as_deref().unwrap_or(""),
             ) else {

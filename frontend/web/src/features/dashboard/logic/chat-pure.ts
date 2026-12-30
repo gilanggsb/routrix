@@ -4,6 +4,9 @@ import {
   buildProviderCatalog,
   resolveProviderModelPrefix
 } from '../../providers/logic/providers-pure.ts';
+import { parsePrivacyApproval, type PrivacyApproval } from './chat-privacy-pure.ts';
+
+export * from './chat-privacy-pure.ts';
 
 export interface SelectableModelOption {
   value: string;
@@ -17,11 +20,57 @@ export interface ChatCompletionMessage {
   content: string;
 }
 
+export type UsageToolStatus = 'running' | 'done' | 'error';
+
+export interface UsageToolRun {
+  name: string;
+  status: UsageToolStatus;
+  /** Missing on usage tool runs. */
+  source?: 'privacy';
+}
+
+/** Alias -> display name pairs sent by the server for one request. */
+export type UsageAliasEntries = readonly (readonly [string, string])[];
+
+/** A `routrix` frame the server adds when the usage tool is attached. */
+export type RoutrixEvent =
+  | ({ type: 'tool' } & UsageToolRun)
+  | { type: 'aliases'; entries: [string, string][] }
+  | { type: 'notice'; text: string }
+  | ({ type: 'approval' } & ChatApproval);
+
+export type ChatApproval = ErrorBodyApproval | PrivacyApproval;
+
+/** The server asks before the model may see the stored error body of one request. */
+export interface ErrorBodyApproval {
+  kind?: undefined;
+  requestRef: string;
+  token: string;
+  provider: string;
+  status: number;
+}
+
+/** Display-only usage tool data of a reply. Never sent back to the model. */
+export interface ChatUsageMeta {
+  tools?: UsageToolRun[];
+  aliases?: [string, string][];
+  notices?: string[];
+  approval?: ChatApproval;
+}
+
+/** A turn shown in the playground; `reasoning`, `stopped`, and usage meta are display-only and never sent back. */
+export type ChatTurn = ChatCompletionMessage &
+  ChatUsageMeta & { reasoning?: string; stopped?: boolean };
+
 export interface ChatCompletionRequest {
   model: string;
   messages: ChatCompletionMessage[];
   stream: boolean;
   apiKeyId?: string;
+  attachUsage?: boolean;
+  approveError?: { token: string; allow: boolean };
+  attachPrivacy?: boolean;
+  approvePrivacy?: { token: string; allow: boolean };
 }
 
 export interface ChatUsageSummary {
@@ -34,6 +83,7 @@ export type ExtractedChatResponse =
   | {
       ok: true;
       content: string;
+      reasoning?: string;
       model: string | null;
       usage: ChatUsageSummary | null;
       error: '';
@@ -52,6 +102,10 @@ export interface SseDeltaResult {
   usage: ChatUsageSummary | null;
   done: boolean;
   error: string | null;
+  errorCode?: string;
+  reasoningDelta?: string;
+  refusalDelta?: string;
+  finished?: true;
 }
 
 /** Build deduplicated selectable model/alias/combo options for the chat playground. */
@@ -246,7 +300,9 @@ export function buildChatCompletionRequest(
   systemPrompt = '',
   history: readonly ChatCompletionMessage[] = [],
   stream = false,
-  apiKeyId = ''
+  apiKeyId = '',
+  attachUsage = false,
+  attachPrivacy = false
 ): ChatCompletionRequest | null {
   const trimmedModel = model.trim();
   const trimmedPrompt = prompt.trim();
@@ -271,8 +327,115 @@ export function buildChatCompletionRequest(
     model: trimmedModel,
     messages,
     stream,
-    ...(trimmedKeyId ? { apiKeyId: trimmedKeyId } : {})
+    ...(trimmedKeyId ? { apiKeyId: trimmedKeyId } : {}),
+    ...(attachUsage ? { attachUsage: true } : {}),
+    ...(attachPrivacy ? { attachPrivacy: true } : {})
   };
+}
+
+/** The same turn again, with the user's answer. */
+export function buildApprovalResend(
+  request: ChatCompletionRequest,
+  token: string,
+  allow: boolean,
+  kind?: ChatApproval['kind']
+): ChatCompletionRequest {
+  const answer = { token, allow };
+  return kind === 'privacy'
+    ? { ...request, approvePrivacy: answer }
+    : { ...request, approveError: answer };
+}
+
+/** The approval that can still be answered: only the one on the latest turn. */
+export function pendingApproval(turns: readonly ChatTurn[]): ChatApproval | null {
+  return turns.at(-1)?.approval ?? null;
+}
+
+function parseApproval(value: unknown): ChatApproval | null {
+  const obj = asRecord(value);
+  if (obj?.kind === 'privacy') return parsePrivacyApproval(obj);
+  if (typeof obj?.requestRef !== 'string' || typeof obj.token !== 'string' || !obj.token) return null;
+  return {
+    requestRef: obj.requestRef,
+    token: obj.token,
+    provider: typeof obj.provider === 'string' ? obj.provider : 'unknown provider',
+    status: typeof obj.status === 'number' ? obj.status : 0
+  };
+}
+
+const TOOL_STATUSES: readonly string[] = ['running', 'done', 'error'];
+
+function parseAliasEntries(value: unknown): [string, string][] {
+  if (!Array.isArray(value)) return [];
+  const entries: [string, string][] = [];
+  for (const item of value) {
+    if (Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string') {
+      entries.push([item[0], item[1]]);
+    }
+  }
+  return entries;
+}
+
+/** Parse the `routrix` object of an SSE `data` payload. Returns null for any other frame. */
+export function extractRoutrixEvent(rawData: string): RoutrixEvent | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawData.trim());
+  } catch {
+    return null;
+  }
+  const frame = asRecord(asRecord(parsed)?.routrix);
+  if (!frame) return null;
+  if (frame.type === 'tool' && typeof frame.name === 'string' && TOOL_STATUSES.includes(frame.status as string)) {
+    return {
+      type: 'tool',
+      name: frame.name,
+      status: frame.status as UsageToolStatus,
+      ...(frame.source === 'privacy' ? { source: 'privacy' as const } : {})
+    };
+  }
+  if (frame.type === 'approval') {
+    const approval = parseApproval(frame);
+    return approval ? { type: 'approval', ...approval } : null;
+  }
+  if (frame.type === 'aliases') return { type: 'aliases', entries: parseAliasEntries(frame.entries) };
+  if (frame.type === 'notice' && typeof frame.text === 'string' && frame.text) {
+    return { type: 'notice', text: frame.text };
+  }
+  return null;
+}
+
+/** Usage tool data of a non-streaming response (`routrix: {aliases, notices, approval?}`). */
+export function extractRoutrixMeta(body: unknown): {
+  aliases: [string, string][];
+  notices: string[];
+  approval?: ChatApproval;
+} {
+  const meta = asRecord(asRecord(body)?.routrix);
+  const notices = Array.isArray(meta?.notices)
+    ? meta.notices.filter((n): n is string => typeof n === 'string' && n !== '')
+    : [];
+  const approval = parseApproval(meta?.approval);
+  return { aliases: parseAliasEntries(meta?.aliases), notices, ...(approval ? { approval } : {}) };
+}
+
+/** Replace server aliases (`key_A`) with display names. Unknown aliases stay. Display only. */
+export function dealiasText(text: string, entries: UsageAliasEntries | undefined): string {
+  if (!text || !entries || entries.length === 0) return text;
+  const names = new Map(entries.map(([alias, name]) => [alias, name]));
+  const escaped = [...names.keys()]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (escaped.length === 0) return text;
+  const pattern = new RegExp(`(?<![A-Za-z0-9_])(?:${escaped.join('|')})(?![A-Za-z0-9_])`, 'g');
+  return text.replace(pattern, (match) => names.get(match) ?? match);
+}
+
+/** Shorten a long label for the usage chip. */
+export function truncateLabel(label: string, max = 32): string {
+  const chars = Array.from(label);
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : label;
 }
 
 function extractTextFromContent(content: unknown): string | null {
@@ -301,6 +464,29 @@ function extractMessageContent(choice: Record<string, unknown>): string | null {
   }
   if (typeof choice.text === 'string') return choice.text;
   return null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Reasoning and refusal text of a message or delta; absent fields become ''. */
+function extractReasoningAndRefusal(source: unknown): { reasoning: string; refusal: string } {
+  const obj = asRecord(source);
+  const reasoning = [obj?.reasoning_content, obj?.reasoning].find(
+    (value): value is string => typeof value === 'string' && value !== ''
+  );
+  return {
+    reasoning: reasoning ?? '',
+    refusal: typeof obj?.refusal === 'string' ? obj.refusal : ''
+  };
+}
+
+function extractErrorCode(obj: Record<string, unknown>): string | null {
+  const code = asRecord(obj.error)?.code ?? obj.code;
+  return typeof code === 'string' && code ? code : null;
 }
 
 function extractErrorMessage(obj: Record<string, unknown>): string | null {
@@ -371,7 +557,9 @@ export function extractChatResponse(body: unknown): ExtractedChatResponse {
     };
   }
 
-  const content = extractMessageContent(first as Record<string, unknown>);
+  const { reasoning, refusal } = extractReasoningAndRefusal((first as Record<string, unknown>).message);
+  const text = extractMessageContent(first as Record<string, unknown>);
+  const content = text || refusal || (text ?? (reasoning ? '' : null));
   if (content === null) {
     return {
       ok: false,
@@ -385,6 +573,7 @@ export function extractChatResponse(body: unknown): ExtractedChatResponse {
   return {
     ok: true,
     content,
+    ...(reasoning ? { reasoning } : {}),
     model,
     usage: extractUsageSummary(obj),
     error: ''
@@ -437,16 +626,24 @@ export function extractSseDelta(rawData: string): SseDeltaResult {
   const usage = extractUsageSummary(obj);
   const error = extractErrorMessage(obj);
   if (error) {
-    return { contentDelta: '', model, usage, done: true, error };
+    const errorCode = extractErrorCode(obj);
+    return { contentDelta: '', model, usage, done: true, error, ...(errorCode ? { errorCode } : {}) };
   }
 
   let contentDelta = '';
+  let reasoningDelta = '';
+  let refusalDelta = '';
+  let finished = false;
   const choices = obj.choices;
   if (Array.isArray(choices) && choices.length > 0) {
     const first = choices[0];
     if (typeof first === 'object' && first !== null && !Array.isArray(first)) {
       const choiceObj = first as Record<string, unknown>;
       const delta = choiceObj.delta;
+      finished = typeof choiceObj.finish_reason === 'string';
+      ({ reasoning: reasoningDelta, refusal: refusalDelta } = extractReasoningAndRefusal(
+        delta ?? choiceObj.message
+      ));
       if (typeof delta === 'object' && delta !== null && !Array.isArray(delta)) {
         const deltaText = extractTextFromContent((delta as { content?: unknown }).content);
         if (deltaText !== null) contentDelta = deltaText;
@@ -457,5 +654,14 @@ export function extractSseDelta(rawData: string): SseDeltaResult {
     }
   }
 
-  return { contentDelta, model, usage, done: false, error: null };
+  return {
+    contentDelta,
+    model,
+    usage,
+    done: false,
+    error: null,
+    ...(reasoningDelta ? { reasoningDelta } : {}),
+    ...(refusalDelta ? { refusalDelta } : {}),
+    ...(finished ? { finished: true as const } : {})
+  };
 }

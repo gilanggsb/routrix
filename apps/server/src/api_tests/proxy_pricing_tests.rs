@@ -328,7 +328,7 @@ async fn pricing_sync_routes_settings_validation_and_etag_304() {
                     let body = json!({
                         "acme": {
                             "models": {
-                                "acme-pro-1": { "cost": { "input": 1.5, "output": 4.5, "cache_read": 0.15 } }
+                                "acme-pro-1": { "cost": { "input": 1.5, "output": 4.5, "cache_read": 0.15 }, "limit": { "context": 200000 } }
                             }
                         }
                     })
@@ -462,6 +462,8 @@ async fn pricing_sync_routes_settings_validation_and_etag_304() {
     assert_eq!(first_json["modelCount"], 2);
     assert!(first_json["lastError"].is_null());
     let first_ts = first_json["lastSyncedAt"].as_str().unwrap().to_owned();
+    let window = db.model_context_window("reseller/ACME-pro-1").await;
+    assert_eq!(window.unwrap(), Some(200_000));
 
     // 4. Second POST /api/pricing/sync sends If-None-Match -> 304 Not Modified, updates timestamp.
     clock.set(1_765_400_005);
@@ -498,6 +500,26 @@ async fn pricing_sync_routes_settings_validation_and_etag_304() {
     let status_json = response_json(status_res).await;
     assert_eq!(status_json["modelCount"], 2);
     assert_eq!(status_json["running"], false);
+
+    // 6. A catalog stored before context windows existed is fetched again in full:
+    // without If-None-Match the fixture answers 503 instead of 304.
+    sqlx::query("DELETE FROM kv WHERE key = 'context_windows'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let refetch = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/pricing/sync",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    let refetch_json = response_json(refetch).await;
+    assert_eq!(refetch_json["lastError"], "upstream returned HTTP 503");
 
     server_task.abort();
     db.close().await;

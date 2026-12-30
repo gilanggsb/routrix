@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ArrowRight, Waypoints } from '@lucide/svelte';
+  import { ArrowRight } from '@lucide/svelte';
+  import RoutrixMark from '../lib/components/RoutrixMark.svelte';
   import { APP_ROUTES } from '../lib/routes';
   import RouteDiagram from './RouteDiagram.svelte';
   import './home.css';
@@ -9,7 +10,7 @@
     { href: APP_ROUTES.keys, label: 'API Keys' },
     { href: APP_ROUTES.models, label: 'Combos & Aliases' },
     { href: APP_ROUTES.usage, label: 'Usage' },
-    { href: APP_ROUTES.chat, label: 'Local Chat' }
+    { href: APP_ROUTES.playground, label: 'Playground' }
   ] as const;
 </script>
 
@@ -26,7 +27,7 @@
     <header class="home-topbar">
       <div class="home-brand">
         <span class="home-brand-mark" aria-hidden="true">
-          <Waypoints size={18} />
+          <RoutrixMark size={20} />
         </span>
         <span class="home-brand-name">Routrix</span>
       </div>

@@ -1,7 +1,8 @@
 export const APP_ROUTES = {
   home: '/',
   dashboard: '/dashboard',
-  chat: '/dashboard/chat',
+  playground: '/dashboard/playground',
+  legacyChat: '/dashboard/chat',
   login: '/dashboard/login',
   fixture: '/dashboard/fixture',
   providers: '/dashboard/providers',
@@ -10,7 +11,9 @@ export const APP_ROUTES = {
   proxyPools: '/dashboard/proxy-pools',
   usage: '/dashboard/usage',
   consoleLog: '/dashboard/console-log',
-  settings: '/dashboard/settings'
+  privacy: '/dashboard/privacy',
+  settings: '/dashboard/settings',
+  liveMonitoring: '/dashboard/live-monitoring'
 } as const;
 
 export const API_ROUTES = {
@@ -31,6 +34,9 @@ export const API_ROUTES = {
   providerNodes: '/api/provider-nodes',
   providerNodeById: (id: string) => `/api/provider-nodes/${encodeURIComponent(id)}`,
   providerNodesValidate: '/api/provider-nodes/validate',
+  providerPrefixById: (id: string) => `/api/provider-prefix/${encodeURIComponent(id)}`,
+  providerEnv: '/api/provider-env',
+  providerEnvByName: (name: string) => `/api/provider-env/${encodeURIComponent(name)}`,
   keys: '/api/keys',
   keyById: (id: string) => `/api/keys/${encodeURIComponent(id)}`,
   models: '/api/models',
@@ -52,9 +58,18 @@ export const API_ROUTES = {
   usageRequestDetailsOptions: '/api/usage/request-details/options',
   consoleLogs: '/api/console-logs',
   consoleLogsStream: '/api/console-logs/stream',
+  monitoringStream: '/api/monitoring/stream',
+  monitoringHistory: '/api/monitoring/history',
   settings: '/api/settings',
   settingsRequireLogin: '/api/settings/require-login',
-  settingsDatabase: '/api/settings/database'
+  settingsDatabase: '/api/settings/database',
+  systemRestart: '/api/system/restart',
+  systemVersion: '/api/system/version',
+  systemUpdate: '/api/system/update',
+  systemUpdateCheck: '/api/system/update/check',
+  privacyScan: '/api/privacy/scan',
+  privacyFindings: '/api/privacy/findings',
+  privacyRules: '/api/privacy/rules'
 } as const;
 
 export const AUTH_HEADERS = {

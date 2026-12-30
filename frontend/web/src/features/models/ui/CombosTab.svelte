@@ -1,35 +1,49 @@
 <script lang="ts">
   import { Layers, Plus } from '@lucide/svelte';
   import type { ComboItem } from '../../../lib/api-client';
+  import type { ActionState } from '../../dashboard/logic/action-runner';
+  import { isPending } from '../../dashboard/logic/action-runner';
   import BulkSelectBar from '../../dashboard/components/BulkSelectBar.svelte';
+  import Button from '../../dashboard/components/Button.svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
-  import { filterCombos } from '../logic/models-pure';
+  import {
+    BULK_COMBOS_KEY,
+    comboDeleteKey,
+    filterCombos,
+    isComboListLocked,
+    isComboRowLocked
+  } from '../logic/models';
   import ComboRow from './ComboRow.svelte';
 
   interface Props {
     combos: ReadonlyArray<ComboItem>;
     loading: boolean;
-    busy: boolean;
+    ui: ActionState;
     oncreate: () => void;
     onedit: (combo: ComboItem) => void;
     onstrategyChange: (combo: ComboItem, nextKind: string) => void;
     ondelete: (id: string) => void;
     ondeleteSelected: (ids: string[]) => void;
+    highlightedId?: string | null;
   }
 
   let {
     combos,
     loading,
-    busy,
+    ui,
     oncreate,
     onedit,
     onstrategyChange,
     ondelete,
-    ondeleteSelected
+    ondeleteSelected,
+    highlightedId = null
   }: Props = $props();
 
   let searchQuery = $state('');
   let selectedIds: string[] = $state([]);
+
+  let listLocked = $derived(isComboListLocked(ui));
+  let bulkDeleting = $derived(isPending(ui, BULK_COMBOS_KEY));
 
   let filteredCombos = $derived(filterCombos(combos, searchQuery));
   let visibleSelectedIds = $derived(
@@ -71,15 +85,9 @@
       placeholder="Search combos..."
       ariaLabel="Search combos"
     />
-    <button
-      type="button"
-      class="rx-btn small"
-      disabled={busy}
-      onclick={oncreate}
-    >
-      <Plus size={15} />
-      <span>Create Combo</span>
-    </button>
+    <Button size="sm" icon={Plus} disabled={bulkDeleting} onclick={oncreate}>
+      Create Combo
+    </Button>
   </div>
 </div>
 
@@ -101,10 +109,7 @@
         : 'Try clearing or adjusting your search query.'}
     </p>
     {#if combos.length === 0}
-      <button type="button" class="rx-btn small" onclick={oncreate}>
-        <Plus size={15} />
-        <span>Create Combo</span>
-      </button>
+      <Button size="sm" icon={Plus} onclick={oncreate}>Create Combo</Button>
     {/if}
   </section>
 {:else}
@@ -113,7 +118,8 @@
       selectedCount={visibleSelectedIds.length}
       {allSelected}
       label={`Select all (${filteredCombos.length})`}
-      {busy}
+      busy={listLocked}
+      deleting={bulkDeleting}
       ontoggleAll={toggleSelectAll}
       ondeleteSelected={handleDeleteSelected}
     />
@@ -122,8 +128,10 @@
       {#each filteredCombos as combo (combo.id)}
         <ComboRow
           {combo}
+          highlighted={highlightedId === combo.id}
           selected={visibleSelectedIds.includes(combo.id)}
-          {busy}
+          busy={isComboRowLocked(ui, combo.id)}
+          deleting={isPending(ui, comboDeleteKey(combo.id))}
           ontoggleSelect={toggleSelectOne}
           {onstrategyChange}
           {onedit}
