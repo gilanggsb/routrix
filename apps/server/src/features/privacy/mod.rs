@@ -12,6 +12,7 @@ pub mod heuristic;
 mod heuristic_prefix;
 pub mod key_override;
 pub mod known;
+pub(crate) mod ner_cleanup;
 pub mod pii;
 mod pipeline;
 mod pipeline_shadow;

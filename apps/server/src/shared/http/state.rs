@@ -13,6 +13,7 @@ use crate::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
         monitoring::{HealthProbe, persistence::PersistenceCoordinator},
+        privacy::ner_cleanup,
         usage::PricingSyncCoordinator,
         usage::chat_approval::UsedApprovals,
     },
@@ -428,6 +429,7 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
     let default_password = config.as_ref().is_some_and(|cfg| {
         cfg.password_change_required() || cfg.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok()
     });
+    ner_cleanup::spawn(db.as_ref().map(|db| db.data_dir.as_path()));
     ProductionState {
         auth: Arc::new(RwLock::new(AuthRuntimeConfig {
             config: config.map(Arc::new),
