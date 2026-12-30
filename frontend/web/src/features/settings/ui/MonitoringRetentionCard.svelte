@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Database, RefreshCw, Save, Trash2 } from '@lucide/svelte';
+  import { RefreshCw, Save, Trash2 } from '@lucide/svelte';
   import { formatUserDateTime } from '../../../lib/datetime';
   import Button from '../../dashboard/components/Button.svelte';
+  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
   import {
     DEFAULT_MONITORING_RETENTION,
@@ -11,15 +12,16 @@
     formatMonitoringStorageStatus,
     needsOffConfirmation,
     type MonitoringFlushMinutes,
-    type MonitoringRetentionHours
+    type MonitoringRetentionHours,
+    type MonitoringRetentionValues
   } from '../logic/monitoring-retention-pure';
   import type { MonitoringHistoryStatus } from '../services/settings-api';
 
   let {
     initialSettings,
+    draft = $bindable({ ...DEFAULT_MONITORING_RETENTION }),
     status,
     statusError = '',
-    loading,
     ui,
     exclusive,
     onrefresh,
@@ -27,41 +29,26 @@
     onclear
   }: {
     initialSettings: Record<string, unknown>;
+    draft?: MonitoringRetentionValues;
     status: MonitoringHistoryStatus | null;
     statusError?: string;
-    loading: boolean;
     ui: ActionState;
-    /** True while a full-page action (import database, restart) runs. */
+    /** True while a full-page action (import database, restart, update) runs. */
     exclusive: boolean;
     onrefresh: () => Promise<void>;
     onsave: (patch: Record<string, number>) => Promise<boolean>;
     onclear: () => Promise<boolean>;
   } = $props();
 
-  let flushMinutes = $state<MonitoringFlushMinutes>(DEFAULT_MONITORING_RETENTION.flushMinutes);
-  let retentionHours = $state<MonitoringRetentionHours>(DEFAULT_MONITORING_RETENTION.retentionHours);
-  let savedFlushMinutes = $state<MonitoringFlushMinutes>(DEFAULT_MONITORING_RETENTION.flushMinutes);
-  let confirmClear = $state(false);
-  let confirmOff = $state(false);
+  let confirmModal: 'off' | 'clear' | null = $state(null);
 
-  $effect(() => {
-    const values = extractMonitoringRetentionValues(initialSettings);
-    savedFlushMinutes = values.flushMinutes;
-    flushMinutes = values.flushMinutes;
-    retentionHours = values.retentionHours;
-    confirmOff = false;
-  });
-
+  const savedFlushMinutes = $derived(extractMonitoringRetentionValues(initialSettings).flushMinutes);
   const saving = $derived(isPending(ui, 'save:retention'));
   const clearing = $derived(isPending(ui, 'clear:monitoring'));
-  const locked = $derived(exclusive || loading);
-  const formLocked = $derived(locked || saving || clearing);
+  const formLocked = $derived(exclusive || saving || clearing);
   const badgeStatus = $derived(status ? status.status : statusError ? 'unavailable' : null);
   const lastSaved = $derived(
     status?.lastSavedAtMs ? formatUserDateTime(new Date(status.lastSavedAtMs).toISOString()) : 'Never'
-  );
-  const lastCleanup = $derived(
-    status?.lastCleanupAtMs ? formatUserDateTime(new Date(status.lastCleanupAtMs).toISOString()) : 'Never'
   );
   const logicalUsage = $derived(
     status
@@ -70,169 +57,163 @@
   );
   const actionableError = $derived(status?.error || statusError || '');
 
-  async function save() {
-    if (needsOffConfirmation(savedFlushMinutes, flushMinutes) && !confirmOff) {
-      confirmOff = true;
-      confirmClear = false;
+  async function handleSaveSubmit(event: SubmitEvent) {
+    event.preventDefault();
+    if (needsOffConfirmation(savedFlushMinutes, draft.flushMinutes)) {
+      confirmModal = 'off';
       return;
     }
-    confirmOff = false;
-    await onsave(buildMonitoringRetentionPatch({ flushMinutes, retentionHours }));
+    await onsave(buildMonitoringRetentionPatch(draft));
   }
 
-  async function clear() {
-    if (!confirmClear) {
-      confirmClear = true;
-      confirmOff = false;
-      return;
+  async function confirmOffSave() {
+    const ok = await onsave(buildMonitoringRetentionPatch(draft));
+    if (ok) confirmModal = null;
+  }
+
+  async function confirmClearHistory() {
+    const ok = await onclear();
+    if (ok) confirmModal = null;
+  }
+
+  function cancelConfirm() {
+    if (saving || clearing) return;
+    if (confirmModal === 'off') {
+      draft.flushMinutes = savedFlushMinutes;
     }
-    confirmClear = false;
-    await onclear();
-  }
-
-  function handleFlushChange(event: Event) {
-    flushMinutes = Number((event.currentTarget as HTMLSelectElement).value) as MonitoringFlushMinutes;
-    if (flushMinutes !== 0) confirmOff = false;
+    confirmModal = null;
   }
 </script>
 
-<section class="rx-card" aria-labelledby="monitoring-retention-heading">
-  <div class="settings-card-header">
-    <div class="settings-card-title">
-      <Database size={18} class="settings-card-icon" />
-      <div>
-        <h2 id="monitoring-retention-heading">Monitoring history retention</h2>
-        <p class="rx-muted settings-subtitle">
-          Control the optional on-disk checkpoint for recent live-monitoring history.
-        </p>
-      </div>
-    </div>
-    <span
-      class="rx-badge"
-      class:ok={badgeStatus === 'saved'}
-      class:off={badgeStatus === 'off' || badgeStatus === 'unavailable' || badgeStatus === 'error'}
-    >
-      {formatMonitoringStorageStatus(badgeStatus)}
+<form class="settings-section" aria-labelledby="monitoring-retention-heading" onsubmit={handleSaveSubmit}>
+  <h2 id="monitoring-retention-heading" class="settings-kicker">
+    <span>Monitoring History Retention</span>
+    <span class="settings-kicker-meta" role="status" aria-live="polite">
+      {formatMonitoringStorageStatus(badgeStatus)} ·
+      {status ? `${status.storedRequests} / ${status.capacity}` : 'Unavailable'} ·
+      {logicalUsage} · Last save: {lastSaved}
     </span>
+  </h2>
+
+  {#if actionableError}
+    <p class="settings-inline-error" role="alert">Monitoring storage issue: {actionableError}</p>
+  {/if}
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label class="settings-row-label" for="monitoring-flush">Disk save interval</label>
+      <p class="settings-row-desc">
+        Off deletes the disk checkpoint without stopping live memory monitoring.
+      </p>
+    </div>
+    <div class="settings-ctrl">
+      <select
+        id="monitoring-flush"
+        value={String(draft.flushMinutes)}
+        onchange={(e) =>
+          (draft.flushMinutes = Number((e.currentTarget as HTMLSelectElement).value) as MonitoringFlushMinutes)}
+        disabled={formLocked}
+      >
+        <option value="0">Off — live memory only</option>
+        <option value="1">Every 1 minute</option>
+        <option value="5">Every 5 minutes (Default)</option>
+        <option value="15">Every 15 minutes</option>
+        <option value="30">Every 30 minutes</option>
+        <option value="60">Every 60 minutes</option>
+      </select>
+    </div>
   </div>
 
-  {#if loading}
-    <p class="rx-muted" role="status">Loading monitoring storage status…</p>
-  {:else}
-    <div class="backup-location-box" role="status" aria-live="polite">
-      <span class="backup-location-label">
-        Recent requests: {status ? `${status.storedRequests} / ${status.capacity}` : 'Unavailable'}
-      </span>
-      <span class="backup-location-path">
-        Logical checkpoint: {logicalUsage} · Last save: {lastSaved} · Last cleanup: {lastCleanup}
-      </span>
-      {#if actionableError}
-        <span class="settings-modal-error" role="alert">
-          Monitoring storage issue: {actionableError}
-        </span>
-      {/if}
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label class="settings-row-label" for="monitoring-retention">Recent history TTL</label>
+      <p class="settings-row-desc">Age limit for stored recent requests within byte caps.</p>
     </div>
+    <div class="settings-ctrl">
+      <select
+        id="monitoring-retention"
+        value={String(draft.retentionHours)}
+        onchange={(e) =>
+          (draft.retentionHours = Number((e.currentTarget as HTMLSelectElement).value) as MonitoringRetentionHours)}
+        disabled={formLocked}
+      >
+        <option value="1">1 hour</option>
+        <option value="6">6 hours</option>
+        <option value="12">12 hours</option>
+        <option value="24">24 hours (Default)</option>
+        <option value="72">3 days</option>
+        <option value="168">7 days</option>
+      </select>
+    </div>
+  </div>
 
-    <p class="rx-field-hint">
-      TTL expires old recent requests by age, while capacity and logical byte limits cap stored size (not SQLite/WAL file size). A crash may lose updates since the last save. Off deletes the disk checkpoint without stopping live monitoring, and Clear never removes billing usage or active requests.
-    </p>
-
-    <form
-      class="settings-form"
-      onsubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
+  <div class="settings-foot">
+    <Button
+      variant="danger"
+      icon={Trash2}
+      loading={clearing}
+      loadingLabel="Clearing…"
+      onclick={() => (confirmModal = 'clear')}
+      disabled={formLocked}
     >
-      <div class="rx-field">
-        <label for="monitoring-flush">Disk save interval</label>
-        <select
-          id="monitoring-flush"
-          value={String(flushMinutes)}
-          onchange={handleFlushChange}
-          disabled={formLocked}
-        >
-          <option value="0">Off — live memory only</option>
-          <option value="1">Every 1 minute</option>
-          <option value="5">Every 5 minutes (Default)</option>
-          <option value="15">Every 15 minutes</option>
-          <option value="30">Every 30 minutes</option>
-          <option value="60">Every 60 minutes</option>
-        </select>
-      </div>
+      Clear history
+    </Button>
+    <Button variant="secondary" icon={RefreshCw} onclick={() => void onrefresh()} disabled={formLocked}>
+      Refresh
+    </Button>
+    <Button
+      type="submit"
+      icon={Save}
+      loading={saving}
+      loadingLabel="Saving…"
+      disabled={formLocked}
+    >
+      Save retention
+    </Button>
+  </div>
+</form>
 
-      <div class="rx-field">
-        <label for="monitoring-retention">Recent history TTL</label>
-        <select
-          id="monitoring-retention"
-          value={String(retentionHours)}
-          onchange={(e) => {
-            retentionHours = Number((e.currentTarget as HTMLSelectElement).value) as MonitoringRetentionHours;
-          }}
-          disabled={formLocked}
-        >
-          <option value="1">1 hour</option>
-          <option value="6">6 hours</option>
-          <option value="12">12 hours</option>
-          <option value="24">24 hours (Default)</option>
-          <option value="72">3 days</option>
-          <option value="168">7 days</option>
-        </select>
-      </div>
-
-      {#if confirmOff}
-        <p class="settings-modal-error" role="alert">
-          Turning disk persistence Off deletes the saved checkpoint file entry. Live monitoring stays active in memory.
-        </p>
-      {/if}
-
-      {#if confirmClear}
-        <p class="settings-modal-error" role="alert">
-          Clear removes saved and in-memory recent monitoring history. Billing usage and active requests remain intact.
-        </p>
-      {/if}
-
-      <div class="rx-actions">
+<ModalDialog
+  open={confirmModal !== null}
+  title={confirmModal === 'off' ? 'Turn disk persistence Off?' : 'Clear monitoring history?'}
+  onclose={cancelConfirm}
+  closeDisabled={saving || clearing}
+>
+  <div class="settings-modal-form">
+    {#if confirmModal === 'off'}
+      <p class="rx-muted settings-modal-hint">
+        Turning disk persistence Off deletes the saved checkpoint file entry. Live monitoring stays
+        active in memory.
+      </p>
+      <div class="rx-actions rx-modal-actions">
+        <Button variant="secondary" disabled={saving} onclick={cancelConfirm}>Cancel</Button>
         <Button
-          type="submit"
+          variant="danger"
           icon={Save}
           loading={saving}
           loadingLabel="Saving…"
-          disabled={locked || clearing}
+          onclick={() => void confirmOffSave()}
         >
-          {confirmOff ? 'Confirm Off' : 'Save retention'}
+          Confirm Off
         </Button>
-        {#if confirmOff}
-          <Button
-            variant="secondary"
-            onclick={() => {
-              confirmOff = false;
-              flushMinutes = savedFlushMinutes;
-            }}
-            disabled={exclusive}
-          >
-            Cancel Off
-          </Button>
-        {/if}
-        <Button variant="secondary" icon={RefreshCw} onclick={() => void onrefresh()} disabled={locked}>
-          Refresh
-        </Button>
+      </div>
+    {:else}
+      <p class="rx-muted settings-modal-hint">
+        Clear removes saved and in-memory recent monitoring history. Billing usage and active
+        requests remain intact.
+      </p>
+      <div class="rx-actions rx-modal-actions">
+        <Button variant="secondary" disabled={clearing} onclick={cancelConfirm}>Cancel</Button>
         <Button
           variant="danger"
           icon={Trash2}
           loading={clearing}
           loadingLabel="Clearing…"
-          onclick={() => void clear()}
-          disabled={locked || saving}
+          onclick={() => void confirmClearHistory()}
         >
-          {confirmClear ? 'Confirm clear' : 'Clear history'}
+          Confirm clear
         </Button>
-        {#if confirmClear}
-          <Button variant="secondary" onclick={() => (confirmClear = false)} disabled={exclusive}>
-            Cancel
-          </Button>
-        {/if}
       </div>
-    </form>
-  {/if}
-</section>
+    {/if}
+  </div>
+</ModalDialog>

@@ -60,7 +60,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
   - Server reload while dirty: preserves unsaved draft or resets cleanly after explicit save/reset.
 - Verify: `cd frontend/web && npm run test:unit` -> all unit tests pass.
 
-### [ ] T4. Revamp SettingsPage, cards, drawer JSON editor, modals, and skeleton loading
+### [x] T4. Revamp SettingsPage, cards, drawer JSON editor, modals, and skeleton loading
+
+- Loaded: references/code-rules.md (earlier), references/ui-design.md (earlier), references/ui-design-rules.md (earlier), references/ui-design-mockup.md (earlier); skills: grimoire
 
 - Waits on: T2, T3
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md, references/ui-design-mockup.md

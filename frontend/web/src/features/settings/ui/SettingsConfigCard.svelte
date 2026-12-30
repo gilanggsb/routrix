@@ -1,23 +1,21 @@
 <script lang="ts">
-  import { Braces, Save, Settings, ShieldCheck } from '@lucide/svelte';
+  import { Braces, Save, ShieldCheck } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
   import {
     extractSettingsFormValues,
     parseSettingsObject,
-    type DefaultFallbackStrategy,
     type SettingsFormValues
   } from '../logic/settings-pure';
 
   interface Props {
     requireLogin: boolean;
     mitmSudoConfigured: boolean;
-    initialValues: SettingsFormValues;
+    draft: SettingsFormValues;
     settingsJsonText: string;
-    loading: boolean;
     ui: ActionState;
-    /** True while a full-page action (import database, restart) runs. */
+    /** True while a full-page action (import database, restart, update) runs. */
     exclusive: boolean;
     onsave: (values: SettingsFormValues, advancedJsonText?: string) => Promise<boolean>;
   }
@@ -25,9 +23,8 @@
   let {
     requireLogin,
     mitmSudoConfigured,
-    initialValues,
+    draft = $bindable({ fallbackStrategy: 'fallback' }),
     settingsJsonText,
-    loading,
     ui,
     exclusive,
     onsave
@@ -36,21 +33,19 @@
   const saving = $derived(isPending(ui, 'save:config'));
   const savingJson = $derived(isPending(ui, 'save:json'));
 
-  let fallbackStrategy: DefaultFallbackStrategy = $state('fallback');
   let showJsonModal = $state(false);
   let draftJsonText = $state('{}');
   let modalError = $state('');
 
   $effect(() => {
-    fallbackStrategy = initialValues.fallbackStrategy;
     draftJsonText = settingsJsonText;
   });
 
   function openJsonModal() {
     const parsed = parseSettingsObject(settingsJsonText);
     const merged = parsed.ok
-      ? { ...parsed.value, fallbackStrategy }
-      : { fallbackStrategy };
+      ? { ...parsed.value, fallbackStrategy: draft.fallbackStrategy }
+      : { fallbackStrategy: draft.fallbackStrategy };
     draftJsonText = JSON.stringify(merged, null, 2);
     modalError = '';
     showJsonModal = true;
@@ -64,7 +59,7 @@
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    await onsave({ fallbackStrategy });
+    await onsave({ fallbackStrategy: draft.fallbackStrategy });
   }
 
   async function handleSaveModalJson(event: SubmitEvent) {
@@ -78,7 +73,7 @@
     const nextValues =
       'fallbackStrategy' in parsed.value
         ? extractSettingsFormValues(parsed.value)
-        : { fallbackStrategy };
+        : { fallbackStrategy: draft.fallbackStrategy };
     const ok = await onsave(nextValues, draftJsonText);
     if (ok) {
       showJsonModal = false;
@@ -86,66 +81,86 @@
   }
 </script>
 
-<section class="rx-card" aria-labelledby="settings-heading">
-  <div class="settings-card-header">
-    <div class="settings-card-title">
-      <Settings size={18} class="settings-card-icon" />
-      <div>
-        <h2 id="settings-heading">General &amp; Routing Settings</h2>
-        <p class="rx-muted settings-subtitle">
-          Configure default combo routing behavior and inspect active security protections.
-        </p>
-      </div>
-    </div>
+<form class="settings-section" aria-labelledby="settings-heading" onsubmit={handleSubmit}>
+  <h2 id="settings-heading" class="settings-kicker">Routing</h2>
 
-    <div class="security-flags" aria-label="Security flags">
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label class="settings-row-label" for="settings-fallback-strategy">Default routing strategy</label>
+      <p class="settings-row-desc">
+        Default strategy for newly created or imported combos without an explicit mode.
+      </p>
+    </div>
+    <div class="settings-ctrl">
+      <select
+        id="settings-fallback-strategy"
+        bind:value={draft.fallbackStrategy}
+        disabled={exclusive || saving || savingJson}
+      >
+        <option value="fallback">Fallback — try in order</option>
+        <option value="round-robin">Round Robin — rotate</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-label">Raw configuration</span>
+      <p class="settings-row-desc">Edit non-secret JSON fields directly in a side drawer.</p>
+    </div>
+    <div class="settings-ctrl">
+      <Button variant="secondary" icon={Braces} disabled={exclusive} onclick={openJsonModal}>
+        Advanced JSON
+      </Button>
+    </div>
+  </div>
+
+  <div class="settings-foot">
+    <Button
+      type="submit"
+      icon={Save}
+      loading={saving}
+      loadingLabel="Saving…"
+      disabled={exclusive || savingJson}
+    >
+      Save Settings
+    </Button>
+  </div>
+</form>
+
+<section class="settings-section" aria-labelledby="settings-protections-heading">
+  <h2 id="settings-protections-heading" class="settings-kicker">Runtime Protections</h2>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-label">Dashboard login</span>
+      <p class="settings-row-desc">HttpOnly cookie gate on dashboard routes.</p>
+    </div>
+    <div class="settings-ctrl">
       <span class="rx-badge" class:ok={requireLogin} class:off={!requireLogin}>
         <ShieldCheck size={13} />
-        <span>Dashboard Login: {requireLogin ? 'Required' : 'Optional'}</span>
-      </span>
-      <span class="rx-badge" class:ok={mitmSudoConfigured} class:redacted={!mitmSudoConfigured}>
-        <span>MITM Sudo: {mitmSudoConfigured ? 'Configured' : 'Not configured'}</span>
+        <span>{requireLogin ? 'Required' : 'Optional'}</span>
       </span>
     </div>
   </div>
 
-  {#if loading}
-    <p class="rx-muted">Loading settings…</p>
-  {:else}
-    <form class="settings-form" onsubmit={handleSubmit}>
-      <div class="rx-field">
-        <label for="settings-fallback-strategy">Default Routing Strategy</label>
-        <select id="settings-fallback-strategy" bind:value={fallbackStrategy} disabled={exclusive || saving || savingJson}>
-          <option value="fallback">Fallback — try models in order</option>
-          <option value="round-robin">Round Robin — rotate across requests</option>
-        </select>
-        <span class="rx-field-hint">
-          Default strategy for newly created or imported combos without an explicit mode.
-        </span>
-      </div>
-
-      <div class="rx-actions">
-        <Button
-          type="submit"
-          icon={Save}
-          loading={saving}
-          loadingLabel="Saving…"
-          disabled={exclusive || savingJson}
-        >
-          Save Settings
-        </Button>
-        <Button variant="secondary" icon={Braces} disabled={exclusive} onclick={openJsonModal}>
-          Advanced JSON
-        </Button>
-      </div>
-    </form>
-  {/if}
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-label">MITM Sudo</span>
+      <p class="settings-row-desc">Local privilege helper for transparent proxy interception.</p>
+    </div>
+    <div class="settings-ctrl">
+      <span class="rx-badge" class:ok={mitmSudoConfigured} class:redacted={!mitmSudoConfigured}>
+        <span>{mitmSudoConfigured ? 'Configured' : 'Not configured'}</span>
+      </span>
+    </div>
+  </div>
 </section>
 
 <ModalDialog
   open={showJsonModal}
   title="Advanced Settings JSON"
-  size="lg"
+  placement="drawer"
   onclose={closeJsonModal}
   closeDisabled={savingJson}
 >
@@ -167,7 +182,7 @@
       <p class="settings-modal-error" role="alert">{modalError}</p>
     {/if}
 
-    <div class="rx-actions rx-modal-actions">
+    <div class="rx-actions rx-drawer-footer">
       <Button variant="secondary" disabled={savingJson} onclick={closeJsonModal}>Cancel</Button>
       <Button
         type="submit"

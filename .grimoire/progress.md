@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-30 14:10 (WIB) | **Branch:** `feat/settings-revamp-success-toast`
 **Plan:** `.grimoire/plans/20261230-03-settings-revamp-and-success-toast.md`
-**Next:** T4 Revamp SettingsPage, cards, drawer JSON editor, modals, and skeleton loading
+**Next:** T5 Update & add Playwright UI tests for Settings revamp (375px & 1440px)
 
 ## In progress: Check for updates dan Update now
 

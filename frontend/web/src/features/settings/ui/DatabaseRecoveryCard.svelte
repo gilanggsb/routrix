@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Database, Download, Eye, FileJson, KeyRound, Upload } from '@lucide/svelte';
+  import { Download, Eye, FileJson, KeyRound, Upload } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
@@ -126,33 +126,38 @@
   }
 </script>
 
-<section class="rx-card" aria-labelledby="db-heading">
-  <div class="settings-card-header compact">
-    <div class="settings-card-title">
-      <Database size={18} class="settings-card-icon" />
-      <div>
-        <h2 id="db-heading">Database Backup &amp; Restore</h2>
-        <p class="rx-muted settings-subtitle">
-          Encrypted snapshot backup and atomic restore for Routrix &amp; legacy 9router data.
-        </p>
-      </div>
+<section class="settings-section" aria-labelledby="db-heading">
+  <h2 id="db-heading" class="settings-kicker">
+    <span>Database Backup &amp; Restore</span>
+    <span class="settings-kicker-meta">&lt;data-dir&gt;/db/data.sqlite</span>
+  </h2>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-label">Download backup</span>
+      <p class="settings-row-desc">
+        Encrypted snapshot of Routrix providers, keys, combos, and settings.
+      </p>
+    </div>
+    <div class="settings-ctrl">
+      <Button variant="secondary" icon={Download} onclick={openExportModal} disabled={exportLocked}>
+        Download Backup
+      </Button>
     </div>
   </div>
 
-  <div class="backup-location-box">
-    <div class="backup-location-label">Database Storage</div>
-    <code class="rx-mono backup-location-path">
-      &lt;data-dir&gt;/db/data.sqlite · Encrypted SQLite (password confirmation required)
-    </code>
-  </div>
-
-  <div class="rx-actions backup-root-actions">
-    <Button variant="secondary" icon={Download} onclick={openExportModal} disabled={exportLocked}>
-      Download Backup
-    </Button>
-    <Button variant="secondary" icon={Upload} onclick={openImportModal} disabled={importLocked}>
-      Import Backup
-    </Button>
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-label">Import backup</span>
+      <p class="settings-row-desc">
+        Atomic restore from an encrypted Routrix or legacy 9router backup.
+      </p>
+    </div>
+    <div class="settings-ctrl">
+      <Button variant="danger" icon={Upload} onclick={openImportModal} disabled={importLocked}>
+        Import Backup
+      </Button>
+    </div>
   </div>
 </section>
 

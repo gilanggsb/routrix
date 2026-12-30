@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Power, Server } from '@lucide/svelte';
+  import { Power } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
@@ -43,35 +43,32 @@
   }
 </script>
 
-<section class="rx-card" aria-labelledby="server-heading">
-  <div class="settings-card-header compact">
-    <div class="settings-card-title">
-      <Server size={18} class="settings-card-icon" />
-      <div>
-        <h2 id="server-heading">Server</h2>
-        <p class="rx-muted settings-subtitle">
-          Restart the Routrix process in place. Requests
-          still running after 10 seconds are cut.
-        </p>
-      </div>
-    </div>
-  </div>
+<section class="settings-section" aria-labelledby="server-heading">
+  <h2 id="server-heading" class="settings-kicker danger">Server Process</h2>
 
   {#if !open}
     <StatusBanner errorMsg={ui.errorMsg} notice={ui.notice} />
   {/if}
 
-  <div class="rx-actions">
-    <Button
-      variant="secondary"
-      icon={Power}
-      loading={ui.exclusive}
-      loadingLabel="Restarting…"
-      onclick={openDialog}
-      disabled={exclusive}
-    >
-      Restart server
-    </Button>
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-label">Restart server</span>
+      <p class="settings-row-desc">
+        Restart the Routrix process in place. Requests still running after 10 seconds are cut.
+      </p>
+    </div>
+    <div class="settings-ctrl">
+      <Button
+        variant="danger"
+        icon={Power}
+        loading={ui.exclusive}
+        loadingLabel="Restarting…"
+        onclick={openDialog}
+        disabled={exclusive}
+      >
+        Restart server
+      </Button>
+    </div>
   </div>
 </section>
 
