@@ -258,7 +258,7 @@ Environment=MALLOC_ARENA_MAX=2
 
 macOS does not use glibc, so the variable has no effect there.
 
-How much RAM to give the server (with and without NER) and how to measure it:
+How much RAM to give the server and how to measure it:
 [Performance and RAM](performance.md).
 
 ### Restart from the dashboard
@@ -269,7 +269,7 @@ running ones, flushes monitoring history, and then replaces its own process imag
 same binary, arguments and environment (`exec`, Unix only). The process ID does not change,
 so systemd and Docker see no exit and no restart count. Dashboard sessions are kept
 in memory, so every session signs in again, as after any restart. A request still running after 10 seconds, such as a long
-stream, is cut. Use it to give back memory after the NER model ran (see
+stream, is cut. Use it to give back memory that stays high (see
 [Performance and RAM](performance.md#troubleshooting-high-ram)). If the restart fails, the
 server logs the error in the console log and keeps serving. Windows builds answer `501`.
 

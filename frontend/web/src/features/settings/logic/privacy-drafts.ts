@@ -1,7 +1,6 @@
 import type { PrivacyControls } from './privacy-controls.ts';
 import { cloneControls } from './privacy-controls.ts';
 import { clonePrivacyCategories, cloneCustomRules } from './privacy-config.ts';
-import { clonePrivacyNer } from './privacy-ner-config.ts';
 import { ruleActionRows, rowsToRuleActions, type RuleActionRow } from './privacy-actions.ts';
 import { buildPrivacyFirewallPatch } from './privacy-config.ts';
 import type {
@@ -9,8 +8,7 @@ import type {
   PrivacyCustomRule,
   PrivacyFirewallConfig,
   PrivacyGuardFailure,
-  PrivacyMode,
-  PrivacyNerConfig
+  PrivacyMode
 } from './privacy-types.ts';
 
 /** Everything the Policy and Custom rules tabs edit before a save. */
@@ -20,7 +18,6 @@ export interface PrivacyDrafts {
   controls: PrivacyControls;
   actionRows: RuleActionRow[];
   guard: PrivacyGuardFailure;
-  ner?: PrivacyNerConfig;
 }
 
 /** Fresh drafts copied from the saved policy, so edits never touch saved state. */
@@ -30,8 +27,7 @@ export function draftsFromSaved(saved: PrivacyFirewallConfig): PrivacyDrafts {
     rules: cloneCustomRules(saved.customRules),
     controls: cloneControls(saved),
     actionRows: ruleActionRows(saved.ruleActions),
-    guard: saved.onGuardFailure,
-    ner: clonePrivacyNer(saved.ner)
+    guard: saved.onGuardFailure
   };
 }
 
@@ -46,8 +42,6 @@ function sameValue(a: unknown, b: unknown): boolean {
   return keys.every((key) => key in right && sameValue(left[key], right[key]));
 }
 
-export type MergedDrafts = Omit<PrivacyDrafts, 'ner'>;
-
 /**
  * Drafts after the saved policy reloads. A group the user did not edit (it still equals
  * the drafts of the old baseline) follows the new saved policy. An edited group is kept.
@@ -55,8 +49,8 @@ export type MergedDrafts = Omit<PrivacyDrafts, 'ner'>;
 export function mergeDraftsOnReload(
   baseline: PrivacyFirewallConfig,
   nextSaved: PrivacyFirewallConfig,
-  draft: MergedDrafts
-): MergedDrafts {
+  draft: PrivacyDrafts
+): PrivacyDrafts {
   const old = draftsFromSaved(baseline);
   const next = draftsFromSaved(nextSaved);
   return {
@@ -80,8 +74,7 @@ export function buildDraftPayload(
     customRules: drafts.rules,
     ...cloneControls(drafts.controls),
     ruleActions: rowsToRuleActions(drafts.actionRows),
-    onGuardFailure: drafts.guard,
-    ner: clonePrivacyNer(drafts.ner)
+    onGuardFailure: drafts.guard
   }).privacyFirewall;
 }
 

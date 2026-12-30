@@ -19,7 +19,6 @@ fn redact_policy() -> PrivacyPolicy {
         custom_rules: Vec::new(),
         controls: Default::default(),
         on_guard_failure: Default::default(),
-        ner: Default::default(),
     }
 }
 

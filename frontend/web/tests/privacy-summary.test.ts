@@ -4,82 +4,46 @@ import {
   CREDENTIALS_LABEL,
   groupByAction,
   ownActionRuleIds,
-  presetThresholds,
-  ruleDiffByCategory,
-  sameNerConfig,
-  sensitivityPreset
+  ruleDiffByCategory
 } from '../src/features/privacy/logic/privacy-summary.ts';
 import {
-  clonePrivacyNer,
+  buildDraftPayload,
   countUnsavedChanges,
   defaultPrivacyFirewall,
-  defaultPrivacyNer
+  draftsFromSaved,
+  extractPrivacyFirewallConfig
 } from '../src/features/settings/logic/privacy-pure.ts';
 
 describe('groupByAction', () => {
   const cats = { ...defaultPrivacyFirewall().categories, email: 'redact', person: 'block', address: 'redact' } as const;
 
-  it('skips name and address types when NER is off', () => {
-    const groups = groupByAction({ ...cats }, false);
-    const all = [...groups.block, ...groups.redact, ...groups.log_only];
-    assert.ok(!all.includes('Person name'));
-    assert.ok(!all.includes('Address'));
-    assert.ok(groups.redact.includes('Email'));
-  });
-
-  it('lists name and address types when NER is on', () => {
-    const groups = groupByAction({ ...cats }, true);
-    assert.ok(groups.block.includes('Person name'));
+  it('lists addresses and never lists person names', () => {
+    const groups = groupByAction({ ...cats });
     assert.ok(groups.redact.includes('Address'));
+    assert.ok(groups.redact.includes('Email'));
+    assert.ok(![...groups.block, ...groups.redact, ...groups.log_only].includes('Person name'));
   });
 
   it('always puts Routrix credentials first in Block', () => {
-    for (const nerOn of [true, false]) {
-      assert.equal(groupByAction({ ...cats, credential: 'log_only' }, nerOn).block[0], CREDENTIALS_LABEL);
-    }
+    assert.equal(groupByAction({ ...cats, credential: 'log_only' }).block[0], CREDENTIALS_LABEL);
   });
 });
 
-describe('sensitivity presets', () => {
-  it('Balanced is the default thresholds', () => {
-    assert.deepEqual(presetThresholds('balanced'), defaultPrivacyNer().thresholds);
-  });
+describe('saved policy with old model settings', () => {
+  const stored = {
+    mode: 'log_only',
+    categories: { ...defaultPrivacyFirewall().categories, person: 'redact' },
+    ner: { enabled: true, thresholds: { person: 0.9, address: 'bad' }, concurrency: 1 }
+  };
 
-  it('moves by 0.15 and stays in the valid range', () => {
-    assert.deepEqual(presetThresholds('fewer'), { person: 0.65, address: 0.45 });
-    assert.deepEqual(presetThresholds('more'), { person: 0.35, address: 0.15 });
-    for (const preset of ['fewer', 'balanced', 'more'] as const) {
-      const { person, address } = presetThresholds(preset);
-      for (const value of [person, address]) assert.ok(value >= 0.1 && value <= 0.95);
-    }
-  });
-
-  it('round-trips every preset', () => {
-    for (const preset of ['fewer', 'balanced', 'more'] as const) {
-      assert.equal(sensitivityPreset(presetThresholds(preset)), preset);
-    }
-  });
-
-  it('shows saved non-preset values as custom and clone keeps them', () => {
-    const custom = { person: 0.45, address: 0.15 };
-    assert.equal(sensitivityPreset(custom), 'custom');
-    const kept = clonePrivacyNer({ ...defaultPrivacyNer(), thresholds: custom });
-    assert.deepEqual(kept.thresholds, custom);
-    assert.equal(sensitivityPreset(kept.thresholds), 'custom');
-  });
-});
-
-describe('NER drafts', () => {
-  it('compares NER settings', () => {
-    assert.ok(sameNerConfig(defaultPrivacyNer(), defaultPrivacyNer()));
-    assert.ok(!sameNerConfig(defaultPrivacyNer(), { ...defaultPrivacyNer(), concurrency: 1 }));
-  });
-
-  it('counts enabled, sensitivity and memory as unsaved changes', () => {
-    const saved = defaultPrivacyFirewall();
-    const draft = { ...saved, ner: { ...defaultPrivacyNer(), enabled: true, thresholds: presetThresholds('more'), concurrency: 1 } };
-    assert.equal(countUnsavedChanges(saved, draft), 3);
-    assert.equal(countUnsavedChanges(saved, { ...saved, ner: defaultPrivacyNer() }), 0);
+  it('loads, is not an unsaved change, and saves without ner but with the person action', () => {
+    const saved = extractPrivacyFirewallConfig({ privacyFirewall: stored });
+    const drafts = draftsFromSaved(saved);
+    const payload = buildDraftPayload(saved.mode, drafts.categories, drafts);
+    assert.ok(!('ner' in saved));
+    assert.ok(!('ner' in payload));
+    assert.equal(payload.categories.person, 'redact');
+    assert.equal(countUnsavedChanges(saved, payload), 0);
   });
 });
 

@@ -25,7 +25,6 @@ import {
   type RuleActionRow
 } from '../logic/privacy-pure';
 
-import { createNerDraft } from '../../privacy/state/ner-draft.svelte';
 import { createModeDraft } from '../../privacy/state/mode-draft.svelte';
 import { buildChangeList } from '../../privacy/logic/privacy-change-list';
 import { applyRuleChoice, type RuleChoice } from '../../privacy/logic/rules-table';
@@ -62,7 +61,6 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
   let draftActionRows = $state<RuleActionRow[]>([]);
   let actionProblem = $state<RuleActionProblem | null>(null);
   let draftGuard = $state<PrivacyGuardFailure>('fail_closed');
-  const nerDraft = createNerDraft();
   const modeDraft = createModeDraft();
 
   /** Put every draft back to the given saved values and clear draft errors. */
@@ -73,7 +71,6 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftControls = drafts.controls;
     draftActionRows = drafts.actionRows;
     draftGuard = drafts.guard;
-    nerDraft.reset(saved.ner);
     modeDraft.reset();
     actionProblem = null;
     rulesError = '';
@@ -102,7 +99,6 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     draftControls = merged.controls;
     draftActionRows = merged.actionRows;
     draftGuard = merged.guard;
-    nerDraft.merge(previous.ner, saved.ner);
   }
 
   $effect(() => {
@@ -134,8 +130,7 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
       rules: draftRules,
       controls: draftControls,
       actionRows: draftActionRows,
-      guard: draftGuard,
-      ner: nerDraft.value
+      guard: draftGuard
     });
   }
 
@@ -289,7 +284,6 @@ export function createPrivacyCardState(deps: PrivacyCardDeps) {
     get dialogCopy() { return modeDraft.copy; },
     get shownRuleId() { return shownRuleId; },
     get shownRuleError() { return shownRuleError; },
-    nerDraft,
     setRuleChoice,
     setGuardFailure,
     discardChanges,

@@ -2,19 +2,16 @@
   import { Lock } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import {
-    PRIVACY_CATEGORY_META,
     type PrivacyAction,
     type PrivacyCategories,
     type PrivacyCategory
   } from '../../settings/logic/privacy-types';
-  import { isNerCategory } from '../logic/privacy-summary';
+  import { VISIBLE_CATEGORY_META } from '../logic/privacy-summary';
   import ActionSegments from './ActionSegments.svelte';
 
   interface Props {
     categories: PrivacyCategories;
     saved: PrivacyCategories;
-    /** Show the person and address rows. */
-    nerOn: boolean;
     /** Rules with their own action, per type. */
     ruleDiff: Record<string, number>;
     onchange: (category: PrivacyCategory, action: PrivacyAction) => void;
@@ -22,13 +19,12 @@
     onseerules: (category: PrivacyCategory) => void;
   }
 
-  let { categories, saved, nerOn, ruleDiff, onchange, onseerules }: Props = $props();
+  let { categories, saved, ruleDiff, onchange, onseerules }: Props = $props();
 
-  let rows = $derived(PRIVACY_CATEGORY_META.filter((meta) => nerOn || !isNerCategory(meta.id)));
 </script>
 
 <div class="clist" data-testid="privacy-category-list">
-  {#each rows as meta (meta.id)}
+  {#each VISIBLE_CATEGORY_META as meta (meta.id)}
     {@const diff = ruleDiff[meta.id] ?? 0}
     <div class="crow" data-testid={`privacy-cat-${meta.id}`}>
       <div class="lab">

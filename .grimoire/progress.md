@@ -3,6 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: CI PR lebih cepat
+
+**Completed:** 2026-12-29 (WIB) | **Started:** 2026-12-29 20:45 WIB | **Branch:** `ci/faster-pr-checks`
+**Summary:** Only `development`/`main` write CI caches, new `warm-cache` job, `rust` and `e2e` split into two parallel jobs each. actionlint clean; Rust 2193 passed, e2e 111 + 8 + 4 passed. Plan: `.grimoire/plans/20261229-02-faster-pr-checks.md`.
+Not measured yet: PR wall time on GitHub. Measure 3 PR runs after the merge to `development` fills the caches.
+
 ## Done: Gateway image support
 
 **Started:** 2026-12-24 21:40 (WIB) | **Branch:** `feat/gateway-image-support`

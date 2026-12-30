@@ -117,7 +117,6 @@ async fn settings_show_the_default_policy() {
     assert_eq!(out["categories"]["email"], "log_only");
     assert_eq!(out["categories"].as_object().unwrap().len(), 9);
     assert_eq!(out["onGuardFailure"], "fail_closed");
-    assert_eq!(out["nerEnabled"], false);
     assert_eq!(out["customRulesCount"], 0);
 }
 
@@ -130,7 +129,6 @@ async fn settings_give_counts_and_never_allowlist_or_override_text() {
             "mode": "redact",
             "categories": {"email": "block"},
             "onGuardFailure": "fail_open",
-            "ner": {"enabled": true},
             "allowlist": {"literals": ["SEEDEDLITERAL-1", "SEEDEDLITERAL-2"], "regex": ["SEEDEDALLOW[0-9]+"]},
             "customRules": [{"id": "seeded-rule-id", "keywords": ["SEEDEDKEYWORD"], "regex": "SEEDEDPATTERN_[0-9]{4}", "category": "secret"}],
             "disabledRules": ["seeded-disabled-rule"],
@@ -143,7 +141,6 @@ async fn settings_give_counts_and_never_allowlist_or_override_text() {
     assert_eq!(out["categories"]["email"], "block");
     assert_eq!(out["categories"]["phone"], "redact");
     assert_eq!(out["onGuardFailure"], "fail_open");
-    assert_eq!(out["nerEnabled"], true);
     assert_eq!(out["customRulesCount"], 1);
     assert_eq!(out["allowlistCounts"], json!({"literals": 2, "regex": 1}));
     assert_eq!(out["disabledRulesCount"], 1);

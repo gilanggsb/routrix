@@ -30,8 +30,8 @@ A category is a type of sensitive data. See them on the Privacy page, Policy tab
 - NIK: Indonesian national ID numbers.
 - Card: payment card numbers.
 - IP address: IPv4 and IPv6 addresses.
-- Person name: names. They need the names and addresses model (NER) to be detected.
-- Address: addresses. They also need the NER model.
+- Person name: names. Routrix has no model that finds names in free text, so names are caught only by custom rules.
+- Address: addresses. Found by Indonesian address patterns (street, RT/RW, kode pos, administrative units).
 - Credential: provider API keys. Routrix's own credentials are always blocked.
 - Secret: other keys and tokens, found by their shape or by custom rules.
 

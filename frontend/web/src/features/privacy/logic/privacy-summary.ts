@@ -2,12 +2,8 @@ import {
   PRIVACY_CATEGORY_META,
   type PrivacyAction,
   type PrivacyCategories,
-  type PrivacyCategory,
-  type PrivacyNerConfig,
-  type PrivacyNerThresholds
+  type PrivacyCategoryMeta
 } from '../../settings/logic/privacy-types.ts';
-import { defaultPrivacyNer } from '../../settings/logic/privacy-ner-config.ts';
-import { NER_THRESHOLD_MAX, NER_THRESHOLD_MIN } from './ner-thresholds.ts';
 
 export const CREDENTIALS_LABEL = 'Routrix credentials';
 
@@ -20,86 +16,22 @@ export const ACTION_LABELS: Record<PrivacyAction, string> = {
   log_only: 'Log only'
 };
 
-/** Types that only the local model can find. */
-export const NER_CATEGORIES: readonly PrivacyCategory[] = ['person', 'address'];
+/** The types the Policy tab shows. Names have no built-in detector, so their saved action has no row. */
+export const VISIBLE_CATEGORY_META: readonly PrivacyCategoryMeta[] = PRIVACY_CATEGORY_META.filter(
+  (meta) => meta.id !== 'person'
+);
 
-export function isNerCategory(category: PrivacyCategory): boolean {
-  return NER_CATEGORIES.includes(category);
-}
+export const DETECTION_NOTE =
+  'Addresses are found by Indonesian patterns (Jl., RT/RW, Kel./Kec., postal code). ' +
+  'Names are found only by custom rules: add one on the Rules tab with the Person name category.';
 
-/**
- * Type names per action for the summary. Name and address types are left out unless the
- * model is on. Routrix credentials are always in Block.
- */
-export function groupByAction(
-  categories: PrivacyCategories,
-  nerOn: boolean
-): Record<PrivacyAction, string[]> {
+/** Type names per action for the summary. Routrix credentials are always in Block. */
+export function groupByAction(categories: PrivacyCategories): Record<PrivacyAction, string[]> {
   const groups: Record<PrivacyAction, string[]> = { block: [CREDENTIALS_LABEL], redact: [], log_only: [] };
-  for (const meta of PRIVACY_CATEGORY_META) {
-    if (isNerCategory(meta.id) && !nerOn) continue;
+  for (const meta of VISIBLE_CATEGORY_META) {
     groups[categories[meta.id]].push(meta.label);
   }
   return groups;
-}
-
-export type SensitivityPreset = 'fewer' | 'balanced' | 'more';
-export type SensitivityState = SensitivityPreset | 'custom';
-
-export const SENSITIVITY_LABELS: Record<SensitivityState, string> = {
-  fewer: 'Fewer false alarms',
-  balanced: 'Balanced',
-  more: 'Catch more',
-  custom: 'Custom'
-};
-
-export const SENSITIVITY_PRESETS: readonly SensitivityPreset[] = ['fewer', 'balanced', 'more'];
-
-/** Distance of the Fewer and Catch more presets from Balanced. */
-const PRESET_STEP = 0.15;
-
-function round3(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
-
-function clampThreshold(value: number): number {
-  return round3(Math.min(NER_THRESHOLD_MAX, Math.max(NER_THRESHOLD_MIN, value)));
-}
-
-/** Thresholds of a preset. Balanced is the default. The others move by 0.15, kept in the valid range. */
-export function presetThresholds(preset: SensitivityPreset): PrivacyNerThresholds {
-  const base = defaultPrivacyNer().thresholds;
-  const shift = preset === 'fewer' ? PRESET_STEP : preset === 'more' ? -PRESET_STEP : 0;
-  return { person: clampThreshold(base.person + shift), address: clampThreshold(base.address + shift) };
-}
-
-/** The preset that matches the thresholds exactly, or `custom`. */
-export function sensitivityPreset(thresholds: PrivacyNerThresholds): SensitivityState {
-  const match = SENSITIVITY_PRESETS.find((preset) => {
-    const wanted = presetThresholds(preset);
-    return (
-      Math.round(thresholds.person * 1000) === Math.round(wanted.person * 1000) &&
-      Math.round(thresholds.address * 1000) === Math.round(wanted.address * 1000)
-    );
-  });
-  return match ?? 'custom';
-}
-
-/** Memory choices: parallel scans 2 is the default, 1 uses less RAM. */
-export const MEMORY_CHOICES: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 2, label: 'Faster (default)' },
-  { value: 1, label: 'Lower memory' }
-];
-
-/** True when two NER settings are equal. */
-export function sameNerConfig(a: PrivacyNerConfig, b: PrivacyNerConfig): boolean {
-  return (
-    a.enabled === b.enabled &&
-    a.thresholds.person === b.thresholds.person &&
-    a.thresholds.address === b.thresholds.address &&
-    a.idleUnloadMinutes === b.idleUnloadMinutes &&
-    a.concurrency === b.concurrency
-  );
 }
 
 /** Rule ids that have their own action or are switched off. Blank ids are ignored. */

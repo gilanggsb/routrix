@@ -5,26 +5,20 @@ import {
   buildDraftPayload,
   defaultPrivacyFirewall,
   draftsFromSaved,
-  mergeDraftsOnReload,
-  type MergedDrafts
+  mergeDraftsOnReload
 } from '../src/features/settings/logic/privacy-pure.ts';
-
-function withoutNer(config: ReturnType<typeof defaultPrivacyFirewall>): MergedDrafts {
-  const { ner: _ner, ...rest } = draftsFromSaved(config);
-  return rest;
-}
 
 test('untouched groups follow the new saved policy', () => {
   const baseline = defaultPrivacyFirewall();
   const next = { ...baseline, onGuardFailure: 'fail_open' as const, disabledRules: ['a'] };
-  const merged = mergeDraftsOnReload(baseline, next, withoutNer(baseline));
+  const merged = mergeDraftsOnReload(baseline, next, draftsFromSaved(baseline));
   assert.equal(merged.guard, 'fail_open');
   assert.deepEqual(merged.controls.disabledRules, ['a']);
 });
 
 test('an edited group is kept', () => {
   const baseline = defaultPrivacyFirewall();
-  const draft = withoutNer(baseline);
+  const draft = draftsFromSaved(baseline);
   draft.guard = 'fail_open';
   const next = { ...baseline, onGuardFailure: 'fail_closed' as const };
   const merged = mergeDraftsOnReload(baseline, { ...next, ruleActions: { x: 'block' } }, draft);
@@ -34,7 +28,7 @@ test('an edited group is kept', () => {
 
 test('mixed groups: edited stays, untouched updates', () => {
   const baseline = defaultPrivacyFirewall();
-  const draft = withoutNer(baseline);
+  const draft = draftsFromSaved(baseline);
   draft.controls = { disabledRules: ['mine'], allowlist: { literals: [], regex: [] } };
   const next = { ...baseline, categories: { ...baseline.categories, email: 'block' as const } };
   const merged = mergeDraftsOnReload(baseline, next, draft);
@@ -44,7 +38,7 @@ test('mixed groups: edited stays, untouched updates', () => {
 
 test('saving the draft itself ends with no unsaved changes', () => {
   const baseline = defaultPrivacyFirewall();
-  const draft = withoutNer(baseline);
+  const draft = draftsFromSaved(baseline);
   draft.guard = 'fail_open';
   draft.actionRows = [{ id: 'r1', action: 'block' }];
   const saved = buildDraftPayload(baseline.mode, draft.categories, draft);

@@ -1,7 +1,6 @@
-//! Indonesian address cues as a regex detector. It works with or without the model.
+//! Indonesian address cues as a regex detector. Every rule set has it.
 //!
-//! The model finds few Indonesian addresses (recall about 0.3 at its default threshold, T1
-//! spike), but an address is full of cues: street (Jl., Jalan, Gg.), RT/RW, administrative
+//! An Indonesian address is full of cues: street (Jl., Jalan, Gg.), RT/RW, administrative
 //! units (Kel., Kec., Kab., Kota), a 5-digit postal code. Cues that sit close together form one
 //! span, and a span counts only when it holds a strong cue, so "Kota Mekarjaya" alone is not an
 //! address and a lone 5-digit number is not a postal code.
@@ -10,12 +9,12 @@ use std::sync::{Arc, OnceLock};
 
 use regex::Regex;
 
-use super::labels::RULE_ADDRESS;
-use crate::features::privacy::{detector::Detector, pii::TextHit, types::Category};
+use super::{detector::Detector, pii::TextHit, types::Category};
 
 /// Cue spans closer than this (in bytes, on one line) join into one address.
 const MAX_GAP_BYTES: usize = 24;
 const MAX_GAP_WORDS: usize = 3;
+/// Stored policies name this id, so it keeps its old prefix.
 pub(crate) const RULE_CUE: &str = "ner-address-cue";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -130,19 +129,16 @@ pub fn scan(text: &str) -> Vec<TextHit> {
     hits
 }
 
-/// The cue detector. Present in a rule set whenever NER is switched on.
+/// The cue detector. Present in every rule set.
 pub struct AddressCueDetector;
 
 impl Detector for AddressCueDetector {
     fn name(&self) -> &'static str {
         "address_cues"
     }
-    fn priority(&self) -> u8 {
-        1
-    }
     fn version_part(&self) -> Vec<u8> {
         // Bump when the cues change: cached hits of the old cues must not be reused.
-        format!("{RULE_ADDRESS}-cues-v1").into_bytes()
+        b"ner-address-cues-v1".to_vec()
     }
     fn scan(&self, text: &str) -> Vec<TextHit> {
         scan(text)

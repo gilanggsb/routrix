@@ -28,17 +28,6 @@ export function parseScanFindings(body: unknown): PrivacyScanFinding[] {
   return findings;
 }
 
-export interface PrivacyScanResult {
-  findings: PrivacyScanFinding[];
-  /** The model failed or ran out of time: only the regex rules ran. */
-  nerPartial: boolean;
-}
-
-/** Parse the scan body with its `nerPartial` flag. */
-export function parseScanResult(body: unknown): PrivacyScanResult {
-  return { findings: parseScanFindings(body), nerPartial: asRecord(body)?.nerPartial === true };
-}
-
 export interface HighlightSegment {
   text: string;
   finding: PrivacyScanFinding | null;
@@ -65,18 +54,4 @@ export function buildHighlightSegments(
   }
   if (cursor < source.length) segments.push({ text: source.slice(cursor), finding: null });
   return segments;
-}
-
-export const SCAN_BUSY_MESSAGE =
-  'The name and address model is busy. Wait a moment and scan again. Nothing was checked.';
-export const SCAN_FAILED_MESSAGE = 'The scan failed. Nothing was checked. Try again.';
-export const SCAN_PARTIAL_MESSAGE =
-  'Names and addresses were not checked: the model failed or ran out of time. ' +
-  'Only the regex rules ran. Scan again to retry the model.';
-
-/** Error text for a failed scan. Busy and a failed scan are never shown as "no findings". */
-export function scanErrorMessage(status: number, error: string): string {
-  if (status === 429) return SCAN_BUSY_MESSAGE;
-  if (status === 502) return SCAN_FAILED_MESSAGE;
-  return error;
 }

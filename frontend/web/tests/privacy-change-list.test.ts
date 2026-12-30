@@ -1,15 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildChangeList } from '../src/features/privacy/logic/privacy-change-list.ts';
-import { presetThresholds } from '../src/features/privacy/logic/privacy-summary.ts';
 import {
-  clonePrivacyNer,
   defaultPrivacyFirewall,
   type PrivacyFirewallConfig
 } from '../src/features/settings/logic/privacy-pure.ts';
 
 function saved(): PrivacyFirewallConfig {
-  return { ...defaultPrivacyFirewall(), ner: clonePrivacyNer() };
+  return defaultPrivacyFirewall();
 }
 
 describe('buildChangeList', () => {
@@ -27,16 +25,6 @@ describe('buildChangeList', () => {
     assert.deepEqual(buildChangeList(saved(), draft), [
       'Email: Log only -> Redact',
       'IP address: Log only -> Block'
-    ]);
-  });
-
-  it('lists the model switch, sensitivity and memory', () => {
-    const draft = saved();
-    draft.ner = { ...clonePrivacyNer(), enabled: true, thresholds: presetThresholds('more'), concurrency: 1 };
-    assert.deepEqual(buildChangeList(saved(), draft), [
-      'Names and addresses: on',
-      'Sensitivity: Balanced -> Catch more',
-      'Memory: Faster -> Lower memory'
     ]);
   });
 

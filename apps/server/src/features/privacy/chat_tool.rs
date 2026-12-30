@@ -167,7 +167,6 @@ async fn settings_json(db: &Database) -> Result<Value, PrivacyToolError> {
         "mode": policy.mode.as_str(),
         "categories": category_actions(&policy),
         "onGuardFailure": policy.on_guard_failure.as_str(),
-        "nerEnabled": policy.ner.enabled,
         "customRulesCount": policy.custom_rules.len(),
         "customRules": rules_to_value(&policy.custom_rules),
         "allowlistCounts": {
