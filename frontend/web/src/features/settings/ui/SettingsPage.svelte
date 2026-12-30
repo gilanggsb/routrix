@@ -17,6 +17,7 @@
   } from '../logic/settings-tabs';
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
+  import ChatPermissionsSection from './ChatPermissionsSection.svelte';
   import PricingSyncCard from './PricingSyncCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import MonitoringRetentionCard from './MonitoringRetentionCard.svelte';
@@ -127,6 +128,14 @@
         ui={state.ui}
         {exclusive}
         onsave={state.saveSettings}
+      />
+      <ChatPermissionsSection
+        chatUsageAccess={state.chatUsageAccess}
+        chatPrivacyAccess={state.chatPrivacyAccess}
+        ui={state.ui}
+        {exclusive}
+        onsaveusage={state.saveChatUsageAccess}
+        onsaveprivacy={state.saveChatPrivacyAccess}
       />
     </div>
   {:else if activeTab === 'data'}

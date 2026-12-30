@@ -3,6 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Settings General — Chat Permissions & Gateway Defaults
+
+**Started:** 2026-12-30 15:00 (WIB) | **Branch:** `feat/settings-general-defaults`
+**Plan:** `.grimoire/plans/20261230-04-settings-general-permissions-and-defaults.md`
+**Next:** T2 Add upstreamHandshakeTimeoutSecs and upstreamIdleTimeoutSecs to Rust settings and StreamLimits
+
 ## Done: Settings Revamp & Global Success Toast
 
 **Started:** 2026-12-30 14:10 (WIB) | **Completed:** 2026-12-30 14:39 (WIB) | **Branch:** `feat/settings-revamp-success-toast`

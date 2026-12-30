@@ -17,10 +17,14 @@ import { computeDirtyTabs, type SettingsTab } from '../logic/settings-tabs';
 import {
   DEFAULT_PRICING_SYNC_VALUES,
   exportDatabaseAction,
+  extractChatPrivacyAccess,
+  extractChatUsageAccess,
   extractPricingSyncValues,
   extractSettingsFormValues,
   importDatabaseAction,
   loadImportJsonFile,
+  saveChatPrivacyAccessAction,
+  saveChatUsageAccessAction,
   savePricingSyncAction,
   saveSettingsFormAction,
   triggerPricingSyncAction,
@@ -42,6 +46,8 @@ import {
 export class SettingsState {
   requireLogin = $state(true);
   mitmSudoConfigured = $state(false);
+  chatUsageAccess = $state(false);
+  chatPrivacyAccess = $state(false);
   settingsForm = $state<SettingsFormValues>({ fallbackStrategy: 'fallback' });
   monitoringSettings = $state<Record<string, unknown>>({});
   privacyFirewall = $state<PrivacyFirewallConfig>(defaultPrivacyFirewall());
@@ -97,6 +103,8 @@ export class SettingsState {
     this.loading = false;
     this.requireLogin = res.requireLogin;
     this.mitmSudoConfigured = res.mitmSudoConfigured;
+    this.chatUsageAccess = extractChatUsageAccess(res.settingsBody);
+    this.chatPrivacyAccess = extractChatPrivacyAccess(res.settingsBody);
     const wasGeneralDirty = this.dirtyTabs.general;
     const savedMon = extractMonitoringRetentionValues(this.monitoringSettings);
     const wasMonitoringDirty =
@@ -133,6 +141,14 @@ export class SettingsState {
     const ok = await saveSettingsFormAction(this.ui, values, this.loadSettings, advancedJsonText);
     if (ok) this.draftConfig = { ...this.settingsForm };
     return ok;
+  };
+
+  saveChatUsageAccess = async (enabled: boolean): Promise<boolean> => {
+    return saveChatUsageAccessAction(this.ui, enabled, this.loadSettings);
+  };
+
+  saveChatPrivacyAccess = async (enabled: boolean): Promise<boolean> => {
+    return saveChatPrivacyAccessAction(this.ui, enabled, this.loadSettings);
   };
 
   savePrivacyFirewall = async (config: PrivacyFirewallConfig): Promise<PrivacyWriteResult> => {

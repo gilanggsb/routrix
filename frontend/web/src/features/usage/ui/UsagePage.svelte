@@ -6,7 +6,6 @@
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { USAGE_PERIOD_OPTIONS, UsageState } from '../state/usage-state.svelte';
-  import ChatUsageAccessCard from './ChatUsageAccessCard.svelte';
   import UsageStatsCards from './UsageStatsCards.svelte';
   import ProviderTopology from './ProviderTopology.svelte';
   import RecentRequestsFeed from './RecentRequestsFeed.svelte';
@@ -203,15 +202,6 @@
       initialDimension={breakdownTarget ? 'models' : undefined}
     />
     </div>
-    <ChatUsageAccessCard
-      enabled={usageState.chatUsage.enabled}
-      loading={usageState.chatUsage.loading}
-      busy={usageState.chatUsage.ui.pending.length > 0}
-      loadError={usageState.chatUsage.loadError}
-      errorMsg={usageState.chatUsage.ui.errorMsg}
-      notice={usageState.chatUsage.ui.notice}
-      onsave={usageState.saveChatUsageAccess}
-    />
   {:else}
     <div class="usage-segmented small usage-details-views" role="group" aria-label="Details table">
       <Button unstyled class={detailsView === 'requests' ? 'usage-seg-btn active' : 'usage-seg-btn'} aria-pressed={detailsView === 'requests'} onclick={() => (detailsView = 'requests')}>Request details</Button>
