@@ -4,6 +4,9 @@ import {
   buildProviderCatalog,
   resolveProviderModelPrefix
 } from '../../providers/logic/providers-pure.ts';
+import { parsePrivacyApproval, type PrivacyApproval } from './chat-privacy-pure.ts';
+
+export * from './chat-privacy-pure.ts';
 
 export interface SelectableModelOption {
   value: string;
@@ -22,6 +25,8 @@ export type UsageToolStatus = 'running' | 'done' | 'error';
 export interface UsageToolRun {
   name: string;
   status: UsageToolStatus;
+  /** Missing on usage tool runs. */
+  source?: 'privacy';
 }
 
 /** Alias -> display name pairs sent by the server for one request. */
@@ -29,13 +34,16 @@ export type UsageAliasEntries = readonly (readonly [string, string])[];
 
 /** A `routrix` frame the server adds when the usage tool is attached. */
 export type RoutrixEvent =
-  | { type: 'tool'; name: string; status: UsageToolStatus }
+  | ({ type: 'tool' } & UsageToolRun)
   | { type: 'aliases'; entries: [string, string][] }
   | { type: 'notice'; text: string }
   | ({ type: 'approval' } & ChatApproval);
 
+export type ChatApproval = ErrorBodyApproval | PrivacyApproval;
+
 /** The server asks before the model may see the stored error body of one request. */
-export interface ChatApproval {
+export interface ErrorBodyApproval {
+  kind?: undefined;
   requestRef: string;
   token: string;
   provider: string;
@@ -61,6 +69,8 @@ export interface ChatCompletionRequest {
   apiKeyId?: string;
   attachUsage?: boolean;
   approveError?: { token: string; allow: boolean };
+  attachPrivacy?: boolean;
+  approvePrivacy?: { token: string; allow: boolean };
 }
 
 export interface ChatUsageSummary {
@@ -291,7 +301,8 @@ export function buildChatCompletionRequest(
   history: readonly ChatCompletionMessage[] = [],
   stream = false,
   apiKeyId = '',
-  attachUsage = false
+  attachUsage = false,
+  attachPrivacy = false
 ): ChatCompletionRequest | null {
   const trimmedModel = model.trim();
   const trimmedPrompt = prompt.trim();
@@ -317,7 +328,8 @@ export function buildChatCompletionRequest(
     messages,
     stream,
     ...(trimmedKeyId ? { apiKeyId: trimmedKeyId } : {}),
-    ...(attachUsage ? { attachUsage: true } : {})
+    ...(attachUsage ? { attachUsage: true } : {}),
+    ...(attachPrivacy ? { attachPrivacy: true } : {})
   };
 }
 
@@ -325,9 +337,13 @@ export function buildChatCompletionRequest(
 export function buildApprovalResend(
   request: ChatCompletionRequest,
   token: string,
-  allow: boolean
+  allow: boolean,
+  kind?: ChatApproval['kind']
 ): ChatCompletionRequest {
-  return { ...request, approveError: { token, allow } };
+  const answer = { token, allow };
+  return kind === 'privacy'
+    ? { ...request, approvePrivacy: answer }
+    : { ...request, approveError: answer };
 }
 
 /** The approval that can still be answered: only the one on the latest turn. */
@@ -337,6 +353,7 @@ export function pendingApproval(turns: readonly ChatTurn[]): ChatApproval | null
 
 function parseApproval(value: unknown): ChatApproval | null {
   const obj = asRecord(value);
+  if (obj?.kind === 'privacy') return parsePrivacyApproval(obj);
   if (typeof obj?.requestRef !== 'string' || typeof obj.token !== 'string' || !obj.token) return null;
   return {
     requestRef: obj.requestRef,
@@ -370,7 +387,12 @@ export function extractRoutrixEvent(rawData: string): RoutrixEvent | null {
   const frame = asRecord(asRecord(parsed)?.routrix);
   if (!frame) return null;
   if (frame.type === 'tool' && typeof frame.name === 'string' && TOOL_STATUSES.includes(frame.status as string)) {
-    return { type: 'tool', name: frame.name, status: frame.status as UsageToolStatus };
+    return {
+      type: 'tool',
+      name: frame.name,
+      status: frame.status as UsageToolStatus,
+      ...(frame.source === 'privacy' ? { source: 'privacy' as const } : {})
+    };
   }
   if (frame.type === 'approval') {
     const approval = parseApproval(frame);

@@ -623,6 +623,50 @@
   border-radius: 8px;
 }
 
+.privacy-changes {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.privacy-rule {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.3rem 0 0.5rem;
+  color: var(--rx-text-soft);
+}
+
+.privacy-rule p {
+  margin: 0;
+}
+
+.privacy-regex {
+  white-space: pre-wrap;
+}
+
+.privacy-samples {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.privacy-samples th,
+.privacy-samples td {
+  padding: 0.25rem 0.4rem 0.25rem 0;
+  border-bottom: 1px solid var(--rx-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.privacy-samples th:not(:first-child) {
+  width: 4.5rem;
+}
+
+.privacy-sample-text {
+  white-space: pre-wrap;
+}
+
 .usage-approval-actions {
   display: flex;
   flex-wrap: wrap;

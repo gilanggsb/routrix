@@ -58,7 +58,9 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
 
 ## Tasks
 
-### [ ] T1: Server setting + read tools
+### [x] T1: Server setting + read tools
+- Loaded: code-rules.md, plan-execute.md (earlier); skills: grimoire
+- Ruling: chatPrivacyAccess default also added in shared/storage/json_preserve.rs (where chatUsageAccess default lives) - mirrors existing pattern - low cost if wrong (2026-12-29)
 - CODER: native
 - Files: `apps/server/src/features/settings/repo.rs`, new
   `apps/server/src/features/privacy/chat_tool.rs`, `chat_tool_tests.rs`,
@@ -67,7 +69,9 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
   `privacy_settings` has no pattern or allowlist text (test with a seeded secret
   literal). Unknown tool names are rejected. `cargo test` passes.
 
-### [ ] T2: Server wiring for the read tools
+### [x] T2: Server wiring for the read tools
+- Loaded: code-rules.md (earlier); skills: grimoire
+- Ruling: usage status frames keep no `source`; privacy frames add `source:"privacy"` - backward compatible - T4 treats missing source as usage (2026-12-29)
 - CODER: native
 - Files: `features/gateway/dashboard_tools.rs`, `features/gateway/handlers.rs`,
   new `api_tests/dashboard_privacy_tool_tests.rs`.
@@ -75,17 +79,18 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
   Both on → the tools are offered. Usage + privacy together work. Status frame
   has `source: "privacy"`. The existing usage tests still pass.
 
-### [ ] T3: Server privacy_update + guardrails
+### [x] T3: Server privacy_update + guardrails
 - CODER: native
 - Files: `features/privacy/chat_update.rs` (+ tests), `chat_approval.rs`
   (privacy token), `dashboard_tools.rs` (+ `stream.rs`) for the proposal frame and
   the resume path `approvePrivacy:{token,allow}`, and `settings/repo.rs` (CAS fn).
+- Also (from T2 review): make TOOLS_UNSUPPORTED_NOTICE / ROUND_LIMIT_NOTICE / ROUND_TOO_LARGE wording neutral (not "usage" only), and split dashboard_tools.rs (~410 lines) by job while adding the resume path.
 - Acceptance: one test per guardrail 1–8. These cover: a whitelist reject, a
   mode off reject, the weakens flag, a CAS conflict, a tampered token, a reused
   nonce, an expired token, Deny = no write, a strict parse failure, and 2 proposals
   in one round.
 
-### [ ] T4: Frontend Playground
+### [x] T4: Frontend Playground
 - CODER: native
 - Files: `dashboard/logic/chat-pure.ts`, `chat.ts`, `state/chat-state.svelte.ts`,
   `ui/ChatComposer.svelte`, `ui/ChatThreadPane.svelte`, new
@@ -95,7 +100,7 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
   diff and the red weakens warning; Allow/Deny resends `approvePrivacy`.
   `npm run check` + `npm run test:unit` pass.
 
-### [ ] T5: Privacy page + docs
+### [x] T5: Privacy page + docs
 - CODER: native
 - Files: new `features/privacy/ui/ChatPrivacyAccessCard.svelte`,
   `PrivacyPage.svelte`, `docs/privacy-firewall.md`.

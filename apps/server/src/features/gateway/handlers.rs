@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     outbound::OutboundRequest,
@@ -20,13 +20,28 @@ use crate::{
 };
 
 use super::{
-    dashboard_tools::{ApprovalAnswer, DashboardChat, run_tool_loop, usage_access_enabled},
+    dashboard_tools::{
+        Answer, ApprovalAnswer, DashboardChat, ToolAccess, privacy_access_enabled, run_tool_loop,
+        usage_access_enabled,
+    },
     executor::execute_gateway_chat,
     translate::FormatLabel,
 };
 
 /// Marks a dashboard chat request as a model test.
 const MODEL_TEST_HEADER: &str = "x-routrix-model-test";
+
+/// Removes the approval answer from the request. A turn answers one approval at most.
+fn take_answer(body: &mut Map<String, Value>) -> Result<Option<Answer>, ApiError> {
+    let parse =
+        |value| serde_json::from_value::<ApprovalAnswer>(value).map_err(|_| ApiError::InvalidInput);
+    match (body.remove("approveError"), body.remove("approvePrivacy")) {
+        (None, None) => Ok(None),
+        (Some(value), None) => Ok(Some(Answer::ErrorBody(parse(value)?))),
+        (None, Some(value)) => Ok(Some(Answer::Privacy(parse(value)?))),
+        (Some(_), Some(_)) => Err(ApiError::InvalidInput),
+    }
+}
 
 pub(crate) async fn production_chat_route(
     State(state): State<ProductionState>,
@@ -70,22 +85,24 @@ pub(crate) async fn production_chat_route(
         },
         None => None,
     };
-    // Never forwarded upstream. The server still checks the global opt-in below.
+    // Never forwarded upstream. The server still checks the global opt-ins below.
     let attach_usage = obj.remove("attachUsage").and_then(|v| v.as_bool()) == Some(true);
+    let attach_privacy = obj.remove("attachPrivacy").and_then(|v| v.as_bool()) == Some(true);
     // Never forwarded upstream either.
-    let answer = match obj.remove("approveError") {
-        None => None,
-        Some(value) => match serde_json::from_value::<ApprovalAnswer>(value) {
-            Ok(answer) => Some(answer),
-            Err(_) => return ApiError::InvalidInput.into_response(),
-        },
+    let answer = match take_answer(obj) {
+        Ok(answer) => answer,
+        Err(error) => return error.into_response(),
     };
-    if attach_usage {
+    if attach_usage || attach_privacy {
         let settings = match db.get_settings_projected().await {
             Ok(settings) => settings,
             Err(error) => return map_db_error(error).into_response(),
         };
-        if usage_access_enabled(&settings, attach_usage) {
+        let access = ToolAccess {
+            usage: usage_access_enabled(&settings, attach_usage),
+            privacy: privacy_access_enabled(&settings, attach_privacy),
+        };
+        if access.usage || access.privacy {
             let chat = DashboardChat {
                 state,
                 db,
@@ -95,13 +112,13 @@ pub(crate) async fn production_chat_route(
                 ingress,
                 session,
             };
-            return run_tool_loop(chat, value, answer).await;
+            return run_tool_loop(chat, value, answer, access).await;
         }
     }
     if answer.is_some() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Usage access is off, so the approval was rejected." })),
+            Json(json!({ "error": "Tool access is off, so the approval was rejected." })),
         )
             .into_response();
     }

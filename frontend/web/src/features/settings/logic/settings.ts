@@ -8,6 +8,7 @@ import {
 } from '../services/settings-api.ts';
 import {
   buildExportSummary,
+  buildChatPrivacyAccessPatch,
   buildChatUsageAccessPatch,
   buildPricingSyncPatch,
   buildSettingsPatch,
@@ -168,6 +169,21 @@ export async function saveChatUsageAccessAction(
     successNotice: enabled
       ? 'Playground can now read usage when you attach it.'
       : 'Playground usage access is off.',
+    onSuccess
+  });
+  return result.ok;
+}
+
+/** Save the Playground privacy tools opt-in and refresh state. */
+export async function saveChatPrivacyAccessAction(
+  ui: ActionState,
+  enabled: boolean,
+  onSuccess: () => Promise<void>
+): Promise<boolean> {
+  const result = await runApiAction(ui, 'save:chat-privacy', () => patchSettings(buildChatPrivacyAccessPatch(enabled)), {
+    successNotice: enabled
+      ? 'Playground can now use the privacy tools when you attach Privacy.'
+      : 'Playground privacy access is off.',
     onSuccess
   });
   return result.ok;

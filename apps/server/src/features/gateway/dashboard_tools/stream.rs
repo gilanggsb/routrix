@@ -12,12 +12,12 @@ use tokio::sync::mpsc;
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 use super::{
-    DashboardChat, MAX_ROUND_BYTES, MAX_TOOL_ROUNDS, ROUND_LIMIT_NOTICE, Turn, plain_fallback,
-    rejects_tools, routrix_frame, sse_frame,
+    DashboardChat, MAX_ROUND_BYTES, MAX_TOOL_ROUNDS, ROUND_LIMIT_NOTICE, Turn, is_privacy_tool,
+    plain_fallback, rejects_tools, routrix_frame, sse_frame,
 };
 
 const DONE_FRAME: &str = "data: [DONE]\n\n";
-const ROUND_TOO_LARGE: &str = "The usage tool round was too large.";
+const ROUND_TOO_LARGE: &str = "The tool round was too large.";
 
 struct ClientGone;
 
@@ -100,8 +100,7 @@ async fn drive(
         turn.messages.push(message);
         for call in &calls {
             let name = call["function"]["name"].as_str().unwrap_or_default();
-            let frame =
-                |status| routrix_frame(json!({"type": "tool", "name": name, "status": status}));
+            let frame = |status| tool_frame(name, status);
             client.send(frame("running")).await?;
             let status = turn.run_call(&chat.db, call).await;
             client.send(frame(status)).await?;
@@ -125,6 +124,15 @@ async fn drive(
         }
         body = response.into_body();
     }
+}
+
+/// Usage frames carry no `source`, so they keep the shape clients already read.
+fn tool_frame(name: &str, status: &str) -> String {
+    let mut payload = json!({"type": "tool", "name": name, "status": status});
+    if is_privacy_tool(name) {
+        payload["source"] = json!("privacy");
+    }
+    routrix_frame(payload)
 }
 
 /// The tool calls of a round, joined from their deltas.

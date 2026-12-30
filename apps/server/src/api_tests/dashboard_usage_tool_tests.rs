@@ -16,18 +16,20 @@ use tower::ServiceExt;
 use crate::{
     db::{Database, ProviderConnectionInput},
     routes,
+    shared::http::ManualClock,
 };
 
 use super::helpers::{
     PASSWORD, authed_request, cookie_from, csrf_for, localhost_entry, login,
-    setup_outbound_db_router, spawn_http_script_server,
+    setup_outbound_db_router_with_session, spawn_http_script_server,
 };
 
-struct Fixture {
+pub(super) struct Fixture {
     root: std::path::PathBuf,
-    db: Arc<Database>,
-    router: Router,
-    hits: Arc<Mutex<Vec<String>>>,
+    pub(super) db: Arc<Database>,
+    pub(super) router: Router,
+    pub(super) hits: Arc<Mutex<Vec<String>>>,
+    pub(super) clock: Arc<ManualClock>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -38,17 +40,27 @@ fn wire(status: &str, content_type: &str, payload: &str) -> String {
     )
 }
 
-fn tool_call_wire(name: &str, args: &str) -> String {
+pub(super) fn tool_call_wire(name: &str, args: &str) -> String {
+    tool_calls_wire(&[(name, args)])
+}
+
+/// One round that asks for several tools, as `(name, arguments)`.
+pub(super) fn tool_calls_wire(calls: &[(&str, &str)]) -> String {
+    let calls: Vec<Value> = (1..)
+        .zip(calls)
+        .map(|(n, (name, args))| {
+            json!({"id": format!("call_{n}"), "type": "function",
+                "function": {"name": name, "arguments": args}})
+        })
+        .collect();
     let payload = json!({"id": "u1", "object": "chat.completion", "model": "m",
         "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
-            "role": "assistant", "content": "partial", "tool_calls": [
-                {"id": "call_1", "type": "function", "function": {"name": name, "arguments": args}}
-            ]}}],
+            "role": "assistant", "content": "partial", "tool_calls": calls}}],
         "usage": {"prompt_tokens": 5, "completion_tokens": 2}});
     wire("200 OK", "application/json", &payload.to_string())
 }
 
-fn final_wire(text: &str) -> String {
+pub(super) fn final_wire(text: &str) -> String {
     let payload = json!({"id": "u2", "object": "chat.completion", "model": "m",
         "choices": [{"index": 0, "finish_reason": "stop",
             "message": {"role": "assistant", "content": text}}],
@@ -56,7 +68,7 @@ fn final_wire(text: &str) -> String {
     wire("200 OK", "application/json", &payload.to_string())
 }
 
-async fn fixture(name: &str, key_byte: u8, answers: Vec<String>, flag: bool) -> Fixture {
+pub(super) async fn fixture(name: &str, key_byte: u8, answers: Vec<String>, flag: bool) -> Fixture {
     let (port, hits, server) = spawn_http_script_server(answers).await;
     let f = fixture_at(name, key_byte, port, flag).await;
     Fixture { hits, server, ..f }
@@ -64,10 +76,12 @@ async fn fixture(name: &str, key_byte: u8, answers: Vec<String>, flag: bool) -> 
 
 /// A fixture whose upstream is already listening on `port`.
 async fn fixture_at(name: &str, key_byte: u8, port: u16, flag: bool) -> Fixture {
-    let (root, db, keys, router) = setup_outbound_db_router(
+    let (root, db, keys, clock, router) = setup_outbound_db_router_with_session(
         name,
         key_byte,
         1_765_325_000,
+        // Longer than an approval, so a test can let one expire inside the session.
+        900,
         "127.0.0.1:4316",
         vec![localhost_entry("rl.example")],
         vec![port],
@@ -99,11 +113,12 @@ async fn fixture_at(name: &str, key_byte: u8, port: u16, flag: bool) -> Fixture 
         db,
         router,
         hits: Arc::default(),
+        clock,
         server: tokio::spawn(async {}),
     }
 }
 
-async fn finish(f: Fixture) {
+pub(super) async fn finish(f: Fixture) {
     f.server.abort();
     f.db.close().await;
     let _ = std::fs::remove_dir_all(f.root);
@@ -123,7 +138,7 @@ fn sse_wire(blocks: &[String]) -> String {
     )
 }
 
-fn text_wire(parts: &[&str]) -> String {
+pub(super) fn text_wire(parts: &[&str]) -> String {
     let mut blocks: Vec<String> = parts
         .iter()
         .map(|part| sse_block(json!({"content": part}), Value::Null))
@@ -183,7 +198,7 @@ async fn chat_response(f: &Fixture, attach: Value, stream: bool) -> Response {
         .unwrap()
 }
 
-fn hits(f: &Fixture) -> Vec<String> {
+pub(super) fn hits(f: &Fixture) -> Vec<String> {
     f.hits.lock().unwrap().clone()
 }
 
@@ -499,7 +514,7 @@ async fn send_approval(
 }
 
 /// Runs the first pass on `cookie` and returns the approval frame.
-async fn pause(f: &Fixture, cookie: &str) -> Value {
+pub(super) async fn pause(f: &Fixture, cookie: &str) -> Value {
     let csrf = csrf_for(&f.router, cookie).await;
     let body = json!({"model": "openai/m", "stream": true, "attachUsage": true,
         "messages": [{"role": "user", "content": "why did it fail?"}]});
@@ -526,7 +541,7 @@ async fn pause(f: &Fixture, cookie: &str) -> Value {
 }
 
 /// The first upstream answer asks for the error body, the second is the reply.
-async fn approval_fixture(name: &str, key_byte: u8, flag: bool) -> (Fixture, String) {
+pub(super) async fn approval_fixture(name: &str, key_byte: u8, flag: bool) -> (Fixture, String) {
     let expected_ref = crate::features::usage::chat_tool::AliasMap::new(&[key_byte; 32])
         .request_ref("raw-detail-id-1")
         .unwrap();
