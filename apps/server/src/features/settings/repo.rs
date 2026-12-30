@@ -11,6 +11,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
+use crate::features::privacy::policy::SETTINGS_KEY;
 use crate::features::providers::env_vars::rotate_env_vars;
 use crate::shared::{
     db_core::{Database, DbError, NEXT_STAGING_ID, SCHEMA_VERSION, sidecar_path},
@@ -39,6 +40,29 @@ impl Database {
         tx.commit().await?;
         self.enforce_sidecar_modes()?;
         Ok(projected)
+    }
+
+    /// Replaces `privacyFirewall` with what `next` makes of the stored value, with the same
+    /// checks as a PATCH. The read and the write share one write transaction, so no other
+    /// save can land between them. Nothing is written when `next` returns `Err`.
+    pub(crate) async fn replace_privacy_firewall<T, E>(
+        &self,
+        next: impl FnOnce(Option<&Value>) -> Result<(Value, T), E>,
+    ) -> Result<Result<T, E>, DbError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let raw: Option<String> = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
+            .fetch_optional(&mut *tx)
+            .await?;
+        let current = parse_settings_map(raw.as_deref())?;
+        let (value, extra) = match next(current.get(SETTINGS_KEY)) {
+            Ok(accepted) => accepted,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let patch = Map::from_iter([(SETTINGS_KEY.to_owned(), value)]);
+        patch_settings_in(&mut tx, &patch).await?;
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(Ok(extra))
     }
 
     pub async fn set_mitm_sudo_encrypted_for_test(&self, ciphertext: &str) -> Result<(), DbError> {

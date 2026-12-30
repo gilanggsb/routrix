@@ -1,6 +1,7 @@
 mod cache;
 pub(crate) mod catalog;
 pub(crate) mod chat_tool;
+pub(crate) mod chat_update;
 pub mod custom_rules;
 mod dedupe;
 pub(crate) mod detector;
@@ -41,6 +42,8 @@ mod bench_tests;
 mod cache_tests;
 #[cfg(test)]
 mod chat_tool_tests;
+#[cfg(test)]
+mod chat_update_tests;
 #[cfg(test)]
 mod custom_rules_tests;
 #[cfg(test)]

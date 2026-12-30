@@ -118,7 +118,10 @@ async fn privacy_tools_are_offered_and_run() {
     assert!(text.contains("It is off."));
     let sent = hits(&f);
     assert_eq!(sent.len(), 2);
-    assert_eq!(offered(&sent[0]), ["privacy_guide", "privacy_settings"]);
+    assert_eq!(
+        offered(&sent[0]),
+        ["privacy_guide", "privacy_settings", "privacy_update"]
+    );
     assert!(sent[1].contains("customRulesCount"), "{}", sent[1]);
     assert!(!sent[0].contains("attachPrivacy"));
     finish(f).await;

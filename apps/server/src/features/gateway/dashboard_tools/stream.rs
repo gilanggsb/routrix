@@ -17,7 +17,7 @@ use super::{
 };
 
 const DONE_FRAME: &str = "data: [DONE]\n\n";
-const ROUND_TOO_LARGE: &str = "The usage tool round was too large.";
+const ROUND_TOO_LARGE: &str = "The tool round was too large.";
 
 struct ClientGone;
 

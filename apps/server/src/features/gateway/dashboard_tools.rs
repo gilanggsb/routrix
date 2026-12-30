@@ -4,12 +4,15 @@
 //! tool results like any other message. The caller's `stream` flag picks the mode of
 //! every upstream round: streaming clients are served by [`stream`].
 
+mod buffered;
+mod privacy_approval;
 mod stream;
+mod usage_approval;
 
 use std::sync::Arc;
 
 use axum::{
-    body::{Body, Bytes, to_bytes},
+    body::{Body, Bytes},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -20,13 +23,13 @@ use tokio_stream::StreamExt;
 use crate::{
     db::{ApiKeyAccessRecord, Database},
     features::{
-        privacy::chat_tool::{privacy_tool_definitions, run_privacy_tool},
+        privacy::{
+            chat_tool::{privacy_tool_definitions, run_privacy_tool},
+            chat_update::UPDATE_TOOL,
+        },
         usage::{
-            chat_approval::{ApprovalSigner, ApprovalToken},
-            chat_tool::{
-                AliasMap, ERROR_DETAIL_TOOL, ErrorDetail, find_error_detail, request_ref_arg,
-                run_usage_tool, usage_tool_definitions,
-            },
+            chat_approval::ApprovalSigner,
+            chat_tool::{AliasMap, ERROR_DETAIL_TOOL, run_usage_tool, usage_tool_definitions},
         },
     },
     keys::ExternalKeyProvider,
@@ -34,16 +37,16 @@ use crate::{
     shared::http::{ProductionState, monitoring::IngressMetadata},
 };
 
-use super::{executor::execute_gateway_chat, executor_io::remask_preview, translate::FormatLabel};
+use super::{executor::execute_gateway_chat, translate::FormatLabel};
 
 /// Tool rounds per turn. After this many, the model must answer without tools.
 pub(crate) const MAX_TOOL_ROUNDS: usize = 4;
 const MAX_ROUND_BYTES: usize = 4 * 1024 * 1024;
 const TOOLS_UNSUPPORTED_NOTICE: &str =
-    "This model or provider does not accept tools, so the usage tool was skipped.";
+    "This model or provider does not accept tools, so the tools were skipped.";
 const FORCED_FINAL_PROMPT: &str =
     "Tool limit reached. Do not call more tools. Answer now with the data you already have.";
-const ROUND_LIMIT_NOTICE: &str = "Usage tool round limit reached. The answer may be incomplete.";
+const ROUND_LIMIT_NOTICE: &str = "Tool round limit reached. The answer may be incomplete.";
 const APPROVAL_REJECTED: &str = "The approval is invalid or expired. Ask again.";
 const RESUMED_CALL_ID: &str = "call_routrix_approval";
 
@@ -52,6 +55,12 @@ const RESUMED_CALL_ID: &str = "call_routrix_approval";
 pub(super) struct ApprovalAnswer {
     token: String,
     allow: bool,
+}
+
+/// An answer, by the kind of frame it answers.
+pub(super) enum Answer {
+    ErrorBody(ApprovalAnswer),
+    Privacy(ApprovalAnswer),
 }
 
 /// The tool sets one turn may offer and run.
@@ -152,23 +161,6 @@ fn rejects_tools(status: StatusCode) -> bool {
     )
 }
 
-/// The answer for a non-streaming client: the upstream JSON, plus the alias table.
-fn final_json(
-    mut last: Value,
-    aliases: &AliasMap,
-    notices: &[&str],
-    approval: Option<Value>,
-) -> Response {
-    let entries = aliases.entries();
-    if !entries.is_empty() || !notices.is_empty() || approval.is_some() {
-        last["routrix"] = json!({ "aliases": entries, "notices": notices });
-    }
-    if let Some(approval) = approval {
-        last["routrix"]["approval"] = approval;
-    }
-    (StatusCode::OK, axum::Json(last)).into_response()
-}
-
 /// The content and status of a finished tool call.
 fn tool_result(result: Result<Value, impl ToString>) -> (String, &'static str) {
     match result {
@@ -183,7 +175,10 @@ struct Turn {
     messages: Vec<Value>,
     aliases: AliasMap,
     access: ToolAccess,
+    /// Signs error body approvals: usage access only.
     signer: Option<ApprovalSigner>,
+    /// Signs privacy changes: privacy access only.
+    privacy_signer: Option<ApprovalSigner>,
     /// The request the user already answered for, with the tool result of that answer.
     answered: Option<(String, String)>,
 }
@@ -210,10 +205,12 @@ impl Turn {
         let args = call["function"]["arguments"].as_str().unwrap_or("{}");
         // A model can name a tool it was not offered, so access is checked again here.
         let (content, status) = if is_privacy_tool(name) {
-            if self.access.privacy {
-                tool_result(run_privacy_tool(db, name, args).await)
-            } else {
+            if !self.access.privacy {
                 tool_result(Err("unknown tool"))
+            } else if name == UPDATE_TOOL {
+                (self.update_refusal(db, args).await, "error")
+            } else {
+                tool_result(run_privacy_tool(db, name, args).await)
             }
         } else if !self.access.usage {
             tool_result(Err("unknown tool"))
@@ -227,89 +224,31 @@ impl Turn {
         status
     }
 
-    /// An error detail call that did not pause the turn: answered before, or unknown.
-    fn error_detail_result(&self, args: &str) -> (String, &'static str) {
-        match &self.answered {
-            Some((answered, content)) if request_ref_arg(args).as_ref() == Some(answered) => {
-                (content.clone(), "done")
-            }
-            _ => {
-                let error = "no stored error body for this requestRef";
-                (json!({ "error": error }).to_string(), "error")
-            }
-        }
-    }
-
-    /// The approval frame, when this round asks for an error body that the user has not
-    /// answered for. The turn then ends here.
+    /// The approval frame, when this round needs the user's answer. The turn then ends here.
     async fn approval_request(&self, chat: &DashboardChat, calls: &[Value]) -> Option<Value> {
-        let signer = self.signer.as_ref()?;
-        let answered = self.answered.as_ref().map(|(request_ref, _)| request_ref);
-        for call in calls {
-            if call["function"]["name"] != ERROR_DETAIL_TOOL {
-                continue;
-            }
-            let args = call["function"]["arguments"].as_str().unwrap_or("{}");
-            let Some(request_ref) = request_ref_arg(args).filter(|r| Some(r) != answered) else {
-                continue;
-            };
-            let Ok(Some(detail)) = find_error_detail(&chat.db, &self.aliases, &request_ref).await
-            else {
-                continue;
-            };
-            let token = signer.issue(&request_ref, &detail.id, chat.state.clock.now())?;
-            return Some(
-                json!({"type": "approval", "requestRef": request_ref, "token": token,
-                "provider": detail.provider, "status": detail.status}),
-            );
+        match self.error_approval(chat, calls).await {
+            Some(frame) => Some(frame),
+            None => self.privacy_proposal(chat, calls).await,
         }
-        None
     }
 
-    /// Checks the answer and adds the paused call with its result to the conversation.
-    /// `None` rejects the answer.
-    async fn resume(&mut self, chat: &DashboardChat, answer: &ApprovalAnswer) -> Option<()> {
-        let token = ApprovalToken::parse(&answer.token)?;
-        let request_ref = token.request_ref.to_owned();
-        let detail = find_error_detail(&chat.db, &self.aliases, &request_ref)
-            .await
-            .ok()??;
-        let used = &chat.state.used_approvals;
-        let now = chat.state.clock.now();
-        if !self.signer.as_ref()?.redeem(&token, &detail.id, now, used) {
-            return None;
-        }
-        let content = if answer.allow {
-            error_body_result(chat, &request_ref, detail).await
-        } else {
-            json!({"requestRef": request_ref, "denied": true,
-                "message": "The user denied access to the error body."})
-        }
-        .to_string();
-        let arguments = json!({ "requestRef": request_ref }).to_string();
+    /// Adds an approved or refused call, with its result, to the conversation.
+    fn push_resumed(&mut self, name: &str, arguments: String, content: String) {
         self.messages
             .push(json!({"role": "assistant", "content": null, "tool_calls": [
             {"id": RESUMED_CALL_ID, "type": "function",
-             "function": {"name": ERROR_DETAIL_TOOL, "arguments": arguments}}]}));
+             "function": {"name": name, "arguments": arguments}}]}));
         self.messages
             .push(json!({"role": "tool", "tool_call_id": RESUMED_CALL_ID, "content": content}));
-        self.answered = Some((request_ref, content));
-        Some(())
     }
-}
 
-/// The stored preview, masked again. Without the privacy rules nothing is shown.
-async fn error_body_result(chat: &DashboardChat, request_ref: &str, detail: ErrorDetail) -> Value {
-    let (Ok(privacy), Ok(known)) = (
-        chat.state.privacy_active().await,
-        chat.state.known_credentials().await,
-    ) else {
-        return json!({"error": "the error body is unavailable"});
-    };
-    let mut body = detail.body;
-    remask_preview(&mut body, &privacy.rules, &known);
-    json!({"requestRef": request_ref, "provider": detail.provider,
-        "status": detail.status, "errorBody": body})
+    /// Adds the answered call to the conversation. `None` rejects the answer.
+    async fn resume(&mut self, chat: &DashboardChat, answer: &Answer) -> Option<()> {
+        match answer {
+            Answer::ErrorBody(answer) => self.resume_error(chat, answer).await,
+            Answer::Privacy(answer) => self.resume_privacy(chat, answer).await,
+        }
+    }
 }
 
 /// Runs the tool loop. `body` is the dashboard request with `attachUsage` and
@@ -317,28 +256,29 @@ async fn error_body_result(chat: &DashboardChat, request_ref: &str, detail: Erro
 pub(super) async fn run_tool_loop(
     chat: DashboardChat,
     body: Value,
-    answer: Option<ApprovalAnswer>,
+    answer: Option<Answer>,
     access: ToolAccess,
 ) -> Response {
     let Some(messages) = body.get("messages").and_then(Value::as_array).cloned() else {
         return chat.call(body).await;
     };
     // Without a key the map stays empty-keyed and the tools fail closed.
-    let (aliases, signer) = match chat.keys.active_key() {
-        Ok(key) => (
-            AliasMap::new(key.bytes()),
-            ApprovalSigner::new(key.bytes(), &chat.session),
-        ),
-        Err(_) => (AliasMap::new(&[]), None),
+    let key = chat.keys.active_key().ok();
+    let aliases = AliasMap::new(key.as_ref().map_or(&[][..], |key| key.bytes()));
+    let signer_if = |allowed: bool| {
+        key.as_ref()
+            .filter(|_| allowed)
+            .and_then(|key| ApprovalSigner::new(key.bytes(), &chat.session))
     };
     let wants_stream = body.get("stream").and_then(Value::as_bool) == Some(true);
+    let (signer, privacy_signer) = (signer_if(access.usage), signer_if(access.privacy));
     let mut turn = Turn {
         body,
         messages,
         aliases,
         access,
-        // Error body approvals belong to usage access.
-        signer: signer.filter(|_| access.usage),
+        signer,
+        privacy_signer,
         answered: None,
     };
     if let Some(answer) = answer
@@ -350,51 +290,7 @@ pub(super) async fn run_tool_loop(
     if wants_stream {
         stream::run(chat, turn).await
     } else {
-        run_buffered(&chat, turn).await
-    }
-}
-
-async fn run_buffered(chat: &DashboardChat, mut turn: Turn) -> Response {
-    let mut notices: Vec<&str> = Vec::new();
-    let mut round = 0usize;
-    loop {
-        let forced_final = round >= MAX_TOOL_ROUNDS;
-        let response = chat.call(turn.request(forced_final, false)).await;
-        let status = response.status();
-        if !status.is_success() {
-            if round == 0 && rejects_tools(status) {
-                return plain_fallback(chat, turn.body, false).await;
-            }
-            return response;
-        }
-        let Ok(bytes) = to_bytes(response.into_body(), MAX_ROUND_BYTES).await else {
-            return StatusCode::BAD_GATEWAY.into_response();
-        };
-        let Ok(mut reply) = serde_json::from_slice::<Value>(&bytes) else {
-            return StatusCode::BAD_GATEWAY.into_response();
-        };
-        let message = reply["choices"][0]["message"].clone();
-        let calls = message
-            .get("tool_calls")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if calls.is_empty() || forced_final {
-            if forced_final && !calls.is_empty() {
-                notices.push(ROUND_LIMIT_NOTICE);
-            }
-            return final_json(reply, &turn.aliases, &notices, None);
-        }
-        if let Some(approval) = turn.approval_request(chat, &calls).await {
-            reply["choices"][0] = json!({"index": 0, "finish_reason": "stop",
-                "message": {"role": "assistant", "content": ""}});
-            return final_json(reply, &turn.aliases, &notices, Some(approval));
-        }
-        turn.messages.push(message);
-        for call in &calls {
-            turn.run_call(&chat.db, call).await;
-        }
-        round += 1;
+        buffered::run(&chat, turn).await
     }
 }
 

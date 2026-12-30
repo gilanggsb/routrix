@@ -59,6 +59,10 @@ pub(super) fn temp_test_dir(prefix: &str) -> PathBuf {
 }
 
 pub(super) fn auth_config(mode: CookieTransport) -> AuthConfig {
+    auth_config_with_lifetime(mode, MIN_SESSION_LIFETIME_SECS)
+}
+
+fn auth_config_with_lifetime(mode: CookieTransport, session_secs: u64) -> AuthConfig {
     let path = temp_test_dir("api-auth");
     let origin = match mode {
         CookieTransport::LoopbackHttp => ORIGIN_VALUE,
@@ -71,7 +75,7 @@ pub(super) fn auth_config(mode: CookieTransport) -> AuthConfig {
         mode,
         origin,
         MIN_PBKDF2_ITERATIONS,
-        MIN_SESSION_LIFETIME_SECS,
+        session_secs,
         &SystemRandom::new(),
     )
     .unwrap();
@@ -280,6 +284,14 @@ pub(super) async fn setup_outbound_db_router_with_config(
     (root, db, keys, router)
 }
 
+type ClockRouter = (
+    PathBuf,
+    Arc<Database>,
+    Arc<dyn ExternalKeyProvider>,
+    Arc<ManualClock>,
+    Router,
+);
+
 pub(super) async fn setup_outbound_db_router_with_clock(
     dir_prefix: &str,
     key_byte: u8,
@@ -287,13 +299,30 @@ pub(super) async fn setup_outbound_db_router_with_clock(
     peer: &str,
     hosts: Vec<(&str, IpAddr)>,
     ports: Vec<u16>,
-) -> (
-    PathBuf,
-    Arc<Database>,
-    Arc<dyn ExternalKeyProvider>,
-    Arc<ManualClock>,
-    Router,
-) {
+) -> ClockRouter {
+    let session_secs = MIN_SESSION_LIFETIME_SECS;
+    setup_outbound_db_router_with_session(
+        dir_prefix,
+        key_byte,
+        clock_secs,
+        session_secs,
+        peer,
+        hosts,
+        ports,
+    )
+    .await
+}
+
+/// Like `setup_outbound_db_router_with_clock`, with sessions that live `session_secs`.
+pub(super) async fn setup_outbound_db_router_with_session(
+    dir_prefix: &str,
+    key_byte: u8,
+    clock_secs: u64,
+    session_secs: u64,
+    peer: &str,
+    hosts: Vec<(&str, IpAddr)>,
+    ports: Vec<u16>,
+) -> ClockRouter {
     let root = temp_test_dir(dir_prefix);
     let db = Arc::new(Database::open(&root).await.unwrap());
     let keys: Arc<dyn ExternalKeyProvider> =
@@ -312,7 +341,10 @@ pub(super) async fn setup_outbound_db_router_with_clock(
     ));
     let clock = Arc::new(ManualClock::new(clock_secs));
     let router = production_router_with_outbound(
-        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Some(auth_config_with_lifetime(
+            CookieTransport::LoopbackHttp,
+            session_secs,
+        )),
         Some(db.clone()),
         Some(keys.clone()),
         outbound,

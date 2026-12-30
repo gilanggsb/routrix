@@ -1,11 +1,15 @@
-//! Read-only privacy tools for the dashboard chat. Output never carries the text of a
-//! custom rule, an allowlist entry or a rule id from the settings, only counts.
+//! Privacy tools for the dashboard chat. The read tools run here. Output never carries the
+//! text of a custom rule, an allowlist entry or a rule id from the settings, only counts.
+//! `privacy_update` is only defined here: see `chat_update`.
 
 use std::fmt;
 
 use serde_json::{Map, Value, json};
 
-use super::policy::{Action, PrivacyPolicy};
+use super::{
+    chat_update::UPDATE_TOOL,
+    policy::{Action, PrivacyPolicy},
+};
 use crate::{features::usage::chat_tool::ToolDef, shared::db_core::Database};
 
 const GUIDE: &str = include_str!("chat_guide.md");
@@ -55,7 +59,22 @@ pub(crate) fn privacy_tool_definitions() -> Vec<ToolDef> {
             description: "The current privacy firewall settings. Custom rules, allowed values and rule overrides are counts only.",
             parameters: json!({"type": "object", "properties": {}}),
         },
+        update_definition(),
     ]
+}
+
+fn update_definition() -> ToolDef {
+    let action = json!({"type": "string", "enum": ["log_only", "redact", "block"]});
+    ToolDef {
+        name: UPDATE_TOOL,
+        description: "Proposes a change to the privacy settings. Nothing is saved until the user allows it. Category ids: email, phone, nik, card, ip, person, address, credential, secret. A mode change does not change a category that has its own action, so set those in categories too. Make one call with all the changes.",
+        parameters: json!({"type": "object", "properties": {
+            "mode": action,
+            "categories": {"type": "object", "additionalProperties": {
+                "type": "object", "properties": {"action": action}, "required": ["action"]}},
+            "onGuardFailure": {"type": "string", "enum": ["fail_closed", "fail_open"]}
+        }}),
+    }
 }
 
 fn topic_arg(args_json: &str) -> Result<Option<String>, PrivacyToolError> {

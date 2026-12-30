@@ -79,7 +79,7 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
   Both on → the tools are offered. Usage + privacy together work. Status frame
   has `source: "privacy"`. The existing usage tests still pass.
 
-### [ ] T3: Server privacy_update + guardrails
+### [x] T3: Server privacy_update + guardrails
 - CODER: native
 - Files: `features/privacy/chat_update.rs` (+ tests), `chat_approval.rs`
   (privacy token), `dashboard_tools.rs` (+ `stream.rs`) for the proposal frame and

@@ -1,5 +1,6 @@
-//! Approval for showing the stored error body of one request to the model. The server keeps
-//! no paused conversation: the token proves that the server asked, and for which request.
+//! Approvals the dashboard chat asks the user for: showing the stored error body of one
+//! request to the model, and saving a privacy change. The server keeps no paused
+//! conversation: the token proves that the server asked, and for what.
 
 use std::{collections::HashMap, sync::Mutex};
 
@@ -7,11 +8,14 @@ use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
 };
+use serde_json::{Value, json};
 
 /// How long the user has to answer.
 pub(crate) const APPROVAL_TTL_SECS: u64 = 300;
 const KEY_LABEL: &[u8] = b"routrix/chat-usage-approval/v1";
 const NONCE_LEN: usize = 16;
+/// Keeps a privacy token from ever passing as an error body token.
+const PRIVACY_DOMAIN: &[u8] = b"privacy";
 
 /// Nonces of answered approvals, kept until their token expires.
 #[derive(Default)]
@@ -49,6 +53,34 @@ impl<'a> ApprovalToken<'a> {
     }
 }
 
+/// A privacy token this server signed.
+pub(crate) enum PrivacyGrant {
+    /// Not answered before. `patch` may be applied to the settings `base_hash` names.
+    Live {
+        patch: Value,
+        base_hash: String,
+    },
+    Expired {
+        patch: Value,
+    },
+}
+
+/// Every field has its length in front, so no two inputs give the same message.
+fn framed(fields: &[&[u8]]) -> Vec<u8> {
+    let mut message = Vec::new();
+    for field in fields {
+        message.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        message.extend_from_slice(field);
+    }
+    message
+}
+
+fn new_nonce() -> Option<String> {
+    let mut random = [0u8; NONCE_LEN];
+    SystemRandom::new().fill(&mut random).ok()?;
+    Some(to_hex(&random))
+}
+
 /// Signs and checks approval tokens for one session.
 pub(crate) struct ApprovalSigner {
     key: hmac::Key,
@@ -69,29 +101,20 @@ impl ApprovalSigner {
         })
     }
 
-    /// Every field has its length in front, so no two inputs give the same message.
     fn message(&self, request_ref: &str, id: &str, expires: u64, nonce: &str) -> Vec<u8> {
         let expires = expires.to_string();
-        let fields = [
+        framed(&[
             request_ref.as_bytes(),
             id.as_bytes(),
             &self.session,
             expires.as_bytes(),
             nonce.as_bytes(),
-        ];
-        let mut message = Vec::new();
-        for field in fields {
-            message.extend_from_slice(&(field.len() as u64).to_be_bytes());
-            message.extend_from_slice(field);
-        }
-        message
+        ])
     }
 
     /// A token for `id`. It names the request by `request_ref` only.
     pub(crate) fn issue(&self, request_ref: &str, id: &str, now: u64) -> Option<String> {
-        let mut random = [0u8; NONCE_LEN];
-        SystemRandom::new().fill(&mut random).ok()?;
-        let nonce = to_hex(&random);
+        let nonce = new_nonce()?;
         let expires = now.checked_add(APPROVAL_TTL_SECS)?;
         let tag = hmac::sign(&self.key, &self.message(request_ref, id, expires, &nonce));
         Some(format!(
@@ -112,6 +135,47 @@ impl ApprovalSigner {
         hmac::verify(&self.key, &message, &token.tag).is_ok()
             && token.expires > now
             && used.consume(token.nonce, token.expires, now)
+    }
+
+    /// A token that carries the exact patch the user is shown, so the client cannot
+    /// change it: `hex(JSON).hex(tag)`.
+    pub(crate) fn issue_privacy(&self, patch: &Value, base_hash: &str, now: u64) -> Option<String> {
+        let expires = now.checked_add(APPROVAL_TTL_SECS)?;
+        let payload = json!({"patch": patch, "baseHash": base_hash,
+            "expires": expires, "nonce": new_nonce()?})
+        .to_string();
+        let message = framed(&[PRIVACY_DOMAIN, &self.session, payload.as_bytes()]);
+        let tag = hmac::sign(&self.key, &message);
+        Some(format!(
+            "{}.{}",
+            to_hex(payload.as_bytes()),
+            to_hex(tag.as_ref())
+        ))
+    }
+
+    /// `None` for a token this signer did not make, or one answered before. A live token
+    /// is spent by this call, whatever the user's answer is.
+    pub(crate) fn redeem_privacy(
+        &self,
+        token: &str,
+        now: u64,
+        used: &UsedApprovals,
+    ) -> Option<PrivacyGrant> {
+        let (payload, tag) = token.split_once('.')?;
+        let payload = from_hex(payload)?;
+        let message = framed(&[PRIVACY_DOMAIN, &self.session, &payload]);
+        hmac::verify(&self.key, &message, &from_hex(tag)?).ok()?;
+        let mut signed: Value = serde_json::from_slice(&payload).ok()?;
+        let patch = signed["patch"].take();
+        let expires = signed["expires"].as_u64()?;
+        if expires <= now {
+            return Some(PrivacyGrant::Expired { patch });
+        }
+        if !used.consume(signed["nonce"].as_str()?, expires, now) {
+            return None;
+        }
+        let base_hash = signed["baseHash"].as_str()?.to_owned();
+        Some(PrivacyGrant::Live { patch, base_hash })
     }
 }
 
@@ -169,6 +233,51 @@ mod tests {
         let next = signer.issue("req_abc", "id-1", late).unwrap();
         assert!(redeem(&signer, &next, "id-1", late, &used));
         assert_eq!(used.0.lock().unwrap().len(), 1);
+    }
+
+    /// The patch of a live grant.
+    fn redeem_privacy(
+        signer: &ApprovalSigner,
+        token: &str,
+        now: u64,
+        used: &UsedApprovals,
+    ) -> Option<Value> {
+        match signer.redeem_privacy(token, now, used)? {
+            PrivacyGrant::Live { patch, base_hash } => {
+                assert_eq!(base_hash, "base");
+                Some(patch)
+            }
+            PrivacyGrant::Expired { .. } => None,
+        }
+    }
+
+    #[test]
+    fn privacy_token_is_bound_and_single_use() {
+        let (signer_a, used) = (signer(b"s1"), UsedApprovals::default());
+        let patch = json!({"mode": "redact"});
+        let token = signer_a.issue_privacy(&patch, "base", NOW).unwrap();
+        // Still valid JSON, so only the signature can refuse it.
+        let edited = token.replacen(&to_hex(br#""redact""#), &to_hex(br#""block" "#), 1);
+        assert_ne!(edited, token);
+        assert!(signer_a.redeem_privacy(&edited, NOW, &used).is_none());
+        assert!(signer(b"s2").redeem_privacy(&token, NOW, &used).is_none());
+        assert!(signer_a.redeem_privacy("junk", NOW, &used).is_none());
+        assert_eq!(redeem_privacy(&signer_a, &token, NOW, &used), Some(patch));
+        assert!(signer_a.redeem_privacy(&token, NOW + 1, &used).is_none());
+    }
+
+    #[test]
+    fn privacy_token_expires() {
+        let (signer, used) = (signer(b"s1"), UsedApprovals::default());
+        let token = signer
+            .issue_privacy(&json!({"mode": "block"}), "base", NOW)
+            .unwrap();
+        let late = NOW + APPROVAL_TTL_SECS;
+        assert!(matches!(
+            signer.redeem_privacy(&token, late, &used),
+            Some(PrivacyGrant::Expired { .. })
+        ));
+        assert!(redeem_privacy(&signer, &token, late - 1, &used).is_some());
     }
 
     #[test]

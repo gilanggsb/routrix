@@ -16,11 +16,12 @@ use tower::ServiceExt;
 use crate::{
     db::{Database, ProviderConnectionInput},
     routes,
+    shared::http::ManualClock,
 };
 
 use super::helpers::{
     PASSWORD, authed_request, cookie_from, csrf_for, localhost_entry, login,
-    setup_outbound_db_router, spawn_http_script_server,
+    setup_outbound_db_router_with_session, spawn_http_script_server,
 };
 
 pub(super) struct Fixture {
@@ -28,6 +29,7 @@ pub(super) struct Fixture {
     pub(super) db: Arc<Database>,
     pub(super) router: Router,
     pub(super) hits: Arc<Mutex<Vec<String>>>,
+    pub(super) clock: Arc<ManualClock>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -39,11 +41,21 @@ fn wire(status: &str, content_type: &str, payload: &str) -> String {
 }
 
 pub(super) fn tool_call_wire(name: &str, args: &str) -> String {
+    tool_calls_wire(&[(name, args)])
+}
+
+/// One round that asks for several tools, as `(name, arguments)`.
+pub(super) fn tool_calls_wire(calls: &[(&str, &str)]) -> String {
+    let calls: Vec<Value> = (1..)
+        .zip(calls)
+        .map(|(n, (name, args))| {
+            json!({"id": format!("call_{n}"), "type": "function",
+                "function": {"name": name, "arguments": args}})
+        })
+        .collect();
     let payload = json!({"id": "u1", "object": "chat.completion", "model": "m",
         "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
-            "role": "assistant", "content": "partial", "tool_calls": [
-                {"id": "call_1", "type": "function", "function": {"name": name, "arguments": args}}
-            ]}}],
+            "role": "assistant", "content": "partial", "tool_calls": calls}}],
         "usage": {"prompt_tokens": 5, "completion_tokens": 2}});
     wire("200 OK", "application/json", &payload.to_string())
 }
@@ -64,10 +76,12 @@ pub(super) async fn fixture(name: &str, key_byte: u8, answers: Vec<String>, flag
 
 /// A fixture whose upstream is already listening on `port`.
 async fn fixture_at(name: &str, key_byte: u8, port: u16, flag: bool) -> Fixture {
-    let (root, db, keys, router) = setup_outbound_db_router(
+    let (root, db, keys, clock, router) = setup_outbound_db_router_with_session(
         name,
         key_byte,
         1_765_325_000,
+        // Longer than an approval, so a test can let one expire inside the session.
+        900,
         "127.0.0.1:4316",
         vec![localhost_entry("rl.example")],
         vec![port],
@@ -99,6 +113,7 @@ async fn fixture_at(name: &str, key_byte: u8, port: u16, flag: bool) -> Fixture 
         db,
         router,
         hits: Arc::default(),
+        clock,
         server: tokio::spawn(async {}),
     }
 }

@@ -43,12 +43,15 @@ async fn chat_privacy_access_defaults_off_and_validates() {
 }
 
 #[test]
-fn definitions_list_the_two_read_tools() {
+fn definitions_list_the_privacy_tools() {
     let names: Vec<_> = privacy_tool_definitions()
         .iter()
         .map(|tool| tool.name)
         .collect();
-    assert_eq!(names, ["privacy_guide", "privacy_settings"]);
+    assert_eq!(
+        names,
+        ["privacy_guide", "privacy_settings", "privacy_update"]
+    );
 }
 
 #[tokio::test]
