@@ -14,7 +14,7 @@ use crate::{
         keys::limiter::{Limiter, MemoryLimiter},
         monitoring::{HealthProbe, persistence::PersistenceCoordinator},
         privacy::ner::NerManager,
-        system::UpdateChecker,
+        system::{UpdateChecker, Updater},
         usage::PricingSyncCoordinator,
         usage::chat_approval::UsedApprovals,
     },
@@ -100,6 +100,8 @@ pub(crate) struct ProductionState {
     pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
     /// Latest release lookup behind the Settings "Updates" card.
     pub(crate) update_check: Arc<UpdateChecker>,
+    /// The host update helper behind "Update now".
+    pub(crate) updater: Arc<Updater>,
     /// Opt-in: take the client IP from `CF-Connecting-IP` when the TCP peer is loopback.
     pub(crate) trust_cf_connecting_ip: bool,
     /// Reverse proxies whose `X-Forwarded-For` names the client.
@@ -144,6 +146,12 @@ impl ProductionState {
     #[cfg(test)]
     pub(crate) fn with_release_url_for_test(mut self, url: String) -> Self {
         self.update_check = Arc::new(UpdateChecker::new(url));
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_updater_for_test(mut self, dir: Option<PathBuf>, release: bool) -> Self {
+        self.updater = Arc::new(Updater::new(dir, release));
         self
     }
 
@@ -474,6 +482,7 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         monitoring_persistence: None,
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
         update_check: Arc::default(),
+        updater: Arc::default(),
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),
         privacy_cache: Arc::new(PrivacyCache::default()),

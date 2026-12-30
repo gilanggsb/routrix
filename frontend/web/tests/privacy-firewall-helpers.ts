@@ -142,6 +142,7 @@ export async function mockApi(
       '/api/privacy/ner': options.nerStatus ?? DEFAULT_NER_STATUS,
       '/api/monitoring/history': MONITORING_HISTORY,
       '/api/system/version': { version: null, commit: null, channel: 'local' },
+      '/api/system/update': { available: false, requested: false, status: null },
       '/api/pricing/sync': PRICING_SYNC,
       '/api/pricing': { rates: {}, overrides: {} },
       '/api/providers': { connections: [] },

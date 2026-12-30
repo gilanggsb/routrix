@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { KeyRound, Power, Server } from '@lucide/svelte';
+  import { Power, Server } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import { restartServerAction, type RestartUiState } from '../logic/server-restart';
+  import PasswordField from './PasswordField.svelte';
 
   interface Props {
     ui: RestartUiState;
@@ -90,20 +91,7 @@
       </p>
     {/if}
 
-    <div class="rx-field">
-      <label for="restart-password">
-        <KeyRound size={13} class="inline-label-icon" />
-        <span>Dashboard Password</span>
-      </label>
-      <input
-        id="restart-password"
-        type="password"
-        autocomplete="current-password"
-        placeholder="Enter dashboard password"
-        bind:value={password}
-        disabled={exclusive}
-      />
-    </div>
+    <PasswordField id="restart-password" bind:value={password} disabled={exclusive} />
 
     <div class="rx-actions rx-modal-actions">
       <Button variant="secondary" disabled={ui.exclusive} onclick={closeDialog}>Cancel</Button>

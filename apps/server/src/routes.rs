@@ -21,6 +21,7 @@ pub const SETTINGS: &str = "/api/settings";
 pub const SETTINGS_DATABASE: &str = "/api/settings/database";
 pub const SYSTEM_RESTART: &str = "/api/system/restart";
 pub const SYSTEM_VERSION: &str = "/api/system/version";
+pub const SYSTEM_UPDATE: &str = "/api/system/update";
 pub const SYSTEM_UPDATE_CHECK: &str = "/api/system/update/check";
 
 pub const PRIVACY_SCAN: &str = "/api/privacy/scan";

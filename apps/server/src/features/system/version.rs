@@ -38,7 +38,7 @@ fn build_info(version: Option<&'static str>, commit: Option<&'static str>) -> Bu
     }
 }
 
-fn is_release_version(version: &str) -> bool {
+pub(super) fn is_release_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
     parts.len() == 3
         && parts

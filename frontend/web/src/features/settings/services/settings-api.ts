@@ -204,3 +204,39 @@ export async function fetchBuildInfo(): Promise<ApiCallResult<BuildInfo>> {
 export async function checkForUpdate(): Promise<ApiCallResult<UpdateCheck>> {
   return apiRequest<UpdateCheck>(API_ROUTES.systemUpdateCheck, { method: 'POST' });
 }
+
+export type UpdateStep = 'check' | 'verify' | 'download' | 'backup' | 'start' | 'rollback';
+
+/** What the update helper on the host last reported. */
+export interface HelperStatus {
+  state: 'idle' | 'running' | 'succeeded' | 'failed' | 'rolled_back';
+  step: UpdateStep | null;
+  from: string | null;
+  to: string | null;
+  message: string;
+  /** Server time in seconds. */
+  updatedAt: number;
+}
+
+export interface UpdaterInfo {
+  /** False on a local build and without the helper. */
+  available: boolean;
+  reason?: string;
+  requested: boolean;
+  status: HelperStatus | null;
+}
+
+export async function fetchUpdater(): Promise<ApiCallResult<UpdaterInfo>> {
+  return apiRequest<UpdaterInfo>(API_ROUTES.systemUpdate);
+}
+
+/** Ask the update helper to install the latest release. Needs the dashboard password. */
+export async function requestUpdate(
+  reauthPassword: string
+): Promise<ApiCallResult<{ requested?: boolean }>> {
+  return apiRequest<{ requested?: boolean }>(API_ROUTES.systemUpdate, {
+    method: 'POST',
+    extraHeaders: { [AUTH_HEADERS.reauthPassword]: reauthPassword },
+    allowReauthDenied: true
+  });
+}

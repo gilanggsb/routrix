@@ -7,6 +7,7 @@ import {
 } from '../logic/privacy-pure';
 import { isPrivacyWritePending, type PrivacyWriteResult } from '../logic/privacy-write-lock';
 import { createRestartUiState } from '../logic/server-restart';
+import { createApplyUiState } from '../logic/update-apply';
 import {
   DEFAULT_PRICING_SYNC_VALUES,
   exportDatabaseAction,
@@ -51,6 +52,7 @@ export class SettingsState {
   ui = $state(createActionState());
   backupUi = $state(createActionState());
   restartUi = $state(createRestartUiState());
+  applyUi = $state(createApplyUiState());
 
   /** Text for the page banner while a full-page action runs, or '' when none runs. */
   exclusiveLabel = $derived(
@@ -58,7 +60,9 @@ export class SettingsState {
       ? 'Restarting server…'
       : this.backupUi.exclusive
         ? 'Importing database…'
-        : ''
+        : this.applyUi.exclusive
+          ? 'Updating Routrix…'
+          : ''
   );
 
   loadSettings = async (): Promise<void> => {

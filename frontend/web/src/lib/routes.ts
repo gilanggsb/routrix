@@ -65,6 +65,7 @@ export const API_ROUTES = {
   settingsDatabase: '/api/settings/database',
   systemRestart: '/api/system/restart',
   systemVersion: '/api/system/version',
+  systemUpdate: '/api/system/update',
   systemUpdateCheck: '/api/system/update/check',
   privacyScan: '/api/privacy/scan',
   privacyFindings: '/api/privacy/findings',

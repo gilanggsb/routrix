@@ -67,7 +67,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: signature salah, downgrade, disk penuh, request ganda, jeda di bawah 10 menit, atau bundle revision beda -> berhenti sebelum app dimatikan.
 - Verify: `scripts/tests/update-helper.sh` dengan Docker dan cosign palsu -> semua skenario di atas dan rollback lulus.
 
-### [ ] T5. Update now
+### [x] T5. Update now
+- Loaded: `Read first` files were given to the task-runner; its log does not record which were opened
+- Belum terbukti: jalan dengan helper dan systemd sungguhan; dibuktikan di T6
 - CODER: native. Waits on: T2, T4. Read first: sama dengan T2
 - Files: `features/system/update_apply.rs` (new), `UpdateCard.svelte`, `settings-api.ts`, test server, unit, dan E2E
 - Interface: `POST /api/system/update` -> 202; 409 kalau masih berjalan; 501 kalau build lokal atau helper tidak ada. `GET /api/system/update` -> status helper.

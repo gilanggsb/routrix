@@ -106,6 +106,16 @@
   overflow-wrap: anywhere;
 }
 
+.settings-update-outcome {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.settings-update-outcome .rx-btn {
+  justify-self: start;
+}
+
 .settings-modal-form {
   display: grid;
   gap: 0.9rem;
