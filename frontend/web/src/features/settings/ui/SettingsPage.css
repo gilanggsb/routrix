@@ -146,6 +146,12 @@
   min-width: 0;
 }
 
+.settings-ctrl .rx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .settings-ctrl input,
 .settings-ctrl select {
   width: 14rem;
