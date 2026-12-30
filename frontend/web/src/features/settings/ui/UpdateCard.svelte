@@ -68,8 +68,8 @@
 
 <section class="settings-section" aria-labelledby="updates-heading">
   <h2 id="updates-heading" class="settings-kicker">
-    <span>In-App Updates</span>
-    <span class="settings-kicker-meta">{currentVersionLabel(ui.build)}</span>
+    <span>Updates</span>
+    <span class="settings-kicker-meta">Current version: {currentVersionLabel(ui.build)}</span>
   </h2>
 
   <UpdateOutcome outcome={apply.outcome} />

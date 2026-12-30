@@ -25,10 +25,10 @@ test('Privacy page tabs follow the URL hash and the nav links to the page', asyn
   expect(errors).toEqual([]);
 });
 
-test('Settings links to the Privacy page', async ({ page }) => {
+test('Settings sidebar links to the Privacy page', async ({ page }) => {
   await mockApi(page);
   await page.goto('/dashboard/settings');
-  await page.getByRole('link', { name: 'Open Privacy page' }).click();
+  await page.getByRole('navigation', { name: 'Dashboard navigation' }).getByRole('link', { name: 'Privacy' }).click();
   await expect(page).toHaveURL(/\/dashboard\/privacy$/);
   await expect(page.getByRole('tab', { name: 'Policy', exact: true })).toBeVisible();
 });

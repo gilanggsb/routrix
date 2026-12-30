@@ -27,7 +27,7 @@ test('a release build shows the new version, its notes and the manual command', 
     { version: '1.2.0', commit: 'abc1234', channel: 'release' },
     { json: { current: '1.2.0', latest: '1.3.0', updateAvailable: true, notesUrl: NOTES_URL } }
   );
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await expect(card(page).getByText('Current version: 1.2.0')).toBeVisible();
   expect(checks).toEqual([]);
 
@@ -49,7 +49,7 @@ test('a local build shows the latest release as information only', async ({ page
     { version: null, commit: '0123456789abcdef', channel: 'local' },
     { json: { current: null, latest: '1.3.0', updateAvailable: false, notesUrl: NOTES_URL } }
   );
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await expect(card(page).getByText('Current version: local build (0123456)')).toBeVisible();
   await card(page).getByRole('button', { name: 'Check for updates' }).click();
   await expect(card(page).getByRole('status')).toContainText('The latest release is 1.3.0.');
@@ -63,7 +63,7 @@ test('a failed check shows the reason and the button works again', async ({ page
     { version: '1.2.0', commit: 'abc1234', channel: 'release' },
     { status: 502, json: { error: 'Could not reach GitHub. Try again later.' } }
   );
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await card(page).getByRole('button', { name: 'Check for updates' }).click();
   await expect(card(page).getByRole('alert')).toHaveText('Could not reach GitHub. Try again later.');
   await expect(card(page).getByRole('button', { name: 'Check for updates' })).toBeEnabled();
