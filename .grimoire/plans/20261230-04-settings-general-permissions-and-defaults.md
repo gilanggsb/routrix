@@ -46,7 +46,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
   - Out-of-range (`<10` or `>300` handshake; `<15` or `>600` idle) or string/float input: returns `400 Bad Request`.
 - Verify: `cargo test --manifest-path Cargo.toml settings` -> all settings tests pass.
 
-### [ ] T3. Wire Gateway Routing Defaults into SettingsConfigCard and draft tracking
+### [x] T3. Wire Gateway Routing Defaults into SettingsConfigCard and draft tracking
+
+- Loaded: references/code-rules.md (earlier), references/ui-design.md (earlier), references/ui-design-rules.md (earlier); skills: grimoire
 
 - Waits on: T2
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md

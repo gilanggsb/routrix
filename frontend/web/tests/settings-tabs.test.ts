@@ -38,7 +38,11 @@ describe('settings-tabs', () => {
 
   it('tracks dirty state per tab and clears when draft matches saved', () => {
     const saved: SettingsDraftBundle = {
-      fallbackStrategy: 'fallback',
+      config: {
+        fallbackStrategy: 'fallback',
+        upstreamHandshakeTimeoutSecs: 60,
+        upstreamIdleTimeoutSecs: 120
+      },
       monitoring: { flushMinutes: 5, retentionHours: 24 },
       pricing: { pricingSyncEnabled: true, pricingSyncIntervalHours: 24 }
     };
@@ -49,7 +53,7 @@ describe('settings-tabs', () => {
     });
 
     const dirtyGeneral = structuredClone(saved);
-    dirtyGeneral.fallbackStrategy = 'round-robin';
+    dirtyGeneral.config.upstreamHandshakeTimeoutSecs = 120;
     assert.deepEqual(computeDirtyTabs(saved, dirtyGeneral), {
       general: true,
       data: false,

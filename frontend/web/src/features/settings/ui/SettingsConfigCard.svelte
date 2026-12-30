@@ -4,9 +4,12 @@
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
   import {
+    DEFAULT_SETTINGS_FORM_VALUES,
     extractSettingsFormValues,
     parseSettingsObject,
-    type SettingsFormValues
+    type SettingsFormValues,
+    type UpstreamHandshakeTimeoutSecs,
+    type UpstreamIdleTimeoutSecs
   } from '../logic/settings-pure';
 
   interface Props {
@@ -23,7 +26,7 @@
   let {
     requireLogin,
     mitmSudoConfigured,
-    draft = $bindable({ fallbackStrategy: 'fallback' }),
+    draft = $bindable({ ...DEFAULT_SETTINGS_FORM_VALUES }),
     settingsJsonText,
     ui,
     exclusive,
@@ -44,8 +47,13 @@
   function openJsonModal() {
     const parsed = parseSettingsObject(settingsJsonText);
     const merged = parsed.ok
-      ? { ...parsed.value, fallbackStrategy: draft.fallbackStrategy }
-      : { fallbackStrategy: draft.fallbackStrategy };
+      ? {
+          ...parsed.value,
+          fallbackStrategy: draft.fallbackStrategy,
+          upstreamHandshakeTimeoutSecs: draft.upstreamHandshakeTimeoutSecs,
+          upstreamIdleTimeoutSecs: draft.upstreamIdleTimeoutSecs
+        }
+      : { ...draft };
     draftJsonText = JSON.stringify(merged, null, 2);
     modalError = '';
     showJsonModal = true;
@@ -59,7 +67,7 @@
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    await onsave({ fallbackStrategy: draft.fallbackStrategy });
+    await onsave({ ...draft });
   }
 
   async function handleSaveModalJson(event: SubmitEvent) {
@@ -70,10 +78,19 @@
       modalError = parsed.error;
       return;
     }
-    const nextValues =
-      'fallbackStrategy' in parsed.value
-        ? extractSettingsFormValues(parsed.value)
-        : { fallbackStrategy: draft.fallbackStrategy };
+    const extracted = extractSettingsFormValues(parsed.value);
+    const nextValues: SettingsFormValues = {
+      fallbackStrategy:
+        'fallbackStrategy' in parsed.value ? extracted.fallbackStrategy : draft.fallbackStrategy,
+      upstreamHandshakeTimeoutSecs:
+        'upstreamHandshakeTimeoutSecs' in parsed.value
+          ? extracted.upstreamHandshakeTimeoutSecs
+          : draft.upstreamHandshakeTimeoutSecs,
+      upstreamIdleTimeoutSecs:
+        'upstreamIdleTimeoutSecs' in parsed.value
+          ? extracted.upstreamIdleTimeoutSecs
+          : draft.upstreamIdleTimeoutSecs
+    };
     const ok = await onsave(nextValues, draftJsonText);
     if (ok) {
       showJsonModal = false;
@@ -99,6 +116,58 @@
       >
         <option value="fallback">Fallback — try in order</option>
         <option value="round-robin">Round Robin — rotate</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label class="settings-row-label" for="settings-handshake-timeout">
+        Upstream handshake timeout
+      </label>
+      <p class="settings-row-desc">
+        Max wait for provider response headers before failing over to the next candidate.
+      </p>
+    </div>
+    <div class="settings-ctrl">
+      <select
+        id="settings-handshake-timeout"
+        value={String(draft.upstreamHandshakeTimeoutSecs)}
+        onchange={(e) =>
+          (draft.upstreamHandshakeTimeoutSecs = Number(
+            (e.currentTarget as HTMLSelectElement).value
+          ) as UpstreamHandshakeTimeoutSecs)}
+        disabled={exclusive || saving || savingJson}
+      >
+        <option value="30">30 seconds</option>
+        <option value="60">60 seconds (Default)</option>
+        <option value="120">120 seconds</option>
+        <option value="180">180 seconds</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label class="settings-row-label" for="settings-idle-timeout">Stream idle timeout</label>
+      <p class="settings-row-desc">
+        Longest silence allowed between upstream stream chunks before closing.
+      </p>
+    </div>
+    <div class="settings-ctrl">
+      <select
+        id="settings-idle-timeout"
+        value={String(draft.upstreamIdleTimeoutSecs)}
+        onchange={(e) =>
+          (draft.upstreamIdleTimeoutSecs = Number(
+            (e.currentTarget as HTMLSelectElement).value
+          ) as UpstreamIdleTimeoutSecs)}
+        disabled={exclusive || saving || savingJson}
+      >
+        <option value="60">60 seconds</option>
+        <option value="120">120 seconds (Default)</option>
+        <option value="300">300 seconds</option>
+        <option value="600">600 seconds</option>
       </select>
     </div>
   </div>

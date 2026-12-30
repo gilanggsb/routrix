@@ -16,6 +16,7 @@ import {
 import { computeDirtyTabs, type SettingsTab } from '../logic/settings-tabs';
 import {
   DEFAULT_PRICING_SYNC_VALUES,
+  DEFAULT_SETTINGS_FORM_VALUES,
   exportDatabaseAction,
   extractChatPrivacyAccess,
   extractChatUsageAccess,
@@ -48,7 +49,7 @@ export class SettingsState {
   mitmSudoConfigured = $state(false);
   chatUsageAccess = $state(false);
   chatPrivacyAccess = $state(false);
-  settingsForm = $state<SettingsFormValues>({ fallbackStrategy: 'fallback' });
+  settingsForm = $state<SettingsFormValues>({ ...DEFAULT_SETTINGS_FORM_VALUES });
   monitoringSettings = $state<Record<string, unknown>>({});
   privacyFirewall = $state<PrivacyFirewallConfig>(defaultPrivacyFirewall());
   privacyError = $state('');
@@ -57,7 +58,7 @@ export class SettingsState {
   monitoringStatus = $state<MonitoringHistoryStatus | null>(null);
   monitoringError = $state('');
   settingsJsonText = $state('{}');
-  draftConfig = $state<SettingsFormValues>({ fallbackStrategy: 'fallback' });
+  draftConfig = $state<SettingsFormValues>({ ...DEFAULT_SETTINGS_FORM_VALUES });
   draftMonitoring = $state<MonitoringRetentionValues>({ ...DEFAULT_MONITORING_RETENTION });
   draftPricing = $state<PricingSyncFormValues>({ ...DEFAULT_PRICING_SYNC_VALUES });
   exportedJsonText = $state('');
@@ -73,12 +74,12 @@ export class SettingsState {
   dirtyTabs: Record<SettingsTab, boolean> = $derived(
     computeDirtyTabs(
       {
-        fallbackStrategy: this.settingsForm.fallbackStrategy,
+        config: this.settingsForm,
         monitoring: extractMonitoringRetentionValues(this.monitoringSettings),
         pricing: this.pricingSyncForm
       },
       {
-        fallbackStrategy: this.draftConfig.fallbackStrategy,
+        config: this.draftConfig,
         monitoring: this.draftMonitoring,
         pricing: this.draftPricing
       }

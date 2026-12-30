@@ -1,5 +1,4 @@
 import type {
-  DefaultFallbackStrategy,
   PricingSyncFormValues,
   SettingsFormValues
 } from './settings-pure';
@@ -44,7 +43,7 @@ export function nextSettingsTab(current: SettingsTab, key: string): SettingsTab 
 }
 
 export interface SettingsDraftBundle {
-  fallbackStrategy: DefaultFallbackStrategy;
+  config: SettingsFormValues;
   monitoring: MonitoringRetentionValues;
   pricing: PricingSyncFormValues;
 }
@@ -53,7 +52,10 @@ export function computeDirtyTabs(
   saved: SettingsDraftBundle,
   draft: SettingsDraftBundle
 ): Record<SettingsTab, boolean> {
-  const generalDirty = draft.fallbackStrategy !== saved.fallbackStrategy;
+  const generalDirty =
+    draft.config.fallbackStrategy !== saved.config.fallbackStrategy ||
+    draft.config.upstreamHandshakeTimeoutSecs !== saved.config.upstreamHandshakeTimeoutSecs ||
+    draft.config.upstreamIdleTimeoutSecs !== saved.config.upstreamIdleTimeoutSecs;
   const monitoringDirty =
     draft.monitoring.flushMinutes !== saved.monitoring.flushMinutes ||
     draft.monitoring.retentionHours !== saved.monitoring.retentionHours;

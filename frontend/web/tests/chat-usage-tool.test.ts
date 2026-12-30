@@ -151,12 +151,21 @@ describe('chat usage tool', () => {
 
   it('a stale Advanced JSON save does not reset the usage opt-in', () => {
     const patch = buildSettingsPatch(
-      { fallbackStrategy: 'fallback' },
+      {
+        fallbackStrategy: 'fallback',
+        upstreamHandshakeTimeoutSecs: 60,
+        upstreamIdleTimeoutSecs: 120
+      },
       '{"chatUsageAccess":false,"requireApiKey":true}'
     );
     assert.deepEqual(patch, {
       ok: true,
-      value: { requireApiKey: true, fallbackStrategy: 'fallback' }
+      value: {
+        requireApiKey: true,
+        fallbackStrategy: 'fallback',
+        upstreamHandshakeTimeoutSecs: 60,
+        upstreamIdleTimeoutSecs: 120
+      }
     });
   });
 });
