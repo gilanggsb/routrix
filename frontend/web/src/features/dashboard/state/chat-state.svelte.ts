@@ -6,7 +6,7 @@ import {
   buildChatCompletionRequest,
   loadChatApiKeys,
   loadChatModels,
-  loadChatUsageAccess,
+  loadChatToolAccess,
   pendingApproval,
   selectableModelCategory,
   sendGatewayChatAction,
@@ -32,6 +32,10 @@ export interface ChatPaneState {
   usageAttached: boolean;
   /** A usage-attached request is pending. */
   usageReading: boolean;
+  /** Privacy tools are attached to this pane's requests. Needs the global opt-in. */
+  privacyAttached: boolean;
+  /** A privacy-attached request is pending. */
+  privacyReading: boolean;
   /** Usage tool data of the pending request. */
   liveMeta: ChatUsageMeta;
   /** The request that paused for an approval, to send it again with the answer. */
@@ -50,6 +54,8 @@ export function createPaneState(): ChatPaneState {
     usage: null,
     usageAttached: false,
     usageReading: false,
+    privacyAttached: false,
+    privacyReading: false,
     liveMeta: {},
     approvalRequest: null
   };
@@ -71,6 +77,8 @@ export class ChatState {
   streamEnabled = $state(true);
   /** Global opt-in from Settings. Null until loaded. The attach chip is disabled when off. */
   chatUsageAccess = $state<boolean | null>(null);
+  /** Same as `chatUsageAccess`, for the privacy tools. */
+  chatPrivacyAccess = $state<boolean | null>(null);
   sending = $state(false);
   pendingPrompt = $state('');
   private abortController: AbortController | null = null;
@@ -96,14 +104,15 @@ export class ChatState {
   );
 
   init = async (): Promise<void> => {
-    const [loadedModels, loadedKeys, usageAccess] = await Promise.all([
+    const [loadedModels, loadedKeys, toolAccess] = await Promise.all([
       loadChatModels(),
       loadChatApiKeys(),
-      loadChatUsageAccess()
+      loadChatToolAccess()
     ]);
     this.modelOptions = loadedModels.options;
     this.apiKeys = loadedKeys;
-    this.chatUsageAccess = usageAccess;
+    this.chatUsageAccess = toolAccess.usage;
+    this.chatPrivacyAccess = toolAccess.privacy;
 
     if (loadedModels.options.length > 0 && !this.modelInput.trim()) {
       this.modelInput = loadedModels.options[0].value;
@@ -121,13 +130,23 @@ export class ChatState {
     target.usageAttached = !target.usageAttached;
   };
 
+  /** Toggle the privacy attach for one pane. */
+  togglePrivacy = (pane: 'A' | 'B'): void => {
+    const target = pane === 'A' ? this.paneA : this.paneB;
+    target.privacyAttached = !target.privacyAttached;
+  };
+
   clearConversation = (): void => {
     const attachedA = this.paneA.usageAttached;
     const attachedB = this.paneB.usageAttached;
+    const privacyA = this.paneA.privacyAttached;
+    const privacyB = this.paneB.privacyAttached;
     this.paneA = createPaneState();
     this.paneB = createPaneState();
     this.paneA.usageAttached = attachedA;
     this.paneB.usageAttached = attachedB;
+    this.paneA.privacyAttached = privacyA;
+    this.paneB.privacyAttached = privacyB;
     this.pendingPrompt = '';
   };
 
@@ -149,7 +168,8 @@ export class ChatState {
         this.streamEnabled,
         this.selectedApiKeyId,
         // The server also checks the opt-in. Here a flag turned off disables the chip and sends false.
-        this.chatUsageAccess === true && pane.usageAttached
+        this.chatUsageAccess === true && pane.usageAttached,
+        this.chatPrivacyAccess === true && pane.privacyAttached
       );
     if (!request) {
       pane.errorMsg = 'Select a target model/combo/alias and enter a prompt message.';
@@ -157,6 +177,7 @@ export class ChatState {
     }
     pane.liveMeta = {};
     pane.usageReading = request.attachUsage === true;
+    pane.privacyReading = request.attachPrivacy === true;
     try {
       const outcome = await sendGatewayChatAction(request, (delta) => {
         if (delta.meta) pane.liveMeta = delta.meta;
@@ -176,7 +197,7 @@ export class ChatState {
         pane.errorMsg = `Gateway error (${outcome.status}): ${outcome.error}`;
         return 'done';
       }
-      const { approveError: _answer, ...asked } = request;
+      const { approveError: _error, approvePrivacy: _privacy, ...asked } = request;
       pane.approvalRequest = outcome.meta?.approval ? asked : null;
       // A resend replaces the paused turn: keep the tool chips that turn already showed.
       const pausedTools = resend ? (pane.turns.at(-1)?.tools ?? []) : [];
@@ -212,6 +233,7 @@ export class ChatState {
       return 'done';
     } finally {
       pane.usageReading = false;
+      pane.privacyReading = false;
       pane.liveMeta = {};
     }
   }
@@ -234,7 +256,7 @@ export class ChatState {
     target.errorMsg = '';
     target.failedReply = null;
     try {
-      const resend = buildApprovalResend(request, approval.token, allow);
+      const resend = buildApprovalResend(request, approval.token, allow, approval.kind);
       const result = await this.executePaneTurn(target, request.model, prompt, controller.signal, resend);
       if (result === 'signed-out') {
         this.sessionOverride = 'signed-out';

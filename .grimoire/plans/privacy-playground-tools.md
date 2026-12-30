@@ -90,7 +90,7 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
   nonce, an expired token, Deny = no write, a strict parse failure, and 2 proposals
   in one round.
 
-### [ ] T4: Frontend Playground
+### [x] T4: Frontend Playground
 - CODER: native
 - Files: `dashboard/logic/chat-pure.ts`, `chat.ts`, `state/chat-state.svelte.ts`,
   `ui/ChatComposer.svelte`, `ui/ChatThreadPane.svelte`, new

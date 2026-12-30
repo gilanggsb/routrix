@@ -4,12 +4,14 @@
   import { ChevronDown, ChevronRight } from '@lucide/svelte';
   import {
     dealiasText,
+    readingSource,
     truncateLabel,
     type ChatTurn,
     type ChatUsageMeta,
     type ChatUsageSummary
   } from '../logic/chat';
   import ChatMarkdown from './ChatMarkdown.svelte';
+  import PrivacyApprovalCard from './PrivacyApprovalCard.svelte';
 
   interface Props {
     modelLabel: string;
@@ -24,6 +26,8 @@
     usage: ChatUsageSummary | null;
     /** A usage-attached request is pending. */
     usageReading?: boolean;
+    /** A privacy-attached request is pending. */
+    privacyReading?: boolean;
     /** Usage tool data of the pending request. */
     liveMeta?: ChatUsageMeta;
     /** A request is pending, so an approval cannot be answered now. */
@@ -31,6 +35,8 @@
     onApproval?: (allow: boolean) => void;
     /** Usage is attached, so the example prompts ask about usage. */
     usageAttached?: boolean;
+    /** Privacy is attached, so the example prompts ask about privacy. */
+    privacyAttached?: boolean;
     /** Fill the composer with an example prompt. */
     onExample?: (prompt: string) => void;
   }
@@ -47,10 +53,12 @@
     errorMsg,
     usage,
     usageReading = false,
+    privacyReading = false,
     liveMeta = {},
     busy = false,
     onApproval,
     usageAttached = false,
+    privacyAttached = false,
     onExample
   }: Props = $props();
 
@@ -59,6 +67,11 @@
     'Which model failed most today?',
     'Which API key used the most tokens?'
   ];
+  const PRIVACY_EXAMPLES = [
+    'What is the privacy firewall for?',
+    'How are my privacy settings set now?',
+    'How do I hide email addresses from providers?'
+  ];
   const GENERIC_EXAMPLES = [
     'Explain what an API gateway does in two sentences.',
     'Write a short haiku about routing.',
@@ -66,15 +79,18 @@
   ];
   const TOOL_STATUS = { running: 'not finished', done: 'done', error: 'failed' } as const;
 
-  let examples = $derived(usageAttached ? USAGE_EXAMPLES : GENERIC_EXAMPLES);
+  let examples = $derived(
+    usageAttached ? USAGE_EXAMPLES : privacyAttached ? PRIVACY_EXAMPLES : GENERIC_EXAMPLES
+  );
+  let pending = $derived(usageReading || privacyReading);
   let failed = $derived(Boolean(errorMsg || failedPrompt || failedReply));
   // Idle (no conversation yet) stays muted.
   let healthy = $derived(
-    !failed && Boolean(modelLabel) && (turns.length > 0 || Boolean(pendingPrompt || streamingDraft || usageReading))
+    !failed && Boolean(modelLabel) && (turns.length > 0 || Boolean(pendingPrompt || streamingDraft || pending))
   );
 
-  function isReading(meta: ChatUsageMeta, pending: boolean): boolean {
-    return meta.tools?.length ? meta.tools.some((tool) => tool.status === 'running') : pending;
+  function liveReading(meta: ChatUsageMeta, waiting: boolean) {
+    return readingSource(meta.tools ?? [], waiting && usageReading, waiting && privacyReading);
   }
 
   let threadEl: HTMLDivElement | undefined = $state();
@@ -122,28 +138,35 @@
   </div>
 {/snippet}
 
-{#snippet usageChips(meta: ChatUsageMeta, pending: boolean, live: boolean)}
-  {@const tools = meta.tools ?? []}
-  {@const reading = live && isReading(meta, pending)}
+{#snippet toolCard(label: string, tools: NonNullable<ChatUsageMeta['tools']>)}
   {@const errors = tools.filter((tool) => tool.status === 'error').length}
+  {#if tools.length}
+    <details class="usage-tools">
+      <summary>
+        Read {label} · {tools.length} {tools.length === 1 ? 'call' : 'calls'}
+        {#if errors}<span class="usage-tool-error">· {errors} failed</span>{/if}
+      </summary>
+      <ul>
+        {#each tools as tool, i (i)}
+          <li class:usage-tool-error={tool.status === 'error'}>
+            {truncateLabel(tool.name)} · {TOOL_STATUS[tool.status]}
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+{/snippet}
+
+{#snippet usageChips(meta: ChatUsageMeta, waiting: boolean, live: boolean)}
+  {@const tools = meta.tools ?? []}
+  {@const reading = live ? liveReading(meta, waiting) : null}
   {#if reading || tools.length || meta.notices?.length}
     <div class="usage-chips">
       {#if reading}
-        <span class="thinking-indicator">Reading usage…</span>
-      {:else if tools.length}
-        <details class="usage-tools">
-          <summary>
-            Read usage · {tools.length} {tools.length === 1 ? 'call' : 'calls'}
-            {#if errors}<span class="usage-tool-error">· {errors} failed</span>{/if}
-          </summary>
-          <ul>
-            {#each tools as tool, i (i)}
-              <li class:usage-tool-error={tool.status === 'error'}>
-                {truncateLabel(tool.name)} · {TOOL_STATUS[tool.status]}
-              </li>
-            {/each}
-          </ul>
-        </details>
+        <span class="thinking-indicator">Reading {reading}…</span>
+      {:else}
+        {@render toolCard('usage', tools.filter((tool) => !tool.source))}
+        {@render toolCard('privacy', tools.filter((tool) => tool.source === 'privacy'))}
       {/if}
       {#each meta.notices ?? [] as notice, i (i)}
         <span class="rx-muted usage-notice">{truncateLabel(notice, 160)}</span>
@@ -193,7 +216,13 @@
           {#if turn.content}
             <ChatMarkdown content={dealiasText(turn.content, turn.aliases)} />
           {/if}
-          {#if idx === turns.length - 1}
+          {#if turn.approval.kind === 'privacy'}
+            {#if idx === turns.length - 1}
+              <PrivacyApprovalCard approval={turn.approval} {busy} onanswer={(allow) => onApproval?.(allow)} />
+            {:else}
+              <p class="rx-muted reply-note">Privacy change not answered.</p>
+            {/if}
+          {:else if idx === turns.length - 1}
             <div class="usage-approval" role="group" aria-label="Error body request">
               <p class="usage-approval-title">Share an error message?</p>
               <p class="reply-note">
@@ -236,14 +265,14 @@
 
     <!-- Always present, so screen readers announce the reply as it arrives. -->
     <div class="chat-live" aria-live="polite">
-      {#if pendingPrompt || streamingDraft || streamingReasoning || usageReading}
+      {#if pendingPrompt || streamingDraft || streamingReasoning || pending}
         {#if streamingDraft !== '' || streamingReasoning !== ''}
           <div class="reply-turn">
             <span class="turn-role">assistant (streaming…)</span>
             {#if streamingReasoning}
               {@render reasoningPanel(turns.length + 1, streamingReasoning)}
             {/if}
-            {@render usageChips(liveMeta, usageReading && !streamingDraft, true)}
+            {@render usageChips(liveMeta, !streamingDraft, true)}
             {#if streamingDraft}
               <ChatMarkdown content={dealiasText(streamingDraft, liveMeta.aliases)} />
             {:else}
@@ -253,8 +282,8 @@
         {:else}
           <div class="reply-turn thinking">
             <span class="turn-role">assistant</span>
-            {@render usageChips(liveMeta, usageReading, true)}
-            {#if !isReading(liveMeta, usageReading)}
+            {@render usageChips(liveMeta, true, true)}
+            {#if !liveReading(liveMeta, true)}
               <span class="thinking-indicator">Thinking…</span>
             {/if}
           </div>

@@ -623,6 +623,13 @@
   border-radius: 8px;
 }
 
+.privacy-changes {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
 .usage-approval-actions {
   display: flex;
   flex-wrap: wrap;

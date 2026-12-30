@@ -17,13 +17,15 @@
   let { initialSessionState = 'authenticated' }: Props = $props();
 
   const state = new ChatState();
-  let usageToggles = $derived(
-    (state.compareMode ? (['A', 'B'] as const) : (['A'] as const)).map((pane) => ({
+  function attachToggles(key: 'usageAttached' | 'privacyAttached') {
+    return (state.compareMode ? (['A', 'B'] as const) : (['A'] as const)).map((pane) => ({
       pane,
       suffix: state.compareMode ? ` (${pane})` : '',
-      attached: (pane === 'A' ? state.paneA : state.paneB).usageAttached
-    }))
-  );
+      attached: (pane === 'A' ? state.paneA : state.paneB)[key]
+    }));
+  }
+  let usageToggles = $derived(attachToggles('usageAttached'));
+  let privacyToggles = $derived(attachToggles('privacyAttached'));
   let sessionState = $derived(state.sessionOverride ?? initialSessionState);
 
   onMount(() => {
@@ -189,10 +191,12 @@
       errorMsg={state.paneA.errorMsg}
       usage={state.paneA.usage}
       usageReading={state.paneA.usageReading}
+      privacyReading={state.paneA.privacyReading}
       liveMeta={state.paneA.liveMeta}
       busy={state.sending}
       onApproval={(allow) => state.answerApproval('A', allow)}
       usageAttached={state.chatUsageAccess === true && state.paneA.usageAttached}
+      privacyAttached={state.chatPrivacyAccess === true && state.paneA.privacyAttached}
       onExample={(prompt) => (state.userPrompt = prompt)}
     />
 
@@ -209,10 +213,12 @@
         errorMsg={state.paneB.errorMsg}
         usage={state.paneB.usage}
         usageReading={state.paneB.usageReading}
+        privacyReading={state.paneB.privacyReading}
         liveMeta={state.paneB.liveMeta}
         busy={state.sending}
         onApproval={(allow) => state.answerApproval('B', allow)}
         usageAttached={state.chatUsageAccess === true && state.paneB.usageAttached}
+        privacyAttached={state.chatPrivacyAccess === true && state.paneB.privacyAttached}
         onExample={(prompt) => (state.userPrompt = prompt)}
       />
     {/if}
@@ -223,6 +229,9 @@
     usageAccess={state.chatUsageAccess}
     {usageToggles}
     ontoggleusage={state.toggleUsage}
+    privacyAccess={state.chatPrivacyAccess}
+    {privacyToggles}
+    ontoggleprivacy={state.togglePrivacy}
     disabled={state.sending || sessionState === 'submitting'}
     sending={state.sending}
     onsubmit={state.sendMessage}
