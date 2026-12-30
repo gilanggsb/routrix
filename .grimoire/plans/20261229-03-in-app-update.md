@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: blocked
 phase: 1 of 1
 -->
 # Plan: Check for updates dan Update now di Settings
@@ -78,6 +78,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Verify: `cargo test -p server` dan `make test` -> lulus, termasuk test bahwa `/api/version/update` tetap tidak ada.
 
 ### [ ] T6. Docs dan uji nyata
+- Status: docs selesai. Uji nyata menunggu merge ke `main` dan dua release bertanda tangan.
 - CODER: native. Waits on: T5. Read first: `references/code-rules.md`
 - Files: `docs/deployment.md`, `deploy/README.md`, `SECURITY.md`
 - Isi: cara pasang helper, alasan desain, sisa risiko, dan pemulihan manual.
