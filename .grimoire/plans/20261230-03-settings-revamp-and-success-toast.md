@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Settings Revamp & Global Success Toast
@@ -14,7 +14,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Out of scope:** New backend settings, editable `Dashboard Login` / `MITM Sudo` toggles, changes to `Privacy` / `Providers` internal card logic beyond page-level success toast.
 **Security:** none: no auth, session, token, crypto, or trust-boundary changes; existing re-auth modals for DB import and server restart stay intact.
 **Created:** 2026-12-30 13:13 (+07:00)
-**Updated:** 2026-12-30 14:10 (+07:00)
+**Updated:** 2026-12-30 14:39 (+07:00)
 
 ## Tasks
 
@@ -75,7 +75,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
   - Keyboard navigation: `ArrowLeft`/`ArrowRight` moves focus across tabs and updates `?tab=`.
 - Verify: `cd frontend/web && npm run check && npm run build` -> exit 0.
 
-### [ ] T5. Update & add Playwright UI tests for Settings revamp (375px & 1440px)
+### [x] T5. Update & add Playwright UI tests for Settings revamp (375px & 1440px)
+
+- Loaded: references/code-rules.md (earlier), references/ui-design.md (earlier), references/ui-design-rules.md (earlier); skills: grimoire
 
 - Waits on: T4
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md
