@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use ner_engine::LabelSet;
 
-use super::address_cues::RULE_CUE;
 use super::config::NerThresholds;
 use crate::features::privacy::{
+    address_cues::RULE_CUE,
     policy::{Action, PrivacyPolicy},
     types::{Category, FieldPath, Finding},
 };

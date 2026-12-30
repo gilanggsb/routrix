@@ -55,13 +55,12 @@ fn disabled_or_not_ready_is_a_no_op() {
     let text = "Tolong kirim ke Budi Santoso, Jl. Melati No. 5, RT 03/RW 07 segera.";
     let off = RuleSet::from_policy_with_ner(&PrivacyPolicy::default(), None);
     assert!(!off.runs_inference());
-    assert!(
-        off.try_scan_text(text)
-            .unwrap()
-            .iter()
-            .all(|h| h.category != Category::Address)
+    // Off: no model, and the address cues still work.
+    assert_eq!(
+        pieces(text, &off.try_scan_text(text).unwrap()),
+        [("address", "Jl. Melati No. 5, RT 03/RW 07")]
     );
-    // On, but no model: the cues still work.
+    // On, but no model: the same.
     let no_model = RuleSet::from_policy_with_ner(&on_policy(), None);
     assert!(!no_model.runs_inference());
     let hits = no_model.try_scan_text(text).unwrap();

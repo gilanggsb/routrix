@@ -1,13 +1,12 @@
 //! Optional NER model: manifest, download, verification and status.
 //!
 //! `NerManager` manages the files and, through `runtime`, hands out the engine and the model
-//! detector. The detector itself (chunking, thresholds, address cues) never names the
+//! detector. The detector itself (chunking, thresholds) never names the
 //! inference library: that stays in the `ner-engine` crate.
 //! States: `not_installed`, `downloading{bytes,total}`, `verifying`, `ready`,
 //! `update_available` (installed manifest version differs), `failed{reason}` and
 //! `unavailable{reason}` (no data dir, or no pinned runtime for this platform).
 
-pub mod address_cues;
 mod archive;
 mod batch;
 mod chunk;

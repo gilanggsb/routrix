@@ -7,18 +7,18 @@
 
 use std::time::Instant;
 
+use super::address_cues::AddressCueDetector;
 use super::cache::{self, CacheKey};
 use super::custom_rules::CompiledRules;
 pub use super::dedupe::dedupe_findings;
 use super::detector::{self, Detector, DetectorFailure, INFERENCE_BUDGET, ScanOpts};
-use super::ner::address_cues::AddressCueDetector;
 use super::pii::TextHit;
 use super::policy::PrivacyPolicy;
 use super::rule_controls::CompiledControls;
 use super::types::Finding;
 
-/// Built-in personal-data detectors, the key-shape heuristic, the catalog, and the custom
-/// rules of the policy, as one detector list.
+/// Built-in personal-data detectors, the key-shape heuristic, the catalog, the custom rules
+/// of the policy, and the address cues, as one detector list.
 pub struct RuleSet {
     detectors: Vec<Box<dyn Detector>>,
     controls: CompiledControls,
@@ -44,18 +44,28 @@ impl RuleSet {
             CompiledRules::default(),
             CompiledControls::default(),
             PrivacyPolicy::default(),
+            None,
         )
     }
 
-    fn build(custom: CompiledRules, controls: CompiledControls, policy: PrivacyPolicy) -> Self {
-        let version = cache::policy_version(&policy);
-        Self {
-            detectors: detector::built_in_detectors(custom),
+    fn build(
+        custom: CompiledRules,
+        controls: CompiledControls,
+        policy: PrivacyPolicy,
+        model: Option<Box<dyn Detector>>,
+    ) -> Self {
+        let mut detectors = detector::built_in_detectors(custom);
+        detectors.push(Box::new(AddressCueDetector));
+        detectors.extend(model);
+        let mut rules = Self {
+            version: cache::policy_version(&policy),
+            fallible: detectors.iter().any(|d| d.is_fallible()),
+            detectors,
             controls,
             policy,
-            version,
-            fallible: false,
-        }
+        };
+        rules.fold_detector_versions();
+        rules
     }
 
     /// Mixes the detector version parts into the cache version (none: unchanged).
@@ -82,26 +92,19 @@ impl RuleSet {
         rules
     }
 
-    /// Builds the rule set for a policy, compiling its enabled custom rules. When the policy
-    /// turns NER on, the address cues join the detectors (they need no model).
+    /// Builds the rule set for a policy, compiling its enabled custom rules.
     pub fn from_policy(policy: &PrivacyPolicy) -> Self {
         Self::from_policy_with_ner(policy, None)
     }
 
     /// Like `from_policy`, plus the model detector (rebuild when the model changes).
     pub fn from_policy_with_ner(policy: &PrivacyPolicy, ner: Option<Box<dyn Detector>>) -> Self {
-        let mut rules = Self::build(
+        Self::build(
             CompiledRules::build(&policy.custom_rules),
             CompiledControls::build(&policy.controls),
             policy.clone(),
-        );
-        if policy.ner.enabled {
-            rules.detectors.push(Box::new(AddressCueDetector));
-            rules.detectors.extend(ner);
-        }
-        rules.fallible = rules.detectors.iter().any(|d| d.is_fallible());
-        rules.fold_detector_versions();
-        rules
+            ner.filter(|_| policy.ner.enabled),
+        )
     }
 
     /// True when a scan runs a model, so callers must not run it on an async worker.

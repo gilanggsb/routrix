@@ -17,11 +17,10 @@ use std::{
 use ner_engine::{EnginePaths, GlinerEngine, NerEngine};
 
 use super::super::{
-    address_cues,
     config::NerThresholds,
     detector::{DEFAULT_BUDGET, EngineSource, NerDetector, SourceError},
 };
-use crate::features::privacy::{detector::Detector, types::Category};
+use crate::features::privacy::{address_cues, detector::Detector, types::Category};
 
 /// T1 thresholds (person 0.45, address 0.15) and F1 baselines, ID and EN.
 const THRESHOLDS: NerThresholds = NerThresholds {

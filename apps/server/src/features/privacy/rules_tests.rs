@@ -159,3 +159,49 @@ fn guard_rescan_uses_the_rule_set_that_scanned() {
     .unwrap_err();
     assert_ne!(blind.reason, GuardReason::RescanFoundValue);
 }
+
+const ADDRESS: &str = "Jl. Melati No. 5, RT 03/RW 07";
+
+fn found<'a>(rules: &RuleSet, text: &'a str) -> Vec<(&'static str, &'a str)> {
+    rules
+        .scan_text(text)
+        .into_iter()
+        .map(|h| (h.category.as_str(), &text[h.range]))
+        .collect()
+}
+
+#[test]
+fn address_cues_run_once_with_ner_off() {
+    let rules = RuleSet::from_policy(&PrivacyPolicy::default());
+    let text = format!("Antar ke {ADDRESS} segera.");
+    assert_eq!(found(&rules, &text), [("address", ADDRESS)]);
+    assert!(found(&rules, "Saya lahir di Kota Mekarjaya.").is_empty());
+}
+
+#[test]
+fn disabled_rules_turns_the_address_cues_off() {
+    let mut policy = PrivacyPolicy::default();
+    let text = format!("Kirim ke {ADDRESS} besok.");
+    // Scanned first with the cue on: the disabled policy must not reuse those cached hits.
+    assert_eq!(found(&RuleSet::from_policy(&policy), &text).len(), 1);
+    policy
+        .controls
+        .disabled_rules
+        .insert("ner-address-cue".into());
+    assert!(found(&RuleSet::from_policy(&policy), &text).is_empty());
+}
+
+#[test]
+fn address_cue_overlaps_keep_the_merge_order() {
+    let policy = redact_policy();
+    let cue = || finding(Category::Address, "ner-address-cue", 0..30);
+    for (category, rule) in [
+        (Category::Person, "custom-client"),
+        (Category::Credential, "routrix-known-credential"),
+    ] {
+        let merged = dedupe_findings(vec![cue(), finding(category, rule, 5..10)], &policy);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(&*merged[0].rule_id, rule);
+        assert_eq!(merged[0].range, 0..30);
+    }
+}

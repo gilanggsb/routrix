@@ -58,17 +58,12 @@ async fn ner_setting_patches_validates_round_trips_and_defaults_off() {
     assert_eq!(policy.ner.thresholds.person(), 0.5);
     assert_eq!(policy.ner.thresholds.address(), 0.3);
     let text = "Kirim ke Jl. Melati No. 5, RT 03/RW 07 hari ini";
-    assert!(
-        state
-            .privacy_active()
-            .await
-            .unwrap()
-            .rules
-            .scan_text(text)
-            .is_empty()
-    );
+    // The address cues do not need NER, so they are on even now.
+    let off_hits = state.privacy_active().await.unwrap().rules.scan_text(text);
+    assert_eq!(off_hits.len(), 1);
+    assert_eq!(off_hits[0].category, Category::Address);
 
-    // On, with one threshold changed: applied at once, and the address cues join the rules.
+    // On, with one threshold changed: applied at once, and the address cues still report once.
     let on = json!({"privacyFirewall": {"mode": "redact", "ner": {"enabled": true, "thresholds": {"address": 0.2}}}});
     assert_eq!(
         router.clone().oneshot(patch(on)).await.unwrap().status(),
@@ -116,21 +111,22 @@ async fn ner_setting_patches_validates_round_trips_and_defaults_off() {
     // Not per key: an override cannot carry `ner`.
     assert!(validate_key_override(&json!({"ner": {"enabled": true}})).is_err());
 
-    // Turning it off again drops the cues.
+    // Turning it off again keeps the cues.
     let off = json!({"privacyFirewall": {"mode": "redact", "ner": {"enabled": false}}});
     assert_eq!(
         router.clone().oneshot(patch(off)).await.unwrap().status(),
         StatusCode::OK
     );
     assert!(!state.privacy_policy().await.ner.enabled);
-    assert!(
+    assert_eq!(
         state
             .privacy_active()
             .await
             .unwrap()
             .rules
             .scan_text(text)
-            .is_empty()
+            .len(),
+        1
     );
     db.close().await;
     let _ = std::fs::remove_dir_all(root);

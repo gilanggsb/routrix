@@ -13,13 +13,11 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{
+    address_cues,
     catalog::{self, RULE_ID_PREFIX as CATALOG_PREFIX},
     custom_rules::{CustomRuleSpec, RULE_ID_PREFIX as CUSTOM_PREFIX},
     heuristic, known,
-    ner::{
-        address_cues,
-        labels::{RULE_ADDRESS, RULE_PERSON},
-    },
+    ner::labels::{RULE_ADDRESS, RULE_PERSON},
     types::Category,
 };
 use crate::shared::http::{

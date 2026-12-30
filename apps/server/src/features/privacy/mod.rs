@@ -1,3 +1,4 @@
+pub(crate) mod address_cues;
 mod cache;
 pub(crate) mod catalog;
 pub mod custom_rules;
@@ -49,7 +50,7 @@ mod image_tests;
 #[cfg(test)]
 mod known_tests;
 #[cfg(test)]
-mod policy_tests;
+pub(crate) mod policy_tests;
 #[cfg(test)]
 mod redact_tests;
 #[cfg(test)]
