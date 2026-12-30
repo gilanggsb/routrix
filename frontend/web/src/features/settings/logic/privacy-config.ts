@@ -10,7 +10,6 @@ import type {
 } from './privacy-types.ts';
 import { CUSTOM_RULE_LIMITS, PRIVACY_CATEGORIES } from './privacy-types.ts';
 import { asRecord } from './privacy-util.ts';
-import { clonePrivacyNer, defaultPrivacyNer, extractPrivacyNer } from './privacy-ner-config.ts';
 
 /** Validate whether a value is a supported firewall mode. */
 export function isPrivacyMode(value: unknown): value is PrivacyMode {
@@ -46,8 +45,7 @@ export function defaultPrivacyFirewall(): PrivacyFirewallConfig {
     disabledRules: [],
     allowlist: { literals: [], regex: [] },
     ruleActions: {},
-    onGuardFailure: 'fail_closed',
-    ner: defaultPrivacyNer()
+    onGuardFailure: 'fail_closed'
   };
 }
 
@@ -76,8 +74,7 @@ export function recommendedPrivacyPreset(
     disabledRules: [],
     allowlist: { literals: [], regex: [] },
     ruleActions: {},
-    onGuardFailure: 'fail_closed',
-    ner: defaultPrivacyNer()
+    onGuardFailure: 'fail_closed'
   };
 }
 
@@ -127,8 +124,7 @@ export function extractPrivacyFirewallConfig(
     disabledRules: stringList(obj.disabledRules),
     allowlist: extractAllowlist(obj.allowlist),
     ruleActions: extractRuleActions(obj.ruleActions),
-    onGuardFailure: isGuardFailure(obj.onGuardFailure) ? obj.onGuardFailure : 'fail_closed',
-    ner: extractPrivacyNer(obj.ner)
+    onGuardFailure: isGuardFailure(obj.onGuardFailure) ? obj.onGuardFailure : 'fail_closed'
   };
 }
 
@@ -208,8 +204,7 @@ export function buildPrivacyFirewallPatch(
         regex: [...(config.allowlist?.regex ?? [])]
       },
       ruleActions: { ...(config.ruleActions ?? {}) },
-      onGuardFailure: isGuardFailure(config.onGuardFailure) ? config.onGuardFailure : 'fail_closed',
-      ner: clonePrivacyNer(config.ner)
+      onGuardFailure: isGuardFailure(config.onGuardFailure) ? config.onGuardFailure : 'fail_closed'
     }
   };
 }

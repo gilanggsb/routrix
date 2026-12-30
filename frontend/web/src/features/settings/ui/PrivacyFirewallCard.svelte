@@ -20,7 +20,6 @@
   import { EMPTY_RULE_FILTER, type RuleFilter, type ServerRule } from '../../privacy/logic/rules-table';
   import { listPrivacyRules } from '../services/settings-api';
   import {
-    clonePrivacyNer,
     effectivePrivacyPreset,
     type CustomRuleDraft,
     type PrivacyFirewallConfig
@@ -31,8 +30,6 @@
     loading: boolean;
     /** True while any privacy save runs. Locks the save bar, not the draft controls. */
     busy: boolean;
-    /** True while the settings page runs a full-page action (import database, restart). Locks NER. */
-    locked?: boolean;
     /** True while "Save privacy settings" runs. */
     saving?: boolean;
     errorMsg: string;
@@ -45,7 +42,7 @@
     onsave: (config: PrivacyFirewallConfig) => Promise<PrivacyWriteResult>;
   }
 
-  let { initialValues, loading, busy, locked = false, saving = false, errorMsg, tab, ruleCounts = null, tryOpen = false, ontabchange, onclosetry = () => {}, onfindings = () => {}, onsave }: Props = $props();
+  let { initialValues, loading, busy, saving = false, errorMsg, tab, ruleCounts = null, tryOpen = false, ontabchange, onclosetry = () => {}, onfindings = () => {}, onsave }: Props = $props();
 
   // Show the placeholder only before the first load. A reload keeps the children mounted.
   let hasLoaded = $state(false);
@@ -133,9 +130,6 @@
           categories={card.draftCategories}
           saved={initialValues.categories}
           mode={initialValues.mode}
-          nerDraft={card.nerDraft}
-          savedNer={clonePrivacyNer(initialValues.ner)}
-          {locked}
           ruleIds={ownActionRuleIds(
             card.draftActionRows.map((row) => row.id),
             card.draftControls.disabledRules

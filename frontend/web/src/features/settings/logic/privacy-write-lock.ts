@@ -3,15 +3,14 @@ import { isPending, type ActionState } from '../../dashboard/logic/action-runner
 /**
  * Resource keys of every action that PATCHes the whole `privacyFirewall` object. The server
  * replaces it as one value, so two overlapping writes would lose one update.
- * `ner` is the NER section.
  */
-export const PRIVACY_WRITE_KEYS = ['save:privacy', 'ner'] as const;
+export const PRIVACY_WRITE_KEYS = ['save:privacy'] as const;
 
 export type PrivacyWriteKey = (typeof PRIVACY_WRITE_KEYS)[number];
 
 /**
  * True while any privacyFirewall write is pending. Read it from the page-level action state,
- * which stays mounted while the NER section unmounts during a settings reload.
+ * which stays mounted during a settings reload.
  */
 export function isPrivacyWritePending(state: ActionState): boolean {
   return PRIVACY_WRITE_KEYS.some((key) => isPending(state, key));

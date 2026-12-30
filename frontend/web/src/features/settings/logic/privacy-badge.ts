@@ -38,8 +38,7 @@ export function extractPrivacyBadgeInfo(data: unknown): PrivacyBadgeInfo | null 
     redacted: nonNegativeInt(obj.redacted),
     restore: parseRestore(obj.restore),
     shadow: parseShadow(obj.shadow),
-    guardError: parseGuardError(obj.guardError),
-    nerPartial: obj.nerPartial === true
+    guardError: parseGuardError(obj.guardError)
   };
 }
 function parseRestore(value: unknown): PrivacyRestoreInfo | null {
@@ -91,7 +90,6 @@ export function formatPrivacyBadgeTitle(info: PrivacyBadgeInfo): string {
         : `Shadow check failed: ${info.shadow.stage || 'unknown'}/${info.shadow.reason || 'unknown'}`
     );
   }
-  if (info.nerPartial) parts.push('NER partial: regex detectors only');
   const breakdown = describeFindings(info.findings)
     .map((item) => `${item.label} (${item.count})`)
     .join(', ');

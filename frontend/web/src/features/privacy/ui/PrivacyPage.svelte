@@ -67,7 +67,6 @@
     initialValues={settings.privacyFirewall}
     loading={settings.loading}
     busy={isPrivacyWritePending(settings.ui)}
-    locked={settings.exclusiveLabel !== ''}
     saving={isPending(settings.ui, 'save:privacy')}
     errorMsg={settings.privacyError}
     {tab}

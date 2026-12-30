@@ -66,8 +66,7 @@ export const API_ROUTES = {
   systemRestart: '/api/system/restart',
   privacyScan: '/api/privacy/scan',
   privacyFindings: '/api/privacy/findings',
-  privacyRules: '/api/privacy/rules',
-  privacyNer: '/api/privacy/ner'
+  privacyRules: '/api/privacy/rules'
 } as const;
 
 export const AUTH_HEADERS = {

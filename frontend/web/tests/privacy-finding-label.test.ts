@@ -17,9 +17,9 @@ describe('describeFindingKey', () => {
     assert.equal(describeFindingKey('secret:custom-acme').label, 'Custom · acme');
     assert.equal(describeFindingKey('email:regex').label, 'Email');
     assert.equal(describeFindingKey('email:regex').source, 'pii');
-    assert.equal(describeFindingKey('person:ner').label, 'Person name');
-    assert.equal(describeFindingKey('address:ner').label, 'Address');
-    assert.equal(describeFindingKey('address:ner').source, 'pii');
+    assert.equal(describeFindingKey('person:ner-person').label, 'Person name');
+    assert.equal(describeFindingKey('address:ner-address').label, 'Address');
+    assert.equal(describeFindingKey('address:ner-address').source, 'pii');
   });
 
   it('falls back to the raw key for unknown or odd input', () => {
