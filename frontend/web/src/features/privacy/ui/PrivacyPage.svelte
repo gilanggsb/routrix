@@ -11,6 +11,12 @@
   import type { FindingsDays } from '../logic/findings';
   import { tryIt } from '../state/try-it-state.svelte';
   import {
+    createChatPrivacyAccessModel,
+    loadChatPrivacyAccessSetting,
+    saveChatPrivacyAccessSetting
+  } from '../logic/chat-privacy-access';
+  import ChatPrivacyAccessCard from './ChatPrivacyAccessCard.svelte';
+  import {
     isPrivacyTryHash,
     parsePrivacyTabHash,
     privacyTabHash,
@@ -18,6 +24,8 @@
   } from '../logic/tabs';
 
   const settings = new SettingsState();
+  // Loaded on every open, so a value changed elsewhere shows.
+  let chatAccess = $state(createChatPrivacyAccessModel());
   let tab = $state<PrivacyTabId>('policy');
   // 7-day counts per rule. Stays null when the fetch fails, so the tab shows a dash.
   let ruleCounts = $state<Record<string, number> | null>(null);
@@ -54,6 +62,7 @@
     const onHashChange = readHash;
     window.addEventListener('hashchange', onHashChange);
     void settings.loadSettings();
+    void loadChatPrivacyAccessSetting(chatAccess);
     return () => {
       window.removeEventListener('hashchange', onHashChange);
       tryIt.open = false;
@@ -63,6 +72,15 @@
 
 <div class="settings-page">
   <StatusBanner errorMsg={settings.ui.errorMsg} notice={settings.ui.notice} />
+  <ChatPrivacyAccessCard
+    enabled={chatAccess.enabled}
+    loading={chatAccess.loading}
+    busy={chatAccess.ui.pending.length > 0}
+    loadError={chatAccess.loadError}
+    errorMsg={chatAccess.ui.errorMsg}
+    notice={chatAccess.ui.notice}
+    onsave={(enabled) => saveChatPrivacyAccessSetting(chatAccess, enabled)}
+  />
   <PrivacyFirewallCard
     initialValues={settings.privacyFirewall}
     loading={settings.loading}

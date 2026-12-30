@@ -100,7 +100,7 @@ Pattern: the usage tools (`features/gateway/dashboard_tools.rs`,
   diff and the red weakens warning; Allow/Deny resends `approvePrivacy`.
   `npm run check` + `npm run test:unit` pass.
 
-### [ ] T5: Privacy page + docs
+### [x] T5: Privacy page + docs
 - CODER: native
 - Files: new `features/privacy/ui/ChatPrivacyAccessCard.svelte`,
   `PrivacyPage.svelte`, `docs/privacy-firewall.md`.
