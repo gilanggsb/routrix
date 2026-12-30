@@ -137,7 +137,7 @@ test.describe('Settings revamp UI', () => {
     // Security & System tab: UpdateCard, ChangePassword, Database, ServerRestart
     await page.locator('#settings-tab-security').click();
     await expect(page).toHaveURL(/tab=security/);
-    await expect(page.getByRole('heading', { name: /In-App Updates/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Updates/i })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Check for updates' })).toBeVisible();
   });
 

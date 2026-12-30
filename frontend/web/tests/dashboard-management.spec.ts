@@ -605,7 +605,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   void allowPlaygroundNotFound;
 
   // Legacy 9router db.json import via /dashboard/settings strips password, seals secrets, and persists providers/combos/aliases.
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   const nineRouterSecret = 'weize-e2e-plaintext-secret';
   const nineRouterKey = 'sk-e2e-9router-legacy-key';
   const nineRouterBundle = JSON.stringify({
@@ -685,7 +685,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   // Mobile shell (375x812): shows compact top bar and page content first, with accessible slide-over drawer.
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   const mobileBar = page.locator('.rx-mobile-bar');
   const settingsHeading = page.getByRole('heading', { name: 'Settings & Backup', level: 1 });
   const menuButton = page.getByRole('button', { name: 'Navigation menu' });
