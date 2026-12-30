@@ -17,7 +17,6 @@ use serde_json::{Value, json};
 
 use super::detector::ScanOpts;
 use super::known::KnownCredentials;
-use super::ner::labels::model_redacts;
 use super::policy::{Action, PrivacyPolicy};
 use super::redact::{RedactionMap, add_system_hint};
 use super::types::{Category, FieldPath, Segment};
@@ -34,7 +33,7 @@ pub enum GuardReason {
     RoundtripMismatch,
     ToolArgsInvalid,
     ScanPanic,
-    /// A fallible detector (the NER model) could not scan: timeout or model error.
+    /// A fallible detector could not scan.
     DetectorFailed,
 }
 
@@ -177,8 +176,7 @@ pub fn check(
     )
 }
 
-/// `check` with the scan options of the request: the deadline for the model rescan, and
-/// `regex_only` after a NER failure (the model is not asked again).
+/// `check` with the scan options of the request.
 pub fn check_until(
     original: &NormalizedChatRequest,
     redacted: &NormalizedChatRequest,
@@ -253,8 +251,7 @@ fn check_tool_arguments(
     Ok(())
 }
 
-/// No finding of a redacted category may remain. The model runs again only when a model rule
-/// resolves to `redact` for this policy; otherwise the rescan uses the regex detectors.
+/// No finding of a redacted category may remain.
 fn check_rescan(
     redacted: &NormalizedChatRequest,
     policy: &PrivacyPolicy,
@@ -262,10 +259,6 @@ fn check_rescan(
     known: &KnownCredentials,
     opts: ScanOpts,
 ) -> Result<(), GuardError> {
-    let opts = ScanOpts {
-        regex_only: opts.regex_only || !model_redacts(policy),
-        ..opts
-    };
     let findings = try_scan_findings(redacted, rules, known, opts)
         .map_err(|_| GuardError::new("guard", GuardReason::DetectorFailed))?;
     match findings

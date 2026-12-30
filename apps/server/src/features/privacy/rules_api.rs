@@ -17,7 +17,6 @@ use super::{
     catalog::{self, RULE_ID_PREFIX as CATALOG_PREFIX},
     custom_rules::{CustomRuleSpec, RULE_ID_PREFIX as CUSTOM_PREFIX},
     heuristic, known,
-    ner::labels::{RULE_ADDRESS, RULE_PERSON},
     types::Category,
 };
 use crate::shared::http::{
@@ -25,7 +24,7 @@ use crate::shared::http::{
 };
 
 /// Built-in rule ids with their category. The known credential rule cannot be disabled.
-const BUILTIN: [(&str, Category); 10] = [
+const BUILTIN: [(&str, Category); 8] = [
     ("pii-email", Category::Email),
     ("pii-phone", Category::Phone),
     ("pii-nik", Category::Nik),
@@ -33,8 +32,6 @@ const BUILTIN: [(&str, Category); 10] = [
     ("pii-ip", Category::Ip),
     (heuristic::RULE_ID, Category::Secret),
     (known::RULE_ID, Category::Credential),
-    (RULE_PERSON, Category::Person),
-    (RULE_ADDRESS, Category::Address),
     (address_cues::RULE_CUE, Category::Address),
 ];
 

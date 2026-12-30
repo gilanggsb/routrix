@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 
 use super::custom_rules::CustomRuleSpec;
-use super::ner::config::NerConfig;
 use super::rule_controls::RuleControls;
 use super::types::Category;
 
@@ -124,8 +123,6 @@ pub struct PrivacyPolicy {
     pub custom_rules: Vec<CustomRuleSpec>,
     pub controls: RuleControls,
     pub on_guard_failure: GuardFailure,
-    /// Optional name and address detection. Global only: a key override cannot change it.
-    pub ner: NerConfig,
 }
 
 impl Default for PrivacyPolicy {
@@ -139,7 +136,6 @@ impl Default for PrivacyPolicy {
             custom_rules: Vec::new(),
             controls: RuleControls::default(),
             on_guard_failure: GuardFailure::default(),
-            ner: NerConfig::default(),
         }
     }
 }

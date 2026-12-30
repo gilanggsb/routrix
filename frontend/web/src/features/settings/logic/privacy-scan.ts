@@ -56,12 +56,9 @@ export function buildHighlightSegments(
   return segments;
 }
 
-export const SCAN_BUSY_MESSAGE =
-  'The server is busy. Wait a moment and scan again. Nothing was checked.';
 export const SCAN_FAILED_MESSAGE = 'The scan failed. Nothing was checked. Try again.';
-/** Error text for a failed scan. Busy and a failed scan are never shown as "no findings". */
+/** Error text for a failed scan. A failed scan is never shown as "no findings". */
 export function scanErrorMessage(status: number, error: string): string {
-  if (status === 429) return SCAN_BUSY_MESSAGE;
   if (status === 502) return SCAN_FAILED_MESSAGE;
   return error;
 }

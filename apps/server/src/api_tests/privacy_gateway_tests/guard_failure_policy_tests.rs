@@ -84,6 +84,7 @@ async fn fail_open_sends_the_original_for_stream_and_non_stream() {
         assert!(!console_contains_planted());
         finish(f).await;
     }
+    a_scan_panic_sends_the_original_under_fail_open().await;
 }
 
 #[tokio::test]
@@ -163,5 +164,26 @@ async fn invalid_on_guard_failure_is_a_400_field_error() {
     let parsed: Value =
         serde_json::from_slice(&to_bytes(got.into_body(), 1 << 20).await.unwrap()).unwrap();
     assert_eq!(parsed["privacyFirewall"]["onGuardFailure"], "fail_open");
+    finish(f).await;
+}
+
+/// Called from the test above: its console line has another reason, so a parallel test would
+/// break the line check there.
+async fn a_scan_panic_sends_the_original_under_fail_open() {
+    let policy = json!({"mode": "redact", "onGuardFailure": "fail_open"});
+    let f = fixture(
+        "privacy-panic-open",
+        106,
+        Some(policy),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let text = format!("__force_privacy_scan_panic__ {}", user_text());
+    let reply = send_text(&f.router, false, &text).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let upstream = upstream_body(&f);
+    assert!(upstream.contains(EMAIL) && !upstream.contains("RTX_"));
+    let rows = wait_for_rows(&f).await;
+    assert_eq!(rows[0].1["privacy"]["guardError"]["reason"], "scan_panic");
     finish(f).await;
 }

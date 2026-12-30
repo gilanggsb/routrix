@@ -27,7 +27,7 @@ pub struct RuleSet {
     /// Scan-cache version of `policy` and the detectors. A different policy never reuses cached
     /// hits.
     version: [u8; 32],
-    /// A detector runs a model (NER): scanning is slow and can fail, see `try_scan_text`.
+    /// A detector runs a model: scanning is slow and can fail, see `try_scan_text`.
     fallible: bool,
 }
 
@@ -44,19 +44,12 @@ impl RuleSet {
             CompiledRules::default(),
             CompiledControls::default(),
             PrivacyPolicy::default(),
-            None,
         )
     }
 
-    fn build(
-        custom: CompiledRules,
-        controls: CompiledControls,
-        policy: PrivacyPolicy,
-        model: Option<Box<dyn Detector>>,
-    ) -> Self {
+    fn build(custom: CompiledRules, controls: CompiledControls, policy: PrivacyPolicy) -> Self {
         let mut detectors = detector::built_in_detectors(custom);
         detectors.push(Box::new(AddressCueDetector));
-        detectors.extend(model);
         let mut rules = Self {
             version: cache::policy_version(&policy),
             fallible: detectors.iter().any(|d| d.is_fallible()),
@@ -94,16 +87,10 @@ impl RuleSet {
 
     /// Builds the rule set for a policy, compiling its enabled custom rules.
     pub fn from_policy(policy: &PrivacyPolicy) -> Self {
-        Self::from_policy_with_ner(policy, None)
-    }
-
-    /// Like `from_policy`, plus the model detector (rebuild when the model changes).
-    pub fn from_policy_with_ner(policy: &PrivacyPolicy, ner: Option<Box<dyn Detector>>) -> Self {
         Self::build(
             CompiledRules::build(&policy.custom_rules),
             CompiledControls::build(&policy.controls),
             policy.clone(),
-            ner.filter(|_| policy.ner.enabled),
         )
     }
 
@@ -151,12 +138,6 @@ impl RuleSet {
         !self.fallible || cache::global().contains(&CacheKey::new(self.version, text))
     }
 
-    /// Test hook: drops the cached result of `text`, like an eviction.
-    #[cfg(test)]
-    pub(super) fn forget_cached(&self, text: &str) {
-        cache::global().forget(&CacheKey::new(self.version, text));
-    }
-
     /// `try_scan_text` with a request deadline, or without the model (`regex_only`).
     pub fn try_scan_text_with(
         &self,
@@ -165,13 +146,6 @@ impl RuleSet {
     ) -> Result<Vec<TextHit>, DetectorFailure> {
         if opts.regex_only && self.fallible {
             return Ok(self.scan_text_uncached(text));
-        }
-        #[cfg(test)]
-        if !opts.regex_only && text.contains("__force_privacy_ner_failure__") {
-            return Err(DetectorFailure {
-                detector: "ner",
-                reason: "timeout",
-            });
         }
         let key = CacheKey::new(self.version, text);
         if let Some(hits) = cache::global().get(&key) {

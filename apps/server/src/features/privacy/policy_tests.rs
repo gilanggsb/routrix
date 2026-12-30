@@ -232,3 +232,32 @@ fn secret_category_parses_round_trips_and_is_in_the_preset() {
         Some(Action::LogOnly)
     );
 }
+
+#[test]
+fn a_removed_ner_key_is_ignored_whatever_its_value_and_never_written_back() {
+    use super::key_override::validate_key_override;
+    for ner in [
+        json!(null),
+        json!(true),
+        json!(7),
+        json!("broken"),
+        json!([]),
+        json!({"enabled": "yes", "thresholds": {"person": 9}, "extra": 1}),
+    ] {
+        let stored = json!({"mode": "redact", "ner": ner});
+        let (policy, skipped) = PrivacyPolicy::from_value_lenient(&stored).unwrap();
+        assert!(skipped.is_empty(), "{stored}");
+        assert!(
+            PrivacyPolicy::from_value_checked(&stored).is_ok(),
+            "{stored}"
+        );
+        let patch = json!({ "privacyFirewall": stored });
+        assert!(validate_settings_patch(patch.as_object().unwrap()).is_ok());
+        assert!(policy.to_value().get("ner").is_none(), "{stored}");
+        // A key override never carried `ner`, and still cannot.
+        assert!(validate_key_override(&json!({ "ner": ner })).is_err());
+    }
+    let extra = json!({"mode": "redact", "ner": {}, "extra": 1});
+    assert!(PrivacyPolicy::from_value(&extra).is_err());
+    assert!(PrivacyPolicy::from_value_lenient(&extra).is_err());
+}

@@ -168,11 +168,6 @@ impl ScanCache {
     }
 
     #[cfg(test)]
-    pub(super) fn forget(&self, key: &CacheKey) {
-        self.lock().remove(key);
-    }
-
-    #[cfg(test)]
     pub(super) fn used_bytes(&self) -> usize {
         self.lock().bytes
     }

@@ -1,4 +1,4 @@
-use super::guard::{GuardError, GuardReason};
+use super::guard::GuardError;
 use super::policy;
 use super::redact::RedactionMap;
 use super::restore::RestoreStats;
@@ -37,16 +37,6 @@ pub struct PrivacyReport {
 }
 
 impl PrivacyReport {
-    /// A NER failure under a strict policy (a NER rule redacts or blocks). The request body is
-    /// already protected by the regex detectors, so `fail_open` may send it, never the original.
-    pub fn is_strict_ner_failure(&self) -> bool {
-        self.ner_partial
-            && self
-                .guard_error
-                .as_ref()
-                .is_some_and(|e| e.stage == "scan" && e.reason == GuardReason::DetectorFailed)
-    }
-
     pub fn has_findings(&self) -> bool {
         !self.findings.is_empty()
     }

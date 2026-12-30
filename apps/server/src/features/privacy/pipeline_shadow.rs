@@ -30,7 +30,6 @@ pub(super) fn shadow_check(
         custom_rules: Vec::new(),
         controls: Default::default(),
         on_guard_failure: Default::default(),
-        ner: Default::default(),
     };
     // The rescan of the copy uses the regex detectors only: the model already ran on `req`,
     // and a second model pass would double the scan time of every `log_only` request.
