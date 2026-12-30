@@ -361,6 +361,12 @@ services:
       - MALLOC_ARENA_MAX=4
 ```
 
+The image also sets `MALLOC_MMAP_THRESHOLD_=1048576` (1 MiB; the trailing underscore is part
+of the name). Each buffer of 1 MiB or more then comes straight from the system and goes back
+as soon as it is freed. By default glibc raises this limit by itself, so the 19 MiB buffer of
+a login hash could land in a pool and stay there: about 19 MB more idle RSS after some logins.
+`malloc_trim` did not always give it back.
+
 The server also returns freed memory to the system (`malloc_trim`) after the pricing
 catalog sync and after each dashboard password check. Sizing (256 MB minimum, 512 MB
 recommended), measured peaks and how to measure are in
