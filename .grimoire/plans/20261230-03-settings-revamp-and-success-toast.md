@@ -46,7 +46,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
   - `durationMs <= 0`: disables auto-dismiss timer (manual dismiss only).
 - Verify: `cd frontend/web && npm run check && npx playwright test -c tests/error-toast-playwright.config.ts tests/success-toast.spec.ts` -> 0 errors, all toast tests pass.
 
-### [ ] T3. Add Settings tab routing, draft state, and unsaved tracking
+### [x] T3. Add Settings tab routing, draft state, and unsaved tracking
+
+- Loaded: references/code-rules.md (earlier), references/ui-design.md (earlier), references/ui-design-rules.md (earlier); skills: grimoire
 
 - Waits on: T1
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md
