@@ -3,7 +3,6 @@ import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes.ts';
 import {
   buildPrivacyFirewallPatch,
   parseScanFindings,
-  scanErrorMessage,
   type PrivacyCustomRule,
   type PrivacyFirewallConfig,
   type PrivacyScanFinding
@@ -105,7 +104,7 @@ export async function scanPrivacyText(
     method: 'POST',
     body: { text, rules }
   });
-  if (!res.ok) return { ...res, error: scanErrorMessage(res.status, res.error) };
+  if (!res.ok) return res;
   return { ok: true, status: res.status, data: parseScanFindings(res.data) };
 }
 

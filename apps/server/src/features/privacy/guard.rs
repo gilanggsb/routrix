@@ -15,13 +15,12 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use super::detector::ScanOpts;
 use super::known::KnownCredentials;
 use super::policy::{Action, PrivacyPolicy};
 use super::redact::{RedactionMap, add_system_hint};
 use super::types::{Category, FieldPath, Segment};
 use super::walk::walk_request;
-use super::{RuleSet, try_scan_findings};
+use super::{RuleSet, scan_findings};
 use crate::features::gateway::translate::{FormatLabel, render_request};
 use crate::translate::NormalizedChatRequest;
 
@@ -33,8 +32,6 @@ pub enum GuardReason {
     RoundtripMismatch,
     ToolArgsInvalid,
     ScanPanic,
-    /// A fallible detector could not scan.
-    DetectorFailed,
 }
 
 impl GuardReason {
@@ -45,7 +42,6 @@ impl GuardReason {
             Self::RoundtripMismatch => "roundtrip_mismatch",
             Self::ToolArgsInvalid => "tool_args_invalid",
             Self::ScanPanic => "scan_panic",
-            Self::DetectorFailed => "detector_failed",
         }
     }
 }
@@ -165,32 +161,11 @@ pub fn check(
     rules: &RuleSet,
     known: &KnownCredentials,
 ) -> Result<(), GuardError> {
-    check_until(
-        original,
-        redacted,
-        map,
-        policy,
-        rules,
-        known,
-        ScanOpts::default(),
-    )
-}
-
-/// `check` with the scan options of the request.
-pub fn check_until(
-    original: &NormalizedChatRequest,
-    redacted: &NormalizedChatRequest,
-    map: &RedactionMap,
-    policy: &PrivacyPolicy,
-    rules: &RuleSet,
-    known: &KnownCredentials,
-    opts: ScanOpts,
-) -> Result<(), GuardError> {
     #[cfg(test)]
     forced_failure(redacted)?;
     check_render(redacted)?;
     check_tool_arguments(original, redacted)?;
-    check_rescan(redacted, policy, rules, known, opts)?;
+    check_rescan(redacted, policy, rules, known)?;
     check_roundtrip(original, redacted, map)
 }
 
@@ -257,10 +232,8 @@ fn check_rescan(
     policy: &PrivacyPolicy,
     rules: &RuleSet,
     known: &KnownCredentials,
-    opts: ScanOpts,
 ) -> Result<(), GuardError> {
-    let findings = try_scan_findings(redacted, rules, known, opts)
-        .map_err(|_| GuardError::new("guard", GuardReason::DetectorFailed))?;
+    let findings = scan_findings(redacted, rules, known);
     match findings
         .iter()
         .find(|f| policy.action_for_finding(f) == Some(Action::Redact))

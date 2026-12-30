@@ -32,8 +32,6 @@ pub struct PrivacyReport {
     pub guard_error: Option<GuardError>,
     /// Only in `log_only` mode, when there was something to redact.
     pub shadow: Option<Shadow>,
-    /// The model could not scan: the result holds the regex detectors only. Never cached.
-    pub ner_partial: bool,
 }
 
 impl PrivacyReport {
@@ -79,9 +77,6 @@ impl PrivacyReport {
                     "heuristicPrefixes".to_owned(),
                     serde_json::json!(self.heuristic_prefixes),
                 );
-            }
-            if self.ner_partial {
-                object.insert("nerPartial".to_owned(), true.into());
             }
             if let Some(error) = &self.guard_error {
                 object.insert("guardError".to_owned(), error.to_json());
@@ -134,7 +129,6 @@ pub(super) fn failed_outcome(
             redacted: 0,
             guard_error: Some(error),
             shadow: None,
-            ner_partial: false,
         },
         map: RedactionMap::default(),
     }
@@ -179,6 +173,5 @@ pub(super) fn build_report(
         redacted: 0,
         guard_error: None,
         shadow: None,
-        ner_partial: false,
     }
 }

@@ -1,13 +1,11 @@
-use super::detector::ScanOpts;
 use super::guard::{self, GuardError, GuardReason};
 use super::known::{self, KnownCredentials};
-use super::pipeline_cached;
 use super::pipeline_shadow as shadow;
 use super::policy::{self, PrivacyPolicy};
 use super::redact::{self, RedactionMap};
 use super::report::{RedactionOutcome, build_report, failed_outcome};
 use super::rules::RuleSet;
-use super::scan::try_scan_all;
+use super::scan::scan_all;
 use super::types::Finding;
 use super::walk;
 use crate::translate::NormalizedChatRequest;
@@ -41,13 +39,8 @@ pub async fn evaluate_request(
     let mut text_bytes = 0usize;
     walk::walk_request(req, &mut |_, text| text_bytes += text.len());
     // A big scan is slow: never run it on an async worker.
-    if text_bytes <= INLINE_SCAN_MAX_BYTES && !rules.runs_inference() {
+    if text_bytes <= INLINE_SCAN_MAX_BYTES {
         return Some(run_pipeline(policy, &rules, &known, req, started));
-    }
-    // Every text is cached: nothing to run.
-    let cached = pipeline_cached::try_cached(policy, &rules, &known, req, started, text_bytes);
-    if let Some(outcome) = cached.await {
-        return Some(outcome);
     }
     // Move the request into the blocking task instead of cloning it, so image data
     // (up to the body limit) is not copied. `req` stays an empty shell until the
@@ -85,7 +78,7 @@ fn force_blocking_panic(req: &NormalizedChatRequest) {
     assert!(!forced, "forced blocking panic");
 }
 
-pub(super) fn empty_request() -> NormalizedChatRequest {
+fn empty_request() -> NormalizedChatRequest {
     NormalizedChatRequest {
         model: String::new(),
         system: None,
@@ -104,7 +97,7 @@ fn guarded<T>(stage: &'static str, work: impl FnOnce() -> T) -> Result<T, GuardE
         .map_err(|_| GuardError::new(stage, GuardReason::ScanPanic))
 }
 
-/// Scan, then block / redact / shadow-check, with no request deadline. Never panics.
+/// Scan, then block / redact / shadow-check. Never panics.
 pub(super) fn run_pipeline(
     policy: &PrivacyPolicy,
     rules: &RuleSet,
@@ -112,28 +105,11 @@ pub(super) fn run_pipeline(
     req: &mut NormalizedChatRequest,
     started: std::time::Instant,
 ) -> RedactionOutcome {
-    run_pipeline_with(policy, rules, known, req, started, ScanOpts::default())
-}
-
-/// The pipeline under `opts`. With `opts.cache_only` a cache miss ends it with a
-/// `DetectorFailed` guard error and `req` unchanged.
-pub(super) fn run_pipeline_with(
-    policy: &PrivacyPolicy,
-    rules: &RuleSet,
-    known: &KnownCredentials,
-    req: &mut NormalizedChatRequest,
-    started: std::time::Instant,
-    opts: ScanOpts,
-) -> RedactionOutcome {
-    let findings = match guarded("scan", || try_scan_all(req, rules, known, opts)) {
-        Ok(Ok(findings)) => findings,
-        Ok(Err(_)) => {
-            let failed = GuardError::new("scan", GuardReason::DetectorFailed);
-            return failed_outcome(policy.mode, failed, started);
-        }
+    let findings = match guarded("scan", || scan_all(req, rules, known)) {
+        Ok(findings) => findings,
         Err(error) => return failed_outcome(policy.mode, error, started),
     };
-    finish(policy, rules, known, req, started, opts, findings)
+    finish(policy, rules, known, req, started, findings)
 }
 
 /// Block, redact and shadow-check the findings.
@@ -143,7 +119,6 @@ fn finish(
     known: &KnownCredentials,
     req: &mut NormalizedChatRequest,
     started: std::time::Instant,
-    opts: ScanOpts,
     findings: Vec<Finding>,
 ) -> RedactionOutcome {
     let mut report = build_report(policy, &findings, started);
@@ -152,7 +127,7 @@ fn finish(
     if report.blocked {
         return RedactionOutcome { report, map };
     }
-    match redact_and_check(req, &findings, policy, rules, known, opts) {
+    match redact_and_check(req, &findings, policy, rules, known) {
         Ok(redacted_map) => {
             report.redacted = redacted_map.redacted_count();
             map = redacted_map;
@@ -163,7 +138,7 @@ fn finish(
         }
     }
     if report.redacted == 0 && shadow::has_log_only(policy, &findings) {
-        report.shadow = Some(shadow::shadow_check(req, &findings, rules, known, opts));
+        report.shadow = Some(shadow::shadow_check(req, &findings, rules, known));
     }
     RedactionOutcome { report, map }
 }
@@ -176,7 +151,6 @@ pub(super) fn redact_and_check(
     policy: &policy::PrivacyPolicy,
     rules: &RuleSet,
     known: &known::KnownCredentials,
-    opts: ScanOpts,
 ) -> Result<RedactionMap, GuardError> {
     let wanted = findings
         .iter()
@@ -189,16 +163,8 @@ pub(super) fn redact_and_check(
     if map.is_empty() {
         return Ok(map);
     }
-    let checked = guarded("guard", || {
-        guard::check_until(&original, req, &map, policy, rules, known, opts)
-    })?;
-    if let Err(error) = checked {
-        if error.reason == GuardReason::DetectorFailed {
-            // The rescan could not run: hand the request back unredacted so the caller
-            // can run the pipeline again from the start.
-            *req = original;
-        }
-        return Err(error);
-    }
+    guarded("guard", || {
+        guard::check(&original, req, &map, policy, rules, known)
+    })??;
     Ok(map)
 }

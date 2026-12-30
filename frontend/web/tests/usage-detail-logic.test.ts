@@ -87,6 +87,17 @@ describe('privacy badge extraction', () => {
     assert.ok(title.includes('Person name (1)') && title.includes('Address (1)'));
   });
 
+  it('still shows a stored detector_failed guard error', () => {
+    const badge = extractPrivacyBadgeInfo({
+      privacy: {
+        mode: 'redact',
+        findings: {},
+        guardError: { stage: 'scan', reason: 'detector_failed', field: '', category: null }
+      }
+    });
+    assert.equal(pickPrivacyChip(badge)?.label, 'privacy error · scan/detector_failed');
+  });
+
   it('extracts redact, restore, shadow and guard error fields', () => {
     const badge = extractPrivacyBadgeInfo({
       privacy: {

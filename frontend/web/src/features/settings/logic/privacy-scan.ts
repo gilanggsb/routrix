@@ -55,10 +55,3 @@ export function buildHighlightSegments(
   if (cursor < source.length) segments.push({ text: source.slice(cursor), finding: null });
   return segments;
 }
-
-export const SCAN_FAILED_MESSAGE = 'The scan failed. Nothing was checked. Try again.';
-/** Error text for a failed scan. A failed scan is never shown as "no findings". */
-export function scanErrorMessage(status: number, error: string): string {
-  if (status === 502) return SCAN_FAILED_MESSAGE;
-  return error;
-}

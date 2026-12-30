@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 
 use super::{
     custom_rules,
-    detector::{DetectorFailure, ScanOpts},
     known::KnownCredentials,
     policy::{Action, PrivacyPolicy},
     rules::RuleSet,
@@ -58,20 +57,16 @@ fn utf16_offsets(text: &str) -> Vec<u32> {
 /// Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
 /// Overlapping findings are merged like the gateway does. Provider secrets of active
 /// connections are matched through `known`. Gateway keys are not: they need a database
-/// lookup per request. A scan failure is an `Err`, never an empty result.
+/// lookup per request.
 pub fn scan_preview(
     text: &str,
     policy: &PrivacyPolicy,
     rules: &RuleSet,
     known: &KnownCredentials,
-) -> Result<Value, DetectorFailure> {
-    let opts = ScanOpts {
-        deadline: rules.begin_inference()?,
-        ..ScanOpts::default()
-    };
+) -> Value {
     let field = FieldPath::new();
     let findings: Vec<Finding> = rules
-        .try_scan_text_with(text, opts)?
+        .scan_text(text)
         .into_iter()
         .chain(known.scan_text(text))
         .map(|hit| Finding {
@@ -99,11 +94,11 @@ pub fn scan_preview(
             })
         })
         .collect();
-    Ok(json!({
+    json!({
         "findings": items,
         "counts": { "total": items.len(), "byCategory": by_category },
         "offsets": "utf16",
-    }))
+    })
 }
 
 /// 400 for unsaved rules that fail validation. It names the rule id and a fixed reason,
@@ -158,7 +153,7 @@ pub(crate) async fn privacy_scan_route(
                 (Arc::new(policy), Arc::new(rules))
             }
         };
-        let body = scan_preview(text, &policy, &rules, &known).map_err(|_| ApiError::Internal)?;
+        let body = scan_preview(text, &policy, &rules, &known);
         Ok::<Response, ApiError>((StatusCode::OK, Json(body)).into_response())
     }
     .await;

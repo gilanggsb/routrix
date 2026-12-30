@@ -14,7 +14,6 @@ pub mod key_override;
 pub mod known;
 pub mod pii;
 mod pipeline;
-mod pipeline_cached;
 mod pipeline_shadow;
 pub mod policy;
 pub mod redact;
@@ -77,6 +76,6 @@ pub use types::{Category, FieldPath, Finding};
 
 #[cfg(test)]
 use pipeline::run_pipeline;
-use scan::try_scan_findings;
 #[cfg(test)]
-use scan::{scan_all, scan_findings};
+use scan::scan_all;
+use scan::scan_findings;

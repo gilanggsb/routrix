@@ -1,7 +1,6 @@
-//! Indonesian address cues as a regex detector. Every rule set has it; it needs no model.
+//! Indonesian address cues as a regex detector. Every rule set has it.
 //!
-//! An NER model finds few Indonesian addresses (recall about 0.3 at its default threshold,
-//! T1 spike), but an address is full of cues: street (Jl., Jalan, Gg.), RT/RW, administrative
+//! An Indonesian address is full of cues: street (Jl., Jalan, Gg.), RT/RW, administrative
 //! units (Kel., Kec., Kab., Kota), a 5-digit postal code. Cues that sit close together form one
 //! span, and a span counts only when it holds a strong cue, so "Kota Mekarjaya" alone is not an
 //! address and a lone 5-digit number is not a postal code.
@@ -15,6 +14,7 @@ use super::{detector::Detector, pii::TextHit, types::Category};
 /// Cue spans closer than this (in bytes, on one line) join into one address.
 const MAX_GAP_BYTES: usize = 24;
 const MAX_GAP_WORDS: usize = 3;
+/// Stored policies name this id, so it keeps its old prefix.
 pub(crate) const RULE_CUE: &str = "ner-address-cue";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,9 +135,6 @@ pub struct AddressCueDetector;
 impl Detector for AddressCueDetector {
     fn name(&self) -> &'static str {
         "address_cues"
-    }
-    fn priority(&self) -> u8 {
-        1
     }
     fn version_part(&self) -> Vec<u8> {
         // Bump when the cues change: cached hits of the old cues must not be reused.

@@ -1,6 +1,5 @@
 //! The shadow check of `log_only` findings.
 
-use super::detector::ScanOpts;
 use super::known::KnownCredentials;
 use super::pipeline::redact_and_check;
 use super::policy::{self, PrivacyPolicy};
@@ -22,7 +21,6 @@ pub(super) fn shadow_check(
     findings: &[Finding],
     rules: &RuleSet,
     known: &KnownCredentials,
-    opts: ScanOpts,
 ) -> Shadow {
     let shadow_policy = PrivacyPolicy {
         mode: policy::Mode::Redact,
@@ -31,14 +29,8 @@ pub(super) fn shadow_check(
         controls: Default::default(),
         on_guard_failure: Default::default(),
     };
-    // The rescan of the copy uses the regex detectors only: the model already ran on `req`,
-    // and a second model pass would double the scan time of every `log_only` request.
-    let opts = ScanOpts {
-        regex_only: true,
-        ..opts
-    };
     let mut copy = req.clone();
-    match redact_and_check(&mut copy, findings, &shadow_policy, rules, known, opts) {
+    match redact_and_check(&mut copy, findings, &shadow_policy, rules, known) {
         Ok(_) => Shadow {
             ok: true,
             error: None,
