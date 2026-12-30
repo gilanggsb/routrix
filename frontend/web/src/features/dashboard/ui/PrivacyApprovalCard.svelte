@@ -1,6 +1,7 @@
 <script lang="ts">
   import Button from '../components/Button.svelte';
   import type { PrivacyApproval } from '../logic/chat';
+  import PrivacyRuleDetail from './PrivacyRuleDetail.svelte';
 
   interface Props {
     approval: PrivacyApproval;
@@ -17,7 +18,7 @@
   <ul class="privacy-changes">
     {#each approval.changes as change (change.field)}
       <li class:usage-tool-error={change.weakens}>
-        <code>{change.field}</code>: {change.before} -&gt; {change.after}{change.weakens ? ' (weaker)' : ''}
+        <code>{change.field}</code>: {change.before} -&gt; {change.after}{change.weakens ? ' (weaker)' : ''}{#if change.rule}<PrivacyRuleDetail rule={change.rule} />{/if}
       </li>
     {/each}
   </ul>

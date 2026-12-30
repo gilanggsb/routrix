@@ -10,6 +10,8 @@ import {
   sendGatewayChatAction,
   type ChatCompletionRequest
 } from '../src/features/dashboard/logic/chat.ts';
+import { parsePrivacyApproval } from '../src/features/dashboard/logic/chat-privacy-pure.ts';
+import { renderCard } from './privacy-card-render.ts';
 
 const approval = {
   kind: 'privacy' as const,
@@ -104,5 +106,110 @@ describe('chat privacy tool', () => {
     assert.equal(readingSource([{ status: 'running', source: 'privacy' }], true, true), 'privacy');
     assert.equal(readingSource([{ status: 'running' }], false, false), 'usage');
     assert.equal(readingSource([{ status: 'done', source: 'privacy' }], false, true), null);
+  });
+});
+
+const rule = {
+  keywords: ['npwp', 'tax id'],
+  regex: '\\d{2}\\.\\d{3}\\.\\d{3}',
+  category: 'nik',
+  samples: [
+    { text: 'npwp 12.345.678', expected: true, matched: true },
+    { text: 'order 42', expected: false, matched: false }
+  ]
+};
+const added = {
+  field: 'customRules.npwp',
+  before: 'absent',
+  after: 'enabled',
+  weakens: false,
+  rule
+};
+const removed = {
+  ...added,
+  before: 'enabled',
+  after: 'removed',
+  weakens: true,
+  rule: { ...rule, samples: [] }
+};
+const ruleFrame = (change: unknown) => ({ token: 't.1.n.a', changes: [change], weakens: false });
+const cardOf = (change: unknown) => {
+  const parsed = parsePrivacyApproval(ruleFrame(change));
+  assert.ok(parsed);
+  return renderCard(parsed);
+};
+const row = (text: string, should: string, matched: string) =>
+  `<tr><td class="privacy-sample-text">${text}</td><td>${should}</td><td>${matched}</td></tr>`;
+
+describe('privacy approval card rules', () => {
+  it('renders rule change with samples', () => {
+    const html = cardOf(added);
+    assert.ok(html.includes('<code>customRules.npwp</code>: absent -> enabled'));
+    assert.ok(html.includes('Category: <code>nik</code>. The action follows this category.'));
+    assert.ok(html.includes('<code>npwp</code>, <code>tax id</code>'));
+    assert.ok(html.includes(`<code class="privacy-regex">${rule.regex}</code>`));
+    for (const heading of ['Text', 'Should match', 'Matched']) {
+      assert.ok(html.includes(`<th scope="col">${heading}</th>`), heading);
+    }
+    assert.ok(html.includes(row('npwp 12.345.678', 'yes', 'yes')));
+    assert.ok(html.includes(row('order 42', 'no', 'no')));
+    assert.ok(!html.includes('role="alert"'));
+  });
+
+  it('remove rule shows weakens warning', () => {
+    const html = cardOf(removed);
+    assert.ok(html.includes('enabled -> removed (weaker)'));
+    assert.ok(html.includes('role="alert"'));
+    assert.ok(html.includes(`<code class="privacy-regex">${rule.regex}</code>`));
+    assert.ok(!html.includes('<table'), 'a rule without samples has no table');
+  });
+
+  it('renders a frame without a rule as before', () => {
+    assert.equal(
+      renderCard(approval),
+      '<div class="usage-approval" role="group" aria-label="Privacy change request">' +
+        '<p class="usage-approval-title">Change privacy settings?</p> ' +
+        '<ul class="privacy-changes"><li class="usage-tool-error">' +
+        '<code>mode</code>: block -> redact (weaker)</li></ul> ' +
+        '<p class="reply-note usage-tool-error" role="alert">' +
+        'Warning: this change weakens your privacy protection.</p> ' +
+        '<div class="usage-approval-actions">' +
+        '<button type="button" class="rx-btn secondary small usage-share"> Allow</button> ' +
+        '<button type="button" class="rx-btn secondary small"> Deny</button></div></div>'
+    );
+  });
+
+  it('escapes markup in rule text', () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    const html = cardOf({
+      ...added,
+      rule: {
+        keywords: [evil],
+        regex: evil,
+        category: evil,
+        samples: [{ text: evil, expected: true, matched: true }]
+      }
+    });
+    assert.ok(!html.includes('<img'));
+    assert.equal(html.split('&lt;img').length - 1, 4);
+  });
+
+  it('rejects the whole diff when a rule is unreadable', () => {
+    const broken = [
+      null,
+      'npwp',
+      { ...rule, keywords: 'npwp' },
+      { ...rule, keywords: [1] },
+      { ...rule, regex: undefined },
+      { ...rule, category: 3 },
+      { ...rule, samples: undefined },
+      { ...rule, samples: [null] },
+      { ...rule, samples: [{ text: 'a', expected: 'yes', matched: true }] },
+      { ...rule, samples: [{ text: 'a', expected: true }] }
+    ];
+    for (const value of broken) {
+      const frame = ruleFrame({ ...added, rule: value });
+      assert.equal(parsePrivacyApproval(frame), null, JSON.stringify(value));
+    }
   });
 });

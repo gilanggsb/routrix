@@ -42,7 +42,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: zero user rules: empty list; built-in rules: not listed
 - Verify: `cargo test privacy::chat_tool` -> all pass
 
-### [ ] T3. Approval card shows rules and samples
+### [x] T3. Approval card shows rules and samples
+
+- Loaded: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md (by coder); skills: none
 
 - Waits on: T1
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md
