@@ -504,7 +504,7 @@ Playground can let the model explain the privacy settings and propose a change t
 Tools:
 
 - `privacy_guide`: plain-language help on the settings. Arg: `topic` (`modes`, `categories`, `actions`, `onGuardFailure`, `try-it`, `findings`, `how-to-set`). Without a topic it lists the topics. The text is in `features/privacy/chat_guide.md`. Update it when this document or the Privacy page text changes.
-- `privacy_settings`: the current mode, the action per category, `onGuardFailure`, whether NER is on, and counts of custom rules, allowed values, disabled rules, and rule actions. It never returns the text of a rule or an allowed value. It reads the global policy, not per-key overrides.
+- `privacy_settings`: the current mode, the action per category, `onGuardFailure`, whether NER is on, counts of custom rules, allowed values, disabled rules, and rule actions, and a `customRules` list of your own rules (`id`, `category`, `enabled`, `keywords`, `regex`) so the model can turn one off or remove it. Built-in rules are not listed. It never returns allowed values or the text of disabled rules and rule actions. It reads the global policy, not per-key overrides.
 - `privacy_update`: proposes a change. It does not save anything.
 
 The upstream model provider receives the results of these tools.
@@ -513,14 +513,28 @@ Guardrails for `privacy_update`:
 
 - A suggestion never writes. The server validates it, sends an approval frame, and ends the turn. The settings change only after you press **Allow**.
 - The approval token is HMAC-signed and bound to your dashboard session. It carries the exact patch and `baseHash`, a hash of the saved `privacyFirewall` value it was made for, so the client cannot change them. It is valid for 300 seconds, and its nonce works once.
-- Only `mode`, `categories.<id>.action`, and `onGuardFailure` can change. Any other field is rejected. Change it on the Privacy page.
+- Only `mode`, `categories.<id>.action`, `onGuardFailure`, and your own custom rules (through the rule operations below) can change. Any other field, including a raw `customRules` key, is rejected. Change it on the Privacy page.
 - `mode: "off"` is rejected. The chat cannot turn the firewall off.
 - The server computes the diff (before and after for each field) and marks each change that weakens protection (`weakens`). The order is off, log only, redact, block, and `fail_open` is weaker than `fail_closed`. Playground shows a warning for such a change.
 - **Allow** is a compare-and-swap. The server checks `baseHash` and saves in one database transaction, with the same strict validation as `PATCH /api/settings`. If the settings changed in the meantime, nothing is saved and you must ask again.
 - At most one proposal per tool round. Another `privacy_update` in the same round is rejected.
 - **Deny** or an expired token saves nothing, and the model is told the result.
 
-Code: `apps/server/src/features/privacy/chat_tool.rs`, `apps/server/src/features/privacy/chat_update.rs`, `apps/server/src/features/usage/chat_approval.rs`, and `apps/server/src/features/gateway/dashboard_tools/privacy_approval.rs`.
+### Custom rules from Playground
+
+`privacy_update` can add, turn on or off, and remove your own custom rules. Example: "add a rule for NPWP".
+
+- Operations: `addRule {id, keywords, regex, category, enabled?, samples {match, noMatch}}`, `setRuleEnabled {id, enabled}`, and `removeRule {id}`. Each takes one object or an array. There is no edit: remove and add in one proposal.
+- At most 3 rule operations per proposal, and one operation per rule id. Only your own rules can change. Built-in rules and unknown ids are rejected. The 50-rule cap still applies, and a duplicate id is rejected.
+- A new rule passes the same strict parse as a rule saved from the Privacy page (keywords required, regex up to 500 bytes, Rust `regex`, one of the 9 categories). A regex that matches empty text is rejected.
+- The rule's action follows its category. NPWP has no category of its own, so it uses one of the 9 (for example `nik`), and the keyword (for example `npwp`) must appear in the text for the regex to run.
+- `addRule` needs 1 to 5 sample texts that must match and 1 to 5 that must not, each up to 500 bytes. The server runs the rule on them before it signs a token. If any sample gives the wrong result, the proposal is rejected with the result per sample, and no token is made.
+- The approval card shows the full rule (id, category, keywords, regex) and each sample with the expected and the real result.
+- Removing or turning off a rule marks the change `weakens`, and Playground shows the red warning. Adding or turning on a rule does not.
+- Samples stay in the token and the approval card. They are not saved, and they are removed from what goes back to the model after Allow or Deny, so a new rule cannot block the reply to its own approval.
+- The upstream model provider sees the keywords and regex of your rules (through `privacy_settings` and the proposal).
+
+Code: `apps/server/src/features/privacy/chat_tool.rs`, `apps/server/src/features/privacy/chat_update.rs`, `apps/server/src/features/privacy/chat_update_rules.rs`, `apps/server/src/features/usage/chat_approval.rs`, and `apps/server/src/features/gateway/dashboard_tools/privacy_approval.rs`.
 
 ## Validation, tracing, and incident handling
 

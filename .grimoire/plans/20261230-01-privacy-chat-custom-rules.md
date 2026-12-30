@@ -54,7 +54,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: long regex: wraps, no overflow at 375 px; frame without `rule`: renders as before
 - Verify: `npm run check` -> 0 errors; `npm run test:unit` -> 0 fail
 
-### [ ] T4. Docs
+### [x] T4. Docs
+
+- Loaded: none (docs only); skills: none
 
 - Waits on: T1, T2, T3
 - Read first: none: docs only
