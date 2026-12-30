@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-30 15:00 (WIB) | **Branch:** `feat/settings-general-defaults`
 **Plan:** `.grimoire/plans/20261230-04-settings-general-permissions-and-defaults.md`
-**Next:** T2 Add upstreamHandshakeTimeoutSecs and upstreamIdleTimeoutSecs to Rust settings and StreamLimits
+**Next:** T3 Wire Gateway Routing Defaults into SettingsConfigCard and draft tracking
 
 ## Done: Settings Revamp & Global Success Toast
 

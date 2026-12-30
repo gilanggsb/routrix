@@ -32,7 +32,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
   - Failed `PATCH /api/settings`: reverts select to previous saved value and surfaces `ErrorToast`.
 - Verify: `cd frontend/web && npm run check && npm run test:unit` -> 0 errors, all unit tests pass.
 
-### [ ] T2. Add upstreamHandshakeTimeoutSecs and upstreamIdleTimeoutSecs to Rust settings and StreamLimits
+### [x] T2. Add upstreamHandshakeTimeoutSecs and upstreamIdleTimeoutSecs to Rust settings and StreamLimits
+
+- Loaded: references/code-rules.md (earlier); skills: grimoire
 
 - Waits on: none
 - Read first: references/code-rules.md

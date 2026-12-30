@@ -17,7 +17,10 @@ use serde_json::Value;
 
 use crate::{
     db::{ApiKeyAccessRecord, Database, ExecutionCandidate},
-    features::privacy::{PrivacyReport, RedactionMap, RuleSet, known::KnownCredentials},
+    features::{
+        privacy::{PrivacyReport, RedactionMap, RuleSet, known::KnownCredentials},
+        settings::repo::resolve_stream_limits_from_settings,
+    },
     keys::ExternalKeyProvider,
     outbound::OutboundByteStream,
     shared::http::{
@@ -28,6 +31,7 @@ use crate::{
         },
         next_detail_id,
     },
+    shared::stream::StreamLimits,
 };
 
 use self::{
@@ -63,6 +67,7 @@ pub(super) struct ExecutionContext<'a> {
     pub(super) known: KnownCredentials,
     /// The rule set of the policy that scanned this request, used to mask stored text.
     pub(super) rules: Arc<RuleSet>,
+    pub(super) stream_limits: StreamLimits,
 }
 
 impl<'a> ExecutionContext<'a> {
@@ -77,6 +82,7 @@ impl<'a> ExecutionContext<'a> {
         requested_model: String,
         normalized_request: NormalizedChatRequest,
         scan: PrivacyScan,
+        stream_limits: StreamLimits,
     ) -> Self {
         let now_secs = state.clock.now();
         let (date_key, timestamp) = format_epoch_utc(now_secs);
@@ -100,6 +106,7 @@ impl<'a> ExecutionContext<'a> {
             known: scan.known,
             rules: scan.rules,
             guard_failed_open: scan.guard_failed_open,
+            stream_limits,
         }
     }
 
@@ -213,6 +220,10 @@ async fn execute_monitored_chat(
         Ok(scan) => scan,
         Err(response) => return response,
     };
+    let stream_limits = match db.get_settings_projected().await {
+        Ok(settings) => resolve_stream_limits_from_settings(state.stream_limits, &settings),
+        Err(_) => state.stream_limits,
+    };
     let ctx = ExecutionContext::new(
         state,
         db,
@@ -223,6 +234,7 @@ async fn execute_monitored_chat(
         requested_model,
         normalized_request,
         scan,
+        stream_limits,
     );
     if let Some(response) = reject_on_privacy(&ctx).await {
         return response;

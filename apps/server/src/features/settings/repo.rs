@@ -24,6 +24,7 @@ use crate::shared::{
         BackupFailpoint, commit_staged_file, open_sensitive_json_fields, project_settings_json,
         seal_sensitive_json_fields,
     },
+    stream::StreamLimits,
 };
 
 impl Database {
@@ -235,7 +236,47 @@ pub(crate) fn validate_monitoring_settings_patch(
         "monitoringRecentRetentionHours",
         &[1, 6, 12, 24, 72, 168],
     )?;
+    validate_timeout_range(patch, "upstreamHandshakeTimeoutSecs", 10, 300)?;
+    validate_timeout_range(patch, "upstreamIdleTimeoutSecs", 15, 600)?;
     Ok(())
+}
+
+fn validate_timeout_range(
+    patch: &Map<String, Value>,
+    key: &str,
+    min: u64,
+    max: u64,
+) -> Result<(), DbError> {
+    if let Some(value) = patch.get(key)
+        && !value
+            .as_u64()
+            .is_some_and(|secs| (min..=max).contains(&secs))
+    {
+        return Err(DbError::InvalidInput);
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_stream_limits_from_settings(
+    base: StreamLimits,
+    settings: &Value,
+) -> StreamLimits {
+    let mut limits = base;
+    if let Some(secs) = settings
+        .get("upstreamHandshakeTimeoutSecs")
+        .and_then(Value::as_u64)
+        .filter(|secs| (10..=300).contains(secs))
+    {
+        limits.handshake_timeout = Duration::from_secs(secs);
+    }
+    if let Some(secs) = settings
+        .get("upstreamIdleTimeoutSecs")
+        .and_then(Value::as_u64)
+        .filter(|secs| (15..=600).contains(secs))
+    {
+        limits.idle_timeout = Duration::from_secs(secs);
+    }
+    limits
 }
 
 fn validate_monitoring_enum(
@@ -319,4 +360,53 @@ async fn rotate_json_table(
         rotated += 1;
     }
     Ok(rotated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn resolve_stream_limits_uses_defaults_and_bounded_overrides() {
+        let base = StreamLimits::default();
+        let empty = resolve_stream_limits_from_settings(base, &json!({}));
+        assert_eq!(empty.handshake_timeout, Duration::from_secs(60));
+        assert_eq!(empty.idle_timeout, Duration::from_secs(120));
+
+        let custom = resolve_stream_limits_from_settings(
+            base,
+            &json!({
+                "upstreamHandshakeTimeoutSecs": 180,
+                "upstreamIdleTimeoutSecs": 300
+            }),
+        );
+        assert_eq!(custom.handshake_timeout, Duration::from_secs(180));
+        assert_eq!(custom.idle_timeout, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn validate_timeout_range_rejects_out_of_bounds_and_non_integers() {
+        let valid = serde_json::from_value::<Map<String, Value>>(json!({
+            "upstreamHandshakeTimeoutSecs": 30,
+            "upstreamIdleTimeoutSecs": 600
+        }))
+        .unwrap();
+        assert!(validate_monitoring_settings_patch(&valid).is_ok());
+
+        for bad in [
+            json!({ "upstreamHandshakeTimeoutSecs": 9 }),
+            json!({ "upstreamHandshakeTimeoutSecs": 301 }),
+            json!({ "upstreamHandshakeTimeoutSecs": "60" }),
+            json!({ "upstreamIdleTimeoutSecs": 14 }),
+            json!({ "upstreamIdleTimeoutSecs": 601 }),
+            json!({ "upstreamIdleTimeoutSecs": 60.5 }),
+        ] {
+            let map = bad.as_object().unwrap().clone();
+            assert!(matches!(
+                validate_monitoring_settings_patch(&map),
+                Err(DbError::InvalidInput)
+            ));
+        }
+    }
 }
