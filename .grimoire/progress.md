@@ -3,11 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-## In progress: Settings General — Chat Permissions & Gateway Defaults
+## Done: Settings General — Chat Permissions & Gateway Defaults
 
-**Started:** 2026-12-30 15:00 (WIB) | **Branch:** `feat/settings-general-defaults`
+**Started:** 2026-12-30 15:00 (WIB) | **Completed:** 2026-12-30 15:21 (WIB) | **Branch:** `feat/settings-general-defaults`
 **Plan:** `.grimoire/plans/20261230-04-settings-general-permissions-and-defaults.md`
-**Next:** T4 Update DESIGN.md, Playwright E2E tests, and run full verification
+**Summary:** Centralized `Chat Assistant Permissions` (`chatUsageAccess` & `chatPrivacyAccess`) into Settings `General` (`ChatPermissionsSection.svelte`, removed from `UsagePage` & `PrivacyPage`) and added `Gateway Routing Defaults` (`upstreamHandshakeTimeoutSecs` `10..=300` default `60`, `upstreamIdleTimeoutSecs` `15..=600` default `120`) in Rust `settings` + `StreamLimits` + `SettingsConfigCard`, plus `DESIGN.md` and E2E updates.
+**Evidence:** `cargo test --manifest-path Cargo.toml settings` (18 + 2 passed), `npm run check` (0 errors, 0 warnings), `npm run test:unit` (423 passed), `npm run build` (exit 0), `settings-revamp-ui.spec.ts` (2 passed at 375px & 1440px).
 
 ## Done: Settings Revamp & Global Success Toast
 

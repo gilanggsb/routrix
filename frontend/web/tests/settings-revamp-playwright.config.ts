@@ -14,7 +14,7 @@ export default defineConfig({
     video: 'off'
   },
   webServer: {
-    command: 'node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 19483 --strictPort',
+    command: 'node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 19483 --strictPort --bypass-lock',
     cwd: '..',
     url: 'http://127.0.0.1:19483/dashboard',
     reuseExistingServer: false,

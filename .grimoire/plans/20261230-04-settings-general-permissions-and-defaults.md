@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Settings General Tab — Chat Permissions & Gateway Routing Defaults
@@ -14,7 +14,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Out of scope:** Per-provider timeout overrides, automatic 429 retry count UI (handled by existing combo/provider fallback order).
 **Security:** none: `chatUsageAccess` / `chatPrivacyAccess` use existing authenticated `PATCH /api/settings`; timeout values are bounded integers (`10..=300` and `15..=600` seconds) validated server-side.
 **Created:** 2026-12-30 14:58 (+07:00)
-**Updated:** 2026-12-30 14:58 (+07:00)
+**Updated:** 2026-12-30 15:21 (+07:00)
 
 ## Tasks
 
@@ -59,7 +59,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
   - Unknown/out-of-preset server values: falls back safely to default `60` / `120` in `extractSettingsFormValues`.
 - Verify: `cd frontend/web && npm run check && npm run test:unit` -> 0 errors, all unit tests pass.
 
-### [ ] T4. Update DESIGN.md, Playwright E2E tests, and run full verification
+### [x] T4. Update DESIGN.md, Playwright E2E tests, and run full verification
+
+- Loaded: references/code-rules.md (earlier), references/ui-design.md (earlier), references/ui-design-rules.md (earlier); skills: grimoire
 
 - Waits on: T1, T3
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md

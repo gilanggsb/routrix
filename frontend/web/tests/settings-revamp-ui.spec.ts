@@ -103,9 +103,17 @@ test.describe('Settings revamp UI', () => {
     await expect(page.locator('#settings-fallback-strategy')).toHaveValue('round-robin');
 
     // Save General -> clears unsaved dot and shows SuccessToast
+    await page.locator('#settings-handshake-timeout').selectOption('120');
+    await page.locator('#settings-idle-timeout').selectOption('300');
     await page.getByRole('button', { name: 'Save Settings' }).click();
     await expect(page.locator('.rx-success-toast')).toBeVisible();
     await expect(page.locator('#settings-tab-general .settings-unsaved-dot')).toBeHidden();
+
+    // Chat Assistant Permissions in General tab
+    await page.locator('#chat-usage-access').selectOption('enabled');
+    await expect(page.locator('.rx-success-toast')).toContainText('Playground can now read usage');
+    await page.locator('#chat-privacy-access').selectOption('enabled');
+    await expect(page.locator('.rx-success-toast')).toContainText('Playground can now use the privacy tools');
 
     // Advanced JSON opens in drawer placement
     await page.getByRole('button', { name: 'Advanced JSON' }).click();
