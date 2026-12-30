@@ -277,7 +277,7 @@ server logs the error in the console log and keeps serving. Windows builds answe
 
 **Settings -> Updates -> Check for updates** asks GitHub for the newest release, only when
 you click. **Update now** works only for the Docker Compose bundle with its update helper
-installed; see [Update from Settings](../deploy/README.md#update-from-settings). A server
+installed; see [Updates from Settings](updates.md). A server
 installed as described on this page is updated by hand, and a build without a release
 version shows `local build`.
 

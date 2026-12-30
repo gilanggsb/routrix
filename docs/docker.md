@@ -67,7 +67,7 @@ from the logs; the first login has to choose a new one (see [Auth flow](auth-flo
 | `make password` | Print the first password from the logs |
 | `make reset-password` | Set a new random password, printed once; all other data stays |
 | `make update VERSION=0.1.1` | Pull the image, back up the volume, pin the version, restart |
-| `sudo make install-updater` | Allow **Update now** in Settings; see [Update from Settings](../deploy/README.md#update-from-settings) |
+| `sudo make install-updater` | Allow **Update now** in Settings; see [Updates from Settings](updates.md) |
 | `make backup` | Write `backups/routrix-<date>.tar.gz` with the database and the master key |
 | `make restore FILE=backups/…` | Replace the volume with a backup (asks you to type `yes`) |
 
