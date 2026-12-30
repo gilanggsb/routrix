@@ -230,6 +230,30 @@
   animation: settings-shimmer 1.4s infinite linear;
 }
 
+.settings-skel-kicker {
+  width: 10rem;
+  margin-bottom: 0.75rem;
+}
+
+.settings-skel-label {
+  width: 11rem;
+}
+
+.settings-skel-label.short {
+  width: 9rem;
+}
+
+.settings-skel-desc {
+  width: 19rem;
+  max-width: 90%;
+  margin-top: 0.45rem;
+}
+
+.settings-skel-desc.short {
+  width: 16rem;
+  max-width: 85%;
+}
+
 .settings-skel-ctrl {
   width: 14rem;
   height: 2.25rem;

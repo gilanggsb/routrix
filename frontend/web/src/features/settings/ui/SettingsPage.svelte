@@ -92,11 +92,11 @@
   {#if state.loading}
     <div class="settings-skeleton" role="status" aria-label="Loading settings">
       <div class="settings-section">
-        <div class="settings-skel-line" style="width: 10rem; margin-bottom: 0.75rem;"></div>
+        <div class="settings-skel-line settings-skel-kicker"></div>
         <div class="settings-row">
           <div class="settings-row-info">
-            <div class="settings-skel-line" style="width: 11rem;"></div>
-            <div class="settings-skel-line" style="width: 19rem; max-width: 90%; margin-top: 0.45rem;"></div>
+            <div class="settings-skel-line settings-skel-label"></div>
+            <div class="settings-skel-line settings-skel-desc"></div>
           </div>
           <div class="settings-ctrl">
             <div class="settings-skel-line settings-skel-ctrl"></div>
@@ -104,8 +104,8 @@
         </div>
         <div class="settings-row">
           <div class="settings-row-info">
-            <div class="settings-skel-line" style="width: 9rem;"></div>
-            <div class="settings-skel-line" style="width: 16rem; max-width: 85%; margin-top: 0.45rem;"></div>
+            <div class="settings-skel-line settings-skel-label short"></div>
+            <div class="settings-skel-line settings-skel-desc short"></div>
           </div>
           <div class="settings-ctrl">
             <div class="settings-skel-line settings-skel-ctrl"></div>
