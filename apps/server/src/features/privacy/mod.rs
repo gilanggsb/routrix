@@ -1,3 +1,4 @@
+pub(crate) mod address_cues;
 mod cache;
 pub(crate) mod catalog;
 pub mod custom_rules;
@@ -9,15 +10,11 @@ pub mod guard;
 pub(crate) mod handlers;
 pub mod heuristic;
 mod heuristic_prefix;
-pub(crate) mod inference_gate;
 pub mod key_override;
 pub mod known;
-pub mod ner;
-pub(crate) mod ner_api;
-mod ner_fallback;
+pub(crate) mod ner_cleanup;
 pub mod pii;
 mod pipeline;
-mod pipeline_cached;
 mod pipeline_shadow;
 pub mod policy;
 pub mod redact;
@@ -49,7 +46,7 @@ mod image_tests;
 #[cfg(test)]
 mod known_tests;
 #[cfg(test)]
-mod policy_tests;
+pub(crate) mod policy_tests;
 #[cfg(test)]
 mod redact_tests;
 #[cfg(test)]
@@ -80,6 +77,6 @@ pub use types::{Category, FieldPath, Finding};
 
 #[cfg(test)]
 use pipeline::run_pipeline;
-use scan::try_scan_findings;
 #[cfg(test)]
-use scan::{scan_all, scan_findings};
+use scan::scan_all;
+use scan::scan_findings;

@@ -5,16 +5,15 @@
 
   interface Props {
     categories: PrivacyCategories;
-    nerOn: boolean;
     /** Rules with their own action or switched off. */
     ruleCount: number;
     changed: boolean;
     onseerules: () => void;
   }
 
-  let { categories, nerOn, ruleCount, changed, onseerules }: Props = $props();
+  let { categories, ruleCount, changed, onseerules }: Props = $props();
 
-  let groups = $derived(groupByAction(categories, nerOn));
+  let groups = $derived(groupByAction(categories));
   const DOTS = {
     block: 'var(--rx-danger)',
     redact: 'var(--rx-accent)',

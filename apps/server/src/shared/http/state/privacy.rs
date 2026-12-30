@@ -1,17 +1,11 @@
-use std::{
-    sync::{
-        Arc, RwLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
+use std::sync::{
+    Arc, RwLock,
+    atomic::{AtomicU64, Ordering},
 };
 
 use crate::{
-    features::privacy::{
-        RuleSet, inference_gate::InferenceGate, known::KnownCredentials, ner::idle::TimeoutSource,
-        policy::PrivacyPolicy,
-    },
-    shared::db_core::{Database, DbError},
+    features::privacy::{RuleSet, known::KnownCredentials, policy::PrivacyPolicy},
+    shared::db_core::DbError,
 };
 
 use super::ProductionState;
@@ -21,9 +15,15 @@ use super::ProductionState;
 pub(crate) struct ActivePrivacy {
     pub(crate) policy: Arc<PrivacyPolicy>,
     pub(crate) rules: Arc<RuleSet>,
-    /// Model key the rule set was built with (`None`: NER off or not ready). A different key
-    /// means the rules are stale.
-    pub(crate) ner_key: Option<String>,
+}
+
+impl ActivePrivacy {
+    pub(super) fn new(policy: PrivacyPolicy) -> Self {
+        Self {
+            rules: Arc::new(RuleSet::from_policy(&policy)),
+            policy: Arc::new(policy),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -35,29 +35,6 @@ pub(crate) struct PrivacyCache {
     /// Matcher over the provider secrets of ALL active connections, plus its own generation.
     known: RwLock<Option<Arc<KnownCredentials>>>,
     known_generation: AtomicU64,
-}
-
-/// Idle timeout of the NER model from the stored policy, read fresh on each call so a
-/// settings change applies at the next idle tick. It also applies the parallel scans limit
-/// to the gate. `None` when the policy cannot be read: the
-/// idle task then keeps the model. No database means the default policy.
-pub(super) fn ner_idle_timeout_source(db: Option<Arc<Database>>) -> TimeoutSource {
-    Arc::new(move || {
-        let db = db.clone();
-        Box::pin(async move {
-            let policy = match db {
-                None => PrivacyPolicy::default(),
-                Some(db) => {
-                    let settings = db.get_settings_projected().await.ok()?;
-                    PrivacyPolicy::from_settings_lenient(&settings).ok()?.0
-                }
-            };
-            InferenceGate::global().set_limit(policy.ner.concurrency as usize);
-            Some(Duration::from_secs(
-                u64::from(policy.ner.idle_unload_minutes) * 60,
-            ))
-        })
-    })
 }
 
 impl ProductionState {
@@ -72,38 +49,17 @@ impl ProductionState {
     pub(crate) async fn privacy_active(&self) -> Result<Arc<ActivePrivacy>, DbError> {
         let cache = &self.privacy_cache;
         if let Some(active) = cache.active.read().ok().and_then(|g| g.clone()) {
-            if active.ner_key == self.ner_key(active.policy.ner.enabled) {
-                return Ok(active);
-            }
-            // The model was installed, updated or removed: rebuild with the right detectors.
-            self.invalidate_privacy_policy();
+            return Ok(active);
         }
         let generation = cache.generation.load(Ordering::SeqCst);
         let policy = self.load_privacy_policy().await?;
-        InferenceGate::global().set_limit(policy.ner.concurrency as usize);
-        let active = Arc::new(self.build_active(policy));
+        let active = Arc::new(ActivePrivacy::new(policy));
         if let Ok(mut guard) = cache.active.write()
             && cache.generation.load(Ordering::SeqCst) == generation
         {
             *guard = Some(active.clone());
         }
         Ok(active)
-    }
-
-    /// Model key a rule set of this policy depends on. `None` while NER is off or not ready.
-    pub(super) fn ner_key(&self, enabled: bool) -> Option<String> {
-        enabled.then(|| self.ner.ready_key()).flatten()
-    }
-
-    /// The policy with a rule set that has the model detector when NER is on and ready.
-    pub(super) fn build_active(&self, policy: PrivacyPolicy) -> ActivePrivacy {
-        let ner_key = self.ner_key(policy.ner.enabled);
-        let detector = self.ner.detector(&policy.ner);
-        ActivePrivacy {
-            rules: Arc::new(RuleSet::from_policy_with_ner(&policy, detector)),
-            policy: Arc::new(policy),
-            ner_key,
-        }
     }
 
     /// Drops the cached policy. Call after a settings patch or restore/import.

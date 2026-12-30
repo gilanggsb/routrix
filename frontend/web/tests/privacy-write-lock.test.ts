@@ -29,7 +29,7 @@ test('the lock holds during a pending write and clears after, even on failure', 
   const state = createActionState();
   let release: () => void = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
-  const running = runApiAction(state, 'ner', async () => {
+  const running = runApiAction(state, 'save:privacy', async () => {
     await gate;
     return { ok: false as const, status: 500, error: 'boom' };
   }, { successNotice: 'ok' });
@@ -42,7 +42,7 @@ test('the lock holds during a pending write and clears after, even on failure', 
 test('the lock stays while onSuccess reloads settings', async () => {
   const state = createActionState();
   let during = false;
-  await runApiAction(state, 'ner', async () => ({ ok: true as const, status: 200, data: 1 }), {
+  await runApiAction(state, 'save:privacy', async () => ({ ok: true as const, status: 200, data: 1 }), {
     successNotice: 'ok',
     onSuccess: async () => {
       during = isPrivacyWritePending(state);

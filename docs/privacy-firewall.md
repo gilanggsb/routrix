@@ -17,7 +17,7 @@ Goals:
 
 Non-goals:
 
-- This is not perfect DLP. Pattern-based detection will miss some values, mainly person names and addresses. Optional NER (phase 5, see Names and addresses) covers part of them, and it is off by default.
+- This is not perfect DLP. Pattern-based detection will miss some values, mainly person names and addresses. Addresses are covered only by Indonesian patterns, and names only by custom rules (see [Names and addresses](#names-and-addresses)).
 - No redaction of images or files. Images are forwarded to providers. The firewall scans the text next to images, but never pixels or base64. Whether to block images under the firewall is an open item.
 - No protection for data sent before the feature is turned on.
 
@@ -29,12 +29,12 @@ Open-source tools that redact data before it reaches an LLM, sorted by GitHub st
 | --- | --- | --- | --- | --- |
 | LangChain `PIIMiddleware` | 151k | Built-in types (email, card, IP, URL) and custom patterns; block, redact, mask, hash | No | Output check is off by default |
 | LiteLLM (Presidio guardrail) | 65.4k | Presidio; `pre_call`, `during_call`, `logging_only` modes | Yes (`output_parse_pii`) | Unmask broke on the native Anthropic path, streaming and non-streaming (issue #22821, closed) |
-| LlamaIndex (PII postprocessor) | 53.3k | HF NER, LLM, or Presidio | Yes, mapping in node metadata | NER is weak on highly sensitive content |
+| LlamaIndex (PII postprocessor) | 53.3k | Hugging Face entity model, LLM, or Presidio | Yes, mapping in node metadata | The entity model is weak on highly sensitive content |
 | Kong `ai-sanitizer` | 44.5k | Separate NLP service plus custom regex | Request and response | Enterprise only |
 | gitleaks | 32.0k | Regex and entropy | Not applicable (secrets) | Security patches only; the author moved to Betterleaks |
 | TruffleHog | 30.3k | 700+ detectors with live verification | No | AGPL |
 | Portkey gateway | 13.5k | 40+ guardrails | Not stated | PII redaction is Enterprise only |
-| Presidio | 12.4k | Regex, spaCy NER, checksums | Depends on the anonymizer | FAQ admits false positives; digit strings are often tagged as phone numbers |
+| Presidio | 12.4k | Regex, spaCy entity recognition, checksums | Depends on the anonymizer | FAQ admits false positives; digit strings are often tagged as phone numbers |
 | NeMo Guardrails | 7.7k | Detect or mask on input, output, and retrieved content | Not stated | `stream_first` option: low latency versus check before send |
 | LLM Guard | 3.2k | Anonymize and Deanonymize pair | Yes | Archived Jul 9, 2026 |
 
@@ -254,7 +254,7 @@ Schema:
 - `id` is required: a slug of lowercase letters, digits, `-` or `_`, starting with a letter or digit, at most 40 bytes. It must be unique. Findings show it as `custom-<id>`.
 - `keywords` is required: 1 to 20 strings, each 3 to 100 characters after trim. They go into one Aho-Corasick automaton (ASCII case-insensitive). A rule's regex only runs on text that holds one of its keywords.
 - `regex` is required: 1 to 500 bytes. Empty matches are ignored.
-- `category` is required: one of `email`, `phone`, `nik`, `card`, `ip`, `credential`, `secret`. The action comes from the policy action of that category. A rule has no mode of its own.
+- `category` is required: one of `email`, `phone`, `nik`, `card`, `ip`, `person`, `address`, `credential`, `secret`. The action comes from the policy action of that category. A rule has no mode of its own.
 - `enabled` is optional and defaults to `true`.
 - Any other field is rejected.
 - At most 50 rules per policy.
@@ -315,7 +315,7 @@ Default policy: every category `log_only`.
 Several detectors can match the same text. Findings that overlap in one field are merged into one finding per merged span (`dedupe_findings` in `rules.rs`):
 
 1. The winner has the strictest action under the policy (block, then redact, then log only), so a weak rule never downgrades a block.
-2. Tie: priority `credential` > custom rules = catalog rules > heuristic = NER (`person`, `address`) > personal data (PII).
+2. Tie: priority `credential` > custom rules = catalog rules > heuristic = `person` and `address` (address patterns) > personal data (PII).
 3. Tie: the longest match, then the earliest finding.
 
 The winner's range grows to cover the whole merged span, so no fragment of a loser stays in the text.
@@ -327,7 +327,7 @@ The winner's range grows to cover the whole merged span, so no fragment of a los
 - Needs a dashboard session and a CSRF token, like other mutating dashboard routes.
 - Body: `{"text": "...", "rules": [...]}`. `rules` is optional. If present, it replaces the saved custom rules for this scan only (unsaved edits), validated like a save. A bad rule returns 400 with `ruleId` and a fixed `reason`. Any other field in the body is rejected.
 - `text` is at most 64 KB (UTF-8 bytes), otherwise the request fails as too large. The whole body is limited to 256 KB.
-- Response: `findings` (each with `category`, `ruleId`, `start`, `end`, `action`), `counts` (`total`, `byCategory`), `offsets: "utf16"`, and `nerPartial` (true when the model failed or ran out of time and only the regex rules ran). Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
+- Response: `findings` (each with `category`, `ruleId`, `start`, `end`, `action`), `counts` (`total`, `byCategory`), and `offsets: "utf16"`. Offsets are UTF-16 code units, so `text.slice(start, end)` in JavaScript gives the match.
 - Findings are merged with the same dedupe as the gateway. `action` is the action under the active policy (`off`, `log_only`, `redact`, `block`).
 - Credentials known to Routrix are not part of the preview. The endpoint checks rules, not the secrets in the database.
 - The text is scanned in memory and dropped. It is never logged, traced, stored, or echoed back in an error. The response holds positions and rule ids only.
@@ -371,25 +371,29 @@ There are no ready-made rules for NIK or Indonesian phone numbers, so these patt
 
 NPWP can be added with its format pattern. Bank account numbers have no reliable pattern, so they are not covered.
 
-### Names and addresses (optional NER)
+### Names and addresses
 
-Status: shipped in phase 5. Off by default. It adds the categories `person` and `address` (placeholders `<RTX_PERSON_n>` and `<RTX_ADDRESS_n>`), default action `log_only` in every preset, including Recommended. NER is a global setting only: there is no per-key switch, but the per-key category actions for `person` and `address` still apply. Full guide: [ner.md](ner.md).
+Each has its own category: `address` (placeholder `<RTX_ADDRESS_n>`) and `person` (placeholder `<RTX_PERSON_n>`). The default action is `log_only` in every preset, including Recommended. Routrix has no model that recognizes names or addresses in free text.
 
-- **Model:** `knowledgator/gliner-pii-base-v1.0` (int8, Apache-2.0) through `gline-rs` and ONNX Runtime 1.20.1. It is not bundled. The admin turns NER on in the Privacy page, reads the confirm dialog, and Routrix downloads it once (pinned URLs, sizes and SHA-256). Prompt text stays on the server.
-- **Platforms:** macOS arm64, Linux x86_64, Linux aarch64 (glibc, no musl). Elsewhere the state is `unavailable`.
-- **Failure:** on a timeout, a load failure, a model error, or a permit wait over the cap, Routrix rescans without the model (regex detectors and address cues). The result is never cached and the request gets `nerPartial: true`. Best effort continues with the regex result. Strict policies follow `onGuardFailure`: `fail_closed` rejects, `fail_open` sends the regex-protected body, never the original. A regex `block` finding still blocks. Details: [ner.md](ner.md#when-ner-fails).
-- **Thresholds:** `ner.thresholds.person` (default 0.5) and `ner.thresholds.address` (default 0.3).
-- **Merge:** NER findings rank below catalog and custom rules, equal to the heuristic, and above the PII patterns.
-- **API:** `GET`, `POST` (202, or 409) and `DELETE` on `/api/privacy/ner`. States: `not_installed`, `downloading`, `verifying`, `ready`, `update_available`, `failed`, `unavailable`.
-- **Cost:** about 0.5 GB RAM while the model is loaded and up to about 0.8 GB under load (Docker on Linux: about 455 MB loaded, about 500 MB in a burst of 10 x 20 KB; the 0.8 GB leaves room for real traffic, which peaked at 1.2 GB before the batch dropped to 120). See [Performance, NER](#ner).
+#### Indonesian address patterns
 
-Settings (inside `privacyFirewall`):
+Code: `apps/server/src/features/privacy/address_cues.rs`. Rule id `ner-address-cue`. The id keeps its old name, so saved `ruleActions` and `disabledRules` entries still apply.
+
+- The patterns look for cues: a street (Jl., Jln., Jalan, Gg., Gang), RT/RW, “kode pos” with 5 digits, administrative units (Kel., Desa, Kec., Kab., Kota, Prov.), and a bare 5-digit number.
+- Cues that are close together on one line form one finding. It needs a street, RT/RW, “kode pos”, two administrative units, or one unit plus a 5-digit number. So “Kota Mekarjaya” alone is not an address.
+- The rule is always on. It follows the `address` action of the policy (default `log_only`).
+- On the Rules tab you can turn it off or give it its own action.
+- Addresses written in another way, or in another country's format, are not found.
+
+#### Person names
+
+Names are found only by custom rules with the category `person` (“Person name” in the form). List the names you know, for example your clients:
 
 ```json
-{"ner": {"enabled": true, "thresholds": {"person": 0.5, "address": 0.3}}}
+{"id": "client-names", "keywords": ["Budi Santoso", "Siti Rahayu"], "regex": "(?i)\\b(Budi Santoso|Siti Rahayu)\\b", "category": "person", "enabled": true}
 ```
 
-Download hosts and timeouts, RAM numbers, address cues, quality, troubleshooting, and the upgrade steps for `gline-rs`, `ort` and the model are in [ner.md](ner.md).
+Such a rule follows the `person` action, which is `log_only` by default. The Policy tab has no row for this type. To redact the names, open the Rules tab and set the action of the rule to **Redact**.
 
 ### False positives in code
 
@@ -443,10 +447,10 @@ Status: shipped in phase 4. A key can override part of the global policy.
 - Console Log gets one line per request, for example “privacy: 3 findings redacted (secret 1, email 2)”.
 - The Usage page shows a badge with the finding count per request.
 - Dashboard page **Privacy** (`/dashboard/privacy`) with three tabs: Policy, Rules, and Findings. The Settings page keeps a link to it. The API key modal only offers “use global” or an override. The header button **Try it** opens a drawer that scans pasted text. The old `#test` link opens Policy with the drawer open.
-  - **Policy:** a Mode card (four modes, “Use recommended actions”, and “If checking fails”). “Stop the request (safer)” is `fail_closed`. “Send it anyway (riskier)” is `fail_open`. Below it, “What to look for” shows a summary, “Customize per type”, and the names and addresses row (NER).
+  - **Policy:** a Mode card (four modes, “Use recommended actions”, and “If checking fails”). “Stop the request (safer)” is `fail_closed`. “Send it anyway (riskier)” is `fail_open`. Below it, “What to look for” shows a summary and “Customize per type”, with an Address row and a note on how addresses and names are found.
   - **Rules:** “Always allow” (allowlist), then one table of all rules with a search, a data type filter, and “Changed only”. The action select per rule has “Same as type”, Off (`disabledRules`), Log only, Redact, and Block (`ruleActions`). The Routrix credential rule has no Off. Custom rules: add and edit (the form validates the regex while typing, rejects rules without keywords or that fail to compile, and has a live test box). Import and export as JSON.
   - **Findings:** a stacked daily chart by action, bars by data type and by API key, and top rules. Each top rule links to Rules, filtered to that rule. Heuristic prefixes have a “Make custom rule” button.
-- All policy edits save through one Save bar: mode, categories, rules, allowlist, NER on or off, sensitivity, memory, and `onGuardFailure`. The bar lists the changes before you save. Unsaved changes warn before you leave the page. Download, cancel, and Remove model act at once.
+- All policy edits save through one Save bar: mode, categories, rules, allowlist, and `onGuardFailure`. The bar lists the changes before you save. Unsaved changes warn before you leave the page.
 - Findings API `GET /api/privacy/findings?days=7|30|90` (default 7, other values return 400). It needs a dashboard session and reads only the aggregate tables. Response fields: `days`, `totals`, `byCategory`, `topRules` (top 10), `ruleCounts`, `byApiKey` (top 20, with `apiKeyId`, `name`, `deleted`), `daily` (one entry per UTC day, oldest first), and `heuristicPrefixes` (`prefix`, `count`, `lastSeenAt`). Each count object has `total`, `blocked`, `redacted`, and `logOnly`. Rows without a key show as “No key / Playground”.
 - Dashboard endpoint `POST /api/privacy/scan` for the Try it drawer: returns the ranges and types of findings, processed locally, not sent upstream, not stored. Useful to tune the allowlist.
 - Rules API `GET /api/privacy/rules` lists every rule for the Rules tab, sorted by id: `{ rules: [{ id, category, source, locked }] }`. `source` is `builtin`, `catalog`, or `custom`. `locked` is `true` for the Routrix credential rule. It needs a dashboard session (401 without one).
@@ -510,7 +514,7 @@ If the stored policy cannot be read or is invalid, Routrix rejects gateway reque
 
 | Side | Check | On failure |
 | --- | --- | --- |
-| Request | The rendered request parses; a rescan finds zero findings | `fail_closed` (default): reject with `privacy_internal_error`. `fail_open`: send the original, only if the policy allows it. A NER failure is the exception: `fail_open` sends the regex-protected body, never the original (see [NER failure](ner.md#when-ner-fails)) |
+| Request | The rendered request parses; a rescan finds zero findings | `fail_closed` (default): reject with `privacy_internal_error`. `fail_open`: send the original, only if the policy allows it |
 | Request | Round-trip identity: `restore(redact(x)) == x` | Same as above |
 | Response | The client JSON stays valid after restore | Send the placeholder version, record the error |
 | Response | Tool arguments that were valid before restore stay valid after it | Send the arguments with placeholders, record the error |
@@ -590,16 +594,6 @@ More on CPU and latency:
 | Per-message LRU cache | at most 16 MB | Fixed bound in `cache.rs` |
 | Per request: redacted text and `RedactionMap` | the size of the request text | Temporary. Counts text only: image data is not scanned or copied. 32 MiB of text means about 32 MiB extra while the request runs |
 
-### NER
-
-Optional NER has its own limits: [ner.md](ner.md#limits). Measurements: [Performance and RAM](performance.md).
-
-- **Concurrency:** at most 2 model runs at the same time (Privacy page, Model settings, Memory: Faster = 2 or Lower memory = 1; applied on Save), shared by gateway requests and the Try it drawer. Other scans wait up to 30 s for a permit.
-- **Second pass:** in `log_only`, the shadow check runs regex rules only, so the model runs once per text. In `redact`, the redacted text is rescanned with the model. A request with all texts in the scan cache does not load the model.
-- **Deadline:** one 10 s budget per request, shared by all its chunks. If it runs out, Routrix keeps the regex result and marks the request `nerPartial` (see Names and addresses).
-- **RAM and latency:** about 0.5 GB while loaded, up to about 0.8 GB under load (see Cost above). About 1.3 s for 5 KB, about 7 s for 30 KB, and 50 KB or more falls back to regex. Measured on macOS arm64 in a release build only, before the smaller batch of T6 (which lowers the peak on macOS).
-- **Idle unload:** the model is freed after 5 minutes without a scan (setting `ner.idleUnloadMinutes`: 1, 3, 5, 15, 30 or 60), and the next scan loads it again (about 1.1 s).
-
 ### Logs
 
 - One line per request in Console Log (in-memory buffer, 500 lines, `shared/console_log.rs`), only counts and types of findings.
@@ -619,10 +613,10 @@ Privacy design:
 
 - **No periodic flush and no new write transaction.** Privacy data is written in the same `record_usage_and_detail` transaction, following the `upsert_daily_usage_rollup` pattern. No extra writer queues, and privacy data commits or rolls back with usage.
 - The `privacy` object in `requestDetails.data` adds about 200 to 500 bytes per request and follows the existing retention.
-- Table `privacyNerPartialDaily` (`day`, `apiKeyId`, `count`): requests whose NER scan fell back to the regex detectors. Same 90-day retention.
+- Table `privacyNerPartialDaily` (`day`, `apiKeyId`, `count`): written only by older versions. It stays so an older image can still open the database.
 - Table `privacyFindingsDaily` (`day`, `apiKeyId`, `ruleId`, `category`, `action`, `count`), with a composite primary key on all columns except `count` (schema v9). Only counts are stored, never values. Rows without a key use `apiKeyId` `''`. The Findings tab reads from this table, not from `requestDetails` JSON.
 - Table `privacyHeuristicPrefixes` (`prefix`, `count`, `lastSeenAt`) for the “Make custom rule” button. Only prefixes such as `wz_live_` are stored, not values.
-- Retention: a job deletes rows older than 90 days from both tables. It runs at startup and then daily (`privacy/retention.rs`).
+- Retention: a job deletes rows older than 90 days from these three tables. It runs at startup and then daily (`privacy/retention.rs`).
 - All privacy writes use `INSERT ... ON CONFLICT DO UPDATE`, not SELECT then UPDATE. sqlx transactions are `DEFERRED` by default, and a transaction that starts with a read and then upgrades to a write can fail with `SQLITE_BUSY` at once, without waiting for `busy_timeout`.
 - The opt-in debug table is the only separate write: 24-hour TTL, size limit per key. Today the only periodic DB job is the pricing scheduler (`features/usage/catalog_sync.rs:237-275`), so TTL cleanup and the 90-day retention need a new job with the same pattern, or run now and then during writes.
 - Existing limits that do not come from this feature: the 4-connection pool is shared, and every usage SSE event runs a query per subscriber. Usage write failures are only logged to the console without retry, and privacy data inherits that behavior.
@@ -644,7 +638,7 @@ Detection ships first, so false-positive data comes from real traffic before any
 | 3a. Heuristic and custom rules (done) | `secret` category, per-policy rule set, key-shape heuristic, custom rules, overlap dedupe, `POST /api/privacy/scan`, Settings card editor and the Try it drawer. Plan: `.grimoire/plans/20261222-02-privacy-firewall-phase3a.md` | Backend and frontend tests for each part |
 | 3b. Secret catalog (done) | Betterleaks TOML, Aho-Corasick and lazy ASCII regex, `tokenRatio` with tiktoken, `FilterExpr` evaluator (Rust subset), per-message cache, rule controls (`disabledRules`, `allowlist`, `ruleActions`), Make custom rule on catalog findings. Plan: `.grimoire/plans/20261222-04-privacy-firewall-phase3b.md` | 1,766-case suite in CI (all Matches found, 24 NoMatch hits left in 10 log-only rules), 100 KB debug budget test, release benchmark |
 | 4. Per-key policy and Privacy page (done) | Schema v9 with `apiKeys.privacyPolicy` (including the import version gate), override in the API key modal, Privacy page with 4 tabs (the Settings card moves there; the revamp later made 3 tabs), `privacyFindingsDaily` and `privacyHeuristicPrefixes`, retention job, `onGuardFailure` (`fail_open`) for guard failures, `GET /api/privacy/findings`. Plan: `.grimoire/plans/20261223-02-privacy-firewall-phase4.md` | Migration and import tests, Findings tab reads only aggregate tables |
-| 5. Optional NER and tuning (done) | `Detector` trait, categories `person` and `address`, optional GLiNER NER through `crates/ner-engine` (downloaded model, manifest, thresholds, Indonesian address cues), Privacy page NER section, loose placeholder matching, noisy-rule shortcut in Findings (removed in the Privacy page revamp). Plan: `.grimoire/plans/20261224-01-privacy-firewall-phase5.md` | Golden test with the real model (F1 Indonesian 0.90 person, 0.84 address with cues), RAM and latency measured on macOS arm64 only (Linux not measured) |
+| 5. Names, addresses and tuning (done) | `Detector` trait, categories `person` and `address`, Indonesian address patterns, loose placeholder matching, noisy-rule shortcut in Findings (removed in the Privacy page revamp). The optional name and address model of this phase was removed later (see [Upgrading](#upgrading-from-a-version-with-the-name-and-address-model)). Plan: `.grimoire/plans/20261224-01-privacy-firewall-phase5.md` | Address pattern and placeholder tests |
 
 Phase 4 closed these leftovers:
 
@@ -663,21 +657,24 @@ Code facts that shape the phases (checked on `b8af5ed`):
 - Routrix API keys are stored only as hashes, so they are matched by format (`sk-` plus three groups of 12 hex characters) and then confirmed by hash lookup. Provider credentials are already decrypted per request in `load_active_connections_decrypted`, so no credential cache is needed.
 - Settings are not cached and the gateway does not read them today. Phase 1 adds a policy cache in `ProductionState`.
 
-NER options for phase 5:
+## Upgrading from a version with the name and address model
 
-| Option | Size | Notes |
-| --- | --- | --- |
-| Presidio (Microsoft, MIT) | chart requests 1 GiB RAM and 1 CPU, limit 2 GiB; spaCy model `en_core_web_lg` about 750 MB; English image about 500 MB | Too heavy as a default, fits as an optional sidecar |
-| spaCy `xx_ent_wiki_sm` | 11 MB | Multilingual, PER/LOC/ORG, F about 83; still needs a Python container; no Indonesian pipeline |
-| GLiNER multi PII (ONNX int8) | smallest file 349 MB | Needs about 1.3 GB RSS and loses recall on longer text; not chosen |
-| `knowledgator/gliner-pii-base-v1.0` (ONNX int8) | 197 MB model | Chosen in phase 5, runs in Rust through `gline-rs` (see Names and addresses) |
+Older versions had an optional model (NER) that found names and addresses. It was removed.
+
+- The `ner` setting is ignored, whatever its value. The dashboard does not write it again. An API client that still sends it gets no error, and the value has no effect.
+- The `/api/privacy/ner` API and the error codes `ner_busy` and `ner_failed` are gone.
+- The address patterns (`ner-address-cue`) now run also where NER was off. A policy with `address: redact` or `address: block` now redacts or blocks addresses. So does a hand-written policy in mode `redact` or `block` that has no `address` action, because a missing type follows the mode. To keep the old behavior, set `address` to `log_only` or turn the rule off.
+- The rules `ner-person` and `ner-address` no longer exist. Old findings from them stay visible.
+- Names are now found only by custom rules (see [Person names](#person-names)). Set **Redact** on each rule in the Rules tab if names must be redacted.
+- The old model files in `<data dir>/ner` (about 240 MB) are deleted at the first start. Routrix removes only `files`, `tmp` and `installed.json` there, then the folder if it is empty. It never follows a symlink.
+- An older image must download the model again. If you saved the policy after the upgrade, NER is also off there until you turn it on.
 
 ## Risks
 
 - **The model changes the placeholder** (lowercase, missing brackets, translated), so the value does not come back. Mitigation: short ASCII format, system prompt hint, tests on the models in use, and loose matching (phase 5).
 - **The model loses context.** Tasks that need the value (checking an email format, debugging an expired token) can fail. Mitigation: allowlist or `log_only` mode per key.
 - **Values split by the model** (for example an email spelled letter by letter) cannot be restored.
-- **False negatives:** new secret formats and free-form PII such as names and addresses pass through unless optional NER is on, and NER misses some of them (spike F1 for Indonesian addresses: 0.75, or 0.84 with cues).
+- **False negatives:** new secret formats and some free-form PII pass through, such as names that no custom rule lists, and addresses that the Indonesian patterns do not match.
 - **False positives in code** replace strings that are actually safe; the model sees a placeholder, and the original value is restored in the response, so the damage is limited.
 - **Prompt caching:** deterministic redaction keeps the cache, but the system hint that appears on the first finding breaks the cache once.
 - **Large bodies** slow down the first request before the cache fills.
@@ -710,7 +707,6 @@ Still open:
 
 Open items after phase 5:
 
-- The aarch64 image grew from 46.1 MB to 56.2 MB. The CI `docker-smoke` job writes the amd64 image size to its job summary on every PR.
 - Reasoning items and top-level request fields are dropped when the gateway renders a request again. This is a gateway issue, not a privacy one; it is fixed on branch `fix/gateway-request-passthrough`.
 
 ## References
@@ -718,7 +714,6 @@ Open items after phase 5:
 - [Betterleaks](https://github.com/betterleaks/betterleaks)
 - [Kingfisher](https://github.com/mongodb/kingfisher)
 - [Microsoft Presidio](https://github.com/microsoft/presidio)
-- [gline-rs](https://crates.io/crates/gline-rs)
 - [LiteLLM PII masking](https://docs.litellm.ai/docs/proxy/guardrails/pii_masking_v2) and [issue #22821](https://github.com/BerriAI/litellm/issues/22821)
 - [LLM Guard](https://github.com/protectai/llm-guard)
 - [NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails)

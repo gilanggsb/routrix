@@ -3,10 +3,9 @@ import {
   type PrivacyFirewallConfig,
   type PrivacyMode
 } from '../../settings/logic/privacy-types.ts';
-import { clonePrivacyNer } from '../../settings/logic/privacy-ner-config.ts';
 import { effectivePrivacyPreset, privacyPresetLabel } from '../../settings/logic/privacy-preset.ts';
 import { privacyModeLabel } from '../../settings/logic/privacy-mode.ts';
-import { ACTION_LABELS, MEMORY_CHOICES, SENSITIVITY_LABELS, sensitivityPreset } from './privacy-summary.ts';
+import { ACTION_LABELS } from './privacy-summary.ts';
 
 const GUARD_LABELS: Record<string, string> = {
   fail_closed: 'Stop the request',
@@ -72,19 +71,6 @@ export function buildChangeList(
     if (from !== to) lines.push(`${meta.label}: ${ACTION_LABELS[from]} -> ${ACTION_LABELS[to]}`);
   }
 
-  const a = clonePrivacyNer(saved.ner);
-  const b = clonePrivacyNer(draft.ner);
-  if (a.enabled !== b.enabled) lines.push(`Names and addresses: ${b.enabled ? 'on' : 'off'}`);
-  const sensFrom = sensitivityPreset(a.thresholds);
-  const sensTo = sensitivityPreset(b.thresholds);
-  if (a.thresholds.person !== b.thresholds.person || a.thresholds.address !== b.thresholds.address) {
-    lines.push(`Sensitivity: ${SENSITIVITY_LABELS[sensFrom]} -> ${SENSITIVITY_LABELS[sensTo]}`);
-  }
-  if (a.concurrency !== b.concurrency) {
-    const label = (value: number) =>
-      (MEMORY_CHOICES.find((choice) => choice.value === value)?.label ?? String(value)).replace(/ \(default\)$/, '');
-    lines.push(`Memory: ${label(a.concurrency)} -> ${label(b.concurrency)}`);
-  }
   if (saved.onGuardFailure !== draft.onGuardFailure) {
     lines.push(
       `If checking fails: ${GUARD_LABELS[saved.onGuardFailure]} -> ${GUARD_LABELS[draft.onGuardFailure]}`

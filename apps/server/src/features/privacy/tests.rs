@@ -252,3 +252,33 @@ proptest! {
         prop_assert!(text.is_char_boundary(hits[0].range.end));
     }
 }
+
+/// A request over the inline limit is scanned on a blocking thread.
+async fn scan_big(prefix: &str) -> (super::RedactionOutcome, String) {
+    let policy = super::policy::PrivacyPolicy::from_value(&json!({"mode": "redact"})).unwrap();
+    let rules = std::sync::Arc::new(super::RuleSet::from_policy(&policy));
+    let filler = "word ".repeat(super::pipeline::INLINE_SCAN_MAX_BYTES / 4);
+    let mut req = request(&format!("{prefix} mail a.b@corp-test.id {filler}"));
+    let known = super::known::KnownCredentials::default();
+    let outcome = super::evaluate_request(&policy, rules, known, &mut req)
+        .await
+        .unwrap();
+    let mut text = String::new();
+    walk_request(&req, &mut |_, part| text.push_str(part));
+    (outcome, text)
+}
+
+#[tokio::test]
+async fn a_big_request_is_redacted_on_the_blocking_path() {
+    let (outcome, text) = scan_big("please").await;
+    assert!(outcome.guard_error().is_none());
+    assert_eq!(outcome.report.redacted, 1);
+    assert!(!text.contains("a.b@corp-test.id"));
+}
+
+#[tokio::test]
+async fn a_panic_on_the_blocking_path_is_a_guard_error() {
+    let (outcome, _) = scan_big("__force_privacy_blocking_panic__").await;
+    let error = outcome.guard_error().unwrap();
+    assert_eq!(error.reason, super::GuardReason::ScanPanic);
+}

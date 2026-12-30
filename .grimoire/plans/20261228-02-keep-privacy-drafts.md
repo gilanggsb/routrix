@@ -17,6 +17,7 @@ phase: 1 of 1
 - Test: new tests/privacy-draft-merge.test.ts in test:unit: untouched group updates; edited group kept; mixed groups.
 
 ### [ ] D2. NER threshold drafts survive reload (native, single agent)
+- Dropped: NER was removed by 20261230-01-remove-ner.
 - Files: settings/ui/PrivacyFirewallCard.svelte:88 (`{#if loading}` only before first load, `hasLoaded`), privacy/state/ner-state.svelte.ts:76-81 (reset threshold drafts only when saved threshold values change, keyed on primitives, and only if not dirty).
 - Test: extend tests/privacy-ner.test.ts for the reset rule.
 

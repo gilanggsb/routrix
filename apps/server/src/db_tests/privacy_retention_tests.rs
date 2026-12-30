@@ -74,6 +74,21 @@ async fn prefixes_follow_last_seen_at() {
 }
 
 #[tokio::test]
+async fn old_partial_scan_rows_are_still_deleted() {
+    let db = open("retention-old-partial").await;
+    for day in ["2026-09-23", "2026-09-24"] {
+        sqlx::query("INSERT INTO privacyNerPartialDaily (day, apiKeyId, count) VALUES (?, '', 1)")
+            .bind(day)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    run_retention(&db, NOW).await.unwrap();
+    let left = column(&db, "SELECT day FROM privacyNerPartialDaily").await;
+    assert_eq!(left, ["2026-09-24"]);
+}
+
+#[tokio::test]
 async fn empty_tables_are_fine() {
     let db = open("retention-empty").await;
     assert_eq!(run_retention(&db, NOW).await.unwrap(), (0, 0));

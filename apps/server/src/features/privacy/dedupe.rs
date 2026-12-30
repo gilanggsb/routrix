@@ -8,8 +8,8 @@ use super::custom_rules::RULE_ID_PREFIX;
 use super::policy::{Action, PrivacyPolicy};
 use super::types::{Category, FieldPath, Finding};
 
-/// Higher wins when two findings overlap: credential > custom = catalog > heuristic = NER >
-/// personal data.
+/// Higher wins when two findings overlap: credential > custom = catalog > heuristic = person =
+/// address > other personal data.
 fn priority(category: Category, rule_id: &str) -> u8 {
     if rule_id.starts_with(RULE_ID_PREFIX) || rule_id.starts_with(catalog::RULE_ID_PREFIX) {
         return 2;

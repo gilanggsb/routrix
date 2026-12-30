@@ -7,7 +7,6 @@
     canDraftFromFinding,
     draftRuleFromFinding,
     ruleSourceLabel,
-    SCAN_PARTIAL_MESSAGE,
     type CustomRuleDraft,
     type PrivacyCustomRule,
     type PrivacyScanFinding
@@ -29,7 +28,6 @@
   let scannedText = $state('');
   let findings = $state<PrivacyScanFinding[]>([]);
   let hasResult = $state(false);
-  let nerPartial = $state(false);
 
   let segments = $derived(buildHighlightSegments(scannedText, findings));
 
@@ -51,8 +49,7 @@
       return;
     }
     scannedText = snapshot;
-    findings = result.data.findings;
-    nerPartial = result.data.nerPartial;
+    findings = result.data;
     hasResult = true;
   }
 </script>
@@ -84,7 +81,7 @@
 
   {#if scanning}
     <p class="rx-muted test-text-count" role="status" data-testid="privacy-test-scanning">
-      Scanning. The model can take a few seconds.
+      Scanning the text.
     </p>
   {/if}
 
@@ -94,9 +91,6 @@
 
   {#if hasResult}
     <div class="test-text-result" role="status" aria-live="polite">
-      {#if nerPartial}
-        <div class="rx-banner" data-testid="privacy-test-partial">{SCAN_PARTIAL_MESSAGE}</div>
-      {/if}
       <p class="rx-muted test-text-count">
         {findings.length}
         {findings.length === 1 ? 'finding' : 'findings'}

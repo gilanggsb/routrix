@@ -1,5 +1,6 @@
 <!-- plan
-status: in-progress
+status: abandoned
+reason: NER was removed by 20261230-01-remove-ner
 phase: 1 of 1
 -->
 # Plan: NER scan and memory optimization
@@ -73,7 +74,7 @@ Pre-plan check (2026-12-26, Docker, image = development @00d73bf, 4 cores, ~19 K
 - Edge cases: policy or NER version change -> cache miss, model runs; cache evicted (16 MiB) -> model runs; fallible `scan_text` path (bypasses cache today) keeps its behavior or is routed through the cache, decided by T1
 - Verify: `make test-rust` (privacy) pass; T1 replay: repeats 2-5 scan ms near 0 and model unloads after the idle time while repeats continue
 
-### [ ] T3. Send only free text to NER (optional: only if T1 shows a real tool-schema share)
+### [!] T3. Send only free text to NER (optional: only if T1 shows a real tool-schema share)
 
 - Waits on: T2
 - Read first: references/code-rules.md
