@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Playground can add privacy custom rules
@@ -14,7 +14,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 **Out of scope:** per-rule action overrides (`controls.ruleActions`); new categories; changing the 50-rule cap; editing rules from the Privacy page UI.
 **Security:** (1) model output becomes a regex on every request (trust-boundary input): a too-broad rule could redact or block everything - covered by T1 (strict parse, empty-match reject, required no-match samples). (2) prompt injection asks the model to remove or disable a rule - covered by T1 (weakens flag) + T3 (red warning) + existing Allow gate. (3) token replay or tamper with rule ops - covered by T1 (existing token/CAS path, one new CAS test with a rule op).
 **Created:** 2026-12-30 09:35 (WIB)
-**Updated:** 2026-12-30 09:40 (WIB)
+**Updated:** 2026-12-30 (WIB)
 
 ## Tasks
 
