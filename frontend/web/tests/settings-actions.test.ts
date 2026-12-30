@@ -8,6 +8,7 @@ import {
   triggerPricingSyncAction,
   DEFAULT_PRICING_SYNC_VALUES
 } from '../src/features/settings/logic/settings.ts';
+import { DEFAULT_SETTINGS_FORM_VALUES } from '../src/features/settings/logic/settings-pure.ts';
 
 /** Stub fetch so every request sees the keys that are pending at that moment. */
 function stubFetch(onRequest: () => void): () => void {
@@ -43,11 +44,11 @@ async function pendingDuringRequest(run: (ui: ReturnType<typeof createActionStat
 describe('settings action keys', () => {
   it('uses save:config for the form and save:json for advanced JSON', async () => {
     const form = await pendingDuringRequest((ui) =>
-      saveSettingsFormAction(ui, { fallbackStrategy: 'fallback' }, async () => {})
+      saveSettingsFormAction(ui, { ...DEFAULT_SETTINGS_FORM_VALUES }, async () => {})
     );
     assert.deepEqual(form, ['save:config']);
     const json = await pendingDuringRequest((ui) =>
-      saveSettingsFormAction(ui, { fallbackStrategy: 'fallback' }, async () => {}, '{}')
+      saveSettingsFormAction(ui, { ...DEFAULT_SETTINGS_FORM_VALUES }, async () => {}, '{}')
     );
     assert.deepEqual(json, ['save:json']);
   });

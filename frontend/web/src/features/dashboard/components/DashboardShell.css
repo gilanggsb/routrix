@@ -172,7 +172,8 @@
     transition: none;
   }
 
-  .rx-error-toast {
+  .rx-error-toast,
+  .rx-success-toast {
     animation: none;
   }
 }
@@ -665,7 +666,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .rx-error-toast {
+  .rx-error-toast,
+  .rx-success-toast {
     animation: rx-toast-appear 180ms ease-out;
   }
 
@@ -676,6 +678,106 @@
     to {
       opacity: 1;
     }
+  }
+}
+
+.rx-success-toast {
+  position: fixed;
+  z-index: 35;
+  right: max(1.5rem, var(--rx-safe-right));
+  bottom: var(--rx-toast-bottom);
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 2.75rem;
+  column-gap: 0.65rem;
+  align-items: start;
+  width: min(27rem, calc(100vw - 2rem - var(--rx-safe-left) - var(--rx-safe-right)));
+  max-height: var(--rx-toast-max-h);
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--rx-success);
+  border-radius: 0.75rem;
+  background: var(--rx-surface-solid);
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.45);
+  overflow-wrap: anywhere;
+}
+
+.rx-success-toast-icon {
+  color: var(--rx-success);
+  margin-top: 0.1rem;
+  display: inline-flex;
+}
+
+.rx-success-toast-body {
+  min-width: 0;
+}
+
+.rx-success-toast-title {
+  margin: 0 0 0.2rem;
+  color: var(--rx-success);
+  font-size: 0.9rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.rx-success-toast-message {
+  margin: 0;
+  color: var(--rx-text);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.rx-success-toast-close {
+  justify-self: end;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin: -0.45rem -0.5rem 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--rx-text);
+  cursor: pointer;
+}
+
+.rx-success-toast-close:hover {
+  color: #fff;
+  background: rgba(41, 65, 95, 0.45);
+}
+
+.rx-success-toast-close:focus-visible {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 860px) {
+  .rx-success-toast {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
+
+@media (min-height: 30.0625rem) {
+  .rx-main:has(.rx-error-toast) .rx-success-toast,
+  :has(.rx-error-toast) .rx-success-toast {
+    bottom: calc(var(--rx-toast-bottom) + 5.75rem);
+  }
+}
+
+@media (max-height: 30rem) {
+  .rx-success-toast {
+    position: static;
+    inset: auto;
+    transform: none;
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
   }
 }
 

@@ -66,76 +66,69 @@
   }
 </script>
 
-<section class="rx-card" aria-labelledby="updates-heading">
-  <div class="settings-card-header compact">
-    <div class="settings-card-title">
-      <CircleArrowUp size={18} class="settings-card-icon" />
-      <div>
-        <h2 id="updates-heading">Updates</h2>
-        <p class="rx-muted settings-subtitle">
-          Check GitHub for a newer Routrix release. GitHub is contacted only when you click.
-        </p>
-      </div>
-    </div>
-  </div>
+<section class="settings-section" aria-labelledby="updates-heading">
+  <h2 id="updates-heading" class="settings-kicker">
+    <span>Updates</span>
+    <span class="settings-kicker-meta">Current version: {currentVersionLabel(ui.build)}</span>
+  </h2>
 
   <UpdateOutcome outcome={apply.outcome} />
 
-  <div class="backup-location-box">
-    <span class="backup-location-label">Current version: {currentVersionLabel(ui.build)}</span>
-    {#if ui.buildError}
-      <span class="settings-modal-error" role="alert">
-        Could not read the version: {ui.buildError}
-      </span>
-    {/if}
-    <!-- Always in the page so that screen readers announce a new result or step. -->
-    <div role="status">
-      {#if apply.progress}
-        <span class="backup-location-path">{apply.progress}</span>
-      {:else if ui.result}
-        <span class="backup-location-path">{updateStatusText(ui.result)}</span>
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-label">Routrix release</span>
+      <p class="settings-row-desc">
+        Check GitHub for a newer release. GitHub is contacted only when you click.
+      </p>
+      <div role="status">
+        {#if apply.progress}
+          <p class="settings-row-desc">{apply.progress}</p>
+        {:else if ui.result}
+          <p class="settings-row-desc">{updateStatusText(ui.result)}</p>
+        {/if}
+      </div>
+      {#if ui.result}
+        <a class="settings-release-link" href={ui.result.notesUrl} target="_blank" rel="noreferrer">
+          Release notes for {ui.result.latest}
+        </a>
+      {/if}
+      {#if newVersion && !apply.helper?.available}
+        <p class="settings-row-desc">To install it, run this in your deploy folder on the server:</p>
+        <code class="settings-command">{updateCommand(newVersion)}</code>
+        {#if missingHelper}
+          <p class="settings-row-desc">
+            To update from this page, run <code>sudo make install-updater</code> in that folder once.
+          </p>
+        {/if}
+      {/if}
+      {#if ui.buildError}
+        <p class="settings-inline-error" role="alert">Could not read the version: {ui.buildError}</p>
+      {/if}
+      {#if apply.loadError}
+        <p class="settings-inline-error" role="alert">
+          Could not read the update status: {apply.loadError}
+        </p>
       {/if}
     </div>
-    {#if ui.result}
-      <a class="settings-release-link" href={ui.result.notesUrl} target="_blank" rel="noreferrer">
-        Release notes for {ui.result.latest}
-      </a>
-    {/if}
-    {#if newVersion && !apply.helper?.available}
-      <span class="backup-location-path">
-        To install it, run this in your deploy folder on the server:
-      </span>
-      <code class="settings-command">{updateCommand(newVersion)}</code>
-      {#if missingHelper}
-        <span class="backup-location-path">
-          To update from this page, run <code>sudo make install-updater</code> in that folder once.
-        </span>
+
+    <div class="settings-ctrl">
+      <Button
+        variant="secondary"
+        icon={RefreshCw}
+        loading={ui.checking}
+        loadingLabel="Checking…"
+        onclick={() => void checkUpdateAction(ui)}
+        disabled={exclusive || ui.checking}
+      >
+        Check for updates
+      </Button>
+      {#if newVersion && apply.helper?.available && !apply.exclusive}
+        <Button icon={CircleArrowUp} onclick={openDialog} disabled={exclusive}>Update now</Button>
       {/if}
-    {/if}
-    {#if apply.loadError}
-      <span class="settings-modal-error" role="alert">
-        Could not read the update status: {apply.loadError}
-      </span>
-    {/if}
+    </div>
   </div>
 
   <StatusBanner errorMsg={ui.errorMsg} />
-
-  <div class="rx-actions">
-    <Button
-      variant="secondary"
-      icon={RefreshCw}
-      loading={ui.checking}
-      loadingLabel="Checking…"
-      onclick={() => void checkUpdateAction(ui)}
-      disabled={exclusive || ui.checking}
-    >
-      Check for updates
-    </Button>
-    {#if newVersion && apply.helper?.available && !apply.exclusive}
-      <Button icon={CircleArrowUp} onclick={openDialog} disabled={exclusive}>Update now</Button>
-    {/if}
-  </div>
 </section>
 
 <UpdateDialog

@@ -6,7 +6,7 @@
   import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import PillToggle from '../../dashboard/components/PillToggle.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
-  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { isKeyLocked, parseAllowList } from '../logic/keys';
   import { KeysState } from '../state/keys-state.svelte';
   import ApiEndpointCard from './ApiEndpointCard.svelte';
@@ -59,7 +59,7 @@
 </script>
 
 <div class="keys-page">
-  <StatusBanner notice={keysState.ui.notice} />
+  <SuccessToast message={keysState.ui.notice} ondismiss={() => (keysState.ui.notice = '')} />
   <ErrorToast message={toastError} ondismiss={dismissError} />
 
   <ApiEndpointCard />

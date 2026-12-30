@@ -9,12 +9,23 @@ import { isPrivacyWritePending, type PrivacyWriteResult } from '../logic/privacy
 import { createRestartUiState } from '../logic/server-restart';
 import { createApplyUiState } from '../logic/update-apply';
 import {
+  DEFAULT_MONITORING_RETENTION,
+  extractMonitoringRetentionValues,
+  type MonitoringRetentionValues
+} from '../logic/monitoring-retention-pure';
+import { computeDirtyTabs, type SettingsTab } from '../logic/settings-tabs';
+import {
   DEFAULT_PRICING_SYNC_VALUES,
+  DEFAULT_SETTINGS_FORM_VALUES,
   exportDatabaseAction,
+  extractChatPrivacyAccess,
+  extractChatUsageAccess,
   extractPricingSyncValues,
   extractSettingsFormValues,
   importDatabaseAction,
   loadImportJsonFile,
+  saveChatPrivacyAccessAction,
+  saveChatUsageAccessAction,
   savePricingSyncAction,
   saveSettingsFormAction,
   triggerPricingSyncAction,
@@ -36,7 +47,9 @@ import {
 export class SettingsState {
   requireLogin = $state(true);
   mitmSudoConfigured = $state(false);
-  settingsForm = $state<SettingsFormValues>({ fallbackStrategy: 'fallback' });
+  chatUsageAccess = $state(false);
+  chatPrivacyAccess = $state(false);
+  settingsForm = $state<SettingsFormValues>({ ...DEFAULT_SETTINGS_FORM_VALUES });
   monitoringSettings = $state<Record<string, unknown>>({});
   privacyFirewall = $state<PrivacyFirewallConfig>(defaultPrivacyFirewall());
   privacyError = $state('');
@@ -45,6 +58,9 @@ export class SettingsState {
   monitoringStatus = $state<MonitoringHistoryStatus | null>(null);
   monitoringError = $state('');
   settingsJsonText = $state('{}');
+  draftConfig = $state<SettingsFormValues>({ ...DEFAULT_SETTINGS_FORM_VALUES });
+  draftMonitoring = $state<MonitoringRetentionValues>({ ...DEFAULT_MONITORING_RETENTION });
+  draftPricing = $state<PricingSyncFormValues>({ ...DEFAULT_PRICING_SYNC_VALUES });
   exportedJsonText = $state('');
   importJsonText = $state('');
   exportSummary = $state<Record<string, unknown> | null>(null);
@@ -53,6 +69,22 @@ export class SettingsState {
   backupUi = $state(createActionState());
   restartUi = $state(createRestartUiState());
   applyUi = $state(createApplyUiState());
+
+  /** Per-tab unsaved draft flags computed against last loaded/saved server values. */
+  dirtyTabs: Record<SettingsTab, boolean> = $derived(
+    computeDirtyTabs(
+      {
+        config: this.settingsForm,
+        monitoring: extractMonitoringRetentionValues(this.monitoringSettings),
+        pricing: this.pricingSyncForm
+      },
+      {
+        config: this.draftConfig,
+        monitoring: this.draftMonitoring,
+        pricing: this.draftPricing
+      }
+    )
+  );
 
   /** Text for the page banner while a full-page action runs, or '' when none runs. */
   exclusiveLabel = $derived(
@@ -72,11 +104,26 @@ export class SettingsState {
     this.loading = false;
     this.requireLogin = res.requireLogin;
     this.mitmSudoConfigured = res.mitmSudoConfigured;
+    this.chatUsageAccess = extractChatUsageAccess(res.settingsBody);
+    this.chatPrivacyAccess = extractChatPrivacyAccess(res.settingsBody);
+    const wasGeneralDirty = this.dirtyTabs.general;
+    const savedMon = extractMonitoringRetentionValues(this.monitoringSettings);
+    const wasMonitoringDirty =
+      this.draftMonitoring.flushMinutes !== savedMon.flushMinutes ||
+      this.draftMonitoring.retentionHours !== savedMon.retentionHours;
+    const wasPricingDirty =
+      this.draftPricing.pricingSyncEnabled !== this.pricingSyncForm.pricingSyncEnabled ||
+      this.draftPricing.pricingSyncIntervalHours !== this.pricingSyncForm.pricingSyncIntervalHours;
+
     this.settingsForm = extractSettingsFormValues(res.settingsBody);
     this.monitoringSettings = res.settingsBody;
     this.privacyFirewall = extractPrivacyFirewallConfig(res.settingsBody);
     this.pricingSyncForm = extractPricingSyncValues(res.settingsBody);
     this.settingsJsonText = JSON.stringify(res.settingsBody, null, 2);
+
+    if (!wasGeneralDirty) this.draftConfig = { ...this.settingsForm };
+    if (!wasMonitoringDirty) this.draftMonitoring = extractMonitoringRetentionValues(res.settingsBody);
+    if (!wasPricingDirty) this.draftPricing = { ...this.pricingSyncForm };
     if (syncRes.ok) this.pricingSyncStatus = syncRes.data;
     if (monitoringRes.ok) {
       this.monitoringStatus = monitoringRes.data;
@@ -92,7 +139,17 @@ export class SettingsState {
     values: SettingsFormValues,
     advancedJsonText?: string
   ): Promise<boolean> => {
-    return saveSettingsFormAction(this.ui, values, this.loadSettings, advancedJsonText);
+    const ok = await saveSettingsFormAction(this.ui, values, this.loadSettings, advancedJsonText);
+    if (ok) this.draftConfig = { ...this.settingsForm };
+    return ok;
+  };
+
+  saveChatUsageAccess = async (enabled: boolean): Promise<boolean> => {
+    return saveChatUsageAccessAction(this.ui, enabled, this.loadSettings);
+  };
+
+  saveChatPrivacyAccess = async (enabled: boolean): Promise<boolean> => {
+    return saveChatPrivacyAccessAction(this.ui, enabled, this.loadSettings);
   };
 
   savePrivacyFirewall = async (config: PrivacyFirewallConfig): Promise<PrivacyWriteResult> => {
@@ -116,7 +173,9 @@ export class SettingsState {
   };
 
   savePricingSync = async (values: PricingSyncFormValues): Promise<boolean> => {
-    return savePricingSyncAction(this.ui, values, this.loadSettings);
+    const ok = await savePricingSyncAction(this.ui, values, this.loadSettings);
+    if (ok) this.draftPricing = { ...this.pricingSyncForm };
+    return ok;
   };
 
   saveMonitoringRetention = async (patch: Record<string, number>): Promise<boolean> => {
@@ -124,6 +183,9 @@ export class SettingsState {
       successNotice: 'Saved monitoring retention settings.',
       onSuccess: this.loadSettings
     });
+    if (result.ok) {
+      this.draftMonitoring = extractMonitoringRetentionValues(this.monitoringSettings);
+    }
     return result.ok;
   };
 
@@ -147,13 +209,15 @@ export class SettingsState {
   };
 
   resetPricingSyncDefaults = async (): Promise<boolean> => {
-    return savePricingSyncAction(
+    const ok = await savePricingSyncAction(
       this.ui,
       DEFAULT_PRICING_SYNC_VALUES,
       this.loadSettings,
       'Reset pricing catalog sync settings to defaults.',
       'reset:pricing'
     );
+    if (ok) this.draftPricing = { ...this.pricingSyncForm };
+    return ok;
   };
 
   syncPricingNow = async (): Promise<void> => {

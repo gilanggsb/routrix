@@ -2,10 +2,13 @@
   import DashboardShell from '../src/features/dashboard/components/DashboardShell.svelte';
   import ModalDialog from '../src/features/dashboard/components/ModalDialog.svelte';
   import ErrorToast from '../src/features/dashboard/ui/ErrorToast.svelte';
+  import SuccessToast from '../src/features/dashboard/ui/SuccessToast.svelte';
   import StatusBanner from '../src/features/dashboard/ui/StatusBanner.svelte';
 
   let mounted = $state(true);
   let message = $state('');
+  let successMessage = $state('');
+  let successDurationMs = $state(4500);
   let title = $state<string | undefined>(undefined);
   let actionLabel = $state<string | undefined>(undefined);
   let includeActionCallback = $state(false);
@@ -100,13 +103,40 @@
         onaction={includeActionCallback ? handleAction : undefined}
         ondismiss={handleDismiss}
       />
+      <SuccessToast
+        message={successMessage}
+        durationMs={successDurationMs}
+        ondismiss={() => (successMessage = '')}
+      />
     {/if}
 
     <section class="rx-card harness-controls" aria-labelledby="harness-heading">
       <h2 id="harness-heading">Toast Controls</h2>
       <div class="rx-actions">
-        <button id="trigger-basic" type="button" class="rx-btn" onclick={showBasicError}>
+        <button id="trigger-basic" data-testid="show-basic-error" type="button" class="rx-btn" onclick={showBasicError}>
           Trigger basic error
+        </button>
+        <button
+          data-testid="show-success-toast"
+          type="button"
+          class="rx-btn secondary"
+          onclick={() => {
+            successDurationMs = 4500;
+            successMessage = 'Settings saved.';
+          }}
+        >
+          Show success toast
+        </button>
+        <button
+          data-testid="show-short-success"
+          type="button"
+          class="rx-btn secondary"
+          onclick={() => {
+            successDurationMs = 300;
+            successMessage = 'Quick save.';
+          }}
+        >
+          Show short success toast
         </button>
         <button id="trigger-action" type="button" class="rx-btn secondary" onclick={showActionError}>
           Trigger error with action

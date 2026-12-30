@@ -20,7 +20,8 @@ export default defineConfig({
     'usage-ui.spec.ts',
     'live-usage-smoke.spec.ts',
     'monitoring-persistence.spec.ts',
-    'error-toast.spec.ts'
+    'error-toast.spec.ts',
+    'success-toast.spec.ts'
   ],
   fullyParallel: false,
   workers: 1,

@@ -3,6 +3,15 @@ export const MAX_IMPORT_FILE_BYTES = 32 * 1024 * 1024;
 export const MIN_BACKUP_PASSPHRASE_LENGTH = 12;
 
 export type DefaultFallbackStrategy = 'fallback' | 'round-robin';
+export type UpstreamHandshakeTimeoutSecs = 30 | 60 | 120 | 180;
+export type UpstreamIdleTimeoutSecs = 60 | 120 | 300 | 600;
+
+export const UPSTREAM_HANDSHAKE_TIMEOUT_OPTIONS: readonly UpstreamHandshakeTimeoutSecs[] = [
+  30, 60, 120, 180
+];
+export const UPSTREAM_IDLE_TIMEOUT_OPTIONS: readonly UpstreamIdleTimeoutSecs[] = [
+  60, 120, 300, 600
+];
 
 export type PricingSyncIntervalHours = 6 | 12 | 24 | 168;
 
@@ -20,7 +29,15 @@ export const DEFAULT_PRICING_SYNC_VALUES: PricingSyncFormValues = {
 
 export interface SettingsFormValues {
   fallbackStrategy: DefaultFallbackStrategy;
+  upstreamHandshakeTimeoutSecs: UpstreamHandshakeTimeoutSecs;
+  upstreamIdleTimeoutSecs: UpstreamIdleTimeoutSecs;
 }
+
+export const DEFAULT_SETTINGS_FORM_VALUES: SettingsFormValues = {
+  fallbackStrategy: 'fallback',
+  upstreamHandshakeTimeoutSecs: 60,
+  upstreamIdleTimeoutSecs: 120
+};
 
 /** Validate that a value is one of the allowed pricing sync intervals in hours. */
 export function isValidPricingSyncInterval(value: unknown): value is PricingSyncIntervalHours {
@@ -124,8 +141,20 @@ export function extractSettingsFormValues(
   settingsBody: Record<string, unknown>
 ): SettingsFormValues {
   const strategy = settingsBody.fallbackStrategy;
+  const handshake = settingsBody.upstreamHandshakeTimeoutSecs;
+  const idle = settingsBody.upstreamIdleTimeoutSecs;
   return {
-    fallbackStrategy: strategy === 'round-robin' ? 'round-robin' : 'fallback'
+    fallbackStrategy: strategy === 'round-robin' ? 'round-robin' : 'fallback',
+    upstreamHandshakeTimeoutSecs:
+      typeof handshake === 'number' &&
+      (UPSTREAM_HANDSHAKE_TIMEOUT_OPTIONS as readonly number[]).includes(handshake)
+        ? (handshake as UpstreamHandshakeTimeoutSecs)
+        : DEFAULT_SETTINGS_FORM_VALUES.upstreamHandshakeTimeoutSecs,
+    upstreamIdleTimeoutSecs:
+      typeof idle === 'number' &&
+      (UPSTREAM_IDLE_TIMEOUT_OPTIONS as readonly number[]).includes(idle)
+        ? (idle as UpstreamIdleTimeoutSecs)
+        : DEFAULT_SETTINGS_FORM_VALUES.upstreamIdleTimeoutSecs
   };
 }
 
@@ -143,14 +172,18 @@ export function buildSettingsPatch(
       ok: true,
       value: {
         ...advanced,
-        fallbackStrategy: values.fallbackStrategy
+        fallbackStrategy: values.fallbackStrategy,
+        upstreamHandshakeTimeoutSecs: values.upstreamHandshakeTimeoutSecs,
+        upstreamIdleTimeoutSecs: values.upstreamIdleTimeoutSecs
       }
     };
   }
   return {
     ok: true,
     value: {
-      fallbackStrategy: values.fallbackStrategy
+      fallbackStrategy: values.fallbackStrategy,
+      upstreamHandshakeTimeoutSecs: values.upstreamHandshakeTimeoutSecs,
+      upstreamIdleTimeoutSecs: values.upstreamIdleTimeoutSecs
     }
   };
 }

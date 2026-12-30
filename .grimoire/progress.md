@@ -3,6 +3,20 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Settings General — Chat Permissions & Gateway Defaults
+
+**Started:** 2026-12-30 15:00 (WIB) | **Completed:** 2026-12-30 15:21 (WIB) | **Branch:** `feat/settings-general-defaults`
+**Plan:** `.grimoire/plans/20261230-04-settings-general-permissions-and-defaults.md`
+**Summary:** Centralized `Chat Assistant Permissions` (`chatUsageAccess` & `chatPrivacyAccess`) into Settings `General` (`ChatPermissionsSection.svelte`, removed from `UsagePage` & `PrivacyPage`) and added `Gateway Routing Defaults` (`upstreamHandshakeTimeoutSecs` `10..=300` default `60`, `upstreamIdleTimeoutSecs` `15..=600` default `120`) in Rust `settings` + `StreamLimits` + `SettingsConfigCard`, plus `DESIGN.md` and E2E updates.
+**Evidence:** `cargo test --manifest-path Cargo.toml settings` (18 + 2 passed), `npm run check` (0 errors, 0 warnings), `npm run test:unit` (423 passed), `npm run build` (exit 0), `settings-revamp-ui.spec.ts` (2 passed at 375px & 1440px).
+
+## Done: Settings Revamp & Global Success Toast
+
+**Started:** 2026-12-30 14:10 (WIB) | **Completed:** 2026-12-30 14:39 (WIB) | **Branch:** `feat/settings-revamp-success-toast`
+**Plan:** `.grimoire/plans/20261230-03-settings-revamp-and-success-toast.md`
+**Summary:** Revamped `/dashboard/settings` into a 3-tab Precision Rows layout (`General`, `Data & Sync`, `Security & System`) with zero bento boxes, uniform `14rem` right-aligned controls, padded `<select>` chevrons, `UpdateCard` in `Security & System`, `Advanced JSON` in a side drawer, unified `ModalDialog` confirmations for `Off`/`Clear`/`Import`/`Restart`, unsaved draft preservation, and skeleton loading; added shared `SuccessToast` (auto-dismiss 4.5s + `X`) across all dashboard pages and updated `DESIGN.md`.
+**Evidence:** `npm run check` (0 errors, 0 warnings), `npm run test:unit` (423 passed), `npm run build` (exit 0), `success-toast.spec.ts` (1 passed), `settings-revamp-ui.spec.ts` (2 passed at 375px & 1440px).
+
 ## In progress: Check for updates dan Update now
 
 **Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`

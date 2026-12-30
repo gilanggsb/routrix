@@ -488,15 +488,17 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   // Settings & re-auth DB export (must reject wrong password, allow valid password, never expose plaintext secrets).
   await page.goto('/dashboard/settings');
-  await expect(page.getByText('Dashboard Login: Required')).toBeVisible();
+  await expect(page.getByText('Dashboard login')).toBeVisible();
+  await expect(page.locator('.settings-ctrl .rx-badge.ok')).toContainText('Required');
   await page.locator('#settings-fallback-strategy').selectOption('round-robin');
   await page.getByRole('button', { name: 'Save Settings' }).click();
-  await expect(page.locator('.rx-banner[role="status"]')).toContainText('Saved server settings.');
+  await expect(page.locator('.rx-success-toast[role="status"]')).toContainText('Saved server settings.');
 
   await page.getByRole('button', { name: 'Advanced JSON' }).click();
   await expect(page.locator('#settings-json')).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
 
+  await page.locator('#settings-tab-security').click();
   await page.getByRole('button', { name: 'Download Backup' }).click();
   await page.locator('#reauth-password').fill('wrong-password');
   await page.locator('#backup-passphrase').fill('e2e backup passphrase');
@@ -554,7 +556,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   ]);
   expect(backupDownload.suggestedFilename()).toBe('routrix-database-export.json');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.rx-banner[role="status"]')).toHaveCount(0);
+  await expect(page.locator('.rx-success-toast[role="status"]')).toHaveCount(0);
   await expect(page.locator('.rx-banner[role="alert"]')).toHaveCount(0);
 
   // Reopening Download Backup starts clean with no leftover summary, buttons, or inputs.
@@ -603,7 +605,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   void allowPlaygroundNotFound;
 
   // Legacy 9router db.json import via /dashboard/settings strips password, seals secrets, and persists providers/combos/aliases.
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   const nineRouterSecret = 'weize-e2e-plaintext-secret';
   const nineRouterKey = 'sk-e2e-9router-legacy-key';
   const nineRouterBundle = JSON.stringify({
@@ -665,7 +667,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   await expect(page.getByLabel('Import candidate summary')).toContainText('1 connections');
   await page.locator('#reauth-password').fill(password);
   await page.getByRole('button', { name: 'Import Database Atomically' }).click();
-  await expect(page.locator('.rx-banner[role="status"]')).toContainText('Imported encrypted database snapshot atomically.');
+  await expect(page.locator('.rx-success-toast[role="status"]')).toContainText('Imported encrypted database snapshot atomically.');
 
   await page.goto('/dashboard/providers');
   const importedNodeCard = page.locator('[data-provider-card="openai-compatible-chat-5963"]');
@@ -683,7 +685,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
 
   // Mobile shell (375x812): shows compact top bar and page content first, with accessible slide-over drawer.
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   const mobileBar = page.locator('.rx-mobile-bar');
   const settingsHeading = page.getByRole('heading', { name: 'Settings & Backup', level: 1 });
   const menuButton = page.getByRole('button', { name: 'Navigation menu' });

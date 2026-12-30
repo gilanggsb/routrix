@@ -62,7 +62,7 @@ async function mockUpdater(page: Page, options: Options = {}) {
 const card = (page: Page) => page.getByRole('region', { name: 'Updates' });
 
 async function openUpdateDialog(page: Page) {
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await card(page).getByRole('button', { name: 'Check for updates' }).click();
   await card(page).getByRole('button', { name: 'Update now' }).click();
   return page.getByRole('dialog', { name: 'Update Routrix' });
@@ -117,7 +117,7 @@ test('page load resumes a running update and reports a rollback', async ({ page 
       helperStatus('rolled_back', 102, 'rollback')
     ]
   });
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await expect(card(page).getByText('backing up its data')).toBeVisible();
   await expect(card(page).getByRole('alert')).toContainText('previous version', {
     timeout: 20_000
@@ -127,7 +127,7 @@ test('page load resumes a running update and reports a rollback', async ({ page 
 
 test('a release build without the helper keeps the manual command', async ({ page }) => {
   await mockUpdater(page, { available: false });
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await card(page).getByRole('button', { name: 'Check for updates' }).click();
   await expect(card(page).getByText('make update VERSION=1.3.0')).toBeVisible();
   await expect(card(page).getByText('sudo make install-updater')).toBeVisible();

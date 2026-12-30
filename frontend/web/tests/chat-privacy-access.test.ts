@@ -66,7 +66,21 @@ describe('privacy page chat privacy access', () => {
   });
 
   it('is not reset by the advanced JSON of the Settings page', () => {
-    const patch = buildSettingsPatch({ fallbackStrategy: 'fallback' }, '{"chatPrivacyAccess":false}');
-    assert.deepEqual(patch, { ok: true, value: { fallbackStrategy: 'fallback' } });
+    const patch = buildSettingsPatch(
+      {
+        fallbackStrategy: 'fallback',
+        upstreamHandshakeTimeoutSecs: 60,
+        upstreamIdleTimeoutSecs: 120
+      },
+      '{"chatPrivacyAccess":false}'
+    );
+    assert.deepEqual(patch, {
+      ok: true,
+      value: {
+        fallbackStrategy: 'fallback',
+        upstreamHandshakeTimeoutSecs: 60,
+        upstreamIdleTimeoutSecs: 120
+      }
+    });
   });
 });

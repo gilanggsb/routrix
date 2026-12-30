@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { mockApi, waitForPrivacyPage } from './privacy-firewall-helpers';
+import { mockApi } from './privacy-firewall-helpers';
 
-test('the Playground access switch saves and shows the stored value on reopen', async ({ page }) => {
+test('the Playground privacy access control saves and shows the stored value on reopen', async ({ page }) => {
   await mockApi(page);
   let stored = false;
   const patches: unknown[] = [];
@@ -18,24 +18,18 @@ test('the Playground access switch saves and shows the stored value on reopen', 
     return route.fulfill({ json: { chatPrivacyAccess: stored } });
   });
 
-  await page.goto('/dashboard/privacy');
-  await waitForPrivacyPage(page);
-  const access = page.getByRole('switch', { name: 'Playground access' });
+  await page.goto('/dashboard/settings');
+  const access = page.locator('#chat-privacy-access');
   await expect(access).toBeEnabled();
-  await expect(access).toHaveAttribute('aria-checked', 'false');
-  await expect(page.getByRole('link', { name: 'Ask in Playground' })).toHaveAttribute(
-    'href',
-    '/dashboard/playground'
-  );
+  await expect(access).toHaveValue('disabled');
 
-  await access.click();
-  await expect(access).toHaveAttribute('aria-checked', 'true');
-  await expect(access).toBeEnabled();
+  await access.selectOption('enabled');
+  await expect(access).toHaveValue('enabled');
+  await expect(page.locator('.rx-success-toast')).toContainText('Playground can now use the privacy tools');
   expect(patches).toEqual([{ chatPrivacyAccess: true }]);
 
   // Changed elsewhere, then the page is opened again.
   stored = false;
   await page.reload();
-  await waitForPrivacyPage(page);
-  await expect(access).toHaveAttribute('aria-checked', 'false');
+  await expect(access).toHaveValue('disabled');
 });

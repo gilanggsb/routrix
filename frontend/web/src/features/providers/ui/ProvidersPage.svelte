@@ -6,7 +6,7 @@
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
-  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { resolveProviderModelPrefix } from '../logic/providers';
   import { ProvidersState } from '../state/providers-state.svelte';
   import EnvironmentView from './EnvironmentView.svelte';
@@ -155,7 +155,7 @@
 </script>
 
 <div class="providers-page">
-  <StatusBanner notice={providersState.ui.notice} />
+  <SuccessToast message={providersState.ui.notice} ondismiss={() => (providersState.ui.notice = '')} />
   <ErrorToast message={toastError} ondismiss={dismissError} />
 
   {#if selectedProviderId}

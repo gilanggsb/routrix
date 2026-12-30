@@ -76,7 +76,7 @@ pub(super) async fn run_candidate_loop(
                         &mut byte_stream,
                         candidate.format,
                         ctx.client_format,
-                        ctx.state.stream_limits,
+                        ctx.stream_limits,
                     )
                     .await
                 } else {
@@ -167,7 +167,7 @@ async fn dispatch_candidate(
         Ok(built) => built,
         Err(resp) => return AttemptControl::Respond(resp),
     };
-    let limits = ctx.state.stream_limits;
+    let limits = ctx.stream_limits;
     upstream_req = upstream_req.with_timeout(limits.handshake_timeout);
     // A relayed stream is not held in memory. An aggregated response is, so it
     // keeps the outbound default total limit.
@@ -250,7 +250,7 @@ async fn open_upstream(
         .execute_pinned_stream(
             pinned,
             upstream_req,
-            Some(ctx.state.stream_limits.idle_timeout),
+            Some(ctx.stream_limits.idle_timeout),
             permit.map(|owner| owner as Arc<dyn Send + Sync>),
         )
         .await

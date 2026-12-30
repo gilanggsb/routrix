@@ -262,7 +262,11 @@ describe('monitoring retention helpers', () => {
 describe('settings advanced JSON precedence', () => {
   it('keeps structured card values authoritative over Advanced JSON duplicates', () => {
     const patch = buildSettingsPatch(
-      { fallbackStrategy: 'round-robin' },
+      {
+        fallbackStrategy: 'round-robin',
+        upstreamHandshakeTimeoutSecs: 60,
+        upstreamIdleTimeoutSecs: 120
+      },
       JSON.stringify({ fallbackStrategy: 'fallback', monitoringFlushIntervalMinutes: 1 })
     );
     assert.equal(patch.ok, true);
@@ -866,14 +870,45 @@ describe('usage and settings pure logic', () => {
     );
 
     assert.deepEqual(extractSettingsFormValues({ fallbackStrategy: 'round-robin' }), {
-      fallbackStrategy: 'round-robin'
+      fallbackStrategy: 'round-robin',
+      upstreamHandshakeTimeoutSecs: 60,
+      upstreamIdleTimeoutSecs: 120
     });
-    assert.deepEqual(extractSettingsFormValues({}), { fallbackStrategy: 'fallback' });
-    assert.deepEqual(buildSettingsPatch({ fallbackStrategy: 'round-robin' }, '{"custom":true}'), {
-      ok: true,
-      value: { custom: true, fallbackStrategy: 'round-robin' }
+    assert.deepEqual(extractSettingsFormValues({}), {
+      fallbackStrategy: 'fallback',
+      upstreamHandshakeTimeoutSecs: 60,
+      upstreamIdleTimeoutSecs: 120
     });
-    assert.equal(buildSettingsPatch({ fallbackStrategy: 'fallback' }, '{invalid').ok, false);
+    assert.deepEqual(
+      buildSettingsPatch(
+        {
+          fallbackStrategy: 'round-robin',
+          upstreamHandshakeTimeoutSecs: 120,
+          upstreamIdleTimeoutSecs: 300
+        },
+        '{"custom":true}'
+      ),
+      {
+        ok: true,
+        value: {
+          custom: true,
+          fallbackStrategy: 'round-robin',
+          upstreamHandshakeTimeoutSecs: 120,
+          upstreamIdleTimeoutSecs: 300
+        }
+      }
+    );
+    assert.equal(
+      buildSettingsPatch(
+        {
+          fallbackStrategy: 'fallback',
+          upstreamHandshakeTimeoutSecs: 60,
+          upstreamIdleTimeoutSecs: 120
+        },
+        '{invalid'
+      ).ok,
+      false
+    );
   });
 });
 

@@ -23,7 +23,7 @@ async function mockRestart(page: Page, restartStatus: number) {
 
 test('Server card opens a confirm dialog and shows a wrong password message', async ({ page }) => {
   const { posts } = await mockRestart(page, 401);
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await page.getByRole('button', { name: 'Restart server' }).click();
   const dialog = page.getByRole('dialog', { name: 'Restart server' });
   await expect(dialog).toBeVisible();
@@ -39,7 +39,7 @@ test('Server card opens a confirm dialog and shows a wrong password message', as
 
 test('a good password shows Restarting, waits for the server, then closes the dialog', async ({ page }) => {
   await mockRestart(page, 202);
-  await page.goto('/dashboard/settings');
+  await page.goto('/dashboard/settings?tab=security');
   await page.getByRole('button', { name: 'Restart server' }).click();
   const dialog = page.getByRole('dialog', { name: 'Restart server' });
   await dialog.getByLabel('Dashboard Password').fill('right');
