@@ -27,7 +27,6 @@ pub const SYSTEM_UPDATE_CHECK: &str = "/api/system/update/check";
 pub const PRIVACY_SCAN: &str = "/api/privacy/scan";
 pub const PRIVACY_FINDINGS: &str = "/api/privacy/findings";
 pub const PRIVACY_RULES: &str = "/api/privacy/rules";
-pub const PRIVACY_NER: &str = "/api/privacy/ner";
 
 pub const PROVIDERS: &str = "/api/providers";
 pub const PROVIDER_BY_ID: &str = "/api/providers/{id}";

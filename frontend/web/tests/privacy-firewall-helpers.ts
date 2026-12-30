@@ -93,21 +93,11 @@ export async function stubEventSource(page: Page) {
   });
 }
 
-export const DEFAULT_NER_STATUS = {
-  state: 'not_installed',
-  model: 'knowledgator/gliner-pii-base-v1.0 (int8)',
-  license: 'Apache-2.0',
-  installedVersion: null,
-  version: '1',
-  downloadBytes: 213284648
-};
-
 export async function mockApi(
   page: Page,
   options: {
     privacyMode?: PrivacyMode;
     details?: FixtureDetail[];
-    nerStatus?: Record<string, unknown>;
   } = {}
 ) {
   const mode = options.privacyMode ?? 'log_only';
@@ -139,7 +129,6 @@ export async function mockApi(
           { id: 'routrix-known-credential', category: 'credential', source: 'builtin', locked: true }
         ]
       },
-      '/api/privacy/ner': options.nerStatus ?? DEFAULT_NER_STATUS,
       '/api/monitoring/history': MONITORING_HISTORY,
       '/api/system/version': { version: null, commit: null, channel: 'local' },
       '/api/system/update': { available: false, requested: false, status: null },

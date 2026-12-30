@@ -43,9 +43,7 @@ use crate::{
             monitoring_stream_route,
         },
         privacy::{
-            findings_api::privacy_findings_route,
-            handlers::privacy_scan_route,
-            ner_api::{privacy_ner_delete_route, privacy_ner_get_route, privacy_ner_post_route},
+            findings_api::privacy_findings_route, handlers::privacy_scan_route,
             rules_api::privacy_rules_route,
         },
         providers::{
@@ -147,12 +145,6 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
         .route(routes::PRIVACY_FINDINGS, get(privacy_findings_route))
         .route(routes::PRIVACY_RULES, get(privacy_rules_route))
-        .route(
-            routes::PRIVACY_NER,
-            get(privacy_ner_get_route)
-                .post(privacy_ner_post_route)
-                .delete(privacy_ner_delete_route),
-        )
 }
 
 fn provider_and_pool_routes() -> Router<ProductionState> {

@@ -113,7 +113,9 @@ async fn lists_builtin_catalog_and_custom_rules_sorted() {
     assert_eq!(known["locked"], true);
     assert_eq!(known["category"], "credential");
 
-    assert_eq!(find(rules, "ner-person")["category"], "person");
+    for removed in ["ner-person", "ner-address"] {
+        assert!(rules.iter().all(|r| r["id"] != removed), "{removed}");
+    }
     assert_eq!(find(rules, "ner-address-cue")["category"], "address");
 
     let catalog = rules

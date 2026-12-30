@@ -17,14 +17,12 @@ NO_PROVIDER_MODEL = "perf-suite-no-such-provider/none"
 RELOGIN_SECS = 600
 
 
-def fake_text(kb, salt=None):
+def fake_text(kb):
     """About kb KB of fake customer data with a name, address, email and phone number."""
-    salt = salt or "".join(random.choices(string.ascii_lowercase, k=8))
+    salt = "".join(random.choices(string.ascii_lowercase, k=8))
     head = f"Halo, saya Rina Kusumawati Fiktif {salt}, tinggal di Jl. Kenanga Fiktif No. 7, Kota Mekarjaya 40999. "
     return head + FILLER * int(kb * 1024 / len(FILLER))
 
-
-CACHED_TEXT = fake_text(2, "perfsuitecached")
 
 # name: (method, path, body factory or None, success codes)
 WORKLOADS = {
@@ -33,7 +31,6 @@ WORKLOADS = {
                 lambda: {"model": NO_PROVIDER_MODEL, "max_tokens": 1,
                          "messages": [{"role": "user", "content": fake_text(2)}]}, {404}),
     "scan": ("POST", "/api/privacy/scan", lambda: {"text": fake_text(2)}, {200}),
-    "scan_cached": ("POST", "/api/privacy/scan", lambda: {"text": CACHED_TEXT}, {200}),
     "reads": ("GET", "/api/usage/request-details?limit=20", None, {200}),
 }
 
@@ -127,14 +124,6 @@ class Client:
             url = URL(self.base)
             self.session.cookie_jar.update_cookies(side.cookie_jar.filter_cookies(url), url)
         self.headers = headers
-
-    async def json(self, method, path, body=None):
-        await self.fresh_session()
-        async with self.session.request(method, self.base + path, json=body, headers=self.headers) as resp:
-            text = await resp.text()
-            if resp.status != 200:
-                raise SystemExit(f"{method} {path}: HTTP {resp.status} {text[:200]}")
-            return json.loads(text) if text else None
 
     async def fresh_session(self):
         # A dashboard session lives 15 minutes by default (no sliding renewal), so log in again

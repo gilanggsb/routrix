@@ -95,15 +95,12 @@ export class SettingsState {
     return saveSettingsFormAction(this.ui, values, this.loadSettings, advancedJsonText);
   };
 
-  savePrivacyFirewall = async (
-    config: PrivacyFirewallConfig,
-    key: 'save:privacy' | 'ner' = 'save:privacy'
-  ): Promise<PrivacyWriteResult> => {
+  savePrivacyFirewall = async (config: PrivacyFirewallConfig): Promise<PrivacyWriteResult> => {
     // One privacyFirewall write at a time: the server replaces the whole object.
     if (isPrivacyWritePending(this.ui)) return 'blocked';
     this.privacyError = '';
     const nextConfig = buildPrivacyFirewallPatch(config).privacyFirewall;
-    const result = await runApiAction(this.ui, key, () => patchPrivacyFirewall(nextConfig), {
+    const result = await runApiAction(this.ui, 'save:privacy', () => patchPrivacyFirewall(nextConfig), {
       successNotice: 'Saved privacy firewall settings.',
       onSuccess: async () => {
         this.privacyFirewall = nextConfig;

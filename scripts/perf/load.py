@@ -6,7 +6,7 @@ Usage:
       --waves 5,10,20 [--pii] [--size-kb 2] [--timeout 240]
 
 Run scripts/perf/rss-sample.sh in another terminal to record memory. --pii adds a fake name and
-address to each prompt so the privacy firewall and NER have something to scan.
+address to each prompt so the privacy firewall has something to scan.
 """
 
 import argparse

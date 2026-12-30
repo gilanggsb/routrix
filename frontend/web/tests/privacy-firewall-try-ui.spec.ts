@@ -1,9 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertNoHorizontalOverflow, closeTry, mockApi, mockRuleApi, openTry, waitForPrivacyPage } from './privacy-firewall-helpers';
 
-const PARTIAL_TEXT = /Names and addresses were not checked/;
-
-async function mockScan(page: Page, options: { partial?: boolean; delayMs?: number } = {}) {
+async function mockScan(page: Page, options: { delayMs?: number } = {}) {
   await page.route('**/api/privacy/scan', async (route) => {
     const body = route.request().postDataJSON() as { text: string };
     if (body.text === '') return route.fallback();
@@ -12,8 +10,7 @@ async function mockScan(page: Page, options: { partial?: boolean; delayMs?: numb
       json: {
         findings: [{ category: 'email', ruleId: 'pii-email', start: 0, end: 5, action: 'redact' }],
         counts: { total: 1, byCategory: {} },
-        offsets: 'utf16',
-        nerPartial: options.partial ?? false
+        offsets: 'utf16'
       }
     });
   });
@@ -74,17 +71,6 @@ test('#test opens Policy with the drawer, and closing it sets #policy', async ({
   await expect(page.getByRole('dialog', { name: 'Try it' })).toBeHidden();
 });
 
-test('partial scan banner shows in the drawer', async ({ page }) => {
-  await mockRuleApi(page);
-  await mockScan(page, { partial: true });
-  await page.goto('/dashboard/privacy');
-  const drawer = await openTry(page);
-  await drawer.getByRole('textbox', { name: 'Sample text' }).fill('a@b.co hello');
-  await drawer.getByRole('button', { name: 'Scan text' }).click();
-  await expect(drawer.getByTestId('privacy-test-partial')).toContainText(PARTIAL_TEXT);
-  await expect(drawer.getByTestId('privacy-test-output').locator('mark')).toHaveCount(1);
-});
-
 test('busy message shows while scanning and the result keeps text after close and reopen', async ({ page }) => {
   await mockRuleApi(page);
   await mockScan(page, { delayMs: 600 });
@@ -93,7 +79,6 @@ test('busy message shows while scanning and the result keeps text after close an
   await drawer.getByRole('textbox', { name: 'Sample text' }).fill('a@b.co hello');
   await drawer.getByRole('button', { name: 'Scan text' }).click();
   await expect(drawer.getByTestId('privacy-test-scanning')).toBeVisible();
-  await expect(drawer.getByTestId('privacy-test-partial')).toHaveCount(0);
   await expect(drawer.getByTestId('privacy-test-output')).toBeVisible();
 
   await closeTry(page);

@@ -50,7 +50,7 @@
       <div>
         <h2 id="server-heading">Server</h2>
         <p class="rx-muted settings-subtitle">
-          Restart the Routrix process in place. Memory used by the NER model is released. Requests
+          Restart the Routrix process in place. Requests
           still running after 10 seconds are cut.
         </p>
       </div>

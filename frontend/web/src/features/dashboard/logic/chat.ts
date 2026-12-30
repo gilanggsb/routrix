@@ -85,10 +85,13 @@ export async function loadChatApiKeys(): Promise<ApiKeyMeta[]> {
   return res.data.apiKeys.filter((k) => k.isActive);
 }
 
-/** Whether the Settings opt-in for the Playground usage tool is on. Any failure reads as off. */
-export async function loadChatUsageAccess(): Promise<boolean> {
+/** Which opt-ins for the Playground tools are on. Any failure reads as off. */
+export async function loadChatToolAccess(): Promise<{ usage: boolean; privacy: boolean }> {
   const res = await apiRequest<Record<string, unknown>>(API_ROUTES.settings);
-  return res.ok && res.data.chatUsageAccess === true;
+  return {
+    usage: res.ok && res.data.chatUsageAccess === true,
+    privacy: res.ok && res.data.chatPrivacyAccess === true
+  };
 }
 
 function parseNonStreamError(status: number, rawText: string): GatewayChatOutcome {
@@ -137,7 +140,7 @@ export interface ChatStreamDelta {
   meta?: ChatUsageMeta;
 }
 
-const UNSUPPORTED_NOTICE = 'This model does not support tools, so it answered without reading usage.';
+const UNSUPPORTED_NOTICE = 'This model does not support tools, so it answered without them.';
 
 function readWithin(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -220,8 +223,9 @@ async function readChatStream(
       if (routrix) {
         if (routrix.type === 'tool') {
           const running = tools.findIndex((t) => t.name === routrix.name && t.status === 'running');
-          if (running >= 0) tools[running] = { name: routrix.name, status: routrix.status };
-          else tools.push({ name: routrix.name, status: routrix.status });
+          const { type: _type, ...run } = routrix;
+          if (running >= 0) tools[running] = run;
+          else tools.push(run);
         } else if (routrix.type === 'aliases') {
           aliases.push(...routrix.entries);
         } else if (routrix.type === 'approval') {

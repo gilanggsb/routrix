@@ -138,3 +138,42 @@ async fn local_chat_redacts_with_global_policy() {
     assert!(!db_contains_planted(&f.db).await);
     finish(f).await;
 }
+
+const ADDRESS: &str = "Jl. Melati No. 5, RT 03/RW 07";
+
+#[tokio::test]
+async fn address_is_redacted_without_ner() {
+    let policy = json!({"mode": "log_only", "categories": {"address": "redact"}});
+    let f = fixture(
+        "privacy-address-no-ner",
+        94,
+        Some(policy),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let text = format!("Saya lahir di Kota Mekarjaya.\nAntar ke {ADDRESS} segera.");
+    let reply = send_text(&f.router, false, &text).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let upstream = upstream_body(&f);
+    assert!(!upstream.contains(ADDRESS));
+    assert!(upstream.contains("<RTX_ADDRESS_1>"));
+    assert!(upstream.contains("Kota Mekarjaya"));
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn legacy_ner_policy_still_accepts_requests() {
+    let f = fixture(
+        "privacy-legacy-ner",
+        95,
+        Some(crate::features::privacy::policy_tests::legacy_ner_policy()),
+        json_wire(&ok_json()),
+    )
+    .await;
+    let text = format!("Budi Santoso tinggal di {ADDRESS} sekarang.");
+    let reply = send_text(&f.router, false, &text).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let upstream = upstream_body(&f);
+    assert!(!upstream.contains("Budi Santoso") && !upstream.contains(ADDRESS));
+    finish(f).await;
+}

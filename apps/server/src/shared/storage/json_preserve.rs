@@ -201,5 +201,8 @@ pub fn project_settings_json(raw: Option<&str>) -> Result<Value, StorageError> {
     object
         .entry("chatUsageAccess".to_owned())
         .or_insert(Value::Bool(false));
+    object
+        .entry("chatPrivacyAccess".to_owned())
+        .or_insert(Value::Bool(false));
     Ok(Value::Object(object))
 }

@@ -13,7 +13,7 @@ use crate::{
         auth::{AuthConfig, DEFAULT_PASSWORD, SessionClaims},
         keys::limiter::{Limiter, MemoryLimiter},
         monitoring::{HealthProbe, persistence::PersistenceCoordinator},
-        privacy::ner::NerManager,
+        privacy::ner_cleanup,
         system::{UpdateChecker, Updater},
         usage::PricingSyncCoordinator,
         usage::chat_approval::UsedApprovals,
@@ -108,8 +108,6 @@ pub(crate) struct ProductionState {
     pub(crate) trusted_proxies: Arc<TrustedProxies>,
     /// Cached global privacy policy and the invalidation generation it was loaded at.
     pub(crate) privacy_cache: Arc<PrivacyCache>,
-    /// Optional NER model files: download, verify, status.
-    pub(crate) ner: Arc<NerManager>,
     /// Answered error body approvals of the dashboard chat.
     pub(crate) used_approvals: Arc<UsedApprovals>,
     /// Set by the binary; `None` where nothing can restart the process.
@@ -448,11 +446,7 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
     let default_password = config.as_ref().is_some_and(|cfg| {
         cfg.password_change_required() || cfg.verify_password(DEFAULT_PASSWORD.as_bytes()).is_ok()
     });
-    let ner = Arc::new(NerManager::new(
-        db.as_ref().map(|d| d.data_dir.as_path()),
-        (*outbound).clone(),
-    ));
-    ner.spawn_idle_unload(privacy::ner_idle_timeout_source(db.clone()));
+    ner_cleanup::spawn(db.as_ref().map(|db| db.data_dir.as_path()));
     ProductionState {
         auth: Arc::new(RwLock::new(AuthRuntimeConfig {
             config: config.map(Arc::new),
@@ -486,7 +480,6 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         trust_cf_connecting_ip: false,
         trusted_proxies: Arc::new(TrustedProxies::default()),
         privacy_cache: Arc::new(PrivacyCache::default()),
-        ner,
         used_approvals: Arc::default(),
         restart: None,
     }

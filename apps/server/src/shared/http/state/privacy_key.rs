@@ -32,17 +32,11 @@ pub(crate) struct KeyOverrides {
 }
 
 impl KeyOverrides {
-    fn get(
-        &self,
-        id: &str,
-        raw: &str,
-        generation: u64,
-        ner_key: &Option<String>,
-    ) -> Option<Arc<ActivePrivacy>> {
+    fn get(&self, id: &str, raw: &str, generation: u64) -> Option<Arc<ActivePrivacy>> {
         let guard = self.entries.read().ok()?;
         let entry = guard.get(id)?;
         let fresh = entry.raw == raw && entry.generation == generation;
-        (fresh && entry.active.ner_key == *ner_key).then(|| entry.active.clone())
+        fresh.then(|| entry.active.clone())
     }
 
     fn put(&self, id: &str, raw: &str, generation: u64, active: Arc<ActivePrivacy>) {
@@ -83,7 +77,7 @@ impl ProductionState {
             return Ok(global);
         };
         let overrides = &self.privacy_cache.keys;
-        if let Some(active) = overrides.get(&key.id, raw, generation, &global.ner_key) {
+        if let Some(active) = overrides.get(&key.id, raw, generation) {
             return Ok(active);
         }
         let policy = apply_key_override(&global.policy, raw).map_err(|error| {
@@ -96,7 +90,7 @@ impl ProductionState {
             );
             DbError::Internal
         })?;
-        let active = Arc::new(self.build_active(policy));
+        let active = Arc::new(ActivePrivacy::new(policy));
         overrides.put(&key.id, raw, generation, active.clone());
         Ok(active)
     }

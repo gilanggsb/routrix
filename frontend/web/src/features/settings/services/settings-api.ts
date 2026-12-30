@@ -2,11 +2,10 @@ import { apiRequest, formatApiError, type ApiCallResult } from '../../../lib/api
 import { API_ROUTES, AUTH_HEADERS } from '../../../lib/routes.ts';
 import {
   buildPrivacyFirewallPatch,
-  parseScanResult,
-  scanErrorMessage,
+  parseScanFindings,
   type PrivacyCustomRule,
   type PrivacyFirewallConfig,
-  type PrivacyScanResult
+  type PrivacyScanFinding
 } from '../logic/privacy-pure.ts';
 
 export async function fetchProjectedSettings(): Promise<{
@@ -100,13 +99,13 @@ export async function patchPrivacyFirewall(
 export async function scanPrivacyText(
   text: string,
   rules: PrivacyCustomRule[]
-): Promise<ApiCallResult<PrivacyScanResult>> {
+): Promise<ApiCallResult<PrivacyScanFinding[]>> {
   const res = await apiRequest<unknown>(API_ROUTES.privacyScan, {
     method: 'POST',
     body: { text, rules }
   });
-  if (!res.ok) return { ...res, error: scanErrorMessage(res.status, res.error) };
-  return { ok: true, status: res.status, data: parseScanResult(res.data) };
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, data: parseScanFindings(res.data) };
 }
 
 export type PrivacyRuleSource = 'builtin' | 'catalog' | 'custom';

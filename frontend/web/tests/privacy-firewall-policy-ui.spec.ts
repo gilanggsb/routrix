@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { assertNoHorizontalOverflow, DEFAULT_CATEGORIES, mockApi, openTab } from './privacy-firewall-helpers';
+import { assertNoHorizontalOverflow, DEFAULT_CATEGORIES, mockApi, mockRuleApi, openTab } from './privacy-firewall-helpers';
 
 type Stored = { ruleActions: Record<string, string>; onGuardFailure: string; categories?: Record<string, string> };
 
@@ -257,7 +257,7 @@ test('Customize per type: segmented change, keys, changed marker, Save sends it'
   await email.getByRole('radio', { name: 'Redact' }).press('ArrowRight');
   await expect(email.getByRole('radio', { name: 'Block' })).toHaveAttribute('aria-checked', 'true');
   await expect(email.getByRole('radio', { name: 'Block' })).toBeFocused();
-  await expect(card.getByTestId('privacy-category-list').getByRole('radiogroup', { name: /Person name|Address/ })).toHaveCount(0);
+  await expect(card.getByTestId('privacy-category-list').getByRole('radiogroup', { name: 'Person name' })).toHaveCount(0);
 
   await card.getByRole('button', { name: 'Save privacy settings' }).click();
   await expect.poll(() => state.patches.length).toBe(1);
@@ -277,4 +277,51 @@ test('Mode card has no horizontal overflow at 375 px', async ({ page }) => {
   await mockPolicyApi(page);
   await page.goto('/dashboard/privacy');
   await assertNoHorizontalOverflow(page, 375);
+});
+
+test('address action saves, and the stored person action and old ner settings are handled', async ({ page }) => {
+  const state = await mockPolicyApi(page, { initial: { categories: { ...DEFAULT_CATEGORIES, person: 'redact' } } });
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() !== 'GET' || state.patches.length) return route.fallback();
+    return route.fulfill({
+      json: {
+        fallbackStrategy: 'fallback',
+        mitmSudoConfigured: false,
+        privacyFirewall: {
+          mode: 'log_only',
+          categories: { ...DEFAULT_CATEGORIES, person: 'redact' },
+          ner: { enabled: true, thresholds: { person: 0.5, address: 0.3 } }
+        }
+      }
+    });
+  });
+  await page.goto('/dashboard/privacy');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await expect(card.getByTestId('privacy-unsaved')).toContainText('No unsaved changes.');
+  await expect(card.getByTestId('privacy-detection-note')).toContainText('Names are found only by custom rules');
+  await card.getByRole('button', { name: 'Customize per type' }).click();
+  await expect(card.getByTestId('privacy-cat-person')).toHaveCount(0);
+  await card.getByRole('radiogroup', { name: 'Address', exact: true }).getByRole('radio', { name: 'Redact' }).click();
+  await expect(card.getByTestId('privacy-unsaved')).toContainText('1 unsaved change.');
+
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect.poll(() => state.patches.length).toBe(1);
+  const sent = state.patches[0].privacyFirewall;
+  expect(sent).not.toHaveProperty('ner');
+  expect(sent.categories).toMatchObject({ address: 'redact', person: 'redact' });
+});
+
+test('a custom rule can use the Person name type and is saved', async ({ page }) => {
+  const state = await mockRuleApi(page);
+  await page.goto('/dashboard/privacy#rules');
+  const card = page.getByRole('region', { name: 'Privacy Firewall' });
+  await card.getByRole('button', { name: 'Add custom rule' }).click();
+  await page.getByLabel('Rule id').fill('client-names');
+  await page.getByLabel('Keywords').fill('budi');
+  await page.getByLabel('Regex', { exact: true }).fill('Budi Santoso');
+  await page.getByRole('dialog').getByLabel('Category').selectOption('person');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
+  await card.getByRole('button', { name: 'Save privacy settings' }).click();
+  await expect.poll(() => state.patches.length).toBe(1);
+  expect(state.rules).toEqual([expect.objectContaining({ id: 'client-names', category: 'person' })]);
 });
