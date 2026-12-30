@@ -1,0 +1,18 @@
+# Added to COMPOSE_FILE in .env by `make install-updater`: the folders through
+# which the app asks the update helper for an update and reads its progress.
+services:
+  routrix:
+    environment:
+      ROUTRIX_UPDATER_DIR: /updater
+    volumes:
+      - type: bind
+        source: ${ROUTRIX_UPDATER_HOST_DIR:?Run sudo make install-updater}/request
+        target: /updater/request
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ROUTRIX_UPDATER_HOST_DIR:?Run sudo make install-updater}/status
+        target: /updater/status
+        read_only: true
+        bind:
+          create_host_path: false

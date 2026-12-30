@@ -81,6 +81,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Tests of the release and deploy scripts; no Docker, root or network needed.
+      - name: Test the scripts
+        run: for test in scripts/tests/*.sh; do "$test"; done
       - uses: actions/setup-node@v4
         with:
           node-version: 22.17

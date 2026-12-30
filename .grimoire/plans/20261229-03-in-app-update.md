@@ -27,7 +27,7 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 
 **Butuh approval (ikut disetujui lewat plan ini):** endpoint API baru, dan cosign sebagai dependency baru di CI dan helper (versi dan digest di-pin).
 **Created:** 2026-12-29 (WIB)
-**Updated:** 2026-12-29 21:59 (WIB)
+**Updated:** 2026-12-30 (WIB)
 
 ## Tasks
 
@@ -56,7 +56,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: signing gagal -> tag dan GitHub release tidak dibuat.
 - Verify: `actionlint` -> bersih. Signature baru bisa dibuktikan pada release pertama setelah merge.
 
-### [ ] T4. Helper host dan rollback
+### [x] T4. Helper host dan rollback
+- Loaded: references/code-rules.md; skills: none
+- Belum terbukti: systemd, backup GNU tar, dan container cosign sungguhan; dibuktikan di T6
 - CODER: native. Waits on: T3. Read first: `references/code-rules.md`
 - Files: `deploy/update-helper.sh` (new), unit systemd path + service (new), `deploy/Makefile`, `deploy/compose.yaml`, `deploy/.env.example`, `release.yml` (isi bundle), `scripts/tests/update-helper.sh` (new)
 - Interface: `make install-updater` / `make uninstall-updater`. Folder request bisa ditulis app; folder status read-only untuk app.

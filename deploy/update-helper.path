@@ -1,0 +1,10 @@
+# Installed by update-install.sh.
+[Unit]
+Description=Routrix update requests (@PROJECT@)
+
+[Path]
+PathExists=@BASE_DIR@/request/request
+Unit=@UNIT@.service
+
+[Install]
+WantedBy=multi-user.target

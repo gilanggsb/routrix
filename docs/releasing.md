@@ -78,7 +78,8 @@ in the registry, possibly unsigned, with no git tag and no GitHub release. Do no
 install it; re-run the workflow, which publishes the same version again.
 
 To update the pinned versions, change the `sigstore/cosign-installer` commit and
-`cosign-release` in `release.yml`, and this section, together.
+`cosign-release` in `release.yml`, the image and digest `COSIGN_IMAGE` in
+`deploy/update-release.sh`, and this section, together.
 
 ## Bundle revision
 

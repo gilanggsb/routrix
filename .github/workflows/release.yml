@@ -201,6 +201,9 @@ jobs:
           mkdir -p "${dir}/lib"
           cp deploy/compose.yaml deploy/Caddyfile deploy/Makefile deploy/README.md \
             deploy/setup.sh deploy/.env.example deploy/.gitignore "${dir}/"
+          cp deploy/compose.updater.yaml deploy/update-install.sh deploy/update-helper.sh \
+            deploy/update-lib.sh deploy/update-release.sh deploy/update-helper.service \
+            deploy/update-helper.path "${dir}/"
           cp scripts/lib/prompt.sh "${dir}/lib/"
           # Pin the bundle to the image it was released with.
           sed -i "s/^ROUTRIX_VERSION=.*/ROUTRIX_VERSION=${version}/" "${dir}/.env.example"

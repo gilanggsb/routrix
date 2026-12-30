@@ -6,15 +6,17 @@ DOCKER ?= docker
 COMPOSE ?= $(DOCKER) compose
 # Image with GNU tar for backups and restores.
 TOOLS_IMAGE ?= debian:bookworm-slim
-DATA_VOLUME := routrix-data
+# Read from the environment or .env, as Compose does.
+env_value = $(shell [ -f .env ] && sed -n 's/^[[:space:]]*$(1)=//p' .env | tail -n 1)
+DATA_VOLUME := $(or $(ROUTRIX_DATA_VOLUME),$(call env_value,ROUTRIX_DATA_VOLUME),routrix-data)
 BACKUP_DIR ?= backups
 PROMPT_LIB := $(firstword $(wildcard lib/prompt.sh ../scripts/lib/prompt.sh))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down status logs password reset-password backup restore update
+.PHONY: help setup up down status logs password reset-password backup restore update install-updater uninstall-updater
 
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 setup: ## Ask how Routrix is reached and write .env
 	@./setup.sh
@@ -89,3 +91,9 @@ update: ## Back up, then move to VERSION=... (or pull the current tag) and resta
 		echo "ROUTRIX_VERSION=$(VERSION) saved in .env."; \
 	fi
 	$(COMPOSE) up -d --wait
+
+install-updater: ## Let Settings install new releases (Linux with systemd; use sudo)
+	@./update-install.sh install
+
+uninstall-updater: ## Remove the update helper (use sudo)
+	@./update-install.sh uninstall
