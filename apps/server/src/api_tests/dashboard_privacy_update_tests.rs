@@ -138,6 +138,29 @@ async fn allow_applies_and_the_new_policy_is_used_at_once() {
 }
 
 #[tokio::test]
+async fn an_allowed_rule_under_block_does_not_block_its_own_reply() {
+    const SAMPLE: &str = "NPWP 09.254.294.3-407.000";
+    let args = json!({"addRule": {"id": "npwp", "keywords": ["npwp"],
+        "regex": r"\d{2}\.\d{3}\.\d{3}\.\d-\d{3}\.\d{3}", "category": "nik",
+        "samples": {"match": [SAMPLE], "noMatch": ["NPWP belum ada"]}}});
+    let answers = vec![update_call(&args.to_string()), final_wire("Saved.")];
+    let (f, cookie) = update_fixture("privacy-update-rule-block", 156, answers).await;
+    let block = json!({"mode": "block", "categories": {"email": "log_only"}});
+    patch_settings(&f, json!({ "privacyFirewall": block })).await;
+    let frame = propose(&f, &cookie).await;
+    assert_eq!(frame["changes"][0]["rule"]["samples"][0]["text"], SAMPLE);
+    let (status, text) = answer(&f, &cookie, &frame["token"], true).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("Saved."), "{text}");
+    assert_eq!(firewall(&f).await["customRules"][0]["id"], "npwp");
+    let sent = hits(&f);
+    assert!(sent[1].contains(r#"\"status\":\"applied\""#), "{}", sent[1]);
+    assert!(!sent[1].contains(SAMPLE), "{}", sent[1]);
+    assert!(!sent[1].contains("samples\\"), "{}", sent[1]);
+    finish(f).await;
+}
+
+#[tokio::test]
 async fn deny_writes_nothing_and_spends_the_token() {
     let answers = vec![update_call(REDACT_EMAIL), final_wire("Kept.")];
     let (f, cookie) = update_fixture("privacy-update-deny", 142, answers).await;

@@ -7,13 +7,14 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::{
+    chat_update_rules::{OP_KEYS, RuleDetail, SampleResult, edit_rules, rule_change},
     policy::{GuardFailure, PrivacyPolicy, SETTINGS_KEY},
     types::Category,
 };
 use crate::{features::usage::chat_approval::to_hex, shared::db_core::Database};
 
 pub(crate) const UPDATE_TOOL: &str = "privacy_update";
-const ELSEWHERE: &str = "only mode, categories.<id>.action and onGuardFailure can be changed from chat; change this on the Privacy page";
+const ELSEWHERE: &str = "only mode, categories.<id>.action, onGuardFailure and custom rule changes (addRule, setRuleEnabled, removeRule) can be made from chat; change this on the Privacy page";
 const NO_OFF: &str =
     "turning the firewall off is not possible from chat; change this on the Privacy page";
 const BAD_STORED: &str = "saved privacy settings are invalid, save them on the Privacy page";
@@ -22,6 +23,11 @@ const BAD_STORED: &str = "saved privacy settings are invalid, save them on the P
 pub(crate) enum UpdateError {
     /// Not allowed from chat, or not a valid setting.
     Rejected(&'static str),
+    /// A new rule did not behave as its samples say.
+    SampleMiss {
+        id: String,
+        samples: Vec<SampleResult>,
+    },
     /// The settings are no longer the ones the user saw.
     Conflict,
     Unavailable,
@@ -31,6 +37,11 @@ impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Rejected(why) => f.write_str(why),
+            Self::SampleMiss { id, samples } => write!(
+                f,
+                "rule '{id}' failed its sample test, nothing was proposed: {}",
+                json!(samples)
+            ),
             Self::Conflict => f.write_str("settings changed, ask again"),
             Self::Unavailable => f.write_str("privacy settings are unavailable"),
         }
@@ -41,9 +52,12 @@ impl fmt::Display for UpdateError {
 #[derive(Debug, PartialEq, Serialize)]
 pub(crate) struct Change {
     pub(crate) field: String,
-    pub(crate) before: &'static str,
-    pub(crate) after: &'static str,
+    pub(crate) before: String,
+    pub(crate) after: String,
     pub(crate) weakens: bool,
+    /// Set for a custom rule change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) rule: Option<RuleDetail>,
 }
 
 pub(crate) struct Proposal {
@@ -89,13 +103,15 @@ fn parse_patch(args_json: &str) -> Result<Value, UpdateError> {
                 require_string(value)?;
             }
             "categories" => check_categories(value)?,
+            // Checked when the operations are made: see `chat_update_rules`.
+            key if OP_KEYS.contains(&key) => {}
             _ => return Err(UpdateError::Rejected(ELSEWHERE)),
         }
     }
     Ok(Value::Object(args))
 }
 
-/// `base` with the patch applied. Categories keep the form they are stored in.
+/// `base` with the patch applied, without the rule operations. Categories keep the form they are stored in.
 fn merge(base: &Value, patch: &Value) -> Value {
     let mut merged = base.clone();
     for key in ["mode", "onGuardFailure"] {
@@ -130,13 +146,13 @@ fn strength(level: &str) -> u8 {
     }
 }
 
-fn level_change(field: String, before: &'static str, after: &'static str) -> Change {
-    let weakens = strength(after) < strength(before);
+fn level_change(field: String, before: &str, after: &str) -> Change {
     Change {
         field,
-        before,
-        after,
-        weakens,
+        before: before.to_owned(),
+        after: after.to_owned(),
+        weakens: strength(after) < strength(before),
+        rule: None,
     }
 }
 
@@ -165,13 +181,13 @@ fn diff(before: &PrivacyPolicy, after: &PrivacyPolicy) -> Vec<Change> {
     }
     changes.push(Change {
         field: "onGuardFailure".to_owned(),
-        before: before.on_guard_failure.as_str(),
-        after: after.on_guard_failure.as_str(),
+        before: before.on_guard_failure.as_str().to_owned(),
+        after: after.on_guard_failure.as_str().to_owned(),
         weakens: before.on_guard_failure == GuardFailure::FailClosed
             && after.on_guard_failure == GuardFailure::FailOpen,
+        rule: None,
     });
     changes.retain(|change| change.before != change.after);
-    changes.sort_by(|a, b| a.field.cmp(&b.field));
     changes
 }
 
@@ -181,8 +197,14 @@ fn change_of(current: Option<&Value>, patch: &Value) -> Result<(Value, Vec<Chang
         .cloned()
         .unwrap_or_else(|| PrivacyPolicy::default().to_value());
     let before = parse_policy(&base).map_err(|_| UpdateError::Rejected(BAD_STORED))?;
-    let merged = merge(&base, patch);
-    let changes = diff(&before, &parse_policy(&merged)?);
+    let mut merged = merge(&base, patch);
+    let edits = edit_rules(&mut merged, patch)?;
+    let after = parse_policy(&merged)?;
+    let mut changes = diff(&before, &after);
+    for edit in edits {
+        changes.push(rule_change(edit, &after)?);
+    }
+    changes.sort_by(|a, b| a.field.cmp(&b.field));
     Ok((merged, changes))
 }
 

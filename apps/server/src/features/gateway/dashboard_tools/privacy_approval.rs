@@ -65,7 +65,7 @@ impl Turn {
             .privacy_signer
             .as_ref()?
             .redeem_privacy(&answer.token, now, used)?;
-        let (patch, result) = match grant {
+        let (mut patch, mut result) = match grant {
             PrivacyGrant::Expired { patch } => {
                 let result = json!({"status": "expired",
                     "message": "The approval expired. Nothing was saved."});
@@ -81,8 +81,23 @@ impl Turn {
                 (patch, result)
             }
         };
+        drop_samples(&mut patch);
+        drop_samples(&mut result);
         self.push_resumed(UPDATE_TOOL, patch.to_string(), result.to_string());
         Some(())
+    }
+}
+
+/// Sample texts stay in the token and the approval frame only. Sent on to the model, a new
+/// rule would match them and could block the reply to its own approval.
+fn drop_samples(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("samples");
+            map.values_mut().for_each(drop_samples);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_samples),
+        _ => {}
     }
 }
 

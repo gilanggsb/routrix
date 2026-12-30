@@ -43,12 +43,13 @@ async fn refusal(db: &Database, args: &str) -> UpdateError {
     }
 }
 
-fn change(field: &str, before: &'static str, after: &'static str, weakens: bool) -> Change {
+fn change(field: &str, before: &str, after: &str, weakens: bool) -> Change {
     Change {
         field: field.to_owned(),
-        before,
-        after,
+        before: before.to_owned(),
+        after: after.to_owned(),
         weakens,
+        rule: None,
     }
 }
 
@@ -56,7 +57,6 @@ fn change(field: &str, before: &'static str, after: &'static str, weakens: bool)
 async fn fields_outside_the_whitelist_are_rejected() {
     let (db, _) = open_db("whitelist").await;
     for args in [
-        r#"{"customRules":[]}"#,
         r#"{"mode":"block","ner":{"enabled":false}}"#,
         r#"{"allowlist":{"literals":["x"]}}"#,
         r#"{"disabledRules":["a"]}"#,
@@ -69,6 +69,13 @@ async fn fields_outside_the_whitelist_are_rejected() {
             "{args}: {error}"
         );
     }
+}
+
+#[tokio::test]
+async fn raw_customrules_key_refused() {
+    let (db, _) = open_db("raw-rules").await;
+    let error = refusal(&db, r#"{"customRules":[]}"#).await.to_string();
+    assert!(error.contains("change this on the Privacy page"), "{error}");
 }
 
 #[tokio::test]
@@ -268,4 +275,229 @@ async fn no_other_save_can_start_during_the_compare_and_write() {
         .await
         .unwrap();
     assert_eq!(blocked, Err(true));
+}
+
+fn npwp_rule() -> Value {
+    json!({"id": "npwp", "keywords": ["npwp"],
+        "regex": r"\b\d{2}\.\d{3}\.\d{3}\.\d-\d{3}\.\d{3}\b", "category": "nik",
+        "samples": {"match": ["NPWP 09.254.294.3-407.000"], "noMatch": ["NPWP belum ada"]}})
+}
+
+fn acme_rule(id: &str) -> Value {
+    json!({"id": id, "keywords": ["acme"], "regex": r"ACME-\d{4}", "category": "secret",
+        "enabled": true})
+}
+
+async fn store_rules(db: &Database, rules: Vec<Value>) {
+    store(db, json!({"mode": "redact", "customRules": rules})).await;
+}
+
+async fn assert_refused(db: &Database, args: Value, expected: &str) {
+    let error = refusal(db, &args.to_string()).await.to_string();
+    assert!(error.contains(expected), "{args}: {error}");
+}
+
+fn changes_json(proposal: &Proposal) -> Value {
+    serde_json::to_value(&proposal.changes).unwrap()
+}
+
+/// The diff of a toggle or a removal of the stored `acme` rule.
+fn acme_change(before: &str, after: &str, weakens: bool) -> Value {
+    json!([{"field": "customRules.acme", "before": before, "after": after, "weakens": weakens,
+        "rule": {"keywords": ["acme"], "regex": r"ACME-\d{4}", "category": "secret",
+            "samples": []}}])
+}
+
+#[tokio::test]
+async fn add_rule_valid_issues_proposal() {
+    let (db, _) = open_db("rule-add").await;
+    store(&db, json!({"mode": "redact"})).await;
+    let proposal = proposed(&db, json!({"addRule": npwp_rule()})).await;
+    let rule = npwp_rule();
+    assert_eq!(
+        changes_json(&proposal),
+        json!([{"field": "customRules.npwp", "before": "absent", "after": "enabled",
+            "weakens": false,
+            "rule": {"keywords": ["npwp"], "regex": rule["regex"], "category": "nik",
+                "samples": [
+                    {"text": "NPWP 09.254.294.3-407.000", "expected": true, "matched": true},
+                    {"text": "NPWP belum ada", "expected": false, "matched": false}]}}])
+    );
+    let before = stored(&db).await;
+    assert_eq!(before, json!({"mode": "redact"}));
+    let (value, _) = apply(Some(&before), &proposal.base_hash, &proposal.patch).unwrap();
+    // The samples are not stored.
+    assert_eq!(
+        value["customRules"],
+        json!([{"id": "npwp", "keywords": ["npwp"], "regex": rule["regex"],
+            "category": "nik", "enabled": true}])
+    );
+}
+
+#[tokio::test]
+async fn add_rule_bad_regex_refused() {
+    let (db, _) = open_db("rule-regex").await;
+    let mut rule = npwp_rule();
+    rule["regex"] = json!("(unclosed");
+    assert_refused(&db, json!({"addRule": rule}), "does not compile").await;
+}
+
+#[tokio::test]
+async fn add_rule_missing_keyword_refused() {
+    let (db, _) = open_db("rule-keyword").await;
+    let mut rule = npwp_rule();
+    rule["keywords"] = json!([]);
+    assert_refused(&db, json!({"addRule": rule}), "1 to 20").await;
+    rule.as_object_mut().unwrap().remove("keywords");
+    assert_refused(&db, json!({"addRule": rule}), "keywords must be a list").await;
+}
+
+#[tokio::test]
+async fn add_rule_sample_miss_refused() {
+    let (db, _) = open_db("rule-sample").await;
+    // A wanted match that is missed, then an unwanted one that is hit.
+    let missed = json!({"match": ["NPWP 12345"], "noMatch": ["nothing"]});
+    let hit = json!({"match": ["NPWP 09.254.294.3-407.000"],
+        "noMatch": ["NPWP 01.000.000.0-000.000"]});
+    for (samples, result) in [
+        (
+            missed,
+            r#"{"expected":true,"matched":false,"text":"NPWP 12345"}"#,
+        ),
+        (
+            hit,
+            r#"{"expected":false,"matched":true,"text":"NPWP 01.000.000.0-000.000"}"#,
+        ),
+    ] {
+        let mut rule = npwp_rule();
+        rule["samples"] = samples;
+        let error = refusal(&db, &json!({"addRule": rule}).to_string()).await;
+        let error = error.to_string();
+        let start = error.find('[').unwrap_or_else(|| panic!("{error}"));
+        let results: Vec<Value> = serde_json::from_str(&error[start..]).unwrap();
+        assert_eq!(results.len(), 2, "{error}");
+        assert!(
+            results.contains(&serde_json::from_str(result).unwrap()),
+            "{error}"
+        );
+    }
+    for samples in [
+        Value::Null,
+        json!({"match": [], "noMatch": ["a"]}),
+        json!({"match": ["a"], "noMatch": []}),
+        json!({"match": ["a"]}),
+        json!({"match": ["a", "a", "a", "a", "a", "a"], "noMatch": ["a"]}),
+        json!({"match": ["a".repeat(501)], "noMatch": ["a"]}),
+    ] {
+        let mut rule = npwp_rule();
+        rule["samples"] = samples;
+        assert_refused(&db, json!({"addRule": rule}), "samples need").await;
+    }
+}
+
+#[tokio::test]
+async fn add_rule_empty_match_regex_refused() {
+    let (db, _) = open_db("rule-empty").await;
+    let mut rule = npwp_rule();
+    rule["regex"] = json!(r"\d*");
+    assert_refused(&db, json!({"addRule": rule}), "empty text").await;
+}
+
+#[tokio::test]
+async fn add_rule_duplicate_id_refused() {
+    let (db, _) = open_db("rule-duplicate").await;
+    let mut rule = npwp_rule();
+    rule["id"] = json!("acme");
+    store_rules(&db, vec![acme_rule("acme")]).await;
+    assert_refused(&db, json!({"addRule": rule}), "duplicate id").await;
+    // Nor can one proposal name a rule twice.
+    let args = json!({"addRule": rule, "removeRule": {"id": "acme"}});
+    assert_refused(&db, args, "one change per rule").await;
+}
+
+#[tokio::test]
+async fn rule_op_on_builtin_refused() {
+    let (db, _) = open_db("rule-builtin").await;
+    store_rules(&db, vec![acme_rule("acme")]).await;
+    for args in [
+        json!({"removeRule": {"id": "pii-email"}}),
+        json!({"setRuleEnabled": {"id": "pii-email", "enabled": false}}),
+        json!({"removeRule": {"id": "nope"}}),
+    ] {
+        assert_refused(&db, args, "no custom rule with this id").await;
+    }
+}
+
+#[tokio::test]
+async fn remove_rule_weakens() {
+    let (db, _) = open_db("rule-remove").await;
+    store_rules(&db, vec![acme_rule("acme")]).await;
+    let proposal = proposed(&db, json!({"removeRule": {"id": "acme"}})).await;
+    assert_eq!(
+        changes_json(&proposal),
+        acme_change("enabled", "removed", true)
+    );
+    let before = stored(&db).await;
+    let (value, _) = apply(Some(&before), &proposal.base_hash, &proposal.patch).unwrap();
+    assert_eq!(value["customRules"], json!([]));
+}
+
+#[tokio::test]
+async fn disable_rule_weakens() {
+    let (db, _) = open_db("rule-disable").await;
+    store_rules(&db, vec![acme_rule("acme")]).await;
+    let off = json!({"setRuleEnabled": {"id": "acme", "enabled": false}});
+    let proposal = proposed(&db, off.clone()).await;
+    assert_eq!(
+        changes_json(&proposal),
+        acme_change("enabled", "disabled", true)
+    );
+    let before = stored(&db).await;
+    let (value, _) = apply(Some(&before), &proposal.base_hash, &proposal.patch).unwrap();
+    assert_eq!(value["customRules"][0]["enabled"], false);
+    store(&db, value).await;
+    assert_refused(&db, off, "already in place").await;
+    let on = json!({"setRuleEnabled": {"id": "acme", "enabled": true}});
+    assert_eq!(
+        changes_json(&proposed(&db, on).await),
+        acme_change("disabled", "enabled", false)
+    );
+}
+
+#[tokio::test]
+async fn more_than_three_rule_ops_refused() {
+    let (db, _) = open_db("rule-ops").await;
+    let ids = ["a1", "a2", "a3", "a4"];
+    store_rules(&db, ids.map(acme_rule).to_vec()).await;
+    let removals = ids.map(|id| json!({"id": id}));
+    let three = json!({"removeRule": removals[..3]});
+    assert_eq!(proposed(&db, three).await.changes.len(), 3);
+    let four = json!({"removeRule": removals[..3],
+        "setRuleEnabled": {"id": "a4", "enabled": false}});
+    assert_refused(&db, four, "at most 3 rule changes").await;
+}
+
+#[tokio::test]
+async fn add_rule_over_cap_refused() {
+    let (db, _) = open_db("rule-cap").await;
+    let full: Vec<Value> = (0..50).map(|i| acme_rule(&format!("r{i}"))).collect();
+    store_rules(&db, full).await;
+    assert_refused(&db, json!({"addRule": npwp_rule()}), "at most 50 rules").await;
+    // A removal in the same proposal makes room.
+    let swap = json!({"addRule": npwp_rule(), "removeRule": {"id": "r0"}});
+    assert_eq!(proposed(&db, swap).await.changes.len(), 2);
+}
+
+#[tokio::test]
+async fn rule_op_cas_conflict_no_write() {
+    let (db, _) = open_db("rule-cas").await;
+    let proposal = proposed(&db, json!({"addRule": npwp_rule()})).await;
+    store(&db, json!({"mode": "block"})).await;
+    let (hash, patch) = (proposal.base_hash, proposal.patch);
+    let outcome = db
+        .replace_privacy_firewall(|current| apply(current, &hash, &patch))
+        .await
+        .unwrap();
+    assert_eq!(outcome, Err(UpdateError::Conflict));
+    assert_eq!(stored(&db).await, json!({"mode": "block"}));
 }

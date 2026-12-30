@@ -2,6 +2,7 @@ mod cache;
 pub(crate) mod catalog;
 pub(crate) mod chat_tool;
 pub(crate) mod chat_update;
+mod chat_update_rules;
 pub mod custom_rules;
 mod dedupe;
 pub(crate) mod detector;
