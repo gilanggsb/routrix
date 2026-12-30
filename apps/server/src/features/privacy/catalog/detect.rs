@@ -42,6 +42,8 @@ struct Detector {
     entries: Vec<Entry>,
     by_rule_id: HashMap<Arc<str>, usize>,
     global: Option<Expr>,
+    /// The global filter reads the text around a match.
+    global_needs_fragment: bool,
 }
 
 fn detector() -> &'static Detector {
@@ -72,6 +74,7 @@ impl Detector {
             always: Vec::new(),
             entries: Vec::new(),
             by_rule_id: HashMap::new(),
+            global_needs_fragment: global.as_ref().is_some_and(Expr::needs_fragment),
             global,
         };
         let mut patterns: Vec<&str> = Vec::new();
@@ -137,6 +140,7 @@ impl Detector {
             return;
         };
         let entry = &self.entries[index];
+        let with_fragment = self.global_needs_fragment || prepared.needs_fragment;
         for caps in regex.captures_iter(text.as_bytes()) {
             if hits.len() >= MAX_HITS_PER_TEXT {
                 return;
@@ -144,7 +148,6 @@ impl Detector {
             let Some(range) = secret_range(&caps, entry.rule.value_group, text) else {
                 continue;
             };
-            let with_fragment = self.needs_fragment(prepared);
             let ctx = finding_ctx(regex, &caps, &range, text, with_fragment);
             if self.dropped(prepared, &ctx) {
                 continue;
@@ -155,11 +158,6 @@ impl Detector {
                 range,
             });
         }
-    }
-
-    fn needs_fragment(&self, prepared: &Prepared) -> bool {
-        let global = self.global.iter().any(Expr::needs_fragment);
-        global || prepared.filter.iter().any(Expr::needs_fragment)
     }
 
     /// Global filter first, then the rule's own. `true` means the finding is dropped.
