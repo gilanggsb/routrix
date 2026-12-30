@@ -148,9 +148,11 @@ Fresh data directory. Each row was measured once, so read them as rough values.
   small structs and trims the heap after, so the peak is about 29 MB. See
   [Pricing sync](pricing-sync.md).
 - **Argon2id password hashing.** Each dashboard login, password change or re-auth hashes
-  with about 19 MiB. The server trims the heap after each hash.
+  with about 19 MiB. The server trims the heap after each hash. That alone sometimes left the
+  19 MiB in a pool, so the image also sets `MALLOC_MMAP_THRESHOLD_`; see
+  [Running with Docker: Memory](docker.md#memory).
 - **Privacy catalog and tokenizer.** Regex rules and the token counter load once, on first
-  use (estimated 10-30 MB).
+  use (about 7 MB, measured on 2026-12-30).
 
 "Trim" means `malloc_trim(0)`: glibc gives free pages back to the system. The server trims
 after the pricing sync and after a password hash. It runs only on Linux with glibc; on macOS
@@ -161,6 +163,7 @@ it does nothing.
 | Setting | Default | Lower value | Higher value |
 | --- | --- | --- | --- |
 | `MALLOC_ARENA_MAX` (env, Linux) | `2` in the image | `1`: smallest RSS, more lock contention | `4`+: for many cores and very high concurrency, more RSS after bursts |
+| `MALLOC_MMAP_THRESHOLD_` (env, Linux) | `1048576` in the image | `131072`: more system calls, no RSS gain measured | Unset: glibc raises it by itself, and a login can leave about 19 MB behind |
 | Pricing sync interval (Settings, `pricingSyncIntervalHours`) | 24 h | 6-12 h: short peak more often | 168 h: fewer peaks; or turn auto-sync off |
 
 ## How to measure

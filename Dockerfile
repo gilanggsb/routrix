@@ -69,10 +69,14 @@ COPY --from=web /src/frontend/web/build /app/web
 # Empty, nonroot-owned state dir so a named volume starts with the right owner.
 COPY --from=server --chown=65532:65532 --chmod=700 /out/data /data
 # MALLOC_ARENA_MAX=2 caps glibc malloc arenas so memory freed after a burst is reused
-# instead of held per thread (about half the idle RSS). See docs/docker.md#memory.
+# instead of held per thread (about half the idle RSS).
+# MALLOC_MMAP_THRESHOLD_ (1 MiB; the trailing underscore is part of the name) gives large
+# buffers, such as the 19 MiB of a login hash, back to the system as soon as they are freed.
+# See docs/docker.md#memory.
 ENV ROUTRIX_BIND=0.0.0.0:20127 \
     ROUTRIX_STATIC_DIR=/app/web \
-    MALLOC_ARENA_MAX=2
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=1048576
 EXPOSE 20127
 VOLUME ["/data"]
 ENTRYPOINT ["/app/server"]
