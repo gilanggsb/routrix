@@ -3,6 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Check for updates dan Update now
+
+**Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`
+**Plan:** `.grimoire/plans/20261229-03-in-app-update.md`
+**Next:** T6 uji nyata (update dan rollback di deployment kedua), setelah merge dan dua release bertanda tangan
+**Evidence (2026-12-30):** `make test-rust` exit 0, `make test-unit` 431 passed, `make test-e2e` exit 0 di port 20327, `scripts/tests/*.sh` lulus di macOS. Belum terbukti: systemd, helper di Linux, signing di CI.
+
 ## Done: CI PR lebih cepat
 
 **Completed:** 2026-12-29 (WIB) | **Started:** 2026-12-29 20:45 WIB | **Branch:** `ci/faster-pr-checks`

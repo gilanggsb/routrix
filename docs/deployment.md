@@ -273,6 +273,20 @@ stream, is cut. Use it to give back memory that stays high (see
 [Performance and RAM](performance.md#troubleshooting-high-ram)). If the restart fails, the
 server logs the error in the console log and keeps serving. Windows builds answer `501`.
 
+### Updates from the dashboard
+
+**Settings -> Updates -> Check for updates** asks GitHub for the newest release, only when
+you click. **Update now** works only for the Docker Compose bundle with its update helper
+installed; see [Updates from Settings](updates.md). A server
+installed as described on this page is updated by hand, and a build without a release
+version shows `local build`.
+
+The server never updates itself: it has no access to Docker, and `/api/version/update`
+stays removed. `POST /api/system/update` needs a session, a matching `Origin`, the CSRF
+token and the dashboard password again. It takes no input and only creates an empty
+request file, so through this path a compromised server can at most start an update to the
+newest signed release.
+
 ### Request size limits
 
 Inference routes (`/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,

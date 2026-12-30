@@ -78,7 +78,7 @@ flowchart TD
     trigger(["Push to main, or Run workflow on main"]) --> gate
     gate["gate<br/>runs the whole CI workflow again"] --> version
     version["version<br/>reads the merged pull request's label<br/>and the newest vX.Y.Z tag"] --> image
-    image["image<br/>builds linux/amd64 and pushes<br/>X.Y.Z, X.Y and latest to GHCR"] --> release
+    image["image<br/>builds linux/amd64, pushes X.Y.Z to GHCR,<br/>signs it, then moves X.Y and latest"] --> release
     release["release<br/>packages the server tarball and deploy bundle,<br/>writes the notes, creates the tag and release"]
 ```
 
@@ -86,7 +86,7 @@ flowchart TD
 | --- | --- |
 | `gate` | Calls `ci.yml` again on the `main` commit. If any CI job fails, nothing is released. |
 | `version` | Picks the part to bump: `patch` by default, `minor` or `major` from a `release:minor` or `release:major` label on the merged pull request, or the part chosen in Run workflow. `scripts/ci/next-version.sh` bumps the newest tag. If the commit already has a release tag, it reuses that version, so re-running a failed release is safe. |
-| `image` | Builds the image for `linux/amd64` and pushes `ghcr.io/gilanggsb/routrix` tagged with the exact version, the minor line and `latest`. |
+| `image` | Builds the image for `linux/amd64`, pushes `ghcr.io/gilanggsb/routrix` with the exact version, [signs its digest](releasing.md#image-signature) and verifies it, then moves the minor line and `latest` to it. |
 | `release` | Builds the server tarball and the deploy bundle (with `ROUTRIX_VERSION` pinned), writes their `.sha256` files and the release notes from `.github/release-notes.md`, then creates the `vX.Y.Z` tag and the GitHub release. |
 
 The tag is created in the last step, so a run that fails anywhere leaves no tag and

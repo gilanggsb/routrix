@@ -111,11 +111,18 @@ cmd_config() {
 	done
 }
 
+# The commit being built, marked "-dirty" for uncommitted changes; empty without git.
+git_sha() {
+	sha=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || return 0
+	[ -z "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ] || sha=$sha-dirty
+	printf '%s' "$sha"
+}
+
 cmd_build() {
 	load_config
 	# shellcheck disable=SC2086 # extra flags are meant to be split into words
 	case $DOCKERFILE in /*) dockerfile=$DOCKERFILE ;; *) dockerfile=$ROOT/$DOCKERFILE ;; esac
-	"$DOCKER" build -f "$dockerfile" $DOCKER_BUILD_FLAGS -t "$DOCKER_IMAGE" "$ROOT"
+	"$DOCKER" build -f "$dockerfile" --build-arg "ROUTRIX_GIT_SHA=$(git_sha)" $DOCKER_BUILD_FLAGS -t "$DOCKER_IMAGE" "$ROOT"
 }
 
 check_data_dir() {

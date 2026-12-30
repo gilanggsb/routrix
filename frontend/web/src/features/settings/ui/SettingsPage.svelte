@@ -12,11 +12,14 @@
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import MonitoringRetentionCard from './MonitoringRetentionCard.svelte';
   import ServerRestartCard from './ServerRestartCard.svelte';
+  import UpdateCard from './UpdateCard.svelte';
   import './SettingsPage.css';
 
   const state = new SettingsState();
-  // Only full-page actions (import database, restart) lock the whole page.
-  let exclusive = $derived(state.backupUi.exclusive || state.restartUi.exclusive);
+  // Only full-page actions (import database, restart, update) lock the whole page.
+  let exclusive = $derived(
+    state.backupUi.exclusive || state.restartUi.exclusive || state.applyUi.exclusive
+  );
   let toastError = $derived(state.ui.errorMsg);
 
   function dismissError() {
@@ -97,5 +100,6 @@
     onimport={state.importDatabase}
     onloadfile={state.loadFile}
   />
+  <UpdateCard apply={state.applyUi} {exclusive} />
   <ServerRestartCard ui={state.restartUi} {exclusive} onrestarted={state.loadSettings} />
 </div>

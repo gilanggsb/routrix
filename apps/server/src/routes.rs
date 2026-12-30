@@ -20,6 +20,9 @@ pub const MODELS_ALIAS_BY_NAME: &str = "/api/models/alias/{alias}";
 pub const SETTINGS: &str = "/api/settings";
 pub const SETTINGS_DATABASE: &str = "/api/settings/database";
 pub const SYSTEM_RESTART: &str = "/api/system/restart";
+pub const SYSTEM_VERSION: &str = "/api/system/version";
+pub const SYSTEM_UPDATE: &str = "/api/system/update";
+pub const SYSTEM_UPDATE_CHECK: &str = "/api/system/update/check";
 
 pub const PRIVACY_SCAN: &str = "/api/privacy/scan";
 pub const PRIVACY_FINDINGS: &str = "/api/privacy/findings";

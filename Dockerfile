@@ -53,6 +53,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo chef cook --release --locked -p server --bins --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY apps/server apps/server
+# Shown by GET /api/system/version. Declared here so a new commit keeps the layers above cached.
+ARG ROUTRIX_VERSION
+ARG ROUTRIX_GIT_SHA
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p server --bins \
  && mkdir -p /out/data \

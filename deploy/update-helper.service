@@ -1,0 +1,17 @@
+# Installed by update-install.sh. Started by the .path unit when the app asks for
+# an update, and at boot to finish an interrupted one.
+[Unit]
+Description=Routrix update helper (@PROJECT@)
+Wants=docker.service network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@LIBEXEC@/update-helper.sh @LIBEXEC@/config
+Environment=HOME=/root
+# The helper exits non-zero only when it was cut off and has to finish later.
+Restart=on-failure
+RestartSec=30s
+
+[Install]
+WantedBy=multi-user.target
