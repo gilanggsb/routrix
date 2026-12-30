@@ -202,7 +202,7 @@ Settings for both local and Docker targets can live in `.env` (see `.env.example
 - [Usage API](docs/usage-api.md): periods, history and breakdown queries.
 - [Pricing resolution & catalog sync](docs/pricing-sync.md): 6-step cost fallback,
   `models.dev` ETag sync flow, Settings controls and zero-cost backfill.
-- [Performance and RAM](docs/performance.md): load test results (p50/p90/p99, peak RAM), RAM sizing with and without NER,
+- [Performance and RAM](docs/performance.md): load test results (p50/p90/p99, peak RAM), RAM sizing,
   measured peaks, settings that change RAM, how to measure, high-RAM troubleshooting.
 - [Logging and diagnostics](docs/logging.md): log fields, `x-request-id`
   correlation, console-log filters, Docker logs.
