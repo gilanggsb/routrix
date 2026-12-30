@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { Activity, FileText } from '@lucide/svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { USAGE_PERIOD_OPTIONS, UsageState } from '../state/usage-state.svelte';
   import ChatUsageAccessCard from './ChatUsageAccessCard.svelte';
   import UsageStatsCards from './UsageStatsCards.svelte';
@@ -126,7 +127,8 @@
 </script>
 
 <div class="usage-page">
-  <StatusBanner errorMsg={usageState.ui.errorMsg} notice={usageState.ui.notice} />
+  <StatusBanner errorMsg={usageState.ui.errorMsg} />
+  <SuccessToast message={usageState.ui.notice} ondismiss={() => (usageState.ui.notice = '')} />
   {#each [usageState.statsError, usageState.historyError, usageState.breakdownError] as error}
     {#if error}<div class="rx-banner error" role="alert">{error}</div>{/if}
   {/each}

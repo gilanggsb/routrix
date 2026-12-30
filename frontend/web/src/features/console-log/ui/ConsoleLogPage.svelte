@@ -4,7 +4,7 @@
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
-  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { isClearingLog } from '../logic/console-log-actions';
   import { formatEntriesText } from '../logic/console-log-view';
   import { CONSOLE_LOG_CLIENT_CAP } from '../logic/console-log.ts';
@@ -73,7 +73,7 @@
 </script>
 
 <section class="cl-page" aria-label="Console log" bind:this={pageEl}>
-  <StatusBanner notice={log.ui.notice} />
+  <SuccessToast message={log.ui.notice} ondismiss={() => (log.ui.notice = '')} />
   <ErrorToast
     message={log.activeError?.message ?? ''}
     ondismiss={() => log.dismissError(log.activeError)}

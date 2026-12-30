@@ -6,7 +6,7 @@
   import { APP_ROUTES } from '../../../lib/routes';
   import Button from '../../dashboard/components/Button.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
-  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { ModelsState } from '../state/models-state.svelte';
   import AliasFormModal from './AliasFormModal.svelte';
   import AliasesTab from './AliasesTab.svelte';
@@ -78,7 +78,7 @@
 </script>
 
 <div class="models-page">
-  <StatusBanner notice={modelsState.ui.notice} />
+  <SuccessToast message={modelsState.ui.notice} ondismiss={() => (modelsState.ui.notice = '')} />
   <ErrorToast message={toastError} ondismiss={dismissError} />
 
   <div class="combos-tabs" role="tablist" aria-label="Combos and Model Alias sections">

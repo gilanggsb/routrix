@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-30 14:10 (WIB) | **Branch:** `feat/settings-revamp-success-toast`
 **Plan:** `.grimoire/plans/20261230-03-settings-revamp-and-success-toast.md`
-**Next:** T2 Add shared SuccessToast component and adopt across dashboard pages
+**Next:** T3 Add Settings tab routing, draft state, and unsaved tracking
 
 ## In progress: Check for updates dan Update now
 

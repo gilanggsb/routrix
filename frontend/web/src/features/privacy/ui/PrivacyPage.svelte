@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import PrivacyFirewallCard from '../../settings/ui/PrivacyFirewallCard.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { isPending } from '../../dashboard/logic/action-runner';
   import { isPrivacyWritePending } from '../../settings/logic/privacy-write-lock';
   import { SettingsState } from '../../settings/state/settings-state.svelte';
@@ -71,7 +72,8 @@
 </script>
 
 <div class="settings-page">
-  <StatusBanner errorMsg={settings.ui.errorMsg} notice={settings.ui.notice} />
+  <StatusBanner errorMsg={settings.ui.errorMsg} />
+  <SuccessToast message={settings.ui.notice} ondismiss={() => (settings.ui.notice = '')} />
   <ChatPrivacyAccessCard
     enabled={chatAccess.enabled}
     loading={chatAccess.loading}

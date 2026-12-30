@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'error-toast.spec.ts',
+  testMatch: ['error-toast.spec.ts', 'success-toast.spec.ts'],
   workers: 1,
   retries: 0,
   reporter: 'line',

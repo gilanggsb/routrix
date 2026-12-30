@@ -31,7 +31,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
   - none: documentation-only update matching existing `--rx-*` tokens.
 - Verify: `grep -n "SuccessToast\|tab=general" DESIGN.md` -> matching lines printed.
 
-### [ ] T2. Add shared SuccessToast component and adopt across dashboard pages
+### [x] T2. Add shared SuccessToast component and adopt across dashboard pages
+
+- Loaded: references/code-rules.md (earlier), references/ui-design.md (earlier), references/ui-design-rules.md (earlier); skills: grimoire
 
 - Waits on: T1
 - Read first: references/code-rules.md, references/ui-design.md, references/ui-design-rules.md

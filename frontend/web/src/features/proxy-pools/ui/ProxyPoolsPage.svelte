@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
-  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { isProxyPoolSaving } from '../logic/proxy-pools';
   import { ProxyPoolsState } from '../state/proxy-pools-state.svelte';
   import ProxyPoolForm from './ProxyPoolForm.svelte';
@@ -23,7 +23,7 @@
 </script>
 
 <div class="proxy-pools-page">
-  <StatusBanner notice={state.ui.notice} />
+  <SuccessToast message={state.ui.notice} ondismiss={() => (state.ui.notice = '')} />
   <ErrorToast message={toastError} ondismiss={dismissError} />
   <ProxyPoolForm
     editing={state.editing}

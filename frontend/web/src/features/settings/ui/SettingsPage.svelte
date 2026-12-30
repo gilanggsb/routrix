@@ -3,7 +3,7 @@
   import { KeyRound } from '@lucide/svelte';
   import ChangePasswordForm from '../../auth/ui/ChangePasswordForm.svelte';
   import ErrorToast from '../../dashboard/ui/ErrorToast.svelte';
-  import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
+  import SuccessToast from '../../dashboard/ui/SuccessToast.svelte';
   import { isPending } from '../../dashboard/logic/action-runner';
   import { SettingsState } from '../state/settings-state.svelte';
   import SettingsConfigCard from './SettingsConfigCard.svelte';
@@ -34,7 +34,7 @@
 </script>
 
 <div class="settings-page">
-  <StatusBanner notice={state.ui.notice} />
+  <SuccessToast message={state.ui.notice} ondismiss={() => (state.ui.notice = '')} />
   <ErrorToast message={toastError} ondismiss={dismissError} />
   {#if state.exclusiveLabel}
     <div class="rx-banner" role="status" aria-live="polite">{state.exclusiveLabel}</div>
