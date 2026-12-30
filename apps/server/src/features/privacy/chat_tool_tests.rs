@@ -122,7 +122,7 @@ async fn settings_show_the_default_policy() {
 }
 
 #[tokio::test]
-async fn settings_give_counts_and_never_entry_text() {
+async fn settings_give_counts_and_never_allowlist_or_override_text() {
     let db = open_db("secrets").await;
     patch(
         &db,
@@ -138,7 +138,7 @@ async fn settings_give_counts_and_never_entry_text() {
         }}),
     )
     .await;
-    let out = run_privacy_tool(&db, "privacy_settings", "").await.unwrap();
+    let mut out = run_privacy_tool(&db, "privacy_settings", "").await.unwrap();
     assert_eq!(out["mode"], "redact");
     assert_eq!(out["categories"]["email"], "block");
     assert_eq!(out["categories"]["phone"], "redact");
@@ -148,8 +148,91 @@ async fn settings_give_counts_and_never_entry_text() {
     assert_eq!(out["allowlistCounts"], json!({"literals": 2, "regex": 1}));
     assert_eq!(out["disabledRulesCount"], 1);
     assert_eq!(out["ruleActionsCount"], 1);
+    // User rules are listed on purpose; nothing else may carry entry text.
+    out.as_object_mut().unwrap().remove("customRules");
     let text = out.to_string().to_lowercase();
     assert!(!text.contains("seeded"), "{text}");
+}
+
+#[tokio::test]
+async fn settings_lists_user_rules_only() {
+    let db = open_db("rules").await;
+    let empty = run_privacy_tool(&db, "privacy_settings", "{}")
+        .await
+        .unwrap();
+    assert_eq!(empty["customRules"], json!([]));
+
+    patch(
+        &db,
+        json!({"privacyFirewall": {
+            "mode": "log_only",
+            "customRules": [
+                {"id": "npwp", "keywords": ["npwp"], "regex": "[0-9]{15}", "category": "nik"},
+                {"id": "ticket", "keywords": ["ticket"], "regex": "TCK-[0-9]{4}", "category": "secret", "enabled": false}
+            ],
+            "disabledRules": ["seeded-disabled-rule"],
+            "ruleActions": {"seeded-action-rule": "block"}
+        }}),
+    )
+    .await;
+    let out = run_privacy_tool(&db, "privacy_settings", "{}")
+        .await
+        .unwrap();
+    assert_eq!(
+        out["customRules"],
+        json!([
+            {"id": "npwp", "keywords": ["npwp"], "regex": "[0-9]{15}", "category": "nik", "enabled": true},
+            {"id": "ticket", "keywords": ["ticket"], "regex": "TCK-[0-9]{4}", "category": "secret", "enabled": false}
+        ])
+    );
+}
+
+#[test]
+fn update_schema_lists_rule_ops() {
+    let tools = privacy_tool_definitions();
+    let update = tools.iter().find(|t| t.name == "privacy_update").unwrap();
+    let properties = &update.parameters["properties"];
+    for (op, required) in [
+        (
+            "addRule",
+            json!(["id", "keywords", "regex", "category", "samples"]),
+        ),
+        ("setRuleEnabled", json!(["id", "enabled"])),
+        ("removeRule", json!(["id"])),
+    ] {
+        assert_eq!(properties[op]["type"], "array", "{op}");
+        assert_eq!(properties[op]["maxItems"], 3, "{op}");
+        assert_eq!(properties[op]["items"]["required"], required, "{op}");
+        assert_eq!(properties[op]["items"]["additionalProperties"], false);
+    }
+    let rule = &properties["addRule"]["items"]["properties"];
+    assert_eq!(rule["category"]["enum"].as_array().unwrap().len(), 9);
+    assert_eq!(rule["enabled"]["type"], "boolean");
+    let samples = &rule["samples"];
+    assert_eq!(samples["required"], json!(["match", "noMatch"]));
+    for list in ["match", "noMatch"] {
+        assert_eq!(samples["properties"][list]["minItems"], 1, "{list}");
+        assert_eq!(samples["properties"][list]["maxItems"], 5, "{list}");
+    }
+}
+
+#[tokio::test]
+async fn guide_mentions_rule_samples_and_refusal_rule() {
+    let db = open_db("rule-guide").await;
+    let out = guide(&db, r#"{"topic":"how-to-set"}"#).await;
+    let text = out["text"].as_str().unwrap();
+    for part in [
+        "keyword is required",
+        "only runs when a keyword appears",
+        "9 categories",
+        "action follows its category",
+        "`match` and `noMatch` samples",
+        "keyword `npwp`, category `nik`",
+        "Never say you will add or change",
+        "Do not repeat sample",
+    ] {
+        assert!(text.contains(part), "missing {part}: {text}");
+    }
 }
 
 #[tokio::test]

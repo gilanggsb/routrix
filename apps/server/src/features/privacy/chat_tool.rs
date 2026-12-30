@@ -1,5 +1,5 @@
-//! Privacy tools for the dashboard chat. The read tools run here. Output never carries the
-//! text of a custom rule, an allowlist entry or a rule id from the settings, only counts.
+//! Privacy tools for the dashboard chat. The read tools run here. Output lists the user's
+//! custom rules. Allowlist entries and rule overrides are counts only, never their text or ids.
 //! `privacy_update` is only defined here: see `chat_update`.
 
 use std::fmt;
@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     chat_update::UPDATE_TOOL,
+    custom_rules::rules_to_value,
     policy::{Action, PrivacyPolicy},
 };
 use crate::{features::usage::chat_tool::ToolDef, shared::db_core::Database};
@@ -56,24 +57,56 @@ pub(crate) fn privacy_tool_definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "privacy_settings",
-            description: "The current privacy firewall settings. Custom rules, allowed values and rule overrides are counts only.",
+            description: "The current privacy firewall settings, with the user's custom rules. Allowed values and rule overrides are counts only.",
             parameters: json!({"type": "object", "properties": {}}),
         },
         update_definition(),
     ]
 }
 
+/// The custom rule operations, in the shape `chat_update_rules` accepts.
+fn rule_op_properties() -> Value {
+    let ops = |properties: Value, required: &[&str]| {
+        json!({"type": "array", "maxItems": 3, "items": {"type": "object",
+            "properties": properties, "required": required, "additionalProperties": false}})
+    };
+    let id = json!({"type": "string", "description": "Lowercase letters, digits, '-' or '_', at most 40"});
+    let texts = json!({"type": "array", "minItems": 1, "maxItems": 5,
+        "items": {"type": "string", "description": "At most 500 bytes"}});
+    let categories: Vec<_> = PrivacyPolicy::default()
+        .categories
+        .into_keys()
+        .map(|category| category.as_str())
+        .collect();
+    let rule = json!({
+        "id": id,
+        "keywords": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "string",
+            "description": "3 to 100 characters. The regex only runs when a keyword is in the text"}},
+        "regex": {"type": "string", "description": "At most 500 bytes, must not match empty text"},
+        "category": {"type": "string", "enum": categories},
+        "enabled": {"type": "boolean"},
+        "samples": {"type": "object", "properties": {"match": texts, "noMatch": texts},
+            "required": ["match", "noMatch"], "additionalProperties": false}
+    });
+    json!({
+        "addRule": ops(rule, &["id", "keywords", "regex", "category", "samples"]),
+        "setRuleEnabled": ops(
+            json!({"id": id, "enabled": {"type": "boolean"}}), &["id", "enabled"]),
+        "removeRule": ops(json!({"id": id}), &["id"])
+    })
+}
+
 fn update_definition() -> ToolDef {
     let action = json!({"type": "string", "enum": ["log_only", "redact", "block"]});
+    let mut properties = rule_op_properties();
+    properties["mode"] = action.clone();
+    properties["categories"] = json!({"type": "object", "additionalProperties": {
+        "type": "object", "properties": {"action": action}, "required": ["action"]}});
+    properties["onGuardFailure"] = json!({"type": "string", "enum": ["fail_closed", "fail_open"]});
     ToolDef {
         name: UPDATE_TOOL,
-        description: "Proposes a change to the privacy settings. Nothing is saved until the user allows it. Category ids: email, phone, nik, card, ip, person, address, credential, secret. A mode change does not change a category that has its own action, so set those in categories too. Make one call with all the changes.",
-        parameters: json!({"type": "object", "properties": {
-            "mode": action,
-            "categories": {"type": "object", "additionalProperties": {
-                "type": "object", "properties": {"action": action}, "required": ["action"]}},
-            "onGuardFailure": {"type": "string", "enum": ["fail_closed", "fail_open"]}
-        }}),
+        description: "Proposes a change to the privacy settings. Nothing is saved until the user allows it. Category ids: email, phone, nik, card, ip, person, address, credential, secret. A mode change does not change a category that has its own action, so set those in categories too. Make one call with all the changes. It can also add, enable, disable or remove custom rules, at most 3 rule changes per call; to edit a rule, remove it and add it under a new id. Read privacy_guide topic how-to-set before adding a rule. If a call is refused, never say the change was or will be made.",
+        parameters: json!({"type": "object", "properties": properties}),
     }
 }
 
@@ -136,6 +169,7 @@ async fn settings_json(db: &Database) -> Result<Value, PrivacyToolError> {
         "onGuardFailure": policy.on_guard_failure.as_str(),
         "nerEnabled": policy.ner.enabled,
         "customRulesCount": policy.custom_rules.len(),
+        "customRules": rules_to_value(&policy.custom_rules),
         "allowlistCounts": {
             "literals": policy.controls.allowlist.literals.len(),
             "regex": policy.controls.allowlist.regex.len(),

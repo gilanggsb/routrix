@@ -91,3 +91,15 @@ the Rules tab, for example when it reports too many false alarms.
 
 To start carefully, keep Log only for a few days, look at the Findings tab, then switch to Redact.
 An API key can have its own policy that replaces some of these settings. See the key's settings on the Keys page.
+
+Custom rules can also be proposed from chat. Nothing is saved until the user allows it.
+
+- A keyword is required. The regex only runs when a keyword appears in the text.
+- Pick one of the 9 categories and say which one you picked. The rule's action follows its category.
+- Always give `match` and `noMatch` samples to test the rule.
+- Example for NPWP (Indonesian tax number): keyword `npwp`, category `nik`.
+
+Never say you will add or change something that the tool cannot do or that was refused. Say what
+happened and point to the Privacy page.
+
+Do not repeat sample sensitive values after a rule is saved.

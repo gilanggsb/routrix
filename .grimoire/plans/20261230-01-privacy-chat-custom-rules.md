@@ -30,7 +30,9 @@ _Run or resume: load the grimoire skill, read its `references/plan-execute.md`. 
 - Edge cases: regex matches empty string: refused; noMatch sample matches: refused; remove unknown id: refused; add + remove same id in one proposal: refused; raw `customRules` key: still refused (only ops allowed).
 - Verify: `cargo test privacy::chat_update` -> all pass; `cargo clippy --all-targets` -> clean
 
-### [ ] T2. Tool schema, rule list, guide
+### [x] T2. Tool schema, rule list, guide
+
+- Loaded: references/code-rules.md (by coder); skills: none
 
 - Waits on: T1
 - Read first: references/code-rules.md

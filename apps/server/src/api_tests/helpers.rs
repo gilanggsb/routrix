@@ -400,17 +400,36 @@ pub(super) async fn spawn_http_script_server(
             let Ok((mut socket, _)) = listener.accept().await else {
                 break;
             };
-            let mut buf = [0u8; 4096];
-            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !has_whole_body(&raw) {
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                }
+            }
             captured_clone
                 .lock()
                 .unwrap()
-                .push(String::from_utf8_lossy(&buf[..n]).to_string());
+                .push(String::from_utf8_lossy(&raw).to_string());
             let _ = socket.write_all(response.as_bytes()).await;
             let _ = socket.shutdown().await;
         }
     });
     (port, captured, handle)
+}
+
+/// Whether the headers and the declared body have arrived. No declared length means no body.
+fn has_whole_body(raw: &[u8]) -> bool {
+    let Some(end) = raw.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+    let length = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .and_then(|length| length.trim().parse::<usize>().ok());
+    raw.len() - (end + 4) >= length.unwrap_or(0)
 }
 
 pub(super) fn localhost_entry(host: &str) -> (&str, IpAddr) {
