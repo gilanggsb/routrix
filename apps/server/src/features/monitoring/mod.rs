@@ -1,5 +1,6 @@
 mod checkpoint_repo;
 pub mod health;
+pub(crate) mod heap_trim;
 pub(crate) mod history;
 mod os_probe;
 pub mod persistence;
