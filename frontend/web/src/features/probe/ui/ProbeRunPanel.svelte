@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, Cpu, Globe, Play, RefreshCw, Server, Sparkles, X } from '@lucide/svelte';
+  import { ChevronDown, Cpu, Globe, Play, RefreshCw, Server, X } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import SearchableSelect, {
     type SearchableSelectOption
@@ -367,18 +367,9 @@
   </div>
 </section>
 
-<section class="rx-card probe-result-card" aria-label="Probe result" data-testid="probe-result-card">
-  {#if !probe.activeRun}
-    <div class="probe-result-idle">
-      <Sparkles size={22} style="color: var(--rx-accent);" />
-      <strong>Ready to probe</strong>
-      <p style="margin: 0;">
-        Configure a target above and click <strong>Start Probe</strong> to inspect live sample
-        progress and verdict calibration.
-      </p>
-    </div>
-  {:else}
-    {@const run = probe.activeRun}
+{#if probe.activeRun}
+  {@const run = probe.activeRun}
+  <section class="rx-card probe-result-card" aria-label="Probe result" data-testid="probe-result-card">
     <div class="probe-card-footer" style="border-top: 0; padding-top: 0;">
       <div>
         <strong>{run.target}</strong>
@@ -517,5 +508,5 @@
         </div>
       </details>
     {/if}
-  {/if}
-</section>
+  </section>
+{/if}

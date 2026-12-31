@@ -326,20 +326,19 @@ async fn build_probe_target(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| ApiError::InvalidInput.into_response())?;
-            let data = db
-                .get_provider_connection_raw_data(provider_id)
+            let conn = db
+                .list_provider_connections_redacted()
                 .await
                 .map_err(|e| map_db_error(e).into_response())?
+                .into_iter()
+                .find(|c| c.id == provider_id)
                 .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
-            let prefix = data
-                .get("prefix")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(provider_id)
-                .to_owned();
+            let prefix = db
+                .effective_prefix(&conn.provider)
+                .await
+                .map_err(|e| map_db_error(e).into_response())?;
             Ok(ProbeTarget::Provider {
-                provider_id: provider_id.to_owned(),
+                provider_id: conn.id,
                 prefix,
                 model: model.to_owned(),
             })
