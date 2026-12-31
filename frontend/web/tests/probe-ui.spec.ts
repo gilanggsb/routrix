@@ -60,17 +60,31 @@ async function mockProbeApis(page: Page) {
               id: 'prov-openai',
               name: 'OpenAI Primary',
               provider: 'openai',
+              authType: 'apikey',
+              priority: 1,
               isActive: true,
-              providerSpecificData: { prefix: 'openai', models: ['gpt-4o'] }
+              data: { prefix: 'openai', models: ['gpt-4o'] },
+              createdAt: '2026-12-31T00:00:00Z',
+              updatedAt: '2026-12-31T00:00:00Z'
             }
           ]
         }
       });
     }
 
+    if (pathname === '/api/provider-nodes') {
+      return route.fulfill({ json: { nodes: [] } });
+    }
+
+    if (pathname === '/api/combos') {
+      return route.fulfill({
+        json: { combos: [{ id: 'combo-1', name: 'fast-combo', models: ['openai/gpt-4o'] }] }
+      });
+    }
+
     if (pathname === '/api/models') {
       return route.fulfill({
-        json: { data: [{ id: 'openai/gpt-4o' }, { id: 'fast-combo' }] }
+        json: { aliases: {}, models: ['openai/gpt-4o'] }
       });
     }
 

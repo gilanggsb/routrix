@@ -3,13 +3,14 @@ import {
   autoMapClaimPreview,
   type CustomModelItem,
   type LibraryModel,
+  type ModelComboOption,
   type ProbeHistoryFilters,
   type ProbeHistoryPage,
   type ProbeMode,
   type ProbeProtocol,
   type ProbeRunRecord,
   type ProbeRunSnapshot,
-  type ProviderSummary
+  type ProviderGroupOption
 } from '../logic/probe-pure';
 import {
   cancelProbeRun,
@@ -27,12 +28,13 @@ export class ProbeState {
   featureEnabled = $state(true);
   mode = $state<ProbeMode>('provider');
 
-  providers = $state<ProviderSummary[]>([]);
-  gatewayModels = $state<string[]>([]);
+  providerGroups = $state<ProviderGroupOption[]>([]);
+  modelCombos = $state<ModelComboOption[]>([]);
   libraryModels = $state<LibraryModel[]>([]);
   libraryReady = $state(false);
 
-  selectedProviderId = $state('');
+  selectedProviderGroupId = $state('');
+  selectedConnectionId = $state('');
   selectedProviderModel = $state('');
   selectedGatewayModel = $state('');
 
@@ -73,8 +75,18 @@ export class ProbeState {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
 
-  selectedProvider = $derived(
-    this.providers.find((p) => p.id === this.selectedProviderId) ?? null
+  selectedProviderGroup = $derived(
+    this.providerGroups.find((g) => g.id === this.selectedProviderGroupId) ?? null
+  );
+
+  selectedConnection = $derived(
+    this.selectedProviderGroup?.connections.find((c) => c.id === this.selectedConnectionId) ?? null
+  );
+
+  availableProviderModels = $derived(
+    this.selectedConnection?.models.length
+      ? this.selectedConnection.models
+      : (this.selectedProviderGroup?.models ?? [])
   );
 
   activeTargetModel = $derived.by(() => {
@@ -106,7 +118,7 @@ export class ProbeState {
       return false;
     }
     if (this.mode === 'provider') {
-      return Boolean(this.selectedProviderId && this.selectedProviderModel);
+      return Boolean(this.selectedConnectionId && this.selectedProviderModel);
     }
     if (this.mode === 'model') {
       return Boolean(this.selectedGatewayModel);
@@ -139,16 +151,16 @@ export class ProbeState {
       this.libraryModels = libRes.data.models ?? [];
     }
 
-    this.providers = targets.providers;
-    this.gatewayModels = targets.models;
+    this.providerGroups = targets.providerGroups;
+    this.modelCombos = targets.modelCombos;
 
-    if (!this.selectedProviderId && this.providers.length > 0) {
-      const active = this.providers.find((p) => p.isActive && p.models.length > 0) ?? this.providers[0];
-      this.selectedProviderId = active.id;
-      this.selectedProviderModel = active.models[0] ?? '';
+    if (!this.selectedProviderGroupId && this.providerGroups.length > 0) {
+      const preferred =
+        this.providerGroups.find((g) => g.models.length > 0) ?? this.providerGroups[0];
+      this.selectProviderGroup(preferred.id);
     }
-    if (!this.selectedGatewayModel && this.gatewayModels.length > 0) {
-      this.selectedGatewayModel = this.gatewayModels[0];
+    if (!this.selectedGatewayModel && this.modelCombos.length > 0) {
+      this.selectedGatewayModel = this.modelCombos[0].value;
     }
   }
 
@@ -159,10 +171,26 @@ export class ProbeState {
     this.errorMsg = '';
   }
 
-  selectProvider(id: string): void {
-    this.selectedProviderId = id;
-    const prov = this.providers.find((p) => p.id === id);
-    this.selectedProviderModel = prov?.models[0] ?? '';
+  selectProviderGroup(groupId: string): void {
+    this.selectedProviderGroupId = groupId;
+    const group = this.providerGroups.find((g) => g.id === groupId);
+    const conn =
+      group?.connections.find((c) => c.isActive && c.models.length > 0) ??
+      group?.connections.find((c) => c.isActive) ??
+      group?.connections[0];
+    this.selectedConnectionId = conn?.id ?? '';
+    const models = conn?.models.length ? conn.models : (group?.models ?? []);
+    this.selectedProviderModel = models[0] ?? '';
+    this.claimOverride = '';
+  }
+
+  selectConnection(connId: string): void {
+    this.selectedConnectionId = connId;
+    const conn = this.selectedProviderGroup?.connections.find((c) => c.id === connId);
+    const models = conn?.models.length ? conn.models : (this.selectedProviderGroup?.models ?? []);
+    if (!models.includes(this.selectedProviderModel)) {
+      this.selectedProviderModel = models[0] ?? '';
+    }
     this.claimOverride = '';
   }
 
@@ -190,7 +218,7 @@ export class ProbeState {
 
     const res = await startProbeRun({
       mode: this.mode,
-      providerId: this.mode === 'provider' ? this.selectedProviderId : undefined,
+      providerId: this.mode === 'provider' ? this.selectedConnectionId : undefined,
       model: this.activeTargetModel,
       protocol: this.protocol,
       claim: this.claimOverride.trim() || undefined,

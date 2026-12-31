@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Cpu, Globe, Play, RefreshCw, Server, X } from '@lucide/svelte';
+  import { ChevronDown, Cpu, Globe, Play, RefreshCw, Server, Sparkles, X } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import SearchableSelect, {
     type SearchableSelectOption
@@ -27,25 +27,34 @@
     { id: 'messages', title: 'Messages', hint: 'Anthropic /v1/messages · Like Claude Code' }
   ];
 
-  let providerOptions = $derived<SearchableSelectOption[]>(
-    probe.providers.map((p) => ({
-      value: p.id,
-      label: p.name,
-      meta: `${p.prefix} (${p.models.length} models)`
+  let providerGroupOptions = $derived<SearchableSelectOption[]>(
+    probe.providerGroups.map((g) => ({
+      value: g.id,
+      label: g.name,
+      meta: `${g.connections.length} connection${g.connections.length === 1 ? '' : 's'} · ${g.models.length} models`
+    }))
+  );
+
+  let connectionOptions = $derived<SearchableSelectOption[]>(
+    (probe.selectedProviderGroup?.connections ?? []).map((c) => ({
+      value: c.id,
+      label: c.name,
+      meta: c.isActive ? c.prefix : `${c.prefix} (disabled)`
     }))
   );
 
   let providerModelOptions = $derived<SearchableSelectOption[]>(
-    (probe.selectedProvider?.models ?? []).map((m) => ({
+    probe.availableProviderModels.map((m) => ({
       value: m,
       label: m
     }))
   );
 
   let gatewayModelOptions = $derived<SearchableSelectOption[]>(
-    probe.gatewayModels.map((m) => ({
-      value: m,
-      label: m
+    probe.modelCombos.map((m) => ({
+      value: m.value,
+      label: m.label,
+      meta: m.meta
     }))
   );
 
@@ -80,6 +89,13 @@
       ? probe.activeRun.rounds.reduce((acc, r) => acc + r.totalSamples, 0)
       : 0
   );
+  let progressPct = $derived.by(() => {
+    if (!probe.activeRun || probe.activeRun.samples.length === 0) return 8;
+    const done = probe.activeRun.samples.filter(
+      (s) => s.state === 'complete' || s.state === 'failed'
+    ).length;
+    return Math.max(12, Math.round((done / probe.activeRun.samples.length) * 100));
+  });
 </script>
 
 <div class="probe-mode-grid" role="radiogroup" aria-label="Target mode">
@@ -92,7 +108,8 @@
     onclick={() => probe.setMode('provider')}
     data-testid="probe-mode-provider"
   >
-    <span class="probe-mode-head"><Server size={17} /> Provider</span>
+    <span class="probe-mode-icon"><Server size={18} /></span>
+    <span class="probe-mode-title">Provider</span>
     <p class="probe-mode-desc">
       Test one provider directly as <code>prefix/model</code> without combos or fallback.
     </p>
@@ -107,7 +124,8 @@
     onclick={() => probe.setMode('model')}
     data-testid="probe-mode-model"
   >
-    <span class="probe-mode-head"><Cpu size={17} /> Model / Combo</span>
+    <span class="probe-mode-icon"><Cpu size={18} /></span>
+    <span class="probe-mode-title">Model / Combo</span>
     <p class="probe-mode-desc">
       Test a gateway model, alias, or combo through normal routing and fallback.
     </p>
@@ -122,7 +140,8 @@
     onclick={() => probe.setMode('custom')}
     data-testid="probe-mode-custom"
   >
-    <span class="probe-mode-head"><Globe size={17} /> Custom endpoint</span>
+    <span class="probe-mode-icon"><Globe size={18} /></span>
+    <span class="probe-mode-title">Custom endpoint</span>
     <p class="probe-mode-desc">
       Call a public OpenAI/Anthropic base URL directly with a memory-only API key.
     </p>
@@ -130,6 +149,14 @@
 </div>
 
 <section class="rx-card probe-config-card" aria-label="Probe configuration">
+  <div class="probe-card-head">
+    <h2>
+      <span class="probe-card-step">2</span>
+      <span>Configure target &amp; protocol</span>
+    </h2>
+    <p>Pick the target model, API protocol, and expected identity before running the probe.</p>
+  </div>
+
   {#if probe.conflictRunId}
     <div class="rx-banner error" role="alert">
       <span>Another probe run is currently in progress.</span>
@@ -146,18 +173,33 @@
   {/if}
 
   {#if probe.mode === 'provider'}
-    <div class="probe-form-grid">
+    <div class="probe-form-grid-3">
       <div class="rx-field">
         <label for="probe-provider-select">Provider</label>
         <SearchableSelect
           id="probe-provider-select"
           bind:value={
-            () => probe.selectedProviderId,
-            (id) => probe.selectProvider(id)
+            () => probe.selectedProviderGroupId,
+            (id) => probe.selectProviderGroup(id)
           }
-          options={providerOptions}
+          options={providerGroupOptions}
           placeholder="Select provider…"
           searchPlaceholder="Search providers…"
+          emptyMessage="No providers configured."
+        />
+      </div>
+      <div class="rx-field">
+        <label for="probe-connection-select">Connection</label>
+        <SearchableSelect
+          id="probe-connection-select"
+          bind:value={
+            () => probe.selectedConnectionId,
+            (id) => probe.selectConnection(id)
+          }
+          options={connectionOptions}
+          placeholder="Select connection…"
+          searchPlaceholder="Search connections…"
+          emptyMessage="No connections for this provider."
         />
       </div>
       <div class="rx-field">
@@ -168,7 +210,7 @@
           options={providerModelOptions}
           placeholder="Select provider model…"
           searchPlaceholder="Search models…"
-          emptyMessage="No models configured for this provider."
+          emptyMessage="No models found for this provider."
         />
       </div>
     </div>
@@ -181,7 +223,8 @@
           bind:value={probe.selectedGatewayModel}
           options={gatewayModelOptions}
           placeholder="Select model, alias, or combo…"
-          searchPlaceholder="Search models…"
+          searchPlaceholder="Search models, aliases, or combos…"
+          emptyMessage="No gateway models, aliases, or combos found."
         />
       </div>
     </div>
@@ -292,7 +335,7 @@
   </div>
 
   {#if probe.manualClaimOpen}
-    <div class="rx-field probe-claim-override">
+    <div class="rx-field">
       <label for="probe-claim-select">Manual expected identity (Dubias reference library)</label>
       <SearchableSelect
         id="probe-claim-select"
@@ -306,7 +349,7 @@
 
   <div class="probe-card-footer">
     <p class="probe-footer-note">
-      Sends 3–9 requests (up to 3 rounds × 3 challenges). Provider &amp; Model modes use a
+      Sends 3–9 requests (up to 3 rounds &times; 3 challenges). Provider &amp; Model modes use a
       temporary scoped key that is automatically deleted on finish; Custom mode keeps your API key
       in memory only and never writes it to DB, logs, or history.
     </p>
@@ -324,9 +367,18 @@
   </div>
 </section>
 
-{#if probe.activeRun}
-  {@const run = probe.activeRun}
-  <section class="rx-card probe-result-card" aria-label="Probe result" data-testid="probe-result-card">
+<section class="rx-card probe-result-card" aria-label="Probe result" data-testid="probe-result-card">
+  {#if !probe.activeRun}
+    <div class="probe-result-idle">
+      <Sparkles size={22} style="color: var(--rx-accent);" />
+      <strong>Ready to probe</strong>
+      <p style="margin: 0;">
+        Configure a target above and click <strong>Start Probe</strong> to inspect live sample
+        progress and verdict calibration.
+      </p>
+    </div>
+  {:else}
+    {@const run = probe.activeRun}
     <div class="probe-card-footer" style="border-top: 0; padding-top: 0;">
       <div>
         <strong>{run.target}</strong>
@@ -354,19 +406,25 @@
     </div>
 
     {#if isRunning}
-      <div class="probe-samples-list" role="status" aria-live="polite">
+      <div class="probe-progress-track">
+        <div class="probe-progress-fill" style={`width: ${progressPct}%;`}></div>
+      </div>
+      <div class="probe-samples-rows" role="status" aria-live="polite">
         {#each run.samples as sample (sample.index)}
-          <div class="probe-sample-box">
-            <div class="probe-sample-top">
-              <span>Sample {sample.index + 1}</span>
+          <div class="probe-sample-row">
+            <div style="display: flex; align-items: center; gap: 0.55rem;">
+              {#if sample.state === 'streaming' || sample.state === 'waiting'}
+                <span class="probe-pulse-dot"></span>
+              {/if}
+              <strong>Sample {sample.index + 1}</strong>
               <span class="rx-badge">{sample.state}</span>
             </div>
             <div class="rx-muted">
               {sample.parsedCount} / {sample.expectedCount} numbers
+              {#if sample.error}
+                <span style="color: var(--rx-danger);"> · {sample.error}</span>
+              {/if}
             </div>
-            {#if sample.error}
-              <div class="rx-muted" style="color: var(--rx-danger);">{sample.error}</div>
-            {/if}
           </div>
         {/each}
         {#if run.samples.length === 0}
@@ -375,28 +433,26 @@
       </div>
     {:else if run.verdict}
       {@const v = run.verdict}
-      <div class={`probe-verdict-banner tone-${verdictTone(v.level)}`}>
-        <div>
-          <strong>{verdictLabel(v.level)}</strong>
-          <p class="rx-muted" style="margin: 0.2rem 0 0;">{v.reason}</p>
-        </div>
+      <div class={`probe-verdict-strip tone-${verdictTone(v.level)}`}>
         <span class="rx-badge">{run.status}</span>
+        <h3 class="probe-verdict-title">{verdictLabel(v.level)}</h3>
+        <p class="rx-muted" style="margin: 0;">{v.reason}</p>
       </div>
 
       <div class="probe-metrics-grid">
-        <div class="probe-metric-cell">
+        <div>
           <span class="probe-metric-label">Claimed</span>
           <span class="probe-metric-val">{run.claim || '—'}</span>
         </div>
-        <div class="probe-metric-cell">
+        <div>
           <span class="probe-metric-label">Detected</span>
           <span class="probe-metric-val">{v.detectedName ?? v.detectedModel ?? '—'}</span>
         </div>
-        <div class="probe-metric-cell">
+        <div>
           <span class="probe-metric-label">Confidence</span>
           <span class="probe-metric-val">{formatConfidence(v.confidence)}</span>
         </div>
-        <div class="probe-metric-cell">
+        <div>
           <span class="probe-metric-label">Rounds &amp; valid</span>
           <span class="probe-metric-val">
             {run.rounds.length} ({validSamplesTotal}/{totalSamplesTotal})
@@ -404,32 +460,50 @@
         </div>
       </div>
 
-      <details class="probe-details">
-        <summary>Per-round top-3 breakdown</summary>
-        <div class="probe-details-body">
-          {#each run.rounds as round (round.round)}
-            <div>
-              <strong>Round {round.round}</strong> ({round.validSamples}/{round.totalSamples} valid)
-              {#if round.error}
-                <span class="rx-muted"> — {round.error}</span>
-              {/if}
-              {#if round.analysis?.results?.length}
-                <ul>
+      <details class="probe-flat-details">
+        <summary>
+          <span>Per-round top-3 breakdown</span>
+          <ChevronDown size={15} />
+        </summary>
+        <div class="probe-flat-details-body">
+          <div class="probe-round-grid">
+            {#each run.rounds as round (round.round)}
+              <div class="probe-round-col">
+                <div style="display: flex; justify-content: space-between; font-weight: 700; color: #fff;">
+                  <span>Round {round.round}</span>
+                  <span class="rx-muted">{round.validSamples}/{round.totalSamples} valid</span>
+                </div>
+                {#if round.error}
+                  <p class="rx-muted" style="margin: 0;">{round.error}</p>
+                {/if}
+                {#if round.analysis?.results?.length}
                   {#each round.analysis.results.slice(0, 3) as cand}
-                    <li>
-                      <code>{cand.model}</code> ({cand.familyName}) — {formatConfidence(cand.probability)}
-                    </li>
+                    <div class="probe-cand-row">
+                      <code style="font-size: 0.8rem;">{cand.model}</code>
+                      <span style="text-align: right; font-weight: 700;">
+                        {formatConfidence(cand.probability)}
+                      </span>
+                      <div class="probe-cand-bar">
+                        <div
+                          class="probe-cand-fill"
+                          style={`width: ${Math.round((cand.probability ?? 0) * 100)}%;`}
+                        ></div>
+                      </div>
+                    </div>
                   {/each}
-                </ul>
-              {/if}
-            </div>
-          {/each}
+                {/if}
+              </div>
+            {/each}
+          </div>
         </div>
       </details>
 
-      <details class="probe-details">
-        <summary>Accuracy basis &amp; limitations</summary>
-        <div class="probe-details-body">
+      <details class="probe-flat-details">
+        <summary>
+          <span>Accuracy basis &amp; limitations</span>
+          <ChevronDown size={15} />
+        </summary>
+        <div class="probe-flat-details-body">
           <p style="margin: 0;">
             Thresholds are calibrated from the Dubias 2026-12-30 holdout evaluation (180 groups, 90
             model identities): single-round confidence &ge; 95% achieved 153/154 accuracy;
@@ -443,5 +517,5 @@
         </div>
       </details>
     {/if}
-  </section>
-{/if}
+  {/if}
+</section>

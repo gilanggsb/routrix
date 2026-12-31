@@ -38,7 +38,7 @@
 
 <DashboardShell
   title="Probe Model"
-  subtitle="Verify the underlying model behind a provider, gateway model/combo, or custom endpoint."
+  subtitle="Verify the real model behind a provider, gateway model/combo, or custom endpoint."
 >
   {#snippet children(_session)}
     <div class="probe-page">
@@ -75,7 +75,10 @@
             onclick={() => switchTab('history')}
             data-testid="probe-tab-history"
           >
-            History
+            <span>History</span>
+            {#if probe.historyPage}
+              <span class="probe-tab-count">{probe.historyPage.total}</span>
+            {/if}
           </Button>
         </div>
 

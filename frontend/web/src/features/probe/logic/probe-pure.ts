@@ -133,13 +133,27 @@ export interface CustomModelItem {
   ownedBy: string | null;
 }
 
-export interface ProviderSummary {
+export interface ProviderConnectionOption {
   id: string;
   name: string;
-  provider: string;
   prefix: string;
   isActive: boolean;
   models: string[];
+}
+
+export interface ProviderGroupOption {
+  id: string;
+  name: string;
+  prefix: string;
+  connections: ProviderConnectionOption[];
+  models: string[];
+}
+
+export interface ModelComboOption {
+  value: string;
+  label: string;
+  kind: 'Combo' | 'Alias' | 'Model';
+  meta: string;
 }
 
 export function parseProbeTab(search: string): ProbeTab {
