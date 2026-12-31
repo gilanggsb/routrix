@@ -1,4 +1,6 @@
 pub mod claim;
+pub mod handlers;
+pub mod history;
 pub mod reference;
 pub mod run;
 pub mod scheduler;

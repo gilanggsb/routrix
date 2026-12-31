@@ -46,6 +46,15 @@ use crate::{
             findings_api::privacy_findings_route, handlers::privacy_scan_route,
             rules_api::privacy_rules_route,
         },
+        probe::{
+            handlers::{
+                probe_custom_models_route, probe_history_delete_route, probe_history_get_route,
+                probe_library_get_route, probe_reference_get_route, probe_reference_refresh_route,
+                probe_run_delete_route, probe_run_get_route, probe_runs_post_route,
+            },
+            scheduler::{ProbeReferenceCoordinator, spawn_probe_reference_scheduler},
+            temp_key::sweep_orphan_probe_keys,
+        },
         providers::{
             provider_env_delete_route, provider_env_get_route, provider_env_post_route,
             provider_env_put_route, provider_nodes_delete_id_route, provider_nodes_get_route,
@@ -145,6 +154,22 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
         .route(routes::PRIVACY_FINDINGS, get(privacy_findings_route))
         .route(routes::PRIVACY_RULES, get(privacy_rules_route))
+        .route(routes::PROBE_CUSTOM_MODELS, post(probe_custom_models_route))
+        .route(routes::PROBE_RUNS, post(probe_runs_post_route))
+        .route(
+            routes::PROBE_RUN_BY_ID,
+            get(probe_run_get_route).delete(probe_run_delete_route),
+        )
+        .route(
+            routes::PROBE_HISTORY,
+            get(probe_history_get_route).delete(probe_history_delete_route),
+        )
+        .route(routes::PROBE_REFERENCE, get(probe_reference_get_route))
+        .route(
+            routes::PROBE_REFERENCE_REFRESH,
+            post(probe_reference_refresh_route),
+        )
+        .route(routes::PROBE_LIBRARY, get(probe_library_get_route))
 }
 
 fn provider_and_pool_routes() -> Router<ProductionState> {
@@ -444,6 +469,22 @@ pub fn production_router_with_outbound(
 
 pub fn spawn_pricing_sync_scheduler(db: Arc<Database>, clock: Arc<dyn Clock>) {
     start_pricing_sync_scheduler(db, clock);
+}
+
+pub fn spawn_probe_background_tasks(db: Arc<Database>, clock: Arc<dyn Clock>) {
+    let db_sweep = Arc::clone(&db);
+    let now_secs = clock.now();
+    tokio::spawn(async move {
+        let _ = sweep_orphan_probe_keys(&db_sweep, now_secs).await;
+    });
+    if let Ok(outbound) = OutboundClient::new(Arc::new(crate::outbound::SystemDnsResolver)) {
+        spawn_probe_reference_scheduler(
+            Arc::new(ProbeReferenceCoordinator::default()),
+            (*db).clone(),
+            outbound,
+            clock,
+        );
+    }
 }
 
 #[cfg(test)]

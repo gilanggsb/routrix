@@ -72,7 +72,7 @@ async fn fresh_database_has_policy_column_and_aggregate_tables() {
     let db = Database::open(&root).await.unwrap();
     db.migrate(&keys).await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 9);
+    assert!(SCHEMA_VERSION >= 9);
 
     sqlx::query("SELECT privacyPolicy FROM apiKeys LIMIT 1")
         .fetch_optional(&db.pool)
@@ -112,7 +112,7 @@ async fn v8_database_migrates_to_v9_and_keeps_keys_global() {
     }
 
     db.migrate(&keys).await.unwrap();
-    assert_eq!(db.schema_version().await.unwrap(), 9);
+    assert_eq!(db.schema_version().await.unwrap(), SCHEMA_VERSION);
     assert!(root.join("backups/pre-schema-v8.sqlite").exists());
     assert_eq!(stored_policy(&db).await, None);
     assert_eq!(table_pk_columns(&db, "privacyFindingsDaily").await.len(), 5);

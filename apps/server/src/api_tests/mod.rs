@@ -40,6 +40,7 @@ mod privacy_key_state_tests;
 mod privacy_policy_tests;
 mod privacy_rules_tests;
 mod privacy_scan_tests;
+mod probe_api_tests;
 mod provider_env_tests;
 mod provider_models_import_tests;
 mod provider_nodes_ssrf_checks;

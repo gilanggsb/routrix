@@ -141,6 +141,7 @@ impl Database {
             seal_stored_proxy_passwords(&mut tx, key_provider).await?;
         }
         super::migrations_v9::ensure_privacy_schema(&mut tx).await?;
+        ensure_probe_runs_schema(&mut tx).await?;
         sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_key_hash ON apiKeys(keyHash)")
             .execute(&mut *tx)
             .await?;
@@ -279,5 +280,35 @@ async fn ensure_usage_history_cached_tokens(
             .execute(&mut **tx)
             .await?;
     }
+    Ok(())
+}
+
+async fn ensure_probe_runs_schema(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS probeRuns (
+            id TEXT PRIMARY KEY,
+            createdAt TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            target TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            claim TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            topModel TEXT,
+            confidence REAL,
+            rounds INTEGER NOT NULL,
+            validSamples INTEGER NOT NULL,
+            referenceVersion TEXT NOT NULL,
+            roundsJson TEXT
+        )",
+    )
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_probe_runs_created_at ON probeRuns(createdAt DESC)",
+    )
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
