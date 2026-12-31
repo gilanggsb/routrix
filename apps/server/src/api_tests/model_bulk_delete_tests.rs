@@ -7,11 +7,7 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::{
-    api::ManualClock,
-    auth::CookieTransport,
-    shared::http::CSRF_HEADER,
-};
+use crate::{api::ManualClock, auth::CookieTransport, shared::http::CSRF_HEADER};
 
 use super::helpers::{
     PASSWORD, auth_config, authed_request, cookie_from, csrf_for, login, production_test_router,
@@ -78,12 +74,21 @@ async fn bulk_delete_aliases_endpoint_enforces_auth_validation_and_contract() {
     let send = async |method: Method, uri: &str, body: Value| {
         let resp = router
             .clone()
-            .oneshot(authed_request(method, uri, &cookie, &csrf, &body.to_string()))
+            .oneshot(authed_request(
+                method,
+                uri,
+                &cookie,
+                &csrf,
+                &body.to_string(),
+            ))
             .await
             .unwrap();
         let status = resp.status();
         let bytes = to_bytes(resp.into_body(), 256 * 1024).await.unwrap();
-        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        (
+            status,
+            serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+        )
     };
 
     // 400 validation cases.
@@ -103,7 +108,12 @@ async fn bulk_delete_aliases_endpoint_enforces_auth_validation_and_contract() {
 
     // Seed models, aliases, and combo.
     for m in ["openai/a", "openai/b", "openai/c"] {
-        let (status, _) = send(Method::PUT, "/api/models", json!({ "alias": m, "model": m })).await;
+        let (status, _) = send(
+            Method::PUT,
+            "/api/models",
+            json!({ "alias": m, "model": m }),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
     }
     let (status, _) = send(
@@ -180,7 +190,10 @@ async fn bulk_delete_aliases_endpoint_enforces_auth_validation_and_contract() {
     let (_, models) = send(Method::GET, "/api/models", json!({})).await;
     assert!(models["aliases"].get("short-b").is_none());
     let (_, combos) = send(Method::GET, "/api/combos", json!({})).await;
-    assert_eq!(combos["combos"][0]["models"], json!(["openai/a", "openai/c"]));
+    assert_eq!(
+        combos["combos"][0]["models"],
+        json!(["openai/a", "openai/c"])
+    );
 
     // 503 when database is unavailable.
     let no_db_router = production_test_router(

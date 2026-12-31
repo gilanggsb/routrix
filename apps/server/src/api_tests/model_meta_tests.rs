@@ -111,7 +111,10 @@ async fn model_meta_and_provider_prefix() {
         .execute(&db.pool)
         .await
         .unwrap();
-    assert_eq!(models().await["modelMeta"]["openai/gpt-4o"]["family"], "GPT");
+    assert_eq!(
+        models().await["modelMeta"]["openai/gpt-4o"]["family"],
+        "GPT"
+    );
 
     // An ordinary chat is not a model test.
     assert_eq!(test_model("openai/gpt-4o", false).await, StatusCode::OK);

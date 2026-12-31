@@ -3,11 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-## In progress: Bulk delete model, cleanup referensi, warning, & family group
+## Done: Bulk delete model, cleanup referensi, warning, & family group
 
-**Started:** 2026-12-31 09:26 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Started:** 2026-12-31 09:26 (WIB) | **Completed:** 2026-12-31 10:05 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
 **Plan:** `.grimoire/plans/20261231-01-provider-models-bulk-delete.md`
-**Next:** Final verification (cargo fmt, clippy/tests, frontend check/unit/build/e2e) dan review audit
+**Summary:** Grouped model families dynamically as `Claude, GPT, Gemini, DeepSeek, GLM, Kimi, Others` (T1); added atomic SQLite `delete_aliases_bulk` + `POST /api/models/alias/bulk-delete` with optional cycle-safe alias/combo cleanup (T2); added frontend bulk-delete API client, action, state, and reference/missing-model helpers (T3); implemented click-to-select bulk delete, 2-line ellipsis test status layout, fixed-width actions, sticky `.models-foot`, and confirmation `ModalDialog` with default-unchecked cleanup option in `ModelsPanel` (T4); added compact `--rx-warning` missing-model badges and non-blocking inline warnings in Combo/Alias rows and modals (T5); updated `DESIGN.md` and removed temporary mockup.
+**Evidence:** `cargo fmt --check` (0 diffs), `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` (0 warnings), `cargo test --workspace --offline --locked` (1063 lib + 28 main + 18 integration passed, 0 failed), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run test:unit` (428 passed), `npm --prefix frontend/web run build` (exit 0), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e:dashboard` (10 passed), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e -- tests/models-missing-warning.spec.ts` (2 passed).
 
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 

@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Bulk Delete Model (Click-to-Select), Cleanup Referensi, Warning, & Family Group
@@ -24,7 +24,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Payload array tanpa batas / field ekstra: `request_json` + strict `{ "aliases": string[], "cleanupReferences"?: boolean }`, tolak kosong/blank/non-string/`> 500` -> covered by T1, T2.
 - Penghapusan parsial atau orphan `model_meta` / combo korup: 1 transaksi SQLite + `enforce_sidecar_modes()` -> covered by T1.
 **Created:** 2026-12-31 08:50 (+07:00)
-**Updated:** 2026-12-31 09:19 (+07:00)
+**Updated:** 2026-12-31 10:05 (+07:00)
 
 ## Tasks
 

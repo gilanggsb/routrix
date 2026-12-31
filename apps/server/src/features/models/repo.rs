@@ -314,10 +314,9 @@ async fn cleanup_referencing_aliases(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     deleted: &[String],
 ) -> Result<(Vec<String>, HashSet<String>), DbError> {
-    let rows =
-        sqlx::query("SELECT key, value FROM kv WHERE scope = 'model_aliases' ORDER BY key")
-            .fetch_all(&mut **tx)
-            .await?;
+    let rows = sqlx::query("SELECT key, value FROM kv WHERE scope = 'model_aliases' ORDER BY key")
+        .fetch_all(&mut **tx)
+        .await?;
     let remaining: Vec<(String, String)> = rows
         .into_iter()
         .map(|row| (row.get("key"), row.get("value")))

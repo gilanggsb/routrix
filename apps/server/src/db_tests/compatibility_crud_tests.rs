@@ -290,7 +290,9 @@ async fn bulk_delete_aliases_is_atomic_and_cleans_meta() {
     for alias in ["openai/a", "openai/b", "openai/c"] {
         db.set_alias(alias, alias).await.unwrap();
     }
-    db.set_model_capabilities("openai/a", &["chat"]).await.unwrap();
+    db.set_model_capabilities("openai/a", &["chat"])
+        .await
+        .unwrap();
     db.set_model_capabilities("openai/b", &["chat", "vision"])
         .await
         .unwrap();
