@@ -75,8 +75,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - self-mapping `alias === target`: tidak dihitung referensi.
 - Verify: `npm --prefix frontend/web run test:unit` -> lulus.
 
-### [ ] T4. Click-to-select bulk delete & modal konfirmasi di `ModelsPanel`
+### [x] T4. Click-to-select bulk delete & modal konfirmasi di `ModelsPanel`
 
+- Loaded: grimoire/references/code-rules.md (earlier), grimoire-plan/references/plan-execute.md (earlier); skills: grimoire-ui
 - Waits on: T1, T3
 - Read first: grimoire/references/code-rules.md, grimoire-ui/SKILL.md
 - Files: `DESIGN.md` (edit ringkas), `frontend/web/src/features/providers/ui/ProvidersPage.svelte` (edit), `frontend/web/src/features/providers/ui/ProviderDetailView.svelte` (edit), `frontend/web/src/features/providers/ui/ModelsPanel.svelte` (edit), `frontend/web/src/features/providers/ui/ProvidersPage.css` (edit), `frontend/web/tests/providers-env-headers.spec.ts` (edit)

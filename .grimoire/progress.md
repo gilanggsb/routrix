@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-31 09:26 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
 **Plan:** `.grimoire/plans/20261231-01-provider-models-bulk-delete.md`
-**Next:** T4 implement click-to-select bulk delete, layout 2-line status test, dan modal konfirmasi di ModelsPanel
+**Next:** T5 tambah warning kecil di Combo & Alias (row + modal detail) saat model sudah dihapus
 
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 

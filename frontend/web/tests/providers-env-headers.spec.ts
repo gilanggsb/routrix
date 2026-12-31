@@ -359,3 +359,200 @@ test('the import list search filters by model ID and keeps hidden picks', async 
   await all.check();
   await expect(page.getByRole('button', { name: 'Import 3' })).toBeVisible();
 });
+
+test('models panel click-to-select bulk delete scopes to visible rows, warns on references, and fits mobile', async ({
+  page
+}) => {
+  const aliasMap: Record<string, string> = {
+    'openrouter/openai/gpt-4.1': 'openrouter/openai/gpt-4.1',
+    'openrouter/anthropic/claude-sonnet-4': 'openrouter/anthropic/claude-sonnet-4',
+    'openrouter/deepseek/deepseek-r1': 'openrouter/deepseek/deepseek-r1',
+    'primary-gpt': 'openrouter/openai/gpt-4.1'
+  };
+  let combos = [
+    {
+      id: 'combo-smart',
+      name: 'smart-coding',
+      kind: 'fallback',
+      models: ['openrouter/openai/gpt-4.1', 'openrouter/anthropic/claude-sonnet-4']
+    }
+  ];
+  let failComboRefs = false;
+  const bulkRequests: Array<{ aliases: string[]; cleanupReferences: boolean }> = [];
+
+  await signIn(page);
+  await page.route('**/api/providers', (route) =>
+    route.fulfill({
+      json: {
+        connections: [
+          {
+            id: 'conn-bulk-e2e',
+            provider: 'openrouter',
+            authType: 'apikey',
+            name: 'Bulk fixture',
+            priority: 1,
+            isActive: true,
+            data: { baseUrl: 'https://93.184.216.34/v1' }
+          }
+        ]
+      }
+    })
+  );
+  await page.route('**/api/models', (route) =>
+    route.fulfill({
+      json: {
+        aliases: aliasMap,
+        models: [...Object.keys(aliasMap), 'openrouter/legacy-imported'],
+        providerPrefixes: {},
+        modelMeta: {
+          'openrouter/openai/gpt-4.1': {
+            family: 'GPT',
+            capabilities: ['chat', 'vision'],
+            lastTest: {
+              ok: false,
+              at: new Date().toISOString(),
+              error: 'Failed · HTTP 404 model not found on upstream provider endpoint with very long error detail'
+            }
+          },
+          'openrouter/anthropic/claude-sonnet-4': {
+            family: 'Claude',
+            capabilities: ['chat', 'reasoning'],
+            lastTest: { ok: true, at: new Date().toISOString(), error: '' }
+          },
+          'openrouter/deepseek/deepseek-r1': {
+            family: 'DeepSeek',
+            capabilities: ['chat', 'reasoning'],
+            lastTest: null
+          }
+        }
+      }
+    })
+  );
+  await page.route('**/api/combos', (route) => {
+    if (failComboRefs) {
+      return route.fulfill({ status: 500, json: { error: 'refs unavailable' } });
+    }
+    return route.fulfill({ json: { combos } });
+  });
+  await page.route('**/api/models/alias/bulk-delete', (route) => {
+    const payload = route.request().postDataJSON() as {
+      aliases: string[];
+      cleanupReferences: boolean;
+    };
+    bulkRequests.push(payload);
+    for (const key of payload.aliases) delete aliasMap[key];
+    const removedAliases: string[] = [];
+    const updatedCombos: string[] = [];
+    if (payload.cleanupReferences) {
+      if (payload.aliases.includes('openrouter/openai/gpt-4.1') && 'primary-gpt' in aliasMap) {
+        delete aliasMap['primary-gpt'];
+        removedAliases.push('primary-gpt');
+      }
+      combos = combos.map((combo) => {
+        const nextModels = combo.models.filter((m) => !payload.aliases.includes(m));
+        if (nextModels.length !== combo.models.length) updatedCombos.push(combo.name);
+        return { ...combo, models: nextModels };
+      });
+    }
+    return route.fulfill({
+      json: {
+        deleted: payload.aliases,
+        deletedCount: payload.aliases.length,
+        notFound: [],
+        removedAliases,
+        updatedCombos
+      }
+    });
+  });
+
+  await page.goto('/dashboard/providers?provider=openrouter');
+  const rows = page.locator('[data-model-row]');
+  await expect(rows).toHaveCount(4);
+
+  // Default state: no checkboxes, no bottom selection bar.
+  await expect(page.locator('.models-list input[type="checkbox"]')).toHaveCount(0);
+  await expect(page.locator('.models-select-foot')).toHaveCount(0);
+
+  // Long error text must not collide with the Test button.
+  const noOverlap = await page.evaluate(() => {
+    const row = document.querySelector('[data-model-row="openrouter/openai/gpt-4.1"]')!;
+    const testText = row.querySelector('.model-test')!.getBoundingClientRect();
+    const actions = row.querySelector('.model-actions')!.getBoundingClientRect();
+    return testText.right <= actions.left + 1;
+  });
+  expect(noOverlap).toBe(true);
+
+  // Clicking an Imported row does not enter selection mode.
+  await page.locator('[data-model-row="openrouter/legacy-imported"] .model-meta').click();
+  await expect(page.locator('.models-select-foot')).toHaveCount(0);
+
+  // Clicking a selectable alias row enters selection mode and selects it.
+  await page.locator('[data-model-row="openrouter/openai/gpt-4.1"] .model-meta').click();
+  const foot = page.locator('.models-select-foot');
+  await expect(foot).toBeVisible();
+  await expect(page.locator('.models-list input[type="checkbox"]')).toHaveCount(3);
+  await expect(foot).toContainText('1 selected');
+  await expect(foot).toContainText('1 Imported excluded');
+
+  // Unchecking the last selected row via row click exits selection mode.
+  await page.locator('[data-model-row="openrouter/openai/gpt-4.1"] .model-meta').click();
+  await expect(foot).toHaveCount(0);
+
+  // Select two rows, then filter so only one stays visible.
+  await page.locator('[data-model-row="openrouter/openai/gpt-4.1"] .model-meta').click();
+  await page.locator('[data-model-row="openrouter/deepseek/deepseek-r1"] .model-meta').click();
+  await expect(foot).toContainText('2 selected');
+
+  const search = page.getByRole('searchbox', { name: 'Search models' });
+  await search.fill('deepseek');
+  await expect(rows).toHaveCount(1);
+  await expect(foot.getByRole('button', { name: 'Delete All (1)' })).toBeVisible();
+
+  // Confirm modal with cleanup unchecked -> sends only the visible model and cleanupReferences: false.
+  await foot.getByRole('button', { name: 'Delete All (1)' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Remove selected models' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('openrouter/deepseek/deepseek-r1');
+  await dialog.getByRole('button', { name: 'Remove 1' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(bulkRequests[0]).toEqual({
+    aliases: ['openrouter/deepseek/deepseek-r1'],
+    cleanupReferences: false
+  });
+
+  // Clear search, select gpt-4.1 (referenced by combo smart-coding and alias primary-gpt).
+  await search.fill('');
+  await expect(rows).toHaveCount(3);
+  await page.locator('[data-model-row="openrouter/openai/gpt-4.1"] .model-meta').click();
+  await foot.getByRole('button', { name: 'Delete 1' }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('smart-coding');
+  await expect(dialog).toContainText('primary-gpt');
+  const cleanupBox = dialog.getByRole('checkbox');
+  await expect(cleanupBox).not.toBeChecked();
+
+  // Check cleanup and confirm -> sends cleanupReferences: true.
+  await cleanupBox.check();
+  await dialog.getByRole('button', { name: 'Remove 1' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(bulkRequests[1]).toEqual({
+    aliases: ['openrouter/openai/gpt-4.1'],
+    cleanupReferences: true
+  });
+
+  // Reference check failure hides warning/cleanup checkbox, still allows deleting.
+  failComboRefs = true;
+  await page.locator('[data-model-row="openrouter/anthropic/claude-sonnet-4"] .model-meta').click();
+  await foot.getByRole('button', { name: 'Delete All (1)' }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Mobile width (375px): no horizontal overflow.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const hasOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(hasOverflow).toBe(false);
+});

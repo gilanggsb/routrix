@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import {
+    AlertTriangle,
     AudioLines,
     Binary,
     Brain,
+    CheckSquare,
     Download,
     Image,
     MessageSquare,
@@ -11,10 +13,13 @@
     Trash2,
     Zap
   } from '@lucide/svelte';
+  import type { ComboItem } from '../../../lib/api-client';
   import Button from '../../dashboard/components/Button.svelte';
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
+  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import SearchInput from '../../dashboard/components/SearchInput.svelte';
   import { isPending, type ActionState } from '../../dashboard/logic/action-runner';
+  import { findModelReferences } from '../../models/logic/models-pure';
   import { isProviderLocked, providerActionKey, type ImportableModel } from '../logic/providers';
   import {
     filterModelRows,
@@ -35,6 +40,12 @@
     ui: ActionState;
     onaddModel: (modelInput: string) => Promise<boolean>;
     ondeleteModel: (aliasKey: string) => void;
+    ondeleteModels: (aliases: string[], cleanupReferences: boolean) => Promise<boolean>;
+    onloadModelReferences: () => Promise<{
+      aliases: Record<string, string>;
+      combos: ComboItem[];
+      error: string;
+    }>;
     onfetchModels: (
       connectionId: string
     ) => Promise<{ items: ImportableModel[]; total: number } | null>;
@@ -52,6 +63,8 @@
     ui,
     onaddModel,
     ondeleteModel,
+    ondeleteModels,
+    onloadModelReferences,
     onfetchModels,
     onimportModels,
     ontestModel,
@@ -78,6 +91,7 @@
   let locked = $derived(isProviderLocked(ui, card.id));
   let addPending = $derived(isPending(ui, 'add:model'));
   let importPending = $derived(isPending(ui, providerActionKey(card.id, 'import')));
+  let bulkDeleting = $derived(isPending(ui, providerActionKey(card.id, 'delete-models')));
 
   let families = $derived(modelFamilies(modelRows, modelMeta));
   // A family can vanish with its last model.
@@ -85,6 +99,40 @@
   let visibleRows = $derived(
     filterModelRows(modelRows, modelMeta, { query, family: activeFamily, capabilities })
   );
+
+  let selecting = $state(false);
+  let selectedKeys = $state<string[]>([]);
+  let confirmOpen = $state(false);
+  let confirmAliases = $state<string[]>([]);
+  let cleanupReferences = $state(false);
+  let refsLoading = $state(false);
+  let refsError = $state('');
+  let refAliases = $state<Record<string, string>>({});
+  let refCombos = $state<ComboItem[]>([]);
+  let refsRequestId = 0;
+
+  let allSelectableRows = $derived(modelRows.filter((row) => row.aliasKey !== null));
+  let visibleSelectableRows = $derived(visibleRows.filter((row) => row.aliasKey !== null));
+  let visibleSelectedKeys = $derived(
+    selectedKeys.filter((key) => visibleSelectableRows.some((row) => row.aliasKey === key))
+  );
+  let showChecks = $derived(selecting && visibleSelectableRows.length > 0);
+  let allVisibleSelected = $derived(
+    visibleSelectableRows.length > 0 && visibleSelectedKeys.length === visibleSelectableRows.length
+  );
+  let partiallySelected = $derived(
+    visibleSelectedKeys.length > 0 && visibleSelectedKeys.length < visibleSelectableRows.length
+  );
+  let affectedRefs = $derived(
+    refsError || refsLoading
+      ? { aliases: [], combos: [] }
+      : findModelReferences(confirmAliases, refAliases, refCombos)
+  );
+  let hasAffectedRefs = $derived(
+    affectedRefs.aliases.length > 0 || affectedRefs.combos.length > 0
+  );
+  let previewAliases = $derived(confirmAliases.slice(0, 10));
+  let extraAliasCount = $derived(Math.max(0, confirmAliases.length - previewAliases.length));
 
   /** New upstream models that wait for a pick. */
   let importList = $state<{ items: ImportableModel[]; total: number } | null>(null);
@@ -120,8 +168,106 @@
       : [...capabilities, id];
   }
 
+  function rowClick(node: HTMLElement, handler: (event: MouseEvent) => void) {
+    let current = handler;
+    function onClick(event: MouseEvent) {
+      current(event);
+    }
+    node.addEventListener('click', onClick);
+    return {
+      update(next: (event: MouseEvent) => void) {
+        current = next;
+      },
+      destroy() {
+        node.removeEventListener('click', onClick);
+      }
+    };
+  }
+
+  function exitSelection() {
+    selecting = false;
+    selectedKeys = [];
+  }
+
+  function toggleSelectMode() {
+    if (selecting) exitSelection();
+    else if (allSelectableRows.length > 0 && !locked && run === null) selecting = true;
+  }
+
+  function handleRowClick(event: MouseEvent, aliasKey: string | null) {
+    if (!aliasKey || locked || run !== null) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button, a, input, label')) return;
+    selecting = true;
+    const next = selectedKeys.includes(aliasKey)
+      ? selectedKeys.filter((item) => item !== aliasKey)
+      : [...selectedKeys, aliasKey];
+    selectedKeys = next;
+    if (next.length === 0) selecting = false;
+  }
+
+  function togglePickedKey(aliasKey: string, checked: boolean) {
+    selectedKeys = checked
+      ? selectedKeys.includes(aliasKey)
+        ? selectedKeys
+        : [...selectedKeys, aliasKey]
+      : selectedKeys.filter((item) => item !== aliasKey);
+  }
+
+  function toggleSelectAllVisible(checked: boolean) {
+    const visibleKeys = visibleSelectableRows
+      .map((row) => row.aliasKey)
+      .filter((key): key is string => key !== null);
+    if (checked) {
+      selectedKeys = [...new Set([...selectedKeys, ...visibleKeys])];
+    } else {
+      const remove = new Set(visibleKeys);
+      selectedKeys = selectedKeys.filter((key) => !remove.has(key));
+    }
+  }
+
+  async function openBulkDeleteModal(keys: string[]) {
+    if (keys.length === 0 || locked || run !== null) return;
+    confirmAliases = [...keys];
+    cleanupReferences = false;
+    refsError = '';
+    refAliases = {};
+    refCombos = [];
+    refsLoading = true;
+    confirmOpen = true;
+    const reqId = ++refsRequestId;
+    const result = await onloadModelReferences();
+    if (reqId !== refsRequestId || !confirmOpen) return;
+    refsLoading = false;
+    if (result.error) {
+      refsError = result.error;
+    } else {
+      refAliases = result.aliases;
+      refCombos = result.combos;
+    }
+  }
+
+  function closeBulkDeleteModal() {
+    if (bulkDeleting) return;
+    confirmOpen = false;
+    cleanupReferences = false;
+  }
+
+  async function confirmBulkDelete() {
+    if (bulkDeleting || confirmAliases.length === 0) return;
+    const shouldCleanup = cleanupReferences && !refsError && !refsLoading && hasAffectedRefs;
+    const ok = await ondeleteModels(confirmAliases, shouldCleanup);
+    if (ok) {
+      confirmOpen = false;
+      confirmAliases = [];
+      cleanupReferences = false;
+      exitSelection();
+    }
+  }
+
   async function testAll() {
     if (run || !activeConnection) return;
+    exitSelection();
     const models = visibleRows.map((row) => row.fullModel);
     run = {
       total: models.length,
@@ -150,6 +296,7 @@
 
   async function openImport() {
     if (!activeConnection) return;
+    exitSelection();
     const found = await onfetchModels(activeConnection.id);
     if (!found?.items.length) return;
     importList = found;
@@ -198,6 +345,16 @@
     {#if !importList}
       <div class="models-bar">
         <SearchInput bind:value={query} placeholder="Search models" ariaLabel="Search models" />
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={CheckSquare}
+          aria-pressed={selecting}
+          disabled={allSelectableRows.length === 0 || locked || run !== null}
+          onclick={toggleSelectMode}
+        >
+          {selecting ? 'Done' : 'Select'}
+        </Button>
         <Button
           variant="secondary"
           size="sm"
@@ -371,25 +528,51 @@
             {/if}
           </div>
         {:else}
-          <ul class="models-list">
+          <ul class="models-list" class:is-selecting={showChecks}>
             {#each visibleRows as row (row.fullModel)}
               {@const item = modelMeta[row.fullModel]}
               {@const running = run?.statuses[row.fullModel]}
               {@const status = running ? RUN_STATUS[running] : lastTestStatus(item?.lastTest, Date.now())}
               {@const isTesting = isPending(ui, `test:model:${row.fullModel}`)}
-              <li class="model-row" data-model-row={row.fullModel}>
-                <span class="model-id">
-                  <code class="rx-mono" title={row.fullModel}>{row.id}</code>
-                  {#if row.aliasBadge}<span class="rx-badge">alias: {row.aliasBadge}</span>{/if}
-                  <CopyButton
-                    value={row.fullModel}
-                    size="sm"
-                    title="Copy routed model ID"
-                    ariaLabel={`Copy ${row.fullModel}`}
-                  />
-                </span>
+              {@const rowSelected = row.aliasKey !== null && selectedKeys.includes(row.aliasKey)}
+              <li
+                class="model-row"
+                class:is-selectable={row.aliasKey !== null && !locked && run === null}
+                class:is-selected={rowSelected}
+                data-model-row={row.fullModel}
+                use:rowClick={(event) => handleRowClick(event, row.aliasKey)}
+              >
+                {#if showChecks}
+                  {#if row.aliasKey}
+                    <input
+                      type="checkbox"
+                      checked={rowSelected}
+                      disabled={locked || run !== null}
+                      aria-label={`Select ${row.id}`}
+                      onchange={(event) =>
+                        row.aliasKey && togglePickedKey(row.aliasKey, event.currentTarget.checked)}
+                    />
+                  {:else}
+                    <span class="model-check-spacer" aria-hidden="true"></span>
+                  {/if}
+                {/if}
+                <div class="model-meta">
+                  <span class="model-id">
+                    <code class="rx-mono" title={row.fullModel}>{row.id}</code>
+                    {#if row.aliasBadge}<span class="rx-badge">alias: {row.aliasBadge}</span>{/if}
+                    {#if !row.aliasKey}<span class="rx-badge">Imported</span>{/if}
+                    <CopyButton
+                      value={row.fullModel}
+                      size="sm"
+                      title="Copy routed model ID"
+                      ariaLabel={`Copy ${row.fullModel}`}
+                    />
+                  </span>
+                  <span class="model-test {status.tone}" title={status.text}>
+                    <span class="model-test-text">{status.text}</span>
+                  </span>
+                </div>
                 {@render capabilityChips(item?.capabilities)}
-                <span class="model-test {status.tone}">{status.text}</span>
                 <span class="model-actions">
                   <Button
                     iconOnly
@@ -411,7 +594,7 @@
                       onclick={() => row.aliasKey && ondeleteModel(row.aliasKey)}
                     />
                   {:else}
-                    <span class="rx-badge">Imported</span>
+                    <span class="model-action-spacer" aria-hidden="true"></span>
                   {/if}
                 </span>
               </li>
@@ -419,6 +602,44 @@
           </ul>
         {/if}
       </div>
+
+      {#if showChecks && !run}
+        <div class="models-foot models-select-foot" role="region" aria-label="Bulk selection actions">
+          <div class="models-foot-left">
+            <label class="models-select-all">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                indeterminate={partiallySelected}
+                disabled={locked || run !== null || visibleSelectableRows.length === 0}
+                onchange={(event) => toggleSelectAllVisible(event.currentTarget.checked)}
+              />
+              <span>Select all ({visibleSelectableRows.length})</span>
+            </label>
+            <span class="rx-field-hint" role="status">
+              {visibleSelectedKeys.length} selected{#if visibleRows.length > visibleSelectableRows.length}
+                · {visibleRows.length - visibleSelectableRows.length} Imported excluded{/if}
+            </span>
+          </div>
+          <div class="models-foot-right">
+            <Button variant="ghost" size="sm" disabled={bulkDeleting} onclick={exitSelection}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              icon={Trash2}
+              loading={bulkDeleting}
+              disabled={visibleSelectedKeys.length === 0 || locked || run !== null}
+              onclick={() => void openBulkDeleteModal(visibleSelectedKeys)}
+            >
+              {allVisibleSelected
+                ? `Delete All (${visibleSelectedKeys.length})`
+                : `Delete ${visibleSelectedKeys.length}`}
+            </Button>
+          </div>
+        </div>
+      {/if}
     {/if}
 
     {#if run}
@@ -431,6 +652,98 @@
       </div>
     {/if}
   </div>
+
+  <ModalDialog
+    open={confirmOpen}
+    title="Remove selected models"
+    onclose={closeBulkDeleteModal}
+    closeDisabled={bulkDeleting}
+  >
+    <div class="bulk-delete-modal">
+      <p class="bulk-delete-lead">
+        Permanently remove
+        <strong>{confirmAliases.length} model{confirmAliases.length === 1 ? '' : 's'}</strong>
+        from {card.name}?
+      </p>
+
+      <ul class="bulk-delete-preview" aria-label="Selected models">
+        {#each previewAliases as alias (alias)}
+          <li title={alias}>{alias}</li>
+        {/each}
+        {#if extraAliasCount > 0}
+          <li class="bulk-delete-more">and {extraAliasCount} more…</li>
+        {/if}
+      </ul>
+
+      {#if refsLoading}
+        <p class="rx-field-hint" role="status">Checking combo and alias references…</p>
+      {:else if !refsError && hasAffectedRefs}
+        <div class="bulk-delete-warn" role="note">
+          <div class="bulk-delete-warn-head">
+            <AlertTriangle size={15} aria-hidden="true" />
+            <span>Still referenced by existing combos or aliases</span>
+          </div>
+          {#if affectedRefs.combos.length > 0}
+            <div class="bulk-delete-warn-group">
+              <span class="bulk-delete-warn-title">
+                Combos ({affectedRefs.combos.length}) — model will be removed from inside combo
+              </span>
+              <div class="bulk-delete-warn-chips">
+                {#each affectedRefs.combos as comboRef (comboRef.id)}
+                  <span class="bulk-delete-warn-chip">{comboRef.name}</span>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          {#if affectedRefs.aliases.length > 0}
+            <div class="bulk-delete-warn-group">
+              <span class="bulk-delete-warn-title">
+                Aliases ({affectedRefs.aliases.length}) — alias entry will be deleted
+              </span>
+              <div class="bulk-delete-warn-chips">
+                {#each affectedRefs.aliases as aliasRef (aliasRef.alias)}
+                  <span class="bulk-delete-warn-chip">{aliasRef.alias} → {aliasRef.target}</span>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          <label class="bulk-delete-cleanup">
+            <input
+              type="checkbox"
+              bind:checked={cleanupReferences}
+              disabled={bulkDeleting}
+            />
+            <span>
+              Also delete referencing aliases and remove these models from the combos above
+              <small>Combos stay intact even if they become empty. Runs in one atomic transaction.</small>
+            </span>
+          </label>
+        </div>
+      {/if}
+
+      <p class="bulk-delete-note">
+        <strong>Hard delete:</strong> Selected models and their test metadata are permanently removed
+        and cannot be undone. API key restrictions are not changed.
+      </p>
+
+      <div class="rx-actions rx-modal-actions">
+        <div class="rx-modal-actions-right">
+          <Button variant="secondary" disabled={bulkDeleting} onclick={closeBulkDeleteModal}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            icon={Trash2}
+            loading={bulkDeleting}
+            disabled={bulkDeleting || confirmAliases.length === 0}
+            onclick={() => void confirmBulkDelete()}
+          >
+            Remove {confirmAliases.length}
+          </Button>
+        </div>
+      </div>
+    </div>
+  </ModalDialog>
 </section>
 
 {#snippet familyButton(value: string, label: string, count: number)}

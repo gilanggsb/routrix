@@ -197,6 +197,9 @@
           })}
         onaddModel={(modelInput) => providersState.addModel(selectedPrefix, modelInput, selectedModelRows)}
         ondeleteModel={(aliasKey) => void providersState.deleteModel(aliasKey)}
+        ondeleteModels={(aliases, cleanupReferences) =>
+          providersState.deleteModels(selectedCard.id, aliases, cleanupReferences)}
+        onloadModelReferences={providersState.loadModelReferences}
         modelMeta={providersState.modelMeta}
         onfetchModels={(connId) =>
           providersState.fetchImportable(selectedCard.id, connId, selectedPrefix, selectedModelRows)}
