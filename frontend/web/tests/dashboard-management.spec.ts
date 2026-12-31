@@ -139,7 +139,7 @@ test('manages providers, keys, aliases, combos, proxy pools, usage, and DB expor
   const providerSecret = 'sk-e2e-upstream-provider-secret';
   // A tile opens the add drawer on the details step, and Change keeps the typed input.
   await page.locator('[data-provider-card="openai"]').click();
-  await expect(page.locator('#conn-prefix')).toHaveValue('openai/');
+  await expect(page.locator('#conn-prefix')).toHaveValue('openai');
   await page.locator('#conn-name').fill('Typed first');
   await page.getByRole('dialog').getByRole('button', { name: 'Change', exact: true }).click();
   await expect(page.locator('[data-provider-pick="openai-compatible"]')).toHaveCount(0);

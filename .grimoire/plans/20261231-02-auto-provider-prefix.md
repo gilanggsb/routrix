@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Auto-Prefix Singkat untuk Provider Node & Add Connection
@@ -20,7 +20,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Input prefix tidak valid / path separator (`a/b`, panjang >64) pada `POST/PUT /api/provider-nodes` dan `POST /api/providers`: validasi ketat `is_valid_prefix` -> covered by T1.
 - Race condition alokasi auto-prefix atau overwrite prefix koneksi yang sudah berjalan: dijalankan di bawah `credential_destination_lock` + tolak `prefix` baru saat provider sudah punya ≥1 koneksi -> covered by T1.
 **Created:** 2026-12-31 10:33 (+07:00)
-**Updated:** 2026-12-31 10:35 (+07:00)
+**Updated:** 2026-12-31 10:50 (+07:00)
 
 ## Tasks
 
@@ -61,8 +61,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - Edit koneksi (`editing !== null`): `buildConnectionPayload` tidak mengirim field `prefix` (test: `providers-actions.test.ts`).
 - Verify: `npm --prefix frontend/web run test:unit` -> lulus.
 
-### [ ] T3. UI auto-prefix di `ProviderNodeForm` & editable first-connection prefix di `ProviderConnectionForm`
+### [x] T3. UI auto-prefix di `ProviderNodeForm` & editable first-connection prefix di `ProviderConnectionForm`
 
+- Loaded: grimoire/references/code-rules.md (earlier), grimoire-plan/references/plan-execute.md (earlier); skills: grimoire-ui
 - Waits on: T1, T2
 - Read first: grimoire/references/code-rules.md, grimoire-ui/SKILL.md
 - Files: `DESIGN.md` (edit ringkas), `frontend/web/src/features/providers/ui/ProviderNodeForm.svelte` (edit), `frontend/web/src/features/providers/ui/ProviderConnectionForm.svelte` (edit), `frontend/web/src/features/providers/ui/ProvidersPage.svelte` (edit), `frontend/web/tests/providers-env-headers.spec.ts` (edit)

@@ -3,11 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-## In progress: Auto-prefix singkat untuk Provider Node & Add Connection
+## Done: Auto-prefix singkat untuk Provider Node & Add Connection
 
-**Started:** 2026-12-31 10:35 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Started:** 2026-12-31 10:35 (WIB) | **Completed:** 2026-12-31 10:50 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
 **Plan:** `.grimoire/plans/20261231-02-auto-provider-prefix.md`
-**Next:** T3 UI auto-prefix di ProviderNodeForm & editable first-connection prefix di ProviderConnectionForm + E2E
+**Summary:** Added identical short auto-prefix generators in Rust (`prefix.rs`) and TypeScript (`providers-pure.ts`) that drop generic words (`router`, `api`, `proxy`, `gateway`, `cloud`, `ai`, `node`, `provider`, `compatible`, `service`, `server`), shorten multi-word names (`Weize Router` → `weize`, `Weize Router Premium` → `weize-prem`), and deduplicate case-insensitively with `-2`/`-3`; auto-assigned unique prefixes on `POST/PUT /api/provider-nodes` when blank and added atomic first-connection `prefix` support + legacy UUID node auto-assign on `POST /api/providers`; added live auto-prefix preview and inline validation to `ProviderNodeForm` and editable pre-filled first-connection `Model prefix` (read-only on 2nd+ connection/edit) to `ProviderConnectionForm`, plus `DESIGN.md` and E2E updates.
+**Evidence:** `cargo fmt --check` (0 diffs), `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` (0 warnings), `cargo test -p server --lib --offline --locked auto_prefix` (1 passed), `cargo test -p server --lib --offline --locked model_meta` (8 passed), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run test:unit` (432 passed), `npm --prefix frontend/web run build` (exit 0), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e:dashboard` (11 passed).
 
 ## Done: Bulk delete model, cleanup referensi, warning, & family group
 

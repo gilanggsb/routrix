@@ -10,8 +10,11 @@
     BUILTIN_PROVIDER_DEFS,
     buildConnectionPayload,
     connectionDraftFromModel,
+    hasExplicitPrefix,
     headerRowError,
+    isValidProviderPrefix,
     resolveBaseUrlForProviderChange,
+    suggestUniqueAutoPrefix,
     type ProviderCardItem
   } from '../logic/providers-pure';
   import type { EnvVar } from '../services/env-api';
@@ -48,6 +51,8 @@
     ) => Promise<ReauthStep | null>;
     oncancel: () => void;
     prefixFor: (providerId: string) => string;
+    takenPrefixesFor?: (providerId: string) => ReadonlyArray<string>;
+    cardFor?: (providerId: string) => ProviderCardItem | null;
     /** Leaves the form for the page where the prefix is edited. */
     onchangePrefix: (providerId: string) => void;
   }
@@ -72,6 +77,8 @@
     onsubmitConnection,
     oncancel,
     prefixFor,
+    takenPrefixesFor,
+    cardFor,
     onchangePrefix
   }: Props = $props();
 
@@ -81,7 +88,25 @@
   let testing = $derived(isPending(testUi, 'test:draft'));
   let reauth = $state<ReauthStep | null>(null);
   let reauthPassword = $state('');
+  function suggestedPrefixFor(providerId: string): string {
+    const card = cardFor?.(providerId) ?? (pickedCard?.id === providerId ? pickedCard : null);
+    if (card && hasExplicitPrefix(card)) return card.prefix.trim();
+    if (card?.kind === 'custom') {
+      const taken = takenPrefixesFor ? takenPrefixesFor(providerId) : [];
+      return suggestUniqueAutoPrefix(card.name, taken, 'node');
+    }
+    return prefixFor(providerId);
+  }
+
   let headersInvalid = $derived(draft.headers.some((_, i) => headerRowError(draft.headers, i)));
+  let currentCard = $derived(cardFor?.(draft.provider) ?? pickedCard ?? null);
+  let isFirstConnection = $derived(!editing && (currentCard?.connections.length ?? 0) === 0);
+  let suggestedPrefix = $derived(suggestedPrefixFor(draft.provider));
+  let prefixError = $derived(
+    isFirstConnection && draft.prefix.trim() && !isValidProviderPrefix(draft.prefix)
+      ? 'Use letters, digits, dot, dash or underscore, starting with a letter or digit.'
+      : ''
+  );
   let advancedOpen = $state(false);
 
   // A folded section must not hide why the form cannot be saved.
@@ -106,8 +131,12 @@
           optionBaseUrls
         );
         draft.provider = provider;
+        draft.prefix = suggestedPrefixFor(provider);
       } else {
         draft = connectionDraftFromModel(target, { provider, baseUrl });
+        if (!target) {
+          draft.prefix = suggestedPrefixFor(draft.provider);
+        }
         started = !target;
       }
       previousProvider = draft.provider;
@@ -153,8 +182,10 @@
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    if (headersInvalid) return;
-    const payload = buildConnectionPayload(draft, draft.apiKey);
+    if (headersInvalid || prefixError) return;
+    const payload = buildConnectionPayload(draft, draft.apiKey, {
+      includePrefix: isFirstConnection
+    });
     const password = reauthPassword;
     reauthPassword = '';
     reauth = await onsubmitConnection(payload, password);
@@ -176,16 +207,42 @@
 </script>
 
 {#snippet prefixField()}
-  <div class="rx-field">
-    <label for="conn-prefix">Model prefix</label>
-    <input id="conn-prefix" type="text" class="rx-mono" value={`${prefixFor(draft.provider)}/`} readonly />
-    <span class="rx-field-hint">
-      Shared by all connections of this provider.
-      <Button unstyled class="link-btn" disabled={saving} onclick={() => onchangePrefix(draft.provider)}>
-        Change on the provider page
-      </Button>
-    </span>
-  </div>
+  {#if isFirstConnection}
+    <div class="rx-field">
+      <label for="conn-prefix">Model prefix (optional)</label>
+      <input
+        id="conn-prefix"
+        type="text"
+        class="rx-mono"
+        bind:value={draft.prefix}
+        placeholder={suggestedPrefix}
+        aria-invalid={prefixError ? 'true' : 'false'}
+        aria-describedby="conn-prefix-hint"
+      />
+      {#if prefixError}
+        <span id="conn-prefix-hint" class="rx-field-hint is-error">{prefixError}</span>
+      {:else if !draft.prefix.trim()}
+        <span id="conn-prefix-hint" class="rx-field-hint">
+          Leave blank to use <code class="rx-mono">{suggestedPrefix}/</code>. Shared by all connections of this provider.
+        </span>
+      {:else}
+        <span id="conn-prefix-hint" class="rx-field-hint">
+          Models will route as <code class="rx-mono">{draft.prefix.trim()}/&lt;model&gt;</code>. Shared by all connections of this provider.
+        </span>
+      {/if}
+    </div>
+  {:else}
+    <div class="rx-field">
+      <label for="conn-prefix">Model prefix</label>
+      <input id="conn-prefix" type="text" class="rx-mono" value={`${prefixFor(draft.provider)}/`} readonly />
+      <span class="rx-field-hint">
+        Shared by all connections of this provider.
+        <Button unstyled class="link-btn" disabled={saving} onclick={() => onchangePrefix(draft.provider)}>
+          Change on the provider page
+        </Button>
+      </span>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet baseUrlField()}
@@ -331,7 +388,7 @@
     {:else}
       <Button variant="secondary" disabled={saving} onclick={onback}>Back</Button>
     {/if}
-    <Button type="submit" loading={saving} disabled={testing || headersInvalid}>
+    <Button type="submit" loading={saving} disabled={testing || headersInvalid || Boolean(prefixError)}>
       {editing ? 'Save' : 'Add connection'}
     </Button>
   </div>

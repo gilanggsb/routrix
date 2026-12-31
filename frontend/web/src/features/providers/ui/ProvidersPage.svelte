@@ -144,6 +144,17 @@
     return card ? resolveProviderModelPrefix(card) : providerId;
   }
 
+  function takenPrefixesFor(excludeProviderId: string | null): string[] {
+    const exclude = excludeProviderId?.trim().toLowerCase() ?? '';
+    const taken: string[] = [];
+    for (const card of providersState.allCards) {
+      if (exclude && card.id.toLowerCase() === exclude) continue;
+      taken.push(card.id);
+      if (card.prefix.trim()) taken.push(card.prefix.trim());
+    }
+    return taken;
+  }
+
   function changePrefix(providerId: string) {
     providersState.closeConnectionModal();
     openProvider(providerId);
@@ -318,6 +329,8 @@
         onsubmitConnection={providersState.saveConnection}
         oncancel={providersState.closeConnectionModal}
         {prefixFor}
+        {takenPrefixesFor}
+        cardFor={(id) => providersState.findCard(id)}
         onchangePrefix={changePrefix}
       />
       </div>
@@ -334,6 +347,7 @@
     <ProviderNodeForm
       editing={providersState.editingNode}
       defaultType={providersState.defaultNodeType}
+      takenPrefixes={takenPrefixesFor(providersState.editingNode?.id ?? null)}
       saving={providersState.nodeSaving}
       errorMsg={providersState.ui.errorMsg}
       onsubmitNode={providersState.saveNode}

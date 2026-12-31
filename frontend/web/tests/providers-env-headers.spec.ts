@@ -556,3 +556,79 @@ test('models panel click-to-select bulk delete scopes to visible rows, warns on 
   );
   expect(hasOverflow).toBe(false);
 });
+
+test('auto-prefix generates short unique prefixes on node creation and lets first connection customize prefix safely', async ({
+  page
+}) => {
+  await signIn(page);
+  await page.goto('/dashboard/providers?tab=nodes');
+
+  const dialog = page.getByRole('dialog');
+
+  // 1. Create "Kestrel Router" with blank prefix -> live preview shows kestrel/, saved as kestrel/.
+  await page.getByRole('button', { name: 'OpenAI compatible' }).first().click();
+  await dialog.locator('#node-name').fill('Kestrel Router');
+  await dialog.locator('#node-base-url').fill('https://93.184.216.34/v1');
+  await expect(dialog.locator('#node-prefix-hint')).toContainText('kestrel/');
+
+  // Invalid prefix shows inline error and disables submit.
+  await dialog.locator('#node-prefix').fill('bad/prefix');
+  await expect(dialog.locator('#node-prefix')).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByRole('button', { name: 'Create Node' })).toBeDisabled();
+  await dialog.locator('#node-prefix').fill('');
+  await expect(dialog.getByRole('button', { name: 'Create Node' })).toBeEnabled();
+
+  await dialog.getByRole('button', { name: 'Create Node' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // 2. Create "Kestrel Router Premium" with blank prefix -> live preview shows kestrel-prem/.
+  await page.getByRole('button', { name: 'OpenAI compatible' }).first().click();
+  await dialog.locator('#node-name').fill('Kestrel Router Premium');
+  await dialog.locator('#node-base-url').fill('https://93.184.216.34/v1');
+  await expect(dialog.locator('#node-prefix-hint')).toContainText('kestrel-prem/');
+  await dialog.getByRole('button', { name: 'Create Node' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Verify the saved node has prefix kestrel-prem/.
+  await page.getByRole('link', { name: /Kestrel Router Premium/ }).first().click();
+  await expect(page.getByRole('button', { name: 'Model prefix kestrel-prem/, edit' })).toBeVisible();
+
+  // 3. First connection on a provider with 0 connections (groq): prefix is editable & pre-filled.
+  await page.goto('/dashboard/providers?provider=groq');
+  await page.getByRole('button', { name: 'Add Connection' }).first().click();
+  const connPrefix = dialog.locator('#conn-prefix');
+  await expect(connPrefix).not.toHaveAttribute('readonly', '');
+  await expect(connPrefix).toHaveValue('groq');
+  await expect(dialog.locator('#conn-prefix-hint')).toContainText('groq/');
+
+  // Conflict (prefix "kestrel" already taken by node) keeps typed API key intact.
+  await dialog.locator('#conn-name').fill('Groq Primary');
+  await dialog.locator('#conn-api-key').fill('sk-groq-keep-me');
+  await connPrefix.fill('kestrel');
+  await dialog.getByText('Advanced', { exact: true }).click();
+  await dialog.locator('#conn-base-url').fill('https://93.184.216.34/v1');
+  await dialog.getByRole('button', { name: 'Add connection' }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('alert')).toContainText('already used');
+  await expect(dialog.locator('#conn-api-key')).toHaveValue('sk-groq-keep-me');
+
+  // Valid custom prefix succeeds and updates the provider prefix.
+  await connPrefix.fill('gq-fast');
+  await dialog.getByRole('button', { name: 'Add connection' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Model prefix gq-fast/, edit' })).toBeVisible();
+
+  // 4. Second connection on groq: Model prefix is read-only with link to provider page.
+  await page.getByRole('button', { name: 'Add connection' }).first().click();
+  await expect(dialog.locator('#conn-prefix')).toHaveAttribute('readonly', '');
+  await expect(dialog.locator('#conn-prefix')).toHaveValue('gq-fast/');
+  await expect(dialog.getByRole('button', { name: 'Change on the provider page' })).toBeVisible();
+
+  // Mobile 375px inside drawer: no horizontal overflow.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const drawerOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(drawerOverflow).toBe(false);
+  await dialog.getByRole('button', { name: 'Back' }).click();
+});
