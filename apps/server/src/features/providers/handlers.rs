@@ -21,6 +21,10 @@ use crate::shared::{
 use super::{
     credential_destination::{connection_update_moves_secret, lock_destination, require_reauth},
     custom_headers::{header_refs, validate_headers},
+    prefix::{
+        data_prefix, is_valid_prefix, prefix_already_has_connections, prefix_conflict,
+        rename_conflict,
+    },
     repo::collect_outbound_url_strings,
     test_results::TestSubject,
 };
@@ -57,6 +61,80 @@ pub(crate) fn provider_connection_json(record: ProviderConnectionRecord) -> Valu
     })
 }
 
+fn parse_optional_connection_prefix(
+    obj: &serde_json::Map<String, Value>,
+) -> Result<Option<String>, ApiError> {
+    match obj.get("prefix") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else if is_valid_prefix(trimmed) {
+                Ok(Some(trimmed.to_owned()))
+            } else {
+                Err(ApiError::InvalidInput)
+            }
+        }
+        Some(_) => Err(ApiError::InvalidInput),
+    }
+}
+
+async fn apply_first_connection_prefix(
+    db: &Database,
+    provider: &str,
+    requested_prefix: Option<&str>,
+) -> Result<Option<Response>, ApiError> {
+    let existing_count = db
+        .list_provider_connections_redacted()
+        .await
+        .map_err(map_db_error)?
+        .iter()
+        .filter(|conn| conn.provider == provider)
+        .count();
+    let current = db.effective_prefix(provider).await.map_err(map_db_error)?;
+    if let Some(requested) = requested_prefix {
+        if requested.eq_ignore_ascii_case(&current) {
+            return Ok(None);
+        }
+        if existing_count > 0 {
+            return Ok(Some(prefix_already_has_connections()));
+        }
+        if db
+            .prefix_taken(provider, requested)
+            .await
+            .map_err(map_db_error)?
+        {
+            return Ok(Some(prefix_conflict()));
+        }
+        if !db
+            .change_provider_prefix(provider, &current, requested)
+            .await
+            .map_err(map_db_error)?
+        {
+            return Ok(Some(rename_conflict()));
+        }
+        return Ok(None);
+    }
+    if existing_count == 0
+        && let Some(node) = db.get_provider_node(provider).await.map_err(map_db_error)?
+        && data_prefix(&node.data).is_none()
+    {
+        let auto = db
+            .unique_auto_prefix(&node.id, &node.name, "node")
+            .await
+            .map_err(map_db_error)?;
+        if !db
+            .change_provider_prefix(&node.id, &current, &auto)
+            .await
+            .map_err(map_db_error)?
+        {
+            return Ok(Some(rename_conflict()));
+        }
+    }
+    Ok(None)
+}
+
 async fn upsert_provider_connection_request(
     state: &ProductionState,
     authenticated: &Authenticated,
@@ -65,11 +143,16 @@ async fn upsert_provider_connection_request(
     keys: &dyn ExternalKeyProvider,
     path_id: Option<&str>,
     value: Value,
-) -> Result<Value, ApiError> {
+) -> Result<Result<Value, Response>, ApiError> {
     let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
     let id = match path_id {
         Some(id) => id.to_owned(),
         None => req_json_str(obj, "id")?.to_owned(),
+    };
+    let requested_prefix = if path_id.is_none() {
+        parse_optional_connection_prefix(obj)?
+    } else {
+        None
     };
     let (_, existing_raw) = load_existing_connection(db, path_id.is_some(), &id).await?;
     let data = obj.get("data").cloned().ok_or(ApiError::InvalidInput)?;
@@ -100,6 +183,12 @@ async fn upsert_provider_connection_request(
             state.credential_destination_lock.lock().await
         }
     };
+    if path_id.is_none()
+        && let Some(conflict) =
+            apply_first_connection_prefix(db, &input.provider, requested_prefix.as_deref()).await?
+    {
+        return Ok(Err(conflict));
+    }
     // Read again under the lock: the row may have changed since the check above.
     let (existing_created_at, existing_raw) =
         load_existing_connection(db, path_id.is_some(), &id).await?;
@@ -131,7 +220,7 @@ async fn upsert_provider_connection_request(
         .await
         .map_err(map_db_error)?
         .ok_or(ApiError::NotFound)?;
-    Ok(provider_connection_json(saved))
+    Ok(Ok(provider_connection_json(saved)))
 }
 
 /// The response objects of `records`, each with its stored `lastTest`.
@@ -269,13 +358,14 @@ pub(crate) async fn providers_post_route(
             value,
         )
         .await?;
-        Ok::<Response, ApiError>(
-            (
+        Ok::<Response, ApiError>(match connection {
+            Ok(connection) => (
                 StatusCode::CREATED,
                 Json(json!({ "connection": connection })),
             )
                 .into_response(),
-        )
+            Err(conflict) => conflict,
+        })
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
@@ -333,9 +423,12 @@ pub(crate) async fn providers_put_id_route(
             value,
         )
         .await?;
-        Ok::<Response, ApiError>(
-            (StatusCode::OK, Json(json!({ "connection": connection }))).into_response(),
-        )
+        Ok::<Response, ApiError>(match connection {
+            Ok(connection) => {
+                (StatusCode::OK, Json(json!({ "connection": connection }))).into_response()
+            }
+            Err(conflict) => conflict,
+        })
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)

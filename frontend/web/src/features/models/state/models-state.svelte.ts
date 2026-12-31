@@ -3,6 +3,7 @@ import { createActionState, isPending } from '../../dashboard/logic/action-runne
 import {
   aliasEntriesFromRecord,
   aliasSaveKey,
+  buildKnownModelSet,
   comboSaveKey,
   deleteAliasAction,
   deleteComboAction,
@@ -13,12 +14,19 @@ import {
   updateComboStrategyAction,
   type AliasEntry
 } from '../logic/models';
-import { fetchModelsAndCombos, type ComboPayload } from '../services/models-api';
+import {
+  fetchModelsAndCombos,
+  type ComboPayload,
+  type CustomModelMeta
+} from '../services/models-api';
 
 /** Reactive state and CRUD actions for Combos and Model Aliases. */
 export class ModelsState {
   aliases = $state<Record<string, string>>({});
   combos = $state<ComboItem[]>([]);
+  availableModels = $state<string[]>([]);
+  customModels = $state<CustomModelMeta[]>([]);
+  private catalogOk = $state(false);
   loading = $state(true);
   ui = $state(createActionState());
 
@@ -29,6 +37,17 @@ export class ModelsState {
   editingAlias = $state<AliasEntry | null>(null);
 
   allAliasEntries = $derived(aliasEntriesFromRecord(this.aliases));
+
+  knownModels = $derived(
+    this.loading || !this.catalogOk
+      ? new Set<string>()
+      : buildKnownModelSet({
+          models: this.availableModels,
+          aliases: this.aliases,
+          combos: this.combos,
+          customModels: this.customModels
+        })
+  );
 
   /** The open alias form is saving. Locks that dialog's close and Save only. */
   aliasSaving = $derived(isPending(this.ui, aliasSaveKey(this.editingAlias?.alias ?? null)));
@@ -42,6 +61,9 @@ export class ModelsState {
     this.loading = false;
     this.aliases = result.aliases;
     this.combos = result.combos;
+    this.availableModels = result.models;
+    this.customModels = result.customModels;
+    this.catalogOk = !result.error;
     if (result.error) this.ui.errorMsg = result.error;
   };
 

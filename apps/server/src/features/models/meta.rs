@@ -104,24 +104,25 @@ pub(crate) fn capabilities_from_metadata(item: &Value) -> Option<Vec<&'static st
 /// The group a model is listed under.
 pub(crate) fn family_from_id(model: &str) -> String {
     let name = base_name(model);
-    if let Some(rest) = name.strip_prefix("gpt-") {
-        let version = rest.split('-').next().unwrap_or_default();
-        if version.starts_with(|c: char| c.is_ascii_digit()) {
-            return format!("GPT-{version}");
-        }
-    }
-    if is_o_series(&name) {
-        "o-series".to_owned()
-    } else if name.starts_with("claude-") {
+    if name.starts_with("claude") {
         "Claude".to_owned()
-    } else if name.starts_with("gemini-") {
+    } else if name.starts_with("gpt-") || name == "gpt" || is_o_series(&name) {
+        "GPT".to_owned()
+    } else if name.starts_with("gemini") {
         "Gemini".to_owned()
+    } else if name.starts_with("deepseek") {
+        "DeepSeek".to_owned()
+    } else if name.starts_with("glm") {
+        "GLM".to_owned()
+    } else if name.starts_with("kimi") || name.starts_with("moonshot") {
+        "Kimi".to_owned()
     } else {
-        "Other".to_owned()
+        "Others".to_owned()
     }
 }
 
 /// The stored record of `model`, with missing fields derived from the ID.
+/// `family` is always recomputed so older cached group labels stay current.
 fn complete(model: &str, stored: Option<Value>) -> Value {
     let mut record = match stored {
         Some(Value::Object(map)) => map,
@@ -130,9 +131,7 @@ fn complete(model: &str, stored: Option<Value>) -> Value {
     record
         .entry("capabilities")
         .or_insert_with(|| json!(capabilities_from_id(model)));
-    record
-        .entry("family")
-        .or_insert_with(|| json!(family_from_id(model)));
+    record.insert("family".to_owned(), json!(family_from_id(model)));
     record.entry("lastTest").or_insert(Value::Null);
     Value::Object(record)
 }
@@ -272,12 +271,19 @@ mod tests {
     #[test]
     fn families_group_by_base_name() {
         for (model, family) in [
-            ("oa/gpt-4.1-mini", "GPT-4.1"),
-            ("gpt-4o-2024-08-06", "GPT-4o"),
-            ("o4-mini", "o-series"),
+            ("oa/gpt-4.1-mini", "GPT"),
+            ("gpt-4o-2024-08-06", "GPT"),
+            ("openrouter/openai/gpt-5", "GPT"),
+            ("o4-mini", "GPT"),
+            ("o3-mini", "GPT"),
             ("claude-3-5-haiku-20241022", "Claude"),
-            ("text-embedding-3-large", "Other"),
-            ("gpt-image-1", "Other"),
+            ("google/gemini-2.5-pro", "Gemini"),
+            ("deepseek/deepseek-r1", "DeepSeek"),
+            ("zhipu/glm-4.5", "GLM"),
+            ("moonshotai/kimi-k2", "Kimi"),
+            ("moonshot-v1-8k", "Kimi"),
+            ("text-embedding-3-large", "Others"),
+            ("llama-3.3-70b", "Others"),
         ] {
             assert_eq!(family_from_id(model), family, "{model}");
         }

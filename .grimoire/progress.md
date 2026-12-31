@@ -3,6 +3,20 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Auto-prefix singkat untuk Provider Node & Add Connection
+
+**Started:** 2026-12-31 10:35 (WIB) | **Completed:** 2026-12-31 10:50 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Plan:** `.grimoire/plans/20261231-02-auto-provider-prefix.md`
+**Summary:** Added identical short auto-prefix generators in Rust (`prefix.rs`) and TypeScript (`providers-pure.ts`) that drop generic words (`router`, `api`, `proxy`, `gateway`, `cloud`, `ai`, `node`, `provider`, `compatible`, `service`, `server`), shorten multi-word names (`Weize Router` → `weize`, `Weize Router Premium` → `weize-prem`), and deduplicate case-insensitively with `-2`/`-3`; auto-assigned unique prefixes on `POST/PUT /api/provider-nodes` when blank and added atomic first-connection `prefix` support + legacy UUID node auto-assign on `POST /api/providers`; added live auto-prefix preview and inline validation to `ProviderNodeForm` and editable pre-filled first-connection `Model prefix` (read-only on 2nd+ connection/edit) to `ProviderConnectionForm`, plus `DESIGN.md` and E2E updates.
+**Evidence:** `cargo fmt --check` (0 diffs), `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` (0 warnings), `cargo test -p server --lib --offline --locked auto_prefix` (1 passed), `cargo test -p server --lib --offline --locked model_meta` (8 passed), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run test:unit` (432 passed), `npm --prefix frontend/web run build` (exit 0), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e:dashboard` (11 passed).
+
+## Done: Bulk delete model, cleanup referensi, warning, & family group
+
+**Started:** 2026-12-31 09:26 (WIB) | **Completed:** 2026-12-31 10:05 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Plan:** `.grimoire/plans/20261231-01-provider-models-bulk-delete.md`
+**Summary:** Grouped model families dynamically as `Claude, GPT, Gemini, DeepSeek, GLM, Kimi, Others` (T1); added atomic SQLite `delete_aliases_bulk` + `POST /api/models/alias/bulk-delete` with optional cycle-safe alias/combo cleanup (T2); added frontend bulk-delete API client, action, state, and reference/missing-model helpers (T3); implemented click-to-select bulk delete, 2-line ellipsis test status layout, fixed-width actions, sticky `.models-foot`, and confirmation `ModalDialog` with default-unchecked cleanup option in `ModelsPanel` (T4); added compact `--rx-warning` missing-model badges and non-blocking inline warnings in Combo/Alias rows and modals (T5); updated `DESIGN.md` and removed temporary mockup.
+**Evidence:** `cargo fmt --check` (0 diffs), `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` (0 warnings), `cargo test --workspace --offline --locked` (1063 lib + 28 main + 18 integration passed, 0 failed), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run test:unit` (428 passed), `npm --prefix frontend/web run build` (exit 0), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e:dashboard` (10 passed), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e -- tests/models-missing-warning.spec.ts` (2 passed).
+
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 
 **Started:** 2026-12-30 15:00 (WIB) | **Completed:** 2026-12-30 15:21 (WIB) | **Branch:** `feat/settings-general-defaults`

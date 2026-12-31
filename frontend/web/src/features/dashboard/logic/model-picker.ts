@@ -134,3 +134,22 @@ export function filterModelPickerGroups(
   }
   return { groups: filteredGroups, visibleItems };
 }
+
+/** Return the IDs of the first `initialCount` groups to expand by default in ModelPickerModal. */
+export function defaultExpandedPickerGroups(
+  groups: ReadonlyArray<Pick<ModelPickerGroup, 'id'>>,
+  initialCount = 2
+): string[] {
+  const limit = Math.max(0, initialCount);
+  return groups.slice(0, limit).map((group) => group.id);
+}
+
+/** Toggle a single group ID in an expanded-group list without mutating the input array. */
+export function toggleExpandedGroup(
+  expanded: ReadonlyArray<string>,
+  groupId: string
+): string[] {
+  return expanded.includes(groupId)
+    ? expanded.filter((id) => id !== groupId)
+    : [...expanded, groupId];
+}

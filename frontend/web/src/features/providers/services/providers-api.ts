@@ -15,6 +15,7 @@ export interface ProviderConnectionPayload {
   name: string;
   priority: number;
   isActive: boolean;
+  prefix?: string;
   data: Record<string, unknown>;
 }
 
@@ -198,10 +199,28 @@ export async function saveProviderPrefix(
   );
 }
 
+export interface BulkDeleteModelsResult {
+  deleted: string[];
+  deletedCount: number;
+  notFound: string[];
+  removedAliases: string[];
+  updatedCombos: string[];
+}
+
 export async function deleteProviderModel(aliasKey: string): Promise<ApiCallResult<unknown>> {
   return apiRequest(API_ROUTES.modelAlias, {
     method: 'DELETE',
     body: { alias: aliasKey }
+  });
+}
+
+export async function deleteProviderModels(
+  aliases: ReadonlyArray<string>,
+  cleanupReferences = false
+): Promise<ApiCallResult<BulkDeleteModelsResult>> {
+  return apiRequest<BulkDeleteModelsResult>(API_ROUTES.modelAliasBulkDelete, {
+    method: 'POST',
+    body: { aliases: [...aliases], cleanupReferences }
   });
 }
 

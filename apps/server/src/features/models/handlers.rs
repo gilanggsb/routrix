@@ -7,9 +7,11 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use super::meta::CAPABILITIES;
+use super::repo::MAX_BULK_DELETE_ALIASES;
 use crate::shared::http::{
     ApiError, ProductionState, authenticate_production, authenticate_v1_api_key,
-    authorize_mutation, clear_cookie_on_denied, map_db_error, request_json, strict_alias_object,
+    authorize_mutation, clear_cookie_on_denied, format_epoch_utc, map_db_error, request_json,
+    strict_alias_object,
 };
 
 pub(crate) async fn production_alias_get_route(
@@ -217,6 +219,74 @@ pub(crate) async fn production_alias_delete_path_route(
         return error.into_response();
     }
     delete_alias_by_name(&state, &alias).await
+}
+
+fn parse_bulk_delete_payload(value: &Value) -> Result<(Vec<String>, bool), ApiError> {
+    let obj = value.as_object().ok_or(ApiError::InvalidInput)?;
+    for key in obj.keys() {
+        if key != "aliases" && key != "cleanupReferences" {
+            return Err(ApiError::InvalidInput);
+        }
+    }
+    let raw_aliases = obj
+        .get("aliases")
+        .and_then(Value::as_array)
+        .ok_or(ApiError::InvalidInput)?;
+    if raw_aliases.is_empty() || raw_aliases.len() > MAX_BULK_DELETE_ALIASES {
+        return Err(ApiError::InvalidInput);
+    }
+    let mut aliases = Vec::with_capacity(raw_aliases.len());
+    for item in raw_aliases {
+        let alias = item.as_str().ok_or(ApiError::InvalidInput)?;
+        if alias.trim().is_empty() {
+            return Err(ApiError::InvalidInput);
+        }
+        aliases.push(alias.to_owned());
+    }
+    let cleanup_references = match obj.get("cleanupReferences") {
+        None => false,
+        Some(flag) => flag.as_bool().ok_or(ApiError::InvalidInput)?,
+    };
+    Ok((aliases, cleanup_references))
+}
+
+pub(crate) async fn production_aliases_bulk_delete_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    if let Err(error) = authorize_mutation(&state, &headers) {
+        return error.into_response();
+    }
+    let Some(db) = state.db.as_ref() else {
+        return ApiError::Unavailable.into_response();
+    };
+    let value = match request_json(request).await {
+        Ok(val) => val,
+        Err(error) => return error.into_response(),
+    };
+    let (aliases, cleanup_references) = match parse_bulk_delete_payload(&value) {
+        Ok(parsed) => parsed,
+        Err(error) => return error.into_response(),
+    };
+    let (_, timestamp) = format_epoch_utc(state.clock.now());
+    match db
+        .delete_aliases_bulk(&aliases, cleanup_references, &timestamp)
+        .await
+    {
+        Ok(result) => (
+            StatusCode::OK,
+            Json(json!({
+                "deleted": result.deleted,
+                "deletedCount": result.deleted.len(),
+                "notFound": result.not_found,
+                "removedAliases": result.removed_aliases,
+                "updatedCombos": result.updated_combos,
+            })),
+        )
+            .into_response(),
+        Err(error) => map_db_error(error).into_response(),
+    }
 }
 
 async fn filtered_models_for_api_key(

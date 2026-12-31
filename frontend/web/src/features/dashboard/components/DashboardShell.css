@@ -1040,8 +1040,8 @@
 
 .rx-picker-groups-scroll {
   display: grid;
-  gap: 1rem;
-  max-height: 20rem;
+  gap: 0.65rem;
+  max-height: 22rem;
   overflow-y: auto;
   padding-right: 0.25rem;
 }
@@ -1049,20 +1049,77 @@
 .rx-picker-group {
   display: grid;
   gap: 0.5rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid rgba(41, 65, 95, 0.55);
+}
+
+.rx-picker-group:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .rx-picker-group-header {
   display: flex;
   align-items: center;
   gap: 0.45rem;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: transparent;
   color: var(--rx-accent);
+  font: inherit;
   font-size: 0.85rem;
   font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.rx-picker-group-header:hover {
+  background: var(--rx-surface-muted);
+  border-color: var(--rx-border);
+}
+
+.rx-picker-group-header:focus-visible {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: -2px;
+}
+
+.rx-picker-chevron {
+  flex-shrink: 0;
+  color: var(--rx-text-muted);
+  transition: transform 150ms ease;
+}
+
+.rx-picker-chevron.expanded {
+  transform: rotate(90deg);
+}
+
+.rx-picker-group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rx-picker-group-count {
   color: var(--rx-text-muted);
   font-weight: 500;
+  flex-shrink: 0;
+}
+
+.rx-picker-group-selected {
+  margin-left: auto;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid rgba(120, 212, 255, 0.35);
+  background: rgba(120, 212, 255, 0.12);
+  color: var(--rx-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .rx-picker-chips {
