@@ -368,7 +368,8 @@ a login hash could land in a pool and stay there: about 19 MB more idle RSS afte
 `malloc_trim` did not always give it back.
 
 The server also returns freed memory to the system (`malloc_trim`) after the pricing
-catalog sync and after each dashboard password check. Sizing (256 MB minimum, 512 MB
+catalog sync, after each dashboard password check, and when gateway traffic has been quiet
+for 30 seconds or more. Sizing (256 MB minimum, 512 MB
 recommended), measured peaks and how to measure are in
 [Performance and RAM](performance.md).
 

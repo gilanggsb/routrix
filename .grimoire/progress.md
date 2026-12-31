@@ -3,6 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Trim heap saat gateway idle
+
+**Started:** 2027-01-01 05:55 (WIB) | **Completed:** 2027-01-01 06:25 (WIB) | **Branch:** `perf/idle-heap-trim`
+**Plan:** `.grimoire/plans/20270101-01-idle-heap-trim.md`
+**Summary:** Added a background task (`features/monitoring/heap_trim.rs`) that runs `malloc_trim` after 30 s without provider requests, or about every 10 minutes under constant traffic, and logs RSS before/after. Docs updated.
+**Evidence:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` 0 failed. Linux container with a fake provider: RSS 75 s after the third burst 30 MB with trim, 74 MB without. Not yet confirmed on the VPS.
+
 ## Done: Auto-prefix singkat untuk Provider Node & Add Connection
 
 **Started:** 2026-12-31 10:35 (WIB) | **Completed:** 2026-12-31 10:50 (WIB) | **Branch:** `feat/provider-models-bulk-delete`

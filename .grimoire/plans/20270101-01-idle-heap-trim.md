@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: trim heap saat gateway idle
@@ -38,7 +38,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Verify: `cargo test` dan `cargo clippy --all-targets -- -D warnings` di `apps/server` -> lulus
 - Verify: image Linux lokal, burst dengan `scripts/perf/load.py` ke provider palsu, ukur dengan `scripts/perf/rss-sample.sh` -> log trim muncul setelah idle, angka RSS sebelum/sesudah dilaporkan
 
-### [ ] T2. Docs: kapan trim jalan
+### [x] T2. Docs: kapan trim jalan
+
+- Loaded: none; skills: grimoire-plan
 
 - Waits on: T1
 - Read first: `none: hanya docs`
