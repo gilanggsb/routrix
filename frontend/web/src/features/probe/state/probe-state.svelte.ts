@@ -1,0 +1,308 @@
+import { formatApiError } from '../../../lib/api-client';
+import {
+  autoMapClaimPreview,
+  type CustomModelItem,
+  type LibraryModel,
+  type ProbeHistoryFilters,
+  type ProbeHistoryPage,
+  type ProbeMode,
+  type ProbeProtocol,
+  type ProbeRunRecord,
+  type ProbeRunSnapshot,
+  type ProviderSummary
+} from '../logic/probe-pure';
+import {
+  cancelProbeRun,
+  clearProbeHistory,
+  fetchCustomModels,
+  fetchProbeHistory,
+  fetchProbeLibrary,
+  fetchProbeTargets,
+  getProbeRun,
+  startProbeRun
+} from '../services/probe-api';
+
+export class ProbeState {
+  loading = $state(true);
+  featureEnabled = $state(true);
+  mode = $state<ProbeMode>('provider');
+
+  providers = $state<ProviderSummary[]>([]);
+  gatewayModels = $state<string[]>([]);
+  libraryModels = $state<LibraryModel[]>([]);
+  libraryReady = $state(false);
+
+  selectedProviderId = $state('');
+  selectedProviderModel = $state('');
+  selectedGatewayModel = $state('');
+
+  // Custom mode (API key kept strictly in memory)
+  customBaseUrl = $state('');
+  customApiKey = $state('');
+  customModels = $state<CustomModelItem[]>([]);
+  selectedCustomModel = $state('');
+  fetchingCustomModels = $state(false);
+  customModelsError = $state('');
+
+  protocol = $state<ProbeProtocol>('chat_completions');
+  claimOverride = $state('');
+  manualClaimOpen = $state(false);
+
+  activeRun = $state<ProbeRunSnapshot | null>(null);
+  starting = $state(false);
+  cancelling = $state(false);
+  errorMsg = $state('');
+  conflictRunId = $state('');
+
+  // History state
+  historyPage = $state<ProbeHistoryPage | null>(null);
+  historyLoading = $state(false);
+  historyError = $state('');
+  historyPageNum = $state(1);
+  historyFilters = $state<ProbeHistoryFilters>({
+    search: '',
+    mode: '',
+    protocol: '',
+    verdict: '',
+    timeRange: 'all'
+  });
+  selectedHistoryRun = $state<ProbeRunRecord | null>(null);
+  clearModalOpen = $state(false);
+  clearingHistory = $state(false);
+
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
+
+  selectedProvider = $derived(
+    this.providers.find((p) => p.id === this.selectedProviderId) ?? null
+  );
+
+  activeTargetModel = $derived.by(() => {
+    if (this.mode === 'provider') return this.selectedProviderModel;
+    if (this.mode === 'model') return this.selectedGatewayModel;
+    return this.selectedCustomModel;
+  });
+
+  expectedIdentity = $derived.by(() => {
+    if (this.claimOverride.trim()) {
+      return (
+        this.libraryModels.find((m) => m.id === this.claimOverride.trim()) ?? {
+          id: this.claimOverride.trim(),
+          displayName: this.claimOverride.trim(),
+          family: '',
+          familyName: ''
+        }
+      );
+    }
+    return autoMapClaimPreview(this.activeTargetModel, this.libraryModels);
+  });
+
+  canStart = $derived.by(() => {
+    if (!this.featureEnabled || this.starting) return false;
+    if (
+      this.activeRun &&
+      (this.activeRun.status === 'preparing' || this.activeRun.status === 'running')
+    ) {
+      return false;
+    }
+    if (this.mode === 'provider') {
+      return Boolean(this.selectedProviderId && this.selectedProviderModel);
+    }
+    if (this.mode === 'model') {
+      return Boolean(this.selectedGatewayModel);
+    }
+    return Boolean(this.customBaseUrl.trim() && this.customApiKey.trim() && this.selectedCustomModel);
+  });
+
+  mount(): () => void {
+    this.destroyed = false;
+    void this.loadInitial();
+    return () => {
+      this.destroyed = true;
+      this.stopPolling();
+    };
+  }
+
+  async loadInitial(): Promise<void> {
+    this.loading = true;
+    this.errorMsg = '';
+    const [libRes, targets] = await Promise.all([fetchProbeLibrary(), fetchProbeTargets()]);
+    this.loading = false;
+
+    if (!libRes.ok && libRes.status === 404) {
+      this.featureEnabled = false;
+      return;
+    }
+    this.featureEnabled = true;
+    if (libRes.ok) {
+      this.libraryReady = libRes.data.ready;
+      this.libraryModels = libRes.data.models ?? [];
+    }
+
+    this.providers = targets.providers;
+    this.gatewayModels = targets.models;
+
+    if (!this.selectedProviderId && this.providers.length > 0) {
+      const active = this.providers.find((p) => p.isActive && p.models.length > 0) ?? this.providers[0];
+      this.selectedProviderId = active.id;
+      this.selectedProviderModel = active.models[0] ?? '';
+    }
+    if (!this.selectedGatewayModel && this.gatewayModels.length > 0) {
+      this.selectedGatewayModel = this.gatewayModels[0];
+    }
+  }
+
+  setMode(next: ProbeMode): void {
+    this.mode = next;
+    this.claimOverride = '';
+    this.manualClaimOpen = false;
+    this.errorMsg = '';
+  }
+
+  selectProvider(id: string): void {
+    this.selectedProviderId = id;
+    const prov = this.providers.find((p) => p.id === id);
+    this.selectedProviderModel = prov?.models[0] ?? '';
+    this.claimOverride = '';
+  }
+
+  async loadCustomModels(): Promise<void> {
+    this.customModelsError = '';
+    this.fetchingCustomModels = true;
+    const res = await fetchCustomModels(this.customBaseUrl.trim(), this.customApiKey.trim());
+    this.fetchingCustomModels = false;
+    if (!res.ok) {
+      this.customModels = [];
+      this.selectedCustomModel = '';
+      this.customModelsError = formatApiError(res);
+      return;
+    }
+    this.customModels = res.data.models;
+    this.selectedCustomModel = this.customModels[0]?.id ?? '';
+    this.claimOverride = '';
+  }
+
+  async startProbe(): Promise<void> {
+    if (!this.canStart) return;
+    this.errorMsg = '';
+    this.conflictRunId = '';
+    this.starting = true;
+
+    const res = await startProbeRun({
+      mode: this.mode,
+      providerId: this.mode === 'provider' ? this.selectedProviderId : undefined,
+      model: this.activeTargetModel,
+      protocol: this.protocol,
+      claim: this.claimOverride.trim() || undefined,
+      baseUrl: this.mode === 'custom' ? this.customBaseUrl.trim() : undefined,
+      apiKey: this.mode === 'custom' ? this.customApiKey.trim() : undefined
+    });
+    this.starting = false;
+
+    if (!res.ok) {
+      if (res.status === 404) {
+        this.featureEnabled = false;
+        return;
+      }
+      if (res.status === 409) {
+        const body = 'data' in res ? (res.data as { activeRunId?: string } | undefined) : undefined;
+        this.conflictRunId = body?.activeRunId ?? '';
+        this.errorMsg = 'Another probe is already running.';
+        return;
+      }
+      this.errorMsg = formatApiError(res);
+      return;
+    }
+
+    await this.watchRun(res.data.id);
+  }
+
+  async watchRun(id: string): Promise<void> {
+    this.stopPolling();
+    const res = await getProbeRun(id);
+    if (!res.ok) {
+      this.errorMsg = formatApiError(res);
+      return;
+    }
+    this.activeRun = res.data;
+    if (res.data.status === 'preparing' || res.data.status === 'running') {
+      this.schedulePoll(id);
+    } else if (res.data.status === 'completed') {
+      void this.loadLibraryIfNeeded();
+    }
+  }
+
+  private async loadLibraryIfNeeded(): Promise<void> {
+    if (this.libraryReady) return;
+    const libRes = await fetchProbeLibrary();
+    if (libRes.ok && libRes.data.ready) {
+      this.libraryReady = true;
+      this.libraryModels = libRes.data.models ?? [];
+    }
+  }
+
+  private schedulePoll(id: string): void {
+    this.pollTimer = setTimeout(async () => {
+      if (this.destroyed) return;
+      const res = await getProbeRun(id);
+      if (this.destroyed) return;
+      if (res.ok) {
+        this.activeRun = res.data;
+        if (res.data.status === 'preparing' || res.data.status === 'running') {
+          this.schedulePoll(id);
+        } else if (res.data.status === 'completed') {
+          void this.loadLibraryIfNeeded();
+        }
+      }
+    }, 600);
+  }
+
+  private stopPolling(): void {
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  async cancelActiveRun(): Promise<void> {
+    if (!this.activeRun) return;
+    this.cancelling = true;
+    const id = this.activeRun.id;
+    const res = await cancelProbeRun(id);
+    this.cancelling = false;
+    if (res.ok) {
+      this.stopPolling();
+      await this.watchRun(id);
+    }
+  }
+
+  async loadHistory(resetPage = false): Promise<void> {
+    if (resetPage) this.historyPageNum = 1;
+    this.historyLoading = true;
+    this.historyError = '';
+    const res = await fetchProbeHistory(this.historyFilters, this.historyPageNum);
+    this.historyLoading = false;
+    if (!res.ok) {
+      if (res.status === 404) {
+        this.featureEnabled = false;
+        return;
+      }
+      this.historyError = formatApiError(res);
+      return;
+    }
+    this.historyPage = res.data;
+  }
+
+  async confirmClearHistory(): Promise<void> {
+    this.clearingHistory = true;
+    const res = await clearProbeHistory();
+    this.clearingHistory = false;
+    if (res.ok) {
+      this.clearModalOpen = false;
+      this.selectedHistoryRun = null;
+      await this.loadHistory(true);
+    } else {
+      this.historyError = formatApiError(res);
+    }
+  }
+}

@@ -10,6 +10,7 @@ export type NavIconKey =
   | 'privacy'
   | 'console-log'
   | 'live-monitoring'
+  | 'probe'
   | 'settings'
   | 'chat';
 
@@ -29,6 +30,7 @@ export const DASHBOARD_NAV_ITEMS: ReadonlyArray<DashboardNavItem> = [
   { href: APP_ROUTES.privacy, label: 'Privacy', iconKey: 'privacy' },
   { href: APP_ROUTES.consoleLog, label: 'Console Log', iconKey: 'console-log' },
   { href: APP_ROUTES.liveMonitoring, label: 'Live Monitoring', iconKey: 'live-monitoring' },
+  { href: APP_ROUTES.probe, label: 'Probe Model', iconKey: 'probe' },
   { href: APP_ROUTES.settings, label: 'Settings', iconKey: 'settings' },
   { href: APP_ROUTES.playground, label: 'Playground', iconKey: 'chat' }
 ];

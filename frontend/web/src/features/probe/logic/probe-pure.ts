@@ -1,0 +1,257 @@
+export type ProbeMode = 'provider' | 'model' | 'custom';
+export type ProbeProtocol = 'chat_completions' | 'responses' | 'messages';
+export type ProbeTab = 'run' | 'history';
+
+export type VerdictLevel =
+  | 'verified'
+  | 'twin_match'
+  | 'same_family'
+  | 'likely_substituted'
+  | 'inconsistent'
+  | 'inconclusive'
+  | 'unverifiable'
+  | 'failed';
+
+export type SampleState = 'queued' | 'waiting' | 'streaming' | 'complete' | 'failed';
+
+export interface SampleProgress {
+  index: number;
+  state: SampleState;
+  parsedCount: number;
+  expectedCount: number;
+  error: string | null;
+}
+
+export interface ProbeCandidate {
+  model: string;
+  displayName: string;
+  family: string;
+  familyName: string;
+  score: number;
+  probability: number | null;
+}
+
+export interface ProbeAnalysis {
+  decision: 'scored' | 'partial' | 'unscorable' | 'not_model';
+  prediction: string;
+  predictionName: string;
+  familyPrediction: string;
+  familyPredictionName: string;
+  probability: number | null;
+  results: ProbeCandidate[];
+  usedOutputs: number;
+  error: string | null;
+}
+
+export interface RoundOutcome {
+  round: number;
+  analysis: ProbeAnalysis | null;
+  validSamples: number;
+  totalSamples: number;
+  error: string | null;
+}
+
+export interface VerdictResult {
+  level: VerdictLevel;
+  confident: boolean;
+  detectedModel: string | null;
+  detectedName: string | null;
+  detectedFamily: string | null;
+  confidence: number | null;
+  reason: string;
+}
+
+export interface ProbeRunSnapshot {
+  id: string;
+  status: 'preparing' | 'running' | 'completed' | 'cancelled' | 'failed';
+  mode: ProbeMode;
+  target: string;
+  protocol: ProbeProtocol;
+  claim: string;
+  currentRound: number;
+  samples: SampleProgress[];
+  rounds: RoundOutcome[];
+  verdict: VerdictResult | null;
+  referenceVersion: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+}
+
+export interface ProbeRunRecord {
+  id: string;
+  createdAt: string;
+  mode: string;
+  target: string;
+  protocol: string;
+  claim: string;
+  verdict: string;
+  topModel: string | null;
+  confidence: number | null;
+  rounds: number;
+  validSamples: number;
+  referenceVersion: string;
+  roundsDetail: Array<{
+    round: number;
+    validSamples: number;
+    totalSamples: number;
+    top3: Array<{
+      model: string;
+      displayName: string;
+      family: string;
+      probability: number | null;
+    }>;
+    error: string | null;
+  }> | null;
+}
+
+export interface ProbeHistoryPage {
+  items: ProbeRunRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface ProbeHistoryFilters {
+  search: string;
+  mode: string;
+  protocol: string;
+  verdict: string;
+  timeRange: 'all' | '24h' | '7d' | '30d';
+}
+
+export interface LibraryModel {
+  id: string;
+  displayName: string;
+  family: string;
+  familyName: string;
+}
+
+export interface CustomModelItem {
+  id: string;
+  ownedBy: string | null;
+}
+
+export interface ProviderSummary {
+  id: string;
+  name: string;
+  provider: string;
+  prefix: string;
+  isActive: boolean;
+  models: string[];
+}
+
+export function parseProbeTab(search: string): ProbeTab {
+  const raw = new URLSearchParams(search).get('tab');
+  return raw === 'history' ? 'history' : 'run';
+}
+
+export function probeTabQuery(tab: ProbeTab): string {
+  return tab === 'history' ? '?tab=history' : '';
+}
+
+export function verdictLabel(level: string): string {
+  switch (level) {
+    case 'verified':
+      return 'Verified';
+    case 'twin_match':
+      return 'Twin Match';
+    case 'same_family':
+      return 'Same Family';
+    case 'likely_substituted':
+      return 'Likely Substituted';
+    case 'inconsistent':
+      return 'Inconsistent';
+    case 'inconclusive':
+      return 'Inconclusive';
+    case 'unverifiable':
+      return 'Unverifiable';
+    case 'failed':
+      return 'Failed';
+    default:
+      return level;
+  }
+}
+
+export function verdictTone(level: string): 'ok' | 'warn' | 'danger' | 'muted' {
+  switch (level) {
+    case 'verified':
+    case 'twin_match':
+      return 'ok';
+    case 'same_family':
+    case 'inconsistent':
+    case 'inconclusive':
+      return 'warn';
+    case 'likely_substituted':
+    case 'failed':
+      return 'danger';
+    default:
+      return 'muted';
+  }
+}
+
+export function protocolLabel(protocol: string): string {
+  switch (protocol) {
+    case 'chat_completions':
+      return 'Chat Completions';
+    case 'responses':
+      return 'Responses';
+    case 'messages':
+      return 'Messages';
+    default:
+      return protocol;
+  }
+}
+
+export function modeLabel(mode: string): string {
+  switch (mode) {
+    case 'provider':
+      return 'Provider';
+    case 'model':
+      return 'Model / Combo';
+    case 'custom':
+      return 'Custom endpoint';
+    default:
+      return mode;
+  }
+}
+
+export function formatConfidence(conf: number | null | undefined): string {
+  if (conf === null || conf === undefined || !Number.isFinite(conf)) return '—';
+  return `${(conf * 100).toFixed(1)}%`;
+}
+
+export function autoMapClaimPreview(rawName: string, library: readonly LibraryModel[]): LibraryModel | null {
+  const trimmed = rawName.trim();
+  if (!trimmed || library.length === 0) return null;
+  const noProvider = trimmed.split('/').pop()?.trim() ?? trimmed;
+  const noColon = noProvider.split(':')[0]?.trim() ?? noProvider;
+  const lower = noColon.toLowerCase();
+  const strippedDate = lower
+    .replace(/-\d{4}-\d{2}-\d{2}$/, '')
+    .replace(/-\d{8}$/, '');
+
+  return (
+    library.find((m) => m.id.toLowerCase() === lower) ??
+    library.find((m) => m.id.toLowerCase() === strippedDate) ??
+    library.find((m) => m.displayName.toLowerCase() === lower) ??
+    null
+  );
+}
+
+export function buildHistoryQueryString(filters: ProbeHistoryFilters, page: number, nowMs = Date.now()): string {
+  const params = new URLSearchParams();
+  params.set('page', String(Math.max(1, page)));
+  params.set('pageSize', '10');
+  if (filters.search.trim()) params.set('search', filters.search.trim());
+  if (filters.mode) params.set('mode', filters.mode);
+  if (filters.protocol) params.set('protocol', filters.protocol);
+  if (filters.verdict) params.set('verdict', filters.verdict);
+  if (filters.timeRange !== 'all') {
+    const hours = filters.timeRange === '24h' ? 24 : filters.timeRange === '7d' ? 24 * 7 : 24 * 30;
+    const fromIso = new Date(nowMs - hours * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    params.set('from', fromIso);
+  }
+  return params.toString();
+}

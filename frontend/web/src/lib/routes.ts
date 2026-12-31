@@ -12,6 +12,7 @@ export const APP_ROUTES = {
   usage: '/dashboard/usage',
   consoleLog: '/dashboard/console-log',
   privacy: '/dashboard/privacy',
+  probe: '/dashboard/probe',
   settings: '/dashboard/settings',
   liveMonitoring: '/dashboard/live-monitoring'
 } as const;
@@ -69,7 +70,14 @@ export const API_ROUTES = {
   systemUpdateCheck: '/api/system/update/check',
   privacyScan: '/api/privacy/scan',
   privacyFindings: '/api/privacy/findings',
-  privacyRules: '/api/privacy/rules'
+  privacyRules: '/api/privacy/rules',
+  probeCustomModels: '/api/probe/custom/models',
+  probeRuns: '/api/probe/runs',
+  probeRunById: (id: string) => `/api/probe/runs/${encodeURIComponent(id)}`,
+  probeHistory: '/api/probe/history',
+  probeReference: '/api/probe/reference',
+  probeReferenceRefresh: '/api/probe/reference/refresh',
+  probeLibrary: '/api/probe/library'
 } as const;
 
 export const AUTH_HEADERS = {
