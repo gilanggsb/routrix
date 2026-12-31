@@ -60,6 +60,12 @@ pub(super) async fn spawn_ssrf_probe_servers() -> (
             } else if first_line.starts_with("GET /forbidden-v1 ") {
                 b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nforbidden"
                     .as_slice()
+            } else if first_line.starts_with("GET /loop-v1 ") {
+                b"HTTP/1.1 301 Moved Permanently\r\nLocation: /loop-v1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .as_slice()
+            } else if first_line.starts_with("GET /loop-v1/ ") {
+                b"HTTP/1.1 308 Permanent Redirect\r\nLocation: /loop-v1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .as_slice()
             } else {
                 b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".as_slice()
             };
@@ -202,6 +208,31 @@ pub(super) async fn verify_wire_validation_and_redirect_traps(
     assert_eq!(val_forbidden_json["status"], 200);
     assert_eq!(val_forbidden_json["fallback"], "models");
     assert_eq!(val_forbidden_json["baseStatus"], 403);
+
+    // Regression: nginx 301 (/v1 -> /v1/) ping-ponging with app 308 (/v1/ -> /v1)
+    // must fall back to /models instead of looping into max_redirects -> 400.
+    let loop_payload = json!({
+        "baseUrl": format!("http://wire-ok.example:{ok_port}/loop-v1"),
+        "apiKey": "provider-secret-key"
+    })
+    .to_string();
+    let val_loop = router
+        .clone()
+        .oneshot(authed_request(
+            Method::POST,
+            "/api/providers/validate",
+            cookie,
+            csrf,
+            &loop_payload,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(val_loop.status(), StatusCode::OK);
+    let val_loop_json = response_json(val_loop).await;
+    assert_eq!(val_loop_json["valid"], true);
+    assert_eq!(val_loop_json["status"], 200);
+    assert_eq!(val_loop_json["fallback"], "models");
+    assert_eq!(val_loop_json["baseStatus"], 301);
 
     let trap_payload = json!({
         "baseUrl": format!("http://wire-trap.example:{trap_port}/check")

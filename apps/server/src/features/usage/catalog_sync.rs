@@ -180,6 +180,7 @@ impl PricingSyncCoordinator {
             proxy: None,
             timeout: Some(CATALOG_FETCH_TIMEOUT),
             max_response_bytes: Some(CATALOG_MAX_RESPONSE_BYTES),
+            max_redirects: None,
         };
 
         let mut backfilled_rows = 0usize;

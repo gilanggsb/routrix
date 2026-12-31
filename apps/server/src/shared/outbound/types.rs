@@ -135,6 +135,7 @@ pub struct OutboundRequest {
     pub body: Vec<u8>,
     pub timeout: Option<Duration>,
     pub max_response_bytes: Option<usize>,
+    pub max_redirects: Option<usize>,
     pub proxy: Option<OutboundProxyConfig>,
 }
 
@@ -147,6 +148,7 @@ impl fmt::Debug for OutboundRequest {
             .field("body", &REDACTED)
             .field("timeout", &self.timeout)
             .field("max_response_bytes", &self.max_response_bytes)
+            .field("max_redirects", &self.max_redirects)
             .field("proxy", &self.proxy)
             .finish()
     }
@@ -162,6 +164,7 @@ impl OutboundRequest {
             body,
             timeout: None,
             max_response_bytes: None,
+            max_redirects: None,
             proxy: None,
         }
     }
@@ -175,6 +178,7 @@ impl OutboundRequest {
             body: Vec::new(),
             timeout: None,
             max_response_bytes: None,
+            max_redirects: None,
             proxy: None,
         }
     }
@@ -199,6 +203,11 @@ impl OutboundRequest {
 
     pub fn with_max_response_bytes(mut self, max_bytes: usize) -> Self {
         self.max_response_bytes = Some(max_bytes);
+        self
+    }
+
+    pub fn with_max_redirects(mut self, max_redirects: usize) -> Self {
+        self.max_redirects = Some(max_redirects);
         self
     }
 
