@@ -415,6 +415,7 @@ pub fn production_router_with_client_ip_policy_and_connections(
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);
     }
+    crate::features::monitoring::heap_trim::spawn_idle_trim(&state.live_usage);
     production_router_from_state(state)
 }
 
