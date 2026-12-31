@@ -139,3 +139,99 @@ export function validateAliasDraft(alias: string, target: string): string {
   }
   return '';
 }
+
+export interface KnownModelSources {
+  models: ReadonlyArray<string>;
+  aliases: Record<string, string>;
+  combos: ReadonlyArray<Pick<ComboItem, 'name'>>;
+  customModels: ReadonlyArray<{ rawId: string; scopedId: string }>;
+}
+
+export interface ComboReference {
+  id: string;
+  name: string;
+  matchedModels: string[];
+}
+
+export interface ModelReferences {
+  aliases: AliasEntry[];
+  combos: ComboReference[];
+}
+
+/** Build a case-insensitive set of all currently registered model, alias, combo, and custom IDs. */
+export function buildKnownModelSet(sources: KnownModelSources): Set<string> {
+  const known = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    const clean = value?.trim().toLowerCase() ?? '';
+    if (clean) known.add(clean);
+  };
+  for (const model of sources.models) add(model);
+  for (const alias of Object.keys(sources.aliases)) add(alias);
+  for (const combo of sources.combos) add(combo.name);
+  for (const custom of sources.customModels) {
+    add(custom.rawId);
+    add(custom.scopedId);
+  }
+  return known;
+}
+
+/** Return true only when `knownModels` is populated and does not contain `modelId`. */
+export function isModelMissing(modelId: string, knownModels: ReadonlySet<string>): boolean {
+  const clean = modelId.trim().toLowerCase();
+  if (!clean || knownModels.size === 0) return false;
+  return !knownModels.has(clean);
+}
+
+function comboEntryModelId(entry: unknown): string {
+  if (typeof entry === 'string') return entry.trim();
+  if (entry && typeof entry === 'object' && 'model' in entry) {
+    const value = (entry as { model?: unknown }).model;
+    return typeof value === 'string' ? value.trim() : '';
+  }
+  return '';
+}
+
+/** Find aliases (multi-hop, cycle-safe) and combos that reference any of `targetIds`. */
+export function findModelReferences(
+  targetIds: ReadonlyArray<string>,
+  aliases: Record<string, string>,
+  combos: ReadonlyArray<Pick<ComboItem, 'id' | 'name' | 'models'>>
+): ModelReferences {
+  const affected = new Set(
+    targetIds.map((id) => id.trim().toLowerCase()).filter((id) => id.length > 0)
+  );
+  if (affected.size === 0) return { aliases: [], combos: [] };
+
+  const nonSelfAliases = aliasEntriesFromRecord(aliases);
+  const matchedAliases: AliasEntry[] = [];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const entry of nonSelfAliases) {
+      const aliasKey = entry.alias.toLowerCase();
+      const targetKey = entry.target.toLowerCase();
+      if (affected.has(aliasKey)) continue;
+      if (affected.has(targetKey)) {
+        affected.add(aliasKey);
+        matchedAliases.push(entry);
+        changed = true;
+      }
+    }
+  }
+  matchedAliases.sort((a, b) => a.alias.localeCompare(b.alias));
+
+  const matchedCombos: ComboReference[] = [];
+  for (const combo of combos) {
+    const matchedModels: string[] = [];
+    for (const rawEntry of combo.models) {
+      const modelId = comboEntryModelId(rawEntry);
+      if (modelId && affected.has(modelId.toLowerCase())) {
+        matchedModels.push(modelId);
+      }
+    }
+    if (matchedModels.length > 0) {
+      matchedCombos.push({ id: combo.id, name: combo.name, matchedModels });
+    }
+  }
+  return { aliases: matchedAliases, combos: matchedCombos };
+}

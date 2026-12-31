@@ -57,8 +57,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - combo berisi model lain atau object `{ "model": ... }`: model lain tetap utuh.
 - Verify: `cargo test -p server --offline --locked bulk_delete_aliases` dan `cargo check --workspace --offline --locked` -> lulus.
 
-### [ ] T3. API client, action, state, dan helper deteksi referensi di frontend
+### [x] T3. API client, action, state, dan helper deteksi referensi di frontend
 
+- Loaded: grimoire/references/code-rules.md (earlier), grimoire-plan/references/plan-execute.md (earlier); skills: none
 - Waits on: T2
 - Read first: grimoire/references/code-rules.md
 - Files: `frontend/web/src/lib/routes.ts` (edit), `frontend/web/src/features/providers/services/providers-api.ts` (edit), `frontend/web/src/features/providers/logic/providers.ts` (edit), `frontend/web/src/features/providers/state/providers-state.svelte.ts` (edit), `frontend/web/src/features/models/logic/models-pure.ts` (edit), `frontend/web/src/features/models/state/models-state.svelte.ts` (edit), `frontend/web/tests/providers-actions.test.ts` (edit), `frontend/web/tests/models-actions.test.ts` (edit)

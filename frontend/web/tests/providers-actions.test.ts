@@ -30,6 +30,7 @@ import {
   envViewState,
   saveEnvVarAction,
   deleteNodeAction,
+  deleteProviderModelsAction,
   importProviderModelsAction,
   isConnectionLocked,
   isProviderBusy,
@@ -543,5 +544,72 @@ describe('provider header facts', () => {
     });
     assert.equal(providerLastTest(latest, now).text, 'Passed · 5 m ago');
     assert.equal(latestStoredTest({ node, connections: [connection('c2', 2)] }), undefined);
+  });
+});
+
+describe('bulk delete provider models', () => {
+  it('returns early without fetch when aliases array is empty', async () => {
+    const ui = createActionState();
+    let called = false;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      called = true;
+      return json({});
+    }) as typeof fetch;
+    try {
+      const ok = await deleteProviderModelsAction(ui, 'openai', [], false, done);
+      assert.equal(ok, false);
+      assert.equal(called, false);
+      assert.deepEqual(ui.pending, []);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('posts to bulk-delete under provider:<id>:delete-models and formats cleanup notice', async () => {
+    const ui = createActionState();
+    const seenPending = new Set<string>();
+    const requests: { url: string; method?: string; body?: unknown }[] = [];
+    let refreshed = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === API_ROUTES.auth.csrf) return json({ csrfToken: 'csrf' });
+      if (url === API_ROUTES.auth.session || url === API_ROUTES.auth.refresh) return json({});
+      for (const key of ui.pending) seenPending.add(key);
+      requests.push({ url, method: init?.method, body: JSON.parse(String(init?.body ?? '{}')) });
+      return json({
+        deleted: ['oa/gpt-4o', 'oa/gpt-4.1'],
+        deletedCount: 2,
+        notFound: [],
+        removedAliases: ['short-gpt'],
+        updatedCombos: ['smart']
+      });
+    }) as typeof fetch;
+    try {
+      const ok = await deleteProviderModelsAction(
+        ui,
+        'openai',
+        ['oa/gpt-4o', 'oa/gpt-4.1'],
+        true,
+        async () => {
+          refreshed += 1;
+        }
+      );
+      assert.equal(ok, true);
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual([...seenPending], ['provider:openai:delete-models']);
+    assert.equal(refreshed, 1);
+    assert.deepEqual(requests, [
+      {
+        url: API_ROUTES.modelAliasBulkDelete,
+        method: 'POST',
+        body: { aliases: ['oa/gpt-4o', 'oa/gpt-4.1'], cleanupReferences: true }
+      }
+    ]);
+    assert.equal(ui.notice, 'Removed 2 models. Cleaned up 1 alias and 1 combo.');
+    assert.deepEqual(ui.pending, []);
   });
 });

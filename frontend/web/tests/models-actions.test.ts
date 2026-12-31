@@ -7,14 +7,17 @@ import { API_ROUTES } from '../src/lib/routes.ts';
 import {
   BULK_ALIASES_KEY,
   BULK_COMBOS_KEY,
+  buildKnownModelSet,
   deleteAliasAction,
   deleteComboAction,
   deleteSelectedAliasesAction,
   deleteSelectedCombosAction,
+  findModelReferences,
   isAliasListLocked,
   isAliasRowLocked,
   isComboListLocked,
   isComboRowLocked,
+  isModelMissing,
   saveAliasAction,
   saveComboAction,
   updateComboStrategyAction
@@ -149,5 +152,59 @@ describe('models locks', () => {
     assert.equal(isComboRowLocked(ui, 'c1'), false);
     assert.equal(isAliasListLocked(ui), false);
     assert.equal(isComboListLocked(ui), false);
+  });
+});
+
+describe('model reference detection and missing model checks', () => {
+  it('builds known model set from models, aliases, combos, and customModels rawId/scopedId', () => {
+    const known = buildKnownModelSet({
+      models: ['openai/gpt-4o'],
+      aliases: { 'fast-gpt': 'openai/gpt-4o' },
+      combos: [{ name: 'Main-Combo' }],
+      customModels: [{ rawId: 'custom-raw', scopedId: 'acme/custom-raw' }]
+    });
+    assert.equal(isModelMissing('OpenAI/GPT-4O', known), false);
+    assert.equal(isModelMissing('fast-gpt', known), false);
+    assert.equal(isModelMissing('main-combo', known), false);
+    assert.equal(isModelMissing('custom-raw', known), false);
+    assert.equal(isModelMissing('acme/custom-raw', known), false);
+    assert.equal(isModelMissing('openai/deleted-model', known), true);
+    assert.equal(isModelMissing('openai/deleted-model', new Set()), false);
+    assert.equal(isModelMissing('   ', known), false);
+  });
+
+  it('finds multi-hop referencing aliases and combos safely against cycles and ignores self-mappings', () => {
+    const aliases = {
+      'oa/gpt-4.1': 'oa/gpt-4.1',
+      'primary-gpt': 'oa/gpt-4.1',
+      'fast-coder': 'primary-gpt',
+      'cycle-a': 'cycle-b',
+      'cycle-b': 'cycle-a',
+      unrelated: 'oa/keep'
+    };
+    const combos = [
+      {
+        id: 'c1',
+        name: 'mixed',
+        models: ['oa/gpt-4.1', { model: 'fast-coder', weight: 2 }, 'oa/keep']
+      },
+      {
+        id: 'c2',
+        name: 'safe',
+        models: ['oa/keep']
+      }
+    ];
+    const refs = findModelReferences(['oa/gpt-4.1'], aliases, combos);
+    assert.deepEqual(refs.aliases, [
+      { alias: 'fast-coder', target: 'primary-gpt' },
+      { alias: 'primary-gpt', target: 'oa/gpt-4.1' }
+    ]);
+    assert.deepEqual(refs.combos, [
+      {
+        id: 'c1',
+        name: 'mixed',
+        matchedModels: ['oa/gpt-4.1', 'fast-coder']
+      }
+    ]);
   });
 });

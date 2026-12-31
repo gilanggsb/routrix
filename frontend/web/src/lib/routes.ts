@@ -41,6 +41,7 @@ export const API_ROUTES = {
   keyById: (id: string) => `/api/keys/${encodeURIComponent(id)}`,
   models: '/api/models',
   modelAlias: '/api/models/alias',
+  modelAliasBulkDelete: '/api/models/alias/bulk-delete',
   modelAliasByName: (alias: string) => `/api/models/alias/${encodeURIComponent(alias)}`,
   combos: '/api/combos',
   comboById: (id: string) => `/api/combos/${encodeURIComponent(id)}`,

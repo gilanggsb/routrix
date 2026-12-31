@@ -9,6 +9,7 @@ import {
 import {
   deleteProviderConnection,
   deleteProviderModel,
+  deleteProviderModels,
   deleteProviderNode,
   fetchProviderUpstreamModels,
   saveProviderConnection,
@@ -19,6 +20,7 @@ import {
   validateOutboundTarget,
   validateProviderConnection,
   validateProviderNode,
+  type BulkDeleteModelsResult,
   type ProviderConnectionPayload,
   type ProviderNodePayload
 } from '../services/providers-api.ts';
@@ -487,6 +489,39 @@ export function deleteProviderModelAction(
     successNotice: `Removed model "${aliasKey}".`,
     onSuccess
   });
+}
+
+function formatBulkDeleteNotice(data: BulkDeleteModelsResult): string {
+  const base = `Removed ${data.deletedCount} model${data.deletedCount === 1 ? '' : 's'}.`;
+  const cleaned: string[] = [];
+  if (data.removedAliases.length > 0) {
+    cleaned.push(`${data.removedAliases.length} alias${data.removedAliases.length === 1 ? '' : 'es'}`);
+  }
+  if (data.updatedCombos.length > 0) {
+    cleaned.push(`${data.updatedCombos.length} combo${data.updatedCombos.length === 1 ? '' : 's'}`);
+  }
+  return cleaned.length > 0 ? `${base} Cleaned up ${cleaned.join(' and ')}.` : base;
+}
+
+/** Permanently delete multiple provider model aliases in one request and refresh model state. */
+export async function deleteProviderModelsAction(
+  ui: ActionState,
+  providerId: string,
+  aliases: ReadonlyArray<string>,
+  cleanupReferences: boolean,
+  onSuccess: () => Promise<void>
+): Promise<boolean> {
+  if (aliases.length === 0) return false;
+  const res = await runApiAction(
+    ui,
+    providerActionKey(providerId, 'delete-models'),
+    () => deleteProviderModels(aliases, cleanupReferences),
+    {
+      successNotice: (data) => formatBulkDeleteNotice(data),
+      onSuccess
+    }
+  );
+  return res.ok;
 }
 
 /** An upstream model the provider does not have yet. */
