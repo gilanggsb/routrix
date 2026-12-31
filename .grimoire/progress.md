@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-31 09:26 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
 **Plan:** `.grimoire/plans/20261231-01-provider-models-bulk-delete.md`
-**Next:** T2 tambah transaksi DB `delete_aliases_bulk` + endpoint `POST /api/models/alias/bulk-delete`
+**Next:** T3 tambah API client, action, state, dan helper deteksi referensi di frontend
 
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 

@@ -30,6 +30,7 @@ mod gateway_tool_call_tests;
 mod gateway_vision_tests;
 mod import_9router_e2e_tests;
 mod keys_privacy_policy_tests;
+mod model_bulk_delete_tests;
 mod model_meta_tests;
 mod monitoring_settings_tests;
 mod monitoring_stream_tests;

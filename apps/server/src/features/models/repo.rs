@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 use sqlx::Row;
 
@@ -5,6 +7,16 @@ use crate::shared::db_core::{
     ComboInput, ComboRecord, Database, DbError, ProviderConnectionRecord, ProviderNodeRecord,
     helpers::req_str,
 };
+
+pub const MAX_BULK_DELETE_ALIASES: usize = 500;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkDeleteAliasesResult {
+    pub deleted: Vec<String>,
+    pub not_found: Vec<String>,
+    pub removed_aliases: Vec<String>,
+    pub updated_combos: Vec<String>,
+}
 
 fn combo_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ComboRecord, DbError> {
     let raw_models: String = row.get("models");
@@ -68,6 +80,52 @@ impl Database {
             self.delete_model_meta(alias).await?;
         }
         Ok(deleted)
+    }
+
+    pub async fn delete_aliases_bulk(
+        &self,
+        aliases: &[String],
+        cleanup_references: bool,
+        updated_at: &str,
+    ) -> Result<BulkDeleteAliasesResult, DbError> {
+        let unique = dedup_bulk_aliases(aliases)?;
+        let mut tx = self.pool.begin().await?;
+        let mut deleted = Vec::new();
+        let mut not_found = Vec::new();
+
+        for alias in unique {
+            let affected = sqlx::query("DELETE FROM kv WHERE scope = 'model_aliases' AND key = ?")
+                .bind(&alias)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            if affected > 0 {
+                sqlx::query("DELETE FROM kv WHERE scope = 'model_meta' AND key = ?")
+                    .bind(&alias)
+                    .execute(&mut *tx)
+                    .await?;
+                deleted.push(alias);
+            } else {
+                not_found.push(alias);
+            }
+        }
+
+        let (removed_aliases, updated_combos) = if cleanup_references && !deleted.is_empty() {
+            let (removed, all_removed) = cleanup_referencing_aliases(&mut tx, &deleted).await?;
+            let combos = cleanup_referencing_combos(&mut tx, &all_removed, updated_at).await?;
+            (removed, combos)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        tx.commit().await?;
+        self.enforce_sidecar_modes()?;
+        Ok(BulkDeleteAliasesResult {
+            deleted,
+            not_found,
+            removed_aliases,
+            updated_combos,
+        })
     }
 
     pub async fn list_available_model_ids(&self) -> Result<Vec<String>, DbError> {
@@ -232,6 +290,115 @@ impl Database {
         }
         Ok(out)
     }
+}
+
+fn dedup_bulk_aliases(aliases: &[String]) -> Result<Vec<String>, DbError> {
+    if aliases.is_empty() || aliases.len() > MAX_BULK_DELETE_ALIASES {
+        return Err(DbError::InvalidInput);
+    }
+    let mut seen = HashSet::with_capacity(aliases.len());
+    let mut out = Vec::with_capacity(aliases.len());
+    for alias in aliases {
+        if alias.trim().is_empty() {
+            return Err(DbError::InvalidInput);
+        }
+        if seen.insert(alias.clone()) {
+            out.push(alias.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Removes remaining aliases that point to deleted aliases, following chains safely against cycles.
+async fn cleanup_referencing_aliases(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    deleted: &[String],
+) -> Result<(Vec<String>, HashSet<String>), DbError> {
+    let rows =
+        sqlx::query("SELECT key, value FROM kv WHERE scope = 'model_aliases' ORDER BY key")
+            .fetch_all(&mut **tx)
+            .await?;
+    let remaining: Vec<(String, String)> = rows
+        .into_iter()
+        .map(|row| (row.get("key"), row.get("value")))
+        .collect();
+    let mut all_removed: HashSet<String> = deleted.iter().cloned().collect();
+    let mut removed = Vec::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (key, value) in &remaining {
+            if all_removed.contains(key) {
+                continue;
+            }
+            if all_removed.contains(value.trim()) {
+                all_removed.insert(key.clone());
+                removed.push(key.clone());
+                changed = true;
+            }
+        }
+    }
+    for alias in &removed {
+        sqlx::query("DELETE FROM kv WHERE scope = 'model_aliases' AND key = ?")
+            .bind(alias)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM kv WHERE scope = 'model_meta' AND key = ?")
+            .bind(alias)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok((removed, all_removed))
+}
+
+fn combo_entry_matches_removed(entry: &Value, all_removed: &HashSet<String>) -> bool {
+    match entry {
+        Value::String(s) => all_removed.contains(s.trim()),
+        Value::Object(map) => map
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|m| all_removed.contains(m.trim())),
+        _ => false,
+    }
+}
+
+/// Drops removed model/alias entries from combos while keeping every combo row intact.
+async fn cleanup_referencing_combos(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    all_removed: &HashSet<String>,
+    updated_at: &str,
+) -> Result<Vec<String>, DbError> {
+    let rows = sqlx::query("SELECT id, name, models FROM combos ORDER BY createdAt, id")
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut updated = Vec::new();
+    for row in rows {
+        let id: String = row.get("id");
+        let name: String = row.get("name");
+        let raw_models: String = row.get("models");
+        let parsed: Value =
+            serde_json::from_str(&raw_models).map_err(|_| DbError::UnsupportedVersion)?;
+        let Some(arr) = parsed.as_array() else {
+            return Err(DbError::UnsupportedVersion);
+        };
+        let kept: Vec<Value> = arr
+            .iter()
+            .filter(|entry| !combo_entry_matches_removed(entry, all_removed))
+            .cloned()
+            .collect();
+        if kept.len() == arr.len() {
+            continue;
+        }
+        let encoded = serde_json::to_string(&kept).map_err(|_| DbError::InvalidInput)?;
+        sqlx::query("UPDATE combos SET models = ?, updatedAt = ? WHERE id = ?")
+            .bind(encoded)
+            .bind(updated_at)
+            .bind(&id)
+            .execute(&mut **tx)
+            .await?;
+        updated.push(name);
+    }
+    Ok(updated)
 }
 
 fn non_empty_str(value: Option<&Value>) -> Option<&str> {

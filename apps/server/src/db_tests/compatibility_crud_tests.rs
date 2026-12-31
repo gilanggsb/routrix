@@ -275,3 +275,170 @@ async fn provider_node_secrets_are_sealed_legacy_rows_resealed_and_rotated() {
     db.close().await;
     let _ = fs::remove_dir_all(&root);
 }
+
+async fn open_test_db(label: &str) -> (std::path::PathBuf, Database) {
+    let root = unique_dir(label);
+    let db = Database::open(&root).await.unwrap();
+    let keys = InMemoryKeyProvider::single(1, [9u8; 32]).unwrap();
+    db.migrate(&keys).await.unwrap();
+    (root, db)
+}
+
+#[tokio::test]
+async fn bulk_delete_aliases_is_atomic_and_cleans_meta() {
+    let (root, db) = open_test_db("bulk-del-meta").await;
+    for alias in ["openai/a", "openai/b", "openai/c"] {
+        db.set_alias(alias, alias).await.unwrap();
+    }
+    db.set_model_capabilities("openai/a", &["chat"]).await.unwrap();
+    db.set_model_capabilities("openai/b", &["chat", "vision"])
+        .await
+        .unwrap();
+    db.set_model_capabilities("unrelated/model", &["chat"])
+        .await
+        .unwrap();
+
+    let result = db
+        .delete_aliases_bulk(
+            &[
+                "openai/a".to_owned(),
+                "openai/b".to_owned(),
+                "openai/a".to_owned(),
+                "openai/missing".to_owned(),
+            ],
+            false,
+            "2026-12-31T02:00:00Z",
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.deleted, vec!["openai/a", "openai/b"]);
+    assert_eq!(result.not_found, vec!["openai/missing"]);
+    assert!(result.removed_aliases.is_empty());
+    assert!(result.updated_combos.is_empty());
+
+    assert_eq!(
+        db.list_aliases().await.unwrap(),
+        vec![("openai/c".to_owned(), "openai/c".to_owned())]
+    );
+    let meta_keys: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM kv WHERE scope = 'model_meta' ORDER BY key")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(meta_keys, vec!["unrelated/model"]);
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn bulk_delete_aliases_cleanup_references_handles_chains_and_combos() {
+    let (root, db) = open_test_db("bulk-del-refs").await;
+    db.set_alias("openrouter/openai/gpt-4.1", "openrouter/openai/gpt-4.1")
+        .await
+        .unwrap();
+    db.set_alias("primary-gpt", "openrouter/openai/gpt-4.1")
+        .await
+        .unwrap();
+    db.set_alias("fast-coder", "primary-gpt").await.unwrap();
+    db.set_alias("keep-me", "other/model").await.unwrap();
+    // Circular chain must terminate safely without deleting unrelated aliases.
+    db.set_alias("cycle-a", "cycle-b").await.unwrap();
+    db.set_alias("cycle-b", "cycle-a").await.unwrap();
+    db.set_model_capabilities("primary-gpt", &["chat"])
+        .await
+        .unwrap();
+
+    db.upsert_combo(&ComboInput {
+        id: "combo-mixed".to_owned(),
+        name: "mixed".to_owned(),
+        kind: "fallback".to_owned(),
+        models: json!([
+            "openrouter/openai/gpt-4.1",
+            { "model": "fast-coder", "weight": 2 },
+            "other/model"
+        ]),
+        created_at: "2026-12-30T00:00:00Z".to_owned(),
+        updated_at: "2026-12-30T00:00:00Z".to_owned(),
+    })
+    .await
+    .unwrap();
+    db.upsert_combo(&ComboInput {
+        id: "combo-empty".to_owned(),
+        name: "only-removed".to_owned(),
+        kind: "fallback".to_owned(),
+        models: json!(["primary-gpt"]),
+        created_at: "2026-12-30T00:00:00Z".to_owned(),
+        updated_at: "2026-12-30T00:00:00Z".to_owned(),
+    })
+    .await
+    .unwrap();
+
+    let result = db
+        .delete_aliases_bulk(
+            &["openrouter/openai/gpt-4.1".to_owned()],
+            true,
+            "2026-12-31T02:00:00Z",
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.deleted, vec!["openrouter/openai/gpt-4.1"]);
+    assert_eq!(result.removed_aliases, vec!["primary-gpt", "fast-coder"]);
+    assert_eq!(result.updated_combos, vec!["only-removed", "mixed"]);
+
+    let remaining_aliases: Vec<String> = db
+        .list_aliases()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(remaining_aliases, vec!["cycle-a", "cycle-b", "keep-me"]);
+
+    let mixed = db.get_combo("combo-mixed").await.unwrap().unwrap();
+    assert_eq!(mixed.models, json!(["other/model"]));
+    assert_eq!(mixed.updated_at, "2026-12-31T02:00:00Z");
+
+    let emptied = db.get_combo("combo-empty").await.unwrap().unwrap();
+    assert_eq!(emptied.models, json!([]));
+
+    let meta_keys: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM kv WHERE scope = 'model_meta' ORDER BY key")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert!(meta_keys.is_empty());
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn bulk_delete_aliases_rejects_invalid_input() {
+    let (root, db) = open_test_db("bulk-del-invalid").await;
+    db.set_alias("openai/keep", "openai/keep").await.unwrap();
+
+    assert!(
+        db.delete_aliases_bulk(&[], false, "2026-12-31T02:00:00Z")
+            .await
+            .is_err()
+    );
+    assert!(
+        db.delete_aliases_bulk(&["   ".to_owned()], false, "2026-12-31T02:00:00Z")
+            .await
+            .is_err()
+    );
+    let too_many: Vec<String> = (0..501).map(|i| format!("m/{i}")).collect();
+    assert!(
+        db.delete_aliases_bulk(&too_many, false, "2026-12-31T02:00:00Z")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        db.list_aliases().await.unwrap(),
+        vec![("openai/keep".to_owned(), "openai/keep".to_owned())]
+    );
+
+    db.close().await;
+    let _ = fs::remove_dir_all(&root);
+}

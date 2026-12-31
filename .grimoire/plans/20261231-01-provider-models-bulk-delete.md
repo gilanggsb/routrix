@@ -42,8 +42,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - model tanpa meta entry: fallback di frontend memakai `"Others"`.
 - Verify: `cargo test -p server --offline --locked families_group_by_base_name model_meta_and_provider_prefix` dan `npm --prefix frontend/web run test:unit` -> lulus.
 
-### [ ] T2. Tambah transaksi DB `delete_aliases_bulk` + endpoint `POST /api/models/alias/bulk-delete`
+### [x] T2. Tambah transaksi DB `delete_aliases_bulk` + endpoint `POST /api/models/alias/bulk-delete`
 
+- Loaded: grimoire/references/code-rules.md (earlier), grimoire-plan/references/plan-execute.md (earlier); skills: none
 - Waits on: none
 - Read first: grimoire/references/code-rules.md
 - Files: `apps/server/src/features/models/repo.rs` (edit), `apps/server/src/routes.rs` (edit), `apps/server/src/api.rs` (edit), `apps/server/src/features/models/handlers.rs` (edit), `apps/server/src/features/models/mod.rs` (edit), `apps/server/src/db_tests/compatibility_crud_tests.rs` (edit), `apps/server/src/api_tests/model_bulk_delete_tests.rs` (new), `apps/server/src/api_tests/mod.rs` (edit)

@@ -15,6 +15,7 @@ pub const DASHBOARD_CHAT_COMPLETIONS: &str = "/api/dashboard/chat/completions";
 
 pub const MODELS: &str = "/api/models";
 pub const MODELS_ALIAS: &str = "/api/models/alias";
+pub const MODELS_ALIAS_BULK_DELETE: &str = "/api/models/alias/bulk-delete";
 pub const MODELS_ALIAS_BY_NAME: &str = "/api/models/alias/{alias}";
 
 pub const SETTINGS: &str = "/api/settings";
