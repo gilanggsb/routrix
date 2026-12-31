@@ -3,6 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Bulk delete model, cleanup referensi, warning, & family group
+
+**Started:** 2026-12-31 09:26 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Plan:** `.grimoire/plans/20261231-01-provider-models-bulk-delete.md`
+**Next:** T2 tambah transaksi DB `delete_aliases_bulk` + endpoint `POST /api/models/alias/bulk-delete`
+
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 
 **Started:** 2026-12-30 15:00 (WIB) | **Completed:** 2026-12-30 15:21 (WIB) | **Branch:** `feat/settings-general-defaults`

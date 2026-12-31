@@ -887,6 +887,22 @@ export interface ModelFilter {
   capabilities: ReadonlyArray<string>;
 }
 
+const MODEL_FAMILY_ORDER: ReadonlyArray<string> = [
+  'Claude',
+  'GPT',
+  'Gemini',
+  'DeepSeek',
+  'GLM',
+  'Kimi',
+  'Others'
+];
+
+function modelFamilyRank(family: string): number {
+  if (family === 'Others') return MODEL_FAMILY_ORDER.length;
+  const index = MODEL_FAMILY_ORDER.indexOf(family);
+  return index >= 0 ? index : MODEL_FAMILY_ORDER.length - 1;
+}
+
 export function filterModelRows(
   rows: ReadonlyArray<ProviderModelRow>,
   meta: ModelMetaMap,
@@ -895,30 +911,26 @@ export function filterModelRows(
   const needle = filter.query.trim().toLowerCase();
   return rows.filter((row) => {
     const item = meta[row.fullModel];
-    if (filter.family && (item?.family ?? 'Other') !== filter.family) return false;
+    if (filter.family && (item?.family ?? 'Others') !== filter.family) return false;
     const owned: string[] = modelCapabilities(item?.capabilities).map((cap) => cap.id);
     if (!filter.capabilities.every((cap) => owned.includes(cap))) return false;
     return !needle || row.fullModel.toLowerCase().includes(needle);
   });
 }
 
-/** Families of the rows with their sizes, by name, "Other" last. */
+/** Families of the rows with their sizes in fixed display order, "Others" last. */
 export function modelFamilies(
   rows: ReadonlyArray<ProviderModelRow>,
   meta: ModelMetaMap
 ): Array<{ family: string; count: number }> {
   const counts = new Map<string, number>();
   for (const row of rows) {
-    const family = meta[row.fullModel]?.family ?? 'Other';
+    const family = meta[row.fullModel]?.family ?? 'Others';
     counts.set(family, (counts.get(family) ?? 0) + 1);
   }
   return [...counts]
     .map(([family, count]) => ({ family, count }))
-    .sort(
-      (a, b) =>
-        Number(a.family === 'Other') - Number(b.family === 'Other') ||
-        a.family.localeCompare(b.family)
-    );
+    .sort((a, b) => modelFamilyRank(a.family) - modelFamilyRank(b.family) || a.family.localeCompare(b.family));
 }
 
 export function lastTestStatus(

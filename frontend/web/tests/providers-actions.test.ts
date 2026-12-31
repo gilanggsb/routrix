@@ -16,6 +16,7 @@ import {
   latestStoredTest,
   storedConnectionTests,
   modelCapabilities,
+  modelFamilies,
   runModelTests,
   connectionDraftFromModel,
   deleteConnectionAction,
@@ -435,8 +436,42 @@ describe('models panel', () => {
   it('needs every picked capability', () => {
     assert.deepEqual(ids({ capabilities: ['vision'] }), ['gpt-4o', 'o3']);
     assert.deepEqual(ids({ capabilities: ['vision', 'reasoning'] }), ['o3']);
-    assert.deepEqual(ids({ capabilities: ['chat'], family: 'Other' }), ['plain']);
+    assert.deepEqual(ids({ capabilities: ['chat'], family: 'Others' }), ['plain']);
     assert.deepEqual(ids({ query: 'GPT' }), ['gpt-4o']);
+  });
+
+  it('orders families as Claude, GPT, Gemini, DeepSeek, GLM, Kimi, Others', () => {
+    const sample = [
+      row('llama-3.3'),
+      row('kimi-k2'),
+      row('glm-4.5'),
+      row('deepseek-r1'),
+      row('gemini-2.5-pro'),
+      row('gpt-5'),
+      row('claude-sonnet-4'),
+      row('no-meta')
+    ];
+    const sampleMeta = {
+      'oa/llama-3.3': meta('Others', ['chat']),
+      'oa/kimi-k2': meta('Kimi', ['chat']),
+      'oa/glm-4.5': meta('GLM', ['chat']),
+      'oa/deepseek-r1': meta('DeepSeek', ['chat']),
+      'oa/gemini-2.5-pro': meta('Gemini', ['chat']),
+      'oa/gpt-5': meta('GPT', ['chat']),
+      'oa/claude-sonnet-4': meta('Claude', ['chat'])
+    };
+    assert.deepEqual(
+      modelFamilies(sample, sampleMeta).map((item) => [item.family, item.count]),
+      [
+        ['Claude', 1],
+        ['GPT', 1],
+        ['Gemini', 1],
+        ['DeepSeek', 1],
+        ['GLM', 1],
+        ['Kimi', 1],
+        ['Others', 2]
+      ]
+    );
   });
 
   it('shows unknown capabilities as chat only', () => {

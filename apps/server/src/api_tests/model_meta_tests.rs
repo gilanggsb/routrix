@@ -103,8 +103,15 @@ async fn model_meta_and_provider_prefix() {
     assert_eq!(status, StatusCode::OK);
     let meta = models().await["modelMeta"]["openai/gpt-4o"].clone();
     assert_eq!(meta["capabilities"], json!(["chat", "audio"]));
-    assert_eq!(meta["family"], "GPT-4o");
+    assert_eq!(meta["family"], "GPT");
     assert_eq!(meta["lastTest"], Value::Null);
+
+    // A stale cached family value stored in SQLite is recomputed on read.
+    sqlx::query("UPDATE kv SET value = json_set(value, '$.family', 'GPT-4o') WHERE scope = 'model_meta' AND key = 'openai/gpt-4o'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(models().await["modelMeta"]["openai/gpt-4o"]["family"], "GPT");
 
     // An ordinary chat is not a model test.
     assert_eq!(test_model("openai/gpt-4o", false).await, StatusCode::OK);
