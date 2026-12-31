@@ -3,6 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Auto-prefix singkat untuk Provider Node & Add Connection
+
+**Started:** 2026-12-31 10:35 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Plan:** `.grimoire/plans/20261231-02-auto-provider-prefix.md`
+**Next:** T2 helper auto-prefix frontend & dukungan payload `prefix` di layanan/state provider
+
 ## Done: Bulk delete model, cleanup referensi, warning, & family group
 
 **Started:** 2026-12-31 09:26 (WIB) | **Completed:** 2026-12-31 10:05 (WIB) | **Branch:** `feat/provider-models-bulk-delete`

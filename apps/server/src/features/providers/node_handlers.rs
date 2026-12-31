@@ -20,7 +20,7 @@ use crate::shared::{
 use super::{
     credential_destination::{lock_destination, node_change_moves_secret},
     handlers::validate_outbound_data_urls,
-    prefix::{data_prefix, prefix_conflict, rename_conflict},
+    prefix::{data_prefix, is_valid_prefix, prefix_conflict, rename_conflict},
     test_results::TestSubject,
 };
 
@@ -93,6 +93,11 @@ async fn upsert_provider_node_request(
     let node_type = req_json_str(object, "type")?.to_owned();
     let name = req_json_str(object, "name")?.to_owned();
     let data = extract_provider_node_data(object)?;
+    if let Some(explicit) = data_prefix(&data)
+        && !is_valid_prefix(explicit)
+    {
+        return Err(ApiError::InvalidInput);
+    }
 
     let base_url = data
         .get("baseUrl")
@@ -106,7 +111,7 @@ async fn upsert_provider_node_request(
     validate_outbound_data_urls(&state.outbound, &data).await?;
 
     let (_, now) = format_epoch_utc(state.clock.now());
-    let input = ProviderNodeInput {
+    let mut input = ProviderNodeInput {
         id: id.clone(),
         node_type,
         name,
@@ -118,8 +123,16 @@ async fn upsert_provider_node_request(
         write_moves_secret(db, &input.id, Some(&input))
     })
     .await?;
-    // Only a changed prefix is checked, so older duplicates can still be edited.
+    let current = db.get_provider_node(&id).await.map_err(map_db_error)?;
     let old_prefix = db.effective_prefix(&id).await.map_err(map_db_error)?;
+    if data_prefix(&input.data).is_none() {
+        let auto = db
+            .unique_auto_prefix(&id, &input.name, "node")
+            .await
+            .map_err(map_db_error)?;
+        input.data["prefix"] = Value::String(auto);
+    }
+    // Only a changed prefix is checked, so older duplicates can still be edited.
     let new_prefix = data_prefix(&input.data);
     let changed = new_prefix.filter(|prefix| !prefix.eq_ignore_ascii_case(&old_prefix));
     if let Some(prefix) = changed
@@ -128,18 +141,13 @@ async fn upsert_provider_node_request(
         return Ok(Err(prefix_conflict()));
     }
     // Saved models move only when this update changes the node's own prefix.
-    let current = db.get_provider_node(&id).await.map_err(map_db_error)?;
     let url_changed = path_id.is_none()
         || current
             .as_ref()
             .is_none_or(|current| current.data["baseUrl"] != input.data["baseUrl"]);
-    let prefix_changed = match current {
-        Some(current) => {
-            let lower = |data: &Value| data_prefix(data).map(str::to_ascii_lowercase);
-            path_id.is_some() && lower(&current.data) != lower(&input.data)
-        }
-        None => false,
-    };
+    let prefix_changed = current.is_some()
+        && path_id.is_some()
+        && !old_prefix.eq_ignore_ascii_case(new_prefix.unwrap_or(&id));
     let old = [old_prefix.as_str(), id.as_str()];
     let rename = prefix_changed.then(|| (&old[..], new_prefix.unwrap_or(&id)));
     if !db

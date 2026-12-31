@@ -471,3 +471,186 @@ async fn model_test_outcome_survives_a_failed_save() {
     db.close().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn provider_node_auto_assigns_unique_short_prefix_when_omitted() {
+    let (root, db, router, cookie, csrf) = setup("api-auto-node-prefix", 0x7a, vec![9]).await;
+    let call = async |method: Method, uri: &str, body: Value| {
+        send(&router, &cookie, &csrf, method, uri, body, false).await
+    };
+    let make_node = |id: &str, name: &str, prefix: Option<&str>| {
+        let mut data = json!({ "baseUrl": "http://up.example:9/v1" });
+        if let Some(p) = prefix {
+            data["prefix"] = json!(p);
+        }
+        json!({ "id": id, "type": "openai-compatible", "name": name, "data": data })
+    };
+
+    // First node omits prefix -> "weize"
+    let (status, body) = call(
+        Method::POST,
+        "/api/provider-nodes",
+        make_node("openai-compatible-chat-111", "Weize Router", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["node"]["data"]["prefix"], "weize");
+
+    // Second node with distinct word omits prefix -> "weize-prem"
+    let (status, body) = call(
+        Method::POST,
+        "/api/provider-nodes",
+        make_node(
+            "openai-compatible-chat-222",
+            "Weize Router Premium",
+            Some(""),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["node"]["data"]["prefix"], "weize-prem");
+
+    // Third node with colliding name omits prefix -> "weize-2"
+    let (status, body) = call(
+        Method::POST,
+        "/api/provider-nodes",
+        make_node("openai-compatible-chat-333", "Weize Router", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["node"]["data"]["prefix"], "weize-2");
+
+    // Invalid explicit prefix is rejected with 400.
+    let (status, _) = call(
+        Method::POST,
+        "/api/provider-nodes",
+        make_node("openai-compatible-chat-444", "Bad Prefix", Some("a/b")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Legacy node saved directly without prefix gets auto-assigned and renames models on PUT.
+    sqlx::query(
+        "INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt)
+         VALUES ('legacy-uuid-node', 'openai-compatible', 'Acme Proxy Fast', '{\"baseUrl\":\"http://up.example:9/v1\"}', '2026-12-30T00:00:00Z', '2026-12-30T00:00:00Z')",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (status, _) = call(Method::PUT, "/api/models", entry("legacy-uuid-node/gpt-4o")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(
+        Method::PUT,
+        "/api/provider-nodes/legacy-uuid-node",
+        make_node("legacy-uuid-node", "Acme Proxy Fast", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["node"]["data"]["prefix"], "acme-fast");
+    let listed = call(Method::GET, "/api/models", json!({})).await.1;
+    assert_eq!(listed["aliases"]["acme-fast/gpt-4o"], "acme-fast/gpt-4o");
+
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn first_connection_sets_or_auto_assigns_prefix_atomically_and_rejects_conflicts() {
+    let (root, db, router, cookie, csrf) = setup("api-conn-auto-prefix", 0x7b, vec![9]).await;
+    let call = async |method: Method, uri: &str, body: Value| {
+        send(&router, &cookie, &csrf, method, uri, body, false).await
+    };
+    let conn = |id: &str, provider: &str, name: &str, prefix: Option<&str>| {
+        let mut body = json!({
+            "id": id,
+            "provider": provider,
+            "name": name,
+            "data": { "baseUrl": "http://up.example:9/v1", "apiKey": "sk-test" }
+        });
+        if let Some(p) = prefix {
+            body["prefix"] = json!(p);
+        }
+        body
+    };
+
+    // Invalid prefix rejects 400 and writes 0 connections.
+    let (status, _) = call(
+        Method::POST,
+        "/api/providers",
+        conn("c-bad", "openai", "Bad", Some("a/b")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        db.list_provider_connections_redacted()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Conflicting prefix rejects 409 and writes 0 connections.
+    let (status, _) = call(
+        Method::POST,
+        "/api/providers",
+        conn("c-conflict", "openai", "Conflict", Some("claude")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        db.list_provider_connections_redacted()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // First connection on built-in provider saves custom prefix atomically.
+    let (status, _) = call(
+        Method::POST,
+        "/api/providers",
+        conn("c-oa-1", "openai", "Primary", Some("oa")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let listed = call(Method::GET, "/api/models", json!({})).await.1;
+    assert_eq!(listed["providerPrefixes"]["openai"], "oa");
+
+    // Second connection attempting to change prefix returns 409 without adding connection or changing prefix.
+    let (status, _) = call(
+        Method::POST,
+        "/api/providers",
+        conn("c-oa-2", "openai", "Secondary", Some("oa-next")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        db.list_provider_connections_redacted().await.unwrap().len(),
+        1
+    );
+    let listed = call(Method::GET, "/api/models", json!({})).await.1;
+    assert_eq!(listed["providerPrefixes"]["openai"], "oa");
+
+    // Legacy custom node with no prefix gets auto-assigned on first connection when prefix omitted.
+    sqlx::query(
+        "INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt)
+         VALUES ('legacy-node-1', 'openai-compatible', 'Weize Router Pro', '{\"baseUrl\":\"http://up.example:9/v1\"}', '2026-12-30T00:00:00Z', '2026-12-30T00:00:00Z')",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (status, _) = call(
+        Method::POST,
+        "/api/providers",
+        conn("c-leg-1", "legacy-node-1", "Main", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let saved_node = db
+        .get_provider_node("legacy-node-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved_node.data["prefix"], "weize-pro");
+
+    db.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
