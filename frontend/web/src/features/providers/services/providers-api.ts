@@ -15,6 +15,7 @@ export interface ProviderConnectionPayload {
   name: string;
   priority: number;
   isActive: boolean;
+  prefix?: string;
   data: Record<string, unknown>;
 }
 

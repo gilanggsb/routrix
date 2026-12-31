@@ -22,7 +22,11 @@ import {
   deleteConnectionAction,
   deleteEnvVarAction,
   headerRowError,
+  hasExplicitPrefix,
   isSensitiveHeaderName,
+  isValidProviderPrefix,
+  suggestAutoPrefixBase,
+  suggestUniqueAutoPrefix,
   testConnectionDraftAction,
   envInUseMessage,
   envVarNameError,
@@ -611,5 +615,48 @@ describe('bulk delete provider models', () => {
     ]);
     assert.equal(ui.notice, 'Removed 2 models. Cleaned up 1 alias and 1 combo.');
     assert.deepEqual(ui.pending, []);
+  });
+});
+
+describe('provider auto-prefix helpers', () => {
+  it('matches backend short auto-prefix rules for generic words, distinct words, and fallbacks', () => {
+    for (const [name, expected] of [
+      ['Weize Router', 'weize'],
+      ['Weize Router Premium', 'weize-prem'],
+      ['Weize Router Pro', 'weize-pro'],
+      ['Acme Proxy Fast', 'acme-fast'],
+      ['DeepSeek Cloud', 'deepseek'],
+      ['AI Proxy', 'ai-prox'],
+      ['---', 'node'],
+      ['SuperLongProviderName API', 'superlongpro']
+    ] as const) {
+      assert.equal(suggestAutoPrefixBase(name, 'node'), expected, name);
+    }
+  });
+
+  it('deduplicates case-insensitively and enforces 64-char limit', () => {
+    assert.equal(suggestUniqueAutoPrefix('Weize Router', ['WEIZE', 'weize-2']), 'weize-3');
+    assert.equal(suggestUniqueAutoPrefix('Weize Router Premium', ['weize']), 'weize-prem');
+    const longTaken = 'a'.repeat(64);
+    const deduped = suggestUniqueAutoPrefix(longTaken, [longTaken]);
+    assert.ok(deduped.length <= 64);
+    assert.equal(isValidProviderPrefix(deduped), true);
+  });
+
+  it('validates prefix syntax and detects explicit card prefixes', () => {
+    assert.equal(isValidProviderPrefix('weize-prem'), true);
+    assert.equal(isValidProviderPrefix('a/b'), false);
+    assert.equal(isValidProviderPrefix('-bad'), false);
+    assert.equal(isValidProviderPrefix(''), false);
+    assert.equal(isValidProviderPrefix('a'.repeat(65)), false);
+    assert.equal(hasExplicitPrefix({ prefix: 'weize' }), true);
+    assert.equal(hasExplicitPrefix({ prefix: '   ' }), false);
+  });
+
+  it('includes prefix in connection payload only when enabled and non-empty', () => {
+    const draft = { ...connectionDraftFromModel(null), name: 'Primary', prefix: ' oa ' };
+    assert.equal(buildConnectionPayload(draft, 'sk-1').prefix, 'oa');
+    assert.equal('prefix' in buildConnectionPayload(draft, 'sk-1', { includePrefix: false }), false);
+    assert.equal('prefix' in buildConnectionPayload({ ...draft, prefix: '  ' }, 'sk-1'), false);
   });
 });

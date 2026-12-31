@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-31 10:35 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
 **Plan:** `.grimoire/plans/20261231-02-auto-provider-prefix.md`
-**Next:** T2 helper auto-prefix frontend & dukungan payload `prefix` di layanan/state provider
+**Next:** T3 UI auto-prefix di ProviderNodeForm & editable first-connection prefix di ProviderConnectionForm + E2E
 
 ## Done: Bulk delete model, cleanup referensi, warning, & family group
 

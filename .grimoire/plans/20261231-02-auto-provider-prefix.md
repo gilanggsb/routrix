@@ -45,8 +45,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - Legacy node (tanpa `data.prefix`) saat `PUT /api/provider-nodes/{id}` tanpa prefix atau `POST /api/providers` koneksi pertama → auto-assign prefix rapi & rename model lama (test: API test).
 - Verify: `cargo test -p server --offline --locked auto_prefix provider_node_auto_assigns first_connection_sets_or_auto_assigns` dan `cargo test -p server --offline --locked model_meta` -> lulus.
 
-### [ ] T2. Helper auto-prefix frontend & dukungan payload `prefix` di layanan/state provider
+### [x] T2. Helper auto-prefix frontend & dukungan payload `prefix` di layanan/state provider
 
+- Loaded: grimoire/references/code-rules.md (earlier), grimoire-plan/references/plan-execute.md (earlier); skills: none
 - Waits on: none
 - Read first: grimoire/references/code-rules.md
 - Files: `frontend/web/src/features/providers/logic/providers-pure.ts` (edit), `frontend/web/src/features/providers/services/providers-api.ts` (edit), `frontend/web/src/features/providers/logic/providers.ts` (edit), `frontend/web/tests/providers-actions.test.ts` (edit)
