@@ -95,7 +95,7 @@
   cursor: not-allowed;
 }
 
-.stream-refresh-btn :global(.spin-icon) {
+.stream-refresh-btn .spin-icon {
   animation: stream-refresh-spin 0.8s linear infinite;
 }
 
@@ -109,7 +109,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stream-refresh-btn :global(.spin-icon) {
+  .stream-refresh-btn .spin-icon {
     animation: none;
   }
 }
