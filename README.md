@@ -29,6 +29,9 @@ manage upstream providers, API keys, routing and usage from a single dashboard.
   [API key limits and quotas](docs/api-keys.md).
 - **Usage tracking:** stats, history, breakdowns, request details and a live request
   stream, plus a live console log.
+- **Probe Model:** verify the actual model behind a provider, gateway model/combo,
+  or custom endpoint using local Dubias scoring without sending API keys to third
+  parties. See [Probe Model](docs/probe-model.md).
 - **Dashboard:** chat, providers, API keys, combos and aliases, proxy pools, usage,
   live monitoring, console log and settings (SvelteKit).
 - **Secure by default:** listens on loopback only, cookie sessions with CSRF and
