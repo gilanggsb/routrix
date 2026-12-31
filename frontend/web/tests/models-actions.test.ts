@@ -2,6 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createActionState } from '../src/features/dashboard/logic/action-runner.ts';
+import {
+  defaultExpandedPickerGroups,
+  toggleExpandedGroup
+} from '../src/features/dashboard/logic/model-picker.ts';
 import type { ComboItem } from '../src/lib/api-client.ts';
 import { API_ROUTES } from '../src/lib/routes.ts';
 import {
@@ -206,5 +210,30 @@ describe('model reference detection and missing model checks', () => {
         matchedModels: ['oa/gpt-4.1', 'fast-coder']
       }
     ]);
+  });
+});
+
+describe('model picker accordion helpers', () => {
+  const groups = ['combos', 'openai', 'claude', 'deepseek', 'other'].map((id) => ({
+    id,
+    label: id,
+    kind: (id === 'combos' ? 'combos' : 'provider') as 'combos' | 'provider',
+    items: [`${id}/m1`]
+  }));
+
+  it('expands only the first 2 groups by default and handles shorter lists', () => {
+    assert.deepEqual(defaultExpandedPickerGroups(groups), ['combos', 'openai']);
+    assert.deepEqual(defaultExpandedPickerGroups(groups.slice(0, 1)), ['combos']);
+    assert.deepEqual(defaultExpandedPickerGroups([]), []);
+    assert.deepEqual(defaultExpandedPickerGroups(groups, 3), ['combos', 'openai', 'claude']);
+  });
+
+  it('toggles group ids immutably', () => {
+    const initial = ['combos', 'openai'];
+    const opened = toggleExpandedGroup(initial, 'claude');
+    assert.deepEqual(opened, ['combos', 'openai', 'claude']);
+    assert.deepEqual(initial, ['combos', 'openai']);
+    const closed = toggleExpandedGroup(opened, 'openai');
+    assert.deepEqual(closed, ['combos', 'claude']);
   });
 });

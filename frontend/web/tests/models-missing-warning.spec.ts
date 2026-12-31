@@ -145,3 +145,117 @@ test('suppresses false missing-model warnings when /api/models fails to load', a
   await expect(brokenComboRow.locator('.combo-missing-badge')).toHaveCount(0);
   await expect(brokenComboRow.locator('.combo-model-chip.is-missing')).toHaveCount(0);
 });
+
+test('model picker modal expands first 2 groups by default, collapses the rest, and auto-expands on search', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/auth/session') {
+      return route.fulfill({ json: { csrfToken: 'test-csrf-token', requireLogin: false } });
+    }
+    if (pathname === '/api/auth/csrf') {
+      return route.fulfill({ json: { csrfToken: 'test-csrf-token' } });
+    }
+    if (pathname === '/api/settings/require-login') {
+      return route.fulfill({ json: { requireLogin: false, isDefaultPassword: false } });
+    }
+    if (pathname === '/api/health') return route.fulfill({ status: 204 });
+    if (pathname === '/api/providers') return route.fulfill({ json: { connections: [] } });
+    if (pathname === '/api/provider-nodes') return route.fulfill({ json: { nodes: [] } });
+    if (pathname === '/api/combos') {
+      return route.fulfill({
+        json: {
+          combos: [{ id: 'c1', name: 'main-combo', kind: 'fallback', models: ['openai/gpt-4o'] }]
+        }
+      });
+    }
+    if (pathname === '/api/models') {
+      return route.fulfill({
+        json: {
+          models: [
+            'openai/gpt-4o',
+            'claude/claude-sonnet-4',
+            'deepseek/deepseek-r1',
+            'groq/llama-3.3'
+          ],
+          aliases: {
+            'openai/gpt-4o': 'openai/gpt-4o',
+            'claude/claude-sonnet-4': 'claude/claude-sonnet-4',
+            'deepseek/deepseek-r1': 'deepseek/deepseek-r1',
+            'groq/llama-3.3': 'groq/llama-3.3'
+          },
+          customModels: []
+        }
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto('/dashboard/models');
+
+  // 1. Add Model to Combo modal.
+  await page.getByRole('button', { name: 'Create Combo' }).first().click();
+  await page.getByRole('button', { name: 'Add Model' }).click();
+  const picker = page.getByRole('dialog', { name: 'Add Model to Combo' });
+  await expect(picker).toBeVisible();
+
+  const headers = picker.locator('.rx-picker-group-header');
+  await expect(headers).toHaveCount(5);
+  // First 2 groups expanded, remaining 3 collapsed.
+  await expect(headers.nth(0)).toHaveAttribute('aria-expanded', 'true');
+  await expect(headers.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  await expect(headers.nth(2)).toHaveAttribute('aria-expanded', 'false');
+  await expect(headers.nth(3)).toHaveAttribute('aria-expanded', 'false');
+  await expect(headers.nth(4)).toHaveAttribute('aria-expanded', 'false');
+
+  // Collapsed group's chips are hidden until toggled open.
+  const deepseekGroup = picker.locator('[data-picker-group="deepseek"]');
+  await expect(deepseekGroup.locator('.rx-picker-chip')).toHaveCount(0);
+  await deepseekGroup.locator('.rx-picker-group-header').click();
+  await expect(deepseekGroup.locator('.rx-picker-group-header')).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  );
+  await expect(deepseekGroup.getByRole('button', { name: 'deepseek/deepseek-r1' })).toBeVisible();
+
+  // Select a model, collapse the group, and verify selected count stays visible on the header.
+  await deepseekGroup.getByRole('button', { name: 'deepseek/deepseek-r1' }).click();
+  await deepseekGroup.locator('.rx-picker-group-header').click();
+  await expect(deepseekGroup.locator('.rx-picker-group-header')).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+  await expect(deepseekGroup.locator('.rx-picker-group-selected')).toContainText('1 selected');
+
+  // Search auto-expands matching collapsed group, and clearing restores collapsed state.
+  const search = picker.getByRole('searchbox', { name: 'Search combos and models' });
+  await search.fill('deepseek-r1');
+  await expect(deepseekGroup.getByRole('button', { name: 'deepseek/deepseek-r1' })).toBeVisible();
+  await search.fill('');
+  await expect(deepseekGroup.locator('.rx-picker-chip')).toHaveCount(0);
+
+  // Mobile 375px: no horizontal overflow.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const hasOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(hasOverflow).toBe(false);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await picker.getByRole('button', { name: 'Close modal' }).click();
+  await page.getByRole('dialog', { name: 'Create Combo' }).getByRole('button', { name: 'Cancel' }).click();
+
+  // 2. Select Target Model modal (Model Alias tab).
+  await page.getByRole('tab', { name: /Model Alias/ }).click();
+  await page.getByRole('button', { name: 'Create Alias' }).first().click();
+  await page.getByRole('button', { name: 'Choose Model' }).click();
+  const targetPicker = page.getByRole('dialog', { name: 'Select Target Model' });
+  await expect(targetPicker).toBeVisible();
+  const targetHeaders = targetPicker.locator('.rx-picker-group-header');
+  await expect(targetHeaders).toHaveCount(5);
+  await expect(targetHeaders.nth(0)).toHaveAttribute('aria-expanded', 'true');
+  await expect(targetHeaders.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  await expect(targetHeaders.nth(2)).toHaveAttribute('aria-expanded', 'false');
+});

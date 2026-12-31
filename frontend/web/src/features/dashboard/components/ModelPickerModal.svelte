@@ -1,10 +1,12 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import { Cpu, Info, Layers, Plus } from '@lucide/svelte';
+  import { ChevronRight, Cpu, Info, Layers, Plus } from '@lucide/svelte';
   import ModalDialog from './ModalDialog.svelte';
   import SearchInput from './SearchInput.svelte';
   import {
+    defaultExpandedPickerGroups,
     filterModelPickerGroups,
+    toggleExpandedGroup,
     type ModelPickerGroup
   } from '../logic/model-picker';
 
@@ -16,6 +18,7 @@
     loadingCatalog: boolean;
     busy?: boolean;
     singleSelect?: boolean;
+    initialExpandedGroups?: number;
     customPatternPlaceholder?: string;
     ontoggleEntry: (entry: string) => void;
     onselectBatch: (entries: string[]) => void;
@@ -31,6 +34,7 @@
     loadingCatalog,
     busy = false,
     singleSelect = false,
+    initialExpandedGroups = 2,
     customPatternPlaceholder = 'Add custom model or pattern (e.g. openai/gpt-4o)',
     ontoggleEntry,
     onselectBatch,
@@ -40,20 +44,37 @@
 
   let searchQuery = $state('');
   let customPattern = $state('');
+  let expandedIds = $state<string[]>([]);
+  let initializedForOpen = false;
 
   $effect(() => {
-    if (open) {
+    if (!open) {
       searchQuery = '';
       customPattern = '';
+      expandedIds = [];
+      initializedForOpen = false;
+    }
+  });
+
+  $effect(() => {
+    if (open && !loadingCatalog && !initializedForOpen) {
+      expandedIds = defaultExpandedPickerGroups(groups, initialExpandedGroups);
+      initializedForOpen = true;
     }
   });
 
   let selectedLowerSet = $derived(new Set(selectedEntries.map((e) => e.toLowerCase())));
+  let isSearching = $derived(searchQuery.trim().length > 0);
+  let expandedSet = $derived(new Set(expandedIds));
   let filtered = $derived(filterModelPickerGroups(groups, searchQuery));
   let allVisibleSelected = $derived(
     filtered.visibleItems.length > 0 &&
       filtered.visibleItems.every((item) => selectedLowerSet.has(item.toLowerCase()))
   );
+
+  function handleToggleGroup(groupId: string) {
+    expandedIds = toggleExpandedGroup(expandedIds, groupId);
+  }
 
   function handleSelectToggleAll() {
     if (filtered.visibleItems.length === 0) return;
@@ -121,32 +142,54 @@
     {:else}
       <div class="rx-picker-groups-scroll">
         {#each filtered.groups as group (group.id)}
-          <div class="rx-picker-group">
-            <div class="rx-picker-group-header">
+          {@const isExpanded = isSearching || expandedSet.has(group.id)}
+          {@const panelId = `rx-picker-panel-${group.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`}
+          {@const selectedCount = group.items.filter((item) =>
+            selectedLowerSet.has(item.toLowerCase())
+          ).length}
+          <div class="rx-picker-group" data-picker-group={group.id}>
+            <Button
+              unstyled
+              type="button"
+              class="rx-picker-group-header"
+              aria-expanded={isExpanded}
+              aria-controls={panelId}
+              onclick={() => handleToggleGroup(group.id)}
+            >
+              <ChevronRight
+                size={15}
+                class={`rx-picker-chevron${isExpanded ? ' expanded' : ''}`}
+                aria-hidden="true"
+              />
               {#if group.kind === 'combos'}
-                <Layers size={15} />
+                <Layers size={15} aria-hidden="true" />
               {:else}
-                <Cpu size={15} />
+                <Cpu size={15} aria-hidden="true" />
               {/if}
-              <span>{group.label}</span>
+              <span class="rx-picker-group-label">{group.label}</span>
               <span class="rx-picker-group-count">({group.items.length})</span>
-            </div>
+              {#if selectedCount > 0}
+                <span class="rx-picker-group-selected">{selectedCount} selected</span>
+              {/if}
+            </Button>
 
-            <div class="rx-picker-chips">
-              {#each group.items as item (item)}
-                {@const isSelected = selectedLowerSet.has(item.toLowerCase())}
-                <Button
-                  unstyled
-                  type="button"
-                  class={`rx-picker-chip${isSelected ? ' selected' : ''}`}
-                  disabled={busy}
-                  aria-pressed={isSelected}
-                  onclick={() => handlePickEntry(item)}
-                >
-                  {item}
-                </Button>
-              {/each}
-            </div>
+            {#if isExpanded}
+              <div id={panelId} class="rx-picker-chips">
+                {#each group.items as item (item)}
+                  {@const isSelected = selectedLowerSet.has(item.toLowerCase())}
+                  <Button
+                    unstyled
+                    type="button"
+                    class={`rx-picker-chip${isSelected ? ' selected' : ''}`}
+                    disabled={busy}
+                    aria-pressed={isSelected}
+                    onclick={() => handlePickEntry(item)}
+                  >
+                    {item}
+                  </Button>
+                {/each}
+              </div>
+            {/if}
           </div>
         {/each}
       </div>
