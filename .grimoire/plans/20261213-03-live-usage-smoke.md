@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: abandoned
 phase: 1 of 1
 -->
 # Plan: Live Authenticated Usage Smoke
@@ -8,6 +8,7 @@ phase: 1 of 1
 **Branch:** feat/usage-phase1-parity
 **Baseline:** `40222e646d9911029cd034465abc95350868f018`
 **Approved:** User explicitly approved a task-owned private temporary synthetic auth configuration under `/private/var/folders/q8/sp5k2qj52mq4kr14cjsjz6h00000gn/T/opencode`; generated runtime material must never be printed, shell-read, logged, or committed. Smoke changes remain uncommitted.
+**Closed (2026-12-31):** Marked `abandoned` during plan-status audit — one-off uncommitted smoke plan no longer actively tracked.
 
 ## Task
 

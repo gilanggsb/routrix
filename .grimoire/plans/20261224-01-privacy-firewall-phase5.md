@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: done
 phase: 1 of 1
 -->
 # Plan: Privacy firewall phase 5: optional NER (names, addresses), loose placeholder matching, noisy-rule shortcut
@@ -36,7 +36,7 @@ _Run or resume: read `references/plan-execute.md`._
 - NER sees prompt text in memory only; findings store ids, categories, ranges, never values (same as today).
 - Loose matching only restores ids already in the map, so a model cannot inject other values.
 **Created:** 2026-12-24 (WIB)
-**Updated:** 2026-12-24 (WIB), T1–T10 done, upgrade design added
+**Updated:** 2026-12-31 (WIB) — status synced to `done` (T1–T10 complete); NER portions were later removed by `20261230-01-remove-ner.md` (PR #54, `9c2d430`)
 
 ## Upgrade design (decided 2026-12-24)
 
