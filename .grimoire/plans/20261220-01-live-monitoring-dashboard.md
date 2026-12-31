@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Live Monitoring Dashboard (Overview, Live Inspector, System Health)
@@ -17,7 +17,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Secret/prompt leakage into SSE frames or browser memory: collector stores only allowlisted metadata, byte counts, integer token estimates, and SHA-256 fingerprints; tests assert zero prompt/key substrings in serialized snapshots: covered by T1, T2, T3.
 - Unbounded memory or SSE DoS from high request volume: fixed-size ring buffers (active + recent requests, concurrency buckets, loop fingerprints) + 25s `: ping` keepalive + broadcast lag recovery: covered by T1, T3.
 **Created:** 2026-12-20 09:26 (+07:00)
-**Updated:** 2026-12-20 09:26 (+07:00)
+**Updated:** 2026-12-31 WIB (audited against development: merged via PR #28 `08a49b1`, refined in PR #45 `af03447`)
 
 ## Tasks
 
@@ -59,7 +59,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Route table uniqueness test (`centralized_route_tables_have_unique_leading_slash_paths`): passes with new HTML route.
 - Verify: `cargo test --workspace --offline --locked` -> all Rust tests including `monitoring_stream_tests` pass.
 
-### [ ] T4. Design tokens, routes, nav entry, and pure frontend monitoring state/helpers
+### [x] T4. Design tokens, routes, nav entry, and pure frontend monitoring state/helpers
 
 - Waits on: T3
 - Files: `DESIGN.md` (edit), `frontend/web/src/lib/routes.ts` (edit), `frontend/web/src/features/dashboard/logic/shell.ts` (edit), `frontend/web/src/features/dashboard/components/DashboardShell.svelte` (edit), `frontend/web/src/features/live-monitoring/logic/types.ts` (new), `frontend/web/src/features/live-monitoring/logic/monitoring-pure.ts` (new), `frontend/web/src/features/live-monitoring/services/monitoring-stream.ts` (new), `frontend/web/src/features/live-monitoring/state/monitoring.svelte.ts` (new), `frontend/web/tests/live-monitoring.test.ts` (new), `frontend/web/package.json` (edit `test:unit`)
@@ -72,7 +72,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Reduced motion (`prefers-reduced-motion: reduce`): defaults live updates to paused cleanly.
 - Verify: `npm --prefix frontend/web run test:unit && npm --prefix frontend/web run check` -> all unit tests pass, 0 errors/warnings.
 
-### [ ] T5. SvelteKit `/dashboard/live-monitoring` UI matching approved mockup
+### [x] T5. SvelteKit `/dashboard/live-monitoring` UI matching approved mockup
 
 - Waits on: T4
 - Files: `frontend/web/src/routes/dashboard/live-monitoring/+page.svelte` (new), `frontend/web/src/features/live-monitoring/ui/LiveMonitoringPage.svelte` (new), `frontend/web/src/features/live-monitoring/ui/LiveMonitoringPage.css` (new), `frontend/web/src/features/live-monitoring/ui/ActiveStreamsChart.svelte` (new), `frontend/web/src/features/live-monitoring/ui/LiveInspectorPanel.svelte` (new), `frontend/web/src/features/live-monitoring/ui/SystemHealthPanel.svelte` (new), `frontend/web/src/features/live-monitoring/ui/CardInfoButton.svelte` (new)
@@ -88,7 +88,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Mobile `375px` viewport: inputs use `16px` font, zero horizontal overflow across all 3 tabs and pinned chart drawer.
 - Verify: `npm --prefix frontend/web run check && npm --prefix frontend/web run build` -> 0 errors/warnings and `dashboard/live-monitoring.html` prerendered with valid CSP hashes.
 
-### [ ] T6. Playwright E2E tests, visual check (`375px` & `1440px`), and docs update
+### [x] T6. Playwright E2E tests, visual check (`375px` & `1440px`), and docs update
 
 - Waits on: T2, T5
 - Files: `frontend/web/tests/live-monitoring.spec.ts` (new), `README.md` (edit, mention `/dashboard/live-monitoring` route if routes list exists)

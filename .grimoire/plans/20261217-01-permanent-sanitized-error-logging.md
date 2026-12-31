@@ -1,5 +1,5 @@
 <!-- plan
-status: approved
+status: done
 phase: 1 of 1
 -->
 # Plan: Permanent Sanitized HTTP Error Logging
@@ -15,11 +15,11 @@ _Run or resume: read `references/plan-execute.md`._
 **Out of scope:** Caching, SQLite concurrency changes, retry policy, response contract changes, database migrations, new dependencies, Docker deployment changes, server-side log filters, and claiming a root-cause fix before reproduction evidence.
 **Security:** Log injection and secret leakage: T1/T2/T3 redaction and bounded-field tests. Request-ID spoofing: T1 server-generated ID test. Key name injection (newline/ANSI/long name): T3 sanitization test. Key secret/hash exposure: T3 assertion test. Sensitive stream/error data: T2 tests.
 **Created:** 2026-12-17 09:42 WIB
-**Updated:** 2026-12-17 10:30 WIB
+**Updated:** 2026-12-31 WIB (audited against development: T1–T7 merged; T4 UI replaced by `console-log-redesign.md`)
 
 ## Tasks
 
-### [ ] T1. Add server-generated request correlation and safe HTTP 5xx logging
+### [x] T1. Add server-generated request correlation and safe HTTP 5xx logging
 
 - CODER: agy
 - Waits on: none
@@ -33,7 +33,7 @@ _Run or resume: read `references/plan-execute.md`._
   - concurrent requests: no collision (test: concurrent_requests_do_not_cross_associate)
 - Verify: `cargo test -p server request_id` and `cargo test -p server server_error_logs` -> pass; `cargo fmt --check` -> clean.
 
-### [ ] T2. Add safe context for usage handlers and SSE snapshot failures
+### [x] T2. Add safe context for usage handlers and SSE snapshot failures
 
 - CODER: native
 - Waits on: T1
@@ -47,7 +47,7 @@ _Run or resume: read `references/plan-execute.md`._
   - repeated identical failures in a stream: log at most one entry per operation+category per stream per 30 s (test: repeated failure dedupe)
 - Verify: `cargo test -p server usage` -> pass; `cargo test -p server shared::http::sse` -> pass; `cargo fmt --check` -> clean.
 
-### [ ] T3. Add calling API key name to log entries
+### [x] T3. Add calling API key name to log entries
 
 - CODER: native
 - Waits on: T1
@@ -60,7 +60,7 @@ _Run or resume: read `references/plan-execute.md`._
   - dashboard chat without apiKeyId: `None` (test: no_key_entry_has_no_name)
 - Verify: `cargo test -p server console_log` and `cargo test -p server gateway` -> pass; `cargo fmt --check` -> clean.
 
-### [ ] T4. Console-log page: show new fields and add API key filter
+### [x] T4. Console-log page: show new fields and add API key filter
 
 - CODER: agy
 - Waits on: T2, T3
@@ -72,8 +72,9 @@ _Run or resume: read `references/plan-execute.md`._
   - key name with HTML-like text: rendered as text, not HTML (test: escape check)
   - mobile layout: filter fits the T12 mobile toolbar (manual check)
 - Verify: `npm --prefix frontend/web run check` -> pass; `npm --prefix frontend/web run test:unit` -> pass.
+- Audit note (2026-12-31): Filtering logic (`api_key_name`, `API_KEY_FILTER_NONE`, `collectApiKeyNames`, `parseLogEntry`) is in `frontend/web/src/features/console-log/logic/console-log.ts`. The original `LogDetailModal.svelte` and toolbar dropdown UI were later replaced in `console-log-redesign.md` (`status: done`) by `QueryBar.svelte` (chip filters) and `RequestSheet.svelte` (`Copy JSON` and `Filter this key`, no separate copy request ID button).
 
-### [ ] T5. Full verification and operator documentation
+### [x] T5. Full verification and operator documentation
 
 - CODER: agy
 - Waits on: T4
@@ -85,7 +86,7 @@ _Run or resume: read `references/plan-execute.md`._
   - Docker stdout unavailable: in-memory log still works (test: existing console log tests)
 - Verify: `cargo test --workspace --offline --locked` -> pass; `cargo fmt --check` -> pass; `npm --prefix frontend/web run check` -> pass; `npm --prefix frontend/web run test:unit` -> pass.
 
-### [ ] T6. Make operation and category real LogEntry fields
+### [x] T6. Make operation and category real LogEntry fields
 
 - CODER: native
 - Waits on: T5
@@ -97,7 +98,7 @@ _Run or resume: read `references/plan-execute.md`._
   - label longer than 64: cut (test: bounded label)
 - Verify: `cargo test -p server --lib -- console_log usage observability` -> pass; `cargo fmt --check`; `npm --prefix frontend/web run check` and `run test:unit` -> pass.
 
-### [ ] T7. Details tab: 10 rows per page for Sanitized Request Details and Recent Usage History
+### [x] T7. Details tab: 10 rows per page for Sanitized Request Details and Recent Usage History
 
 - CODER: agy
 - Waits on: T6
