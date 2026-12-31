@@ -49,6 +49,14 @@ pub const PROXY_POOL_TEST: &str = "/api/proxy-pools/{id}/test";
 pub const PRICING: &str = "/api/pricing";
 pub const PRICING_SYNC: &str = "/api/pricing/sync";
 
+pub const PROBE_CUSTOM_MODELS: &str = "/api/probe/custom/models";
+pub const PROBE_RUNS: &str = "/api/probe/runs";
+pub const PROBE_RUN_BY_ID: &str = "/api/probe/runs/{id}";
+pub const PROBE_HISTORY: &str = "/api/probe/history";
+pub const PROBE_REFERENCE: &str = "/api/probe/reference";
+pub const PROBE_REFERENCE_REFRESH: &str = "/api/probe/reference/refresh";
+pub const PROBE_LIBRARY: &str = "/api/probe/library";
+
 pub const USAGE: &str = "/api/usage";
 pub const USAGE_STATS: &str = "/api/usage/stats";
 pub const USAGE_STREAM: &str = "/api/usage/stream";
@@ -109,6 +117,7 @@ pub const DASHBOARD_HTML_ROUTES: &[(&str, &str)] = &[
     ("/dashboard/login", "dashboard/login.html"),
     ("/dashboard/fixture", "dashboard/fixture.html"),
     ("/dashboard/providers", "dashboard/providers.html"),
+    ("/dashboard/probe", "dashboard/probe.html"),
     ("/dashboard/keys", "dashboard/keys.html"),
     ("/dashboard/models", "dashboard/models.html"),
     ("/dashboard/proxy-pools", "dashboard/proxy-pools.html"),
