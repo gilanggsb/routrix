@@ -11,11 +11,19 @@ use super::{
 };
 
 #[derive(Deserialize)]
+struct BankModel {
+    id: String,
+    display_name: String,
+    family: String,
+    family_name: String,
+}
+
+#[derive(Deserialize)]
 struct BankFile {
     #[serde(default)]
     built_at: String,
     #[serde(default)]
-    models: Vec<LibraryModel>,
+    models: Vec<BankModel>,
 }
 
 pub struct DubiasReference {
@@ -64,7 +72,16 @@ impl DubiasReference {
             detector,
             version,
             built_at: bank.built_at,
-            library: bank.models,
+            library: bank
+                .models
+                .into_iter()
+                .map(|m| LibraryModel {
+                    id: m.id,
+                    display_name: m.display_name,
+                    family: m.family,
+                    family_name: m.family_name,
+                })
+                .collect(),
         })
     }
 
