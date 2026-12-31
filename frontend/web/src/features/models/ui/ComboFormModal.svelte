@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, GripVertical, Layers, Plus, X } from '@lucide/svelte';
+  import { AlertTriangle, ArrowDown, ArrowUp, GripVertical, Layers, Plus, X } from '@lucide/svelte';
   import type { ComboItem } from '../../../lib/api-client';
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
@@ -9,6 +9,7 @@
   import { generateUniqueEntityId } from '../../providers/logic/providers-pure';
   import {
     comboModelStrings,
+    isModelMissing,
     moveComboModel,
     validateComboName
   } from '../logic/models-pure';
@@ -17,13 +18,21 @@
   interface Props {
     open: boolean;
     editing: ComboItem | null;
+    knownModels?: ReadonlySet<string>;
     /** This form's own save runs. Locks the form and the dialog close. */
     saving: boolean;
     onsubmitCombo: (payload: ComboPayload) => Promise<boolean>;
     onclose: () => void;
   }
 
-  let { open, editing, saving, onsubmitCombo, onclose }: Props = $props();
+  let {
+    open,
+    editing,
+    knownModels = new Set<string>(),
+    saving,
+    onsubmitCombo,
+    onclose
+  }: Props = $props();
 
   let comboId = $state('');
   let name = $state('');
@@ -170,9 +179,11 @@
       {:else}
         <div class="combo-draft-list">
           {#each models as model, index (model + '-' + index)}
+            {@const missing = isModelMissing(model, knownModels)}
             <div
               class="combo-draft-row"
               class:is-dragging={dragIndex === index}
+              class:is-missing={missing}
               draggable="true"
               ondragstart={() => handleDragStart(index)}
               ondragover={handleDragOver}
@@ -184,7 +195,15 @@
                 <GripVertical size={15} />
               </span>
               <span class="combo-draft-index">{index + 1}</span>
-              <code class="rx-mono combo-draft-model">{model}</code>
+              <div class="combo-draft-model-wrap">
+                <code class="rx-mono combo-draft-model" title={model}>{model}</code>
+                {#if missing}
+                  <span class="inline-missing-warn" role="note">
+                    <AlertTriangle size={12} aria-hidden="true" />
+                    <span>Not in registered models</span>
+                  </span>
+                {/if}
+              </div>
               <div class="combo-draft-controls">
                 <Button
                   iconOnly

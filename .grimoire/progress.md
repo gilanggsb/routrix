@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2026-12-31 09:26 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
 **Plan:** `.grimoire/plans/20261231-01-provider-models-bulk-delete.md`
-**Next:** T5 tambah warning kecil di Combo & Alias (row + modal detail) saat model sudah dihapus
+**Next:** Final verification (cargo fmt, clippy/tests, frontend check/unit/build/e2e) dan review audit
 
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 

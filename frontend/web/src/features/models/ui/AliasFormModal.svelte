@@ -1,22 +1,30 @@
 <script lang="ts">
-  import { Search } from '@lucide/svelte';
+  import { AlertTriangle, Search } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import ModelPickerModal from '../../dashboard/components/ModelPickerModal.svelte';
   import { buildModelPickerCatalog, type ModelPickerGroup } from '../../dashboard/logic/model-picker';
   import { fetchModelPickerCatalog } from '../../dashboard/services/model-picker-api';
-  import { validateAliasDraft, type AliasEntry } from '../logic/models-pure';
+  import { isModelMissing, validateAliasDraft, type AliasEntry } from '../logic/models-pure';
 
   interface Props {
     open: boolean;
     editing: AliasEntry | null;
+    knownModels?: ReadonlySet<string>;
     /** This form's own save runs. Locks the form and the dialog close. */
     saving: boolean;
     onsubmitAlias: (editingAlias: string | null, alias: string, target: string) => Promise<boolean>;
     onclose: () => void;
   }
 
-  let { open, editing, saving, onsubmitAlias, onclose }: Props = $props();
+  let {
+    open,
+    editing,
+    knownModels = new Set<string>(),
+    saving,
+    onsubmitAlias,
+    onclose
+  }: Props = $props();
 
   let aliasName = $state('');
   let targetModel = $state('');
@@ -34,6 +42,7 @@
   });
 
   let validationError = $derived(touched ? validateAliasDraft(aliasName, targetModel) : '');
+  let targetMissing = $derived(isModelMissing(targetModel, knownModels));
   let canSubmit = $derived(!validateAliasDraft(aliasName, targetModel) && !saving);
 
   async function openTargetPicker() {
@@ -96,6 +105,11 @@
       </div>
       {#if validationError}
         <span class="combo-field-error">{validationError}</span>
+      {:else if targetMissing}
+        <span class="inline-missing-warn" role="note">
+          <AlertTriangle size={13} aria-hidden="true" />
+          <span>Not in registered models</span>
+        </span>
       {:else}
         <span class="rx-field-hint">Pick a combo or provider model, or enter a target ID manually.</span>
       {/if}

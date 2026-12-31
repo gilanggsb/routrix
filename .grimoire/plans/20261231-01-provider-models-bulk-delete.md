@@ -98,8 +98,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - setelah UI asli selesai & terverifikasi, hapus `.grimoire/mockups/provider-bulk-delete.html` (dan folder `.grimoire/mockups/` bila kosong).
 - Verify: `npm --prefix frontend/web run check`, `npm --prefix frontend/web run test:unit`, dan Playwright `providers-env-headers.spec.ts` -> lulus.
 
-### [ ] T5. Warning kecil di Combo & Alias (row + modal detail) saat model sudah dihapus
+### [x] T5. Warning kecil di Combo & Alias (row + modal detail) saat model sudah dihapus
 
+- Loaded: grimoire/references/code-rules.md (earlier), grimoire-plan/references/plan-execute.md (earlier); skills: grimoire-ui
 - Waits on: T3
 - Read first: grimoire/references/code-rules.md, grimoire-ui/SKILL.md
 - Files: `DESIGN.md` (edit ringkas), `frontend/web/src/features/models/ui/ModelsPage.svelte` (edit), `frontend/web/src/features/models/ui/CombosTab.svelte` (edit), `frontend/web/src/features/models/ui/ComboRow.svelte` (edit), `frontend/web/src/features/models/ui/ComboFormModal.svelte` (edit), `frontend/web/src/features/models/ui/AliasesTab.svelte` (edit), `frontend/web/src/features/models/ui/AliasRow.svelte` (edit), `frontend/web/src/features/models/ui/AliasFormModal.svelte` (edit), `frontend/web/src/features/models/ui/ModelsPage.css` (edit), `frontend/web/tests/models-missing-warning.spec.ts` (new)

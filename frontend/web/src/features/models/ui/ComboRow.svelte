@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { Layers, Pencil, Trash2 } from '@lucide/svelte';
+  import { AlertTriangle, Layers, Pencil, Trash2 } from '@lucide/svelte';
   import type { ComboItem } from '../../../lib/api-client';
   import Button from '../../dashboard/components/Button.svelte';
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
-  import { comboModelStrings } from '../logic/models-pure';
+  import { comboModelStrings, isModelMissing } from '../logic/models-pure';
 
   interface Props {
     combo: ComboItem;
+    knownModels?: ReadonlySet<string>;
     selected?: boolean;
     busy?: boolean;
     /** This row's own delete (or save) runs. Shows a spinner on Delete. */
@@ -20,6 +21,7 @@
 
   let {
     combo,
+    knownModels = new Set<string>(),
     selected = false,
     busy = false,
     deleting = false,
@@ -31,6 +33,7 @@
   }: Props = $props();
 
   let models = $derived(comboModelStrings(combo));
+  let missingCount = $derived(models.filter((modelName) => isModelMissing(modelName, knownModels)).length);
   let visibleModels = $derived(models.slice(0, 3));
   let extraCount = $derived(Math.max(0, models.length - 3));
 </script>
@@ -48,13 +51,33 @@
       <Layers size={18} />
     </span>
     <div class="combo-row-meta">
-      <strong>{combo.name}</strong>
+      <div class="combo-row-title">
+        <strong>{combo.name}</strong>
+        {#if missingCount > 0}
+          <span
+            class="rx-badge combo-missing-badge"
+            role="note"
+            title="Some models in this combo are no longer registered"
+          >
+            <AlertTriangle size={12} aria-hidden="true" />
+            <span>{missingCount} missing</span>
+          </span>
+        {/if}
+      </div>
       <div class="combo-row-models">
         {#if models.length === 0}
           <span class="rx-muted">No models configured</span>
         {:else}
           {#each visibleModels as modelName}
-            <code class="combo-model-chip">{modelName}</code>
+            {@const missing = isModelMissing(modelName, knownModels)}
+            <code
+              class="combo-model-chip"
+              class:is-missing={missing}
+              title={missing ? 'Not in registered models' : modelName}
+            >
+              {#if missing}<AlertTriangle size={12} aria-hidden="true" />{/if}
+              <span>{modelName}</span>
+            </code>
           {/each}
           {#if extraCount > 0}
             <span class="rx-muted">+{extraCount} more</span>

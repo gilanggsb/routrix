@@ -107,6 +107,7 @@
   {#if activeTab === 'combos'}
     <CombosTab
       combos={modelsState.combos}
+      knownModels={modelsState.knownModels}
       highlightedId={highlightTarget.startsWith('combo-') ? highlightTarget.slice(6) : null}
       loading={modelsState.loading}
       ui={modelsState.ui}
@@ -119,6 +120,7 @@
   {:else}
     <AliasesTab
       entries={modelsState.allAliasEntries}
+      knownModels={modelsState.knownModels}
       highlightedAlias={highlightTarget.startsWith('alias-') ? highlightTarget.slice(6) : null}
       loading={modelsState.loading}
       ui={modelsState.ui}
@@ -132,6 +134,7 @@
   <ComboFormModal
     open={modelsState.showComboModal}
     editing={modelsState.editingCombo}
+    knownModels={modelsState.knownModels}
     saving={modelsState.comboSaving}
     onsubmitCombo={modelsState.saveCombo}
     onclose={modelsState.closeComboModal}
@@ -140,6 +143,7 @@
   <AliasFormModal
     open={modelsState.showAliasModal}
     editing={modelsState.editingAlias}
+    knownModels={modelsState.knownModels}
     saving={modelsState.aliasSaving}
     onsubmitAlias={modelsState.saveAlias}
     onclose={modelsState.closeAliasModal}
