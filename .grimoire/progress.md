@@ -31,13 +31,6 @@ prune-to: summary
 **Summary:** Revamped `/dashboard/settings` into a 3-tab Precision Rows layout (`General`, `Data & Sync`, `Security & System`) with zero bento boxes, uniform `14rem` right-aligned controls, padded `<select>` chevrons, `UpdateCard` in `Security & System`, `Advanced JSON` in a side drawer, unified `ModalDialog` confirmations for `Off`/`Clear`/`Import`/`Restart`, unsaved draft preservation, and skeleton loading; added shared `SuccessToast` (auto-dismiss 4.5s + `X`) across all dashboard pages and updated `DESIGN.md`.
 **Evidence:** `npm run check` (0 errors, 0 warnings), `npm run test:unit` (423 passed), `npm run build` (exit 0), `success-toast.spec.ts` (1 passed), `settings-revamp-ui.spec.ts` (2 passed at 375px & 1440px).
 
-## In progress: Check for updates dan Update now
-
-**Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`
-**Plan:** `.grimoire/plans/20261229-03-in-app-update.md`
-**Next:** T6 uji nyata (update dan rollback di deployment kedua), setelah merge dan dua release bertanda tangan
-**Evidence (2026-12-30):** `make test-rust` exit 0, `make test-unit` 431 passed, `make test-e2e` exit 0 di port 20327, `scripts/tests/*.sh` lulus di macOS. Belum terbukti: systemd, helper di Linux, signing di CI.
-
 ## Done: CI PR lebih cepat
 
 **Completed:** 2026-12-29 (WIB) | **Started:** 2026-12-29 20:45 WIB | **Branch:** `ci/faster-pr-checks`
@@ -171,7 +164,24 @@ Not measured yet: PR wall time on GitHub. Measure 3 PR runs after the merge to `
 **Summary:** Fixed regression from `1da5a66` where `tokio::time::timeout(4s, &mut server)` wrapped the entire server lifetime, `shutdown_deadline` started at boot, and monitoring SSE streams were not cancelled on shutdown. Now `main.rs` starts the 5s drain timeout and 6s persistence-shutdown deadline only after `shutdown_signal()` fires, and signals `MonitoringTracker::signal_shutdown()` (`watch::Receiver<bool>`) to close `sse_coalesced_response` immediately. Rebuilt `target/debug/server` for `make dev`.
 **Evidence:** Red-first `production_launcher_stays_alive_past_drain_timeout_and_accepts_login` failed with `Connection refused` after 5.2s; intermediate run exposed `sigint`/`sigterm` >5s without SSE cancel; final `cargo fmt --check`, `cargo build -p server`, `monitoring_restart` (11/11), default workspace (406/406), and `e2e-fixture` workspace (407/407) all passed.
 
-Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md (done)
+Latest plan: .grimoire/plans/20261231-03-console-log-diagnostics.md (active)
+
+## Active: Console Log pagination and Playground diagnostics
+
+**Started:** 2026-12-31  (WIB)
+**Goal:** Preserve Console Log investigation context and enable bounded, read-only Playground diagnostics.
+**Plan:** .grimoire/plans/20261231-03-console-log-diagnostics.md
+**Next:** T2. Paginate Console Log and reuse its details drawer
+
+## Parked: Check for updates dan Update now
+
+**Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`
+**Plan:** `.grimoire/plans/20261229-03-in-app-update.md`
+**Next:** T6 uji nyata (update dan rollback di deployment kedua), setelah merge dan dua release bertanda tangan
+**Status:** Parked by user approval on 2026-12-31; remains in progress, not done or abandoned.
+**Evidence (2026-12-30):** `make test-rust` exit 0, `make test-unit` 431 passed, `make test-e2e` exit 0 di port 20327, `scripts/tests/*.sh` lulus di macOS. Belum terbukti: systemd, helper di Linux, signing di CI.
+
+## Done: Live Monitoring Dashboard
 
 ## Done: Live Monitoring Dashboard — Persistence & Cleanup (Phase 1)
 
