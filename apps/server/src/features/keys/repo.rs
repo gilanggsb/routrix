@@ -205,6 +205,18 @@ impl Database {
             .await
     }
 
+    pub async fn list_probe_api_keys(&self) -> Result<Vec<(String, String)>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, createdAt FROM apiKeys WHERE id LIKE 'probe-%' AND name LIKE 'Probe Model %'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get::<String, _>("id"), r.get::<String, _>("createdAt")))
+            .collect())
+    }
+
     pub async fn upsert_api_key(
         &self,
         _key_provider: &dyn ExternalKeyProvider,
