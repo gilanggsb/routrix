@@ -3,6 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Planned: Probe Model
+
+**Started:** 2026-12-31 14:30 (WIB) | **Branch:** `feat/probe-model`
+**Plan:** `.grimoire/plans/20261231-01-probe-model.md`
+**Next:** T1 setelah Gilang menyetujui plan dan mekanisme testing
+
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 
 **Started:** 2026-12-30 15:00 (WIB) | **Completed:** 2026-12-30 15:21 (WIB) | **Branch:** `feat/settings-general-defaults`
