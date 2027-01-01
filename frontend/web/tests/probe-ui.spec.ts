@@ -353,3 +353,48 @@ for (const width of [1440, 375]) {
     expect(overflow).toBe(false);
   });
 }
+
+test('probe result shows no percentage for a round without a probability', async ({ page }) => {
+  await mockProbeApis(page);
+  await page.route('**/api/probe/runs/probe-e2e-1', (route) =>
+    route.fulfill({
+      json: {
+        id: 'probe-e2e-1',
+        status: 'completed',
+        mode: 'provider',
+        target: 'openai/gpt-4o',
+        protocol: 'chat_completions',
+        claim: 'gpt-4o',
+        currentRound: 1,
+        samples: [],
+        rounds: [
+          {
+            round: 1,
+            validSamples: 2,
+            totalSamples: 3,
+            error: null,
+            analysis: {
+              decision: 'partial',
+              prediction: 'gpt-4o',
+              probability: null,
+              results: [{ model: 'gpt-4o', score: 1.0, probability: null }]
+            }
+          }
+        ],
+        verdict: { level: 'inconclusive', confident: false, reason: 'Not enough evidence.' },
+        startedAt: '2026-12-31T00:00:00Z',
+        finishedAt: '2026-12-31T00:00:03Z',
+        error: null
+      }
+    })
+  );
+
+  await page.goto('/dashboard/probe');
+  await page.getByTestId('probe-start-btn').click();
+
+  const result = page.getByTestId('probe-result-card');
+  await expect(result.getByRole('listitem').filter({ hasText: 'gpt-4o' })).toBeVisible();
+  await expect(result.getByText('Not enough valid answers in this round')).toBeVisible();
+  await expect(result.locator('.probe-rank-pct')).toHaveCount(0);
+  await expect(result.locator('.probe-rank-bar')).toHaveCount(0);
+});

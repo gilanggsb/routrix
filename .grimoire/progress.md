@@ -3,6 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Probe run macet di "Checking the model"
+
+**Started:** 2027-01-02 06:25 (WIB) | **Completed:** 2027-01-02 06:50 (WIB) | **Branch:** `fix/probe-stream-stuck`
+**Plan:** `.grimoire/plans/20270102-01-probe-stream-stuck.md`
+**Summary:** Sampel selesai begitu angka cukup, tidak menunggu stream ditutup; round tanpa probability tidak lagi tampil `0%`.
+**Evidence:** `cargo test -p server` (semua lolos, 3 ignored), `npm run check` (0 errors), `npm run test:unit` (436 passed), `npm run build`, probe Playwright (7 passed).
+
 ## Done: Redesign tab Run Probe
 
 **Started:** 2027-01-01 23:40 (WIB) | **Completed:** 2027-01-01 23:59 (WIB) | **Branch:** `feat/probe-run-redesign`

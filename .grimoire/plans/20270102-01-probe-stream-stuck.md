@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ---
 
 # Probe: sampel berhenti begitu angka cukup
@@ -17,7 +17,7 @@ status: in-progress
   - Files: `apps/server/src/features/probe/send.rs`
   - Terima jika: stream yang tidak pernah ditutup tapi sudah berisi N angka selesai sebagai `complete` (jalur gateway dan Other API); sisa frame yang terpotong tidak membuat error; stream dengan angka kurang dari N tetap berjalan seperti sekarang; refusal tetap gagal.
   - Verify: test regresi baru gagal sebelum fix, lolos sesudahnya; `cargo test` fitur probe.
-- [ ] T2 (native) Jangan tampilkan `0%` kalau `probability` null
+- [x] T2 (native) Jangan tampilkan `0%` kalau `probability` null
   - Files: `frontend/web/src/features/probe/ui/ProbeResultView.svelte`, test di `frontend/web/tests/`
   - Terima jika: round tanpa probability tidak menampilkan persentase atau bar, dan menjelaskan bahwa jawaban valid kurang.
   - Verify: test baru, `npm run check`, `npm run test:unit`, Playwright probe.

@@ -83,8 +83,9 @@
     return Boolean(claim && model.toLowerCase() === claim);
   }
 
-  function candPct(probability: number | null): number {
-    if (probability === null || !Number.isFinite(probability)) return 0;
+  // A partial round has no probability: show the ranking only, never a made-up 0%.
+  function candPct(probability: number | null): number | null {
+    if (probability === null || !Number.isFinite(probability)) return null;
     return Math.round(probability * 100);
   }
 </script>
@@ -181,8 +182,14 @@
         {#if roundsWithResults.length > 1}
           <h3 class="probe-round-heading">Round {round.round}</h3>
         {/if}
+        {@const ranked = round.analysis?.results.slice(0, 3) ?? []}
+        {#if ranked.every((c) => candPct(c.probability) === null)}
+          <p class="probe-muted">
+            Not enough valid answers in this round for a percentage. The order is only a rough hint.
+          </p>
+        {/if}
         <ol class="probe-rank-list">
-          {#each round.analysis?.results.slice(0, 3) ?? [] as cand (cand.model)}
+          {#each ranked as cand (cand.model)}
             {@const pct = candPct(cand.probability)}
             <li>
               <div class="probe-rank-name">
@@ -191,10 +198,12 @@
                   <span class="probe-expected-tag">Expected</span>
                 {/if}
               </div>
-              <span class="probe-rank-pct mono">{pct}%</span>
-              <div class="probe-rank-bar">
-                <i style={`width: ${Math.max(pct, 2)}%;`}></i>
-              </div>
+              {#if pct !== null}
+                <span class="probe-rank-pct mono">{pct}%</span>
+                <div class="probe-rank-bar">
+                  <i style={`width: ${Math.max(pct, 2)}%;`}></i>
+                </div>
+              {/if}
             </li>
           {/each}
         </ol>
