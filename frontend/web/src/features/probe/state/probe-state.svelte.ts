@@ -75,6 +75,7 @@ export class ProbeState {
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private lastRequest = $state<StartProbePayload | null>(null);
+  private runGeneration = 0;
   private historyRequestId = 0;
   private historyClearId = 0;
   private destroyed = false;
@@ -113,12 +114,18 @@ export class ProbeState {
     return autoMapClaimPreview(this.activeTargetModel, this.libraryModels);
   });
 
+  private isRunInFlight(run: ProbeRunSnapshot | null): boolean {
+    if (!run) return false;
+    return (
+      run.status === 'preparing' ||
+      run.status === 'running' ||
+      (run.status === 'cancelled' && run.verdict === null)
+    );
+  }
+
   canStart = $derived.by(() => {
     if (!this.featureEnabled || this.starting) return false;
-    if (
-      this.activeRun &&
-      (this.activeRun.status === 'preparing' || this.activeRun.status === 'running')
-    ) {
+    if (this.isRunInFlight(this.activeRun)) {
       return false;
     }
     if (this.mode === 'provider') {
@@ -132,10 +139,7 @@ export class ProbeState {
 
   canRerun = $derived.by(() => {
     if (!this.featureEnabled || this.starting || !this.lastRequest) return false;
-    if (
-      this.activeRun &&
-      (this.activeRun.status === 'preparing' || this.activeRun.status === 'running')
-    ) {
+    if (this.isRunInFlight(this.activeRun)) {
       return false;
     }
     return true;
@@ -146,6 +150,7 @@ export class ProbeState {
     void this.loadInitial();
     return () => {
       this.destroyed = true;
+      this.runGeneration += 1;
       this.stopPolling();
       this.lastRequest = null;
     };
@@ -245,14 +250,16 @@ export class ProbeState {
   }
 
   private async executeProbeRequest(payload: StartProbePayload): Promise<boolean> {
+    const gen = this.runGeneration;
     this.errorMsg = '';
     this.conflictRunId = '';
     this.starting = true;
 
     const res = await startProbeRun(payload);
-    this.starting = false;
+    if (this.destroyed || gen !== this.runGeneration) return false;
 
     if (!res.ok) {
+      this.starting = false;
       if (res.status === 404) {
         this.featureEnabled = false;
         return false;
@@ -268,11 +275,15 @@ export class ProbeState {
     }
 
     this.lastRequest = payload;
-    await this.watchRunInternal(res.data.id);
+    await this.watchRunInternal(res.data.id, gen);
+    if (!this.destroyed && gen === this.runGeneration) {
+      this.starting = false;
+    }
     return true;
   }
 
   resetRun(): void {
+    this.runGeneration += 1;
     this.stopPolling();
     this.activeRun = null;
     this.lastRequest = null;
@@ -283,20 +294,22 @@ export class ProbeState {
   }
 
   async watchRun(id: string): Promise<void> {
+    const gen = ++this.runGeneration;
     this.lastRequest = null;
-    await this.watchRunInternal(id);
+    await this.watchRunInternal(id, gen);
   }
 
-  private async watchRunInternal(id: string): Promise<void> {
+  private async watchRunInternal(id: string, gen: number): Promise<void> {
     this.stopPolling();
     const res = await getProbeRun(id);
+    if (this.destroyed || gen !== this.runGeneration) return;
     if (!res.ok) {
       this.errorMsg = formatApiError(res);
       return;
     }
     this.activeRun = res.data;
-    if (res.data.status === 'preparing' || res.data.status === 'running') {
-      this.schedulePoll(id);
+    if (this.isRunInFlight(res.data)) {
+      this.schedulePoll(id, gen);
     } else if (res.data.status === 'completed') {
       void this.loadLibraryIfNeeded();
     }
@@ -311,15 +324,15 @@ export class ProbeState {
     }
   }
 
-  private schedulePoll(id: string): void {
+  private schedulePoll(id: string, gen: number): void {
     this.pollTimer = setTimeout(async () => {
-      if (this.destroyed) return;
+      if (this.destroyed || gen !== this.runGeneration) return;
       const res = await getProbeRun(id);
-      if (this.destroyed) return;
+      if (this.destroyed || gen !== this.runGeneration) return;
       if (res.ok) {
         this.activeRun = res.data;
-        if (res.data.status === 'preparing' || res.data.status === 'running') {
-          this.schedulePoll(id);
+        if (this.isRunInFlight(res.data)) {
+          this.schedulePoll(id, gen);
         } else if (res.data.status === 'completed') {
           void this.loadLibraryIfNeeded();
         }
@@ -336,13 +349,15 @@ export class ProbeState {
 
   async cancelActiveRun(): Promise<void> {
     if (!this.activeRun) return;
+    const gen = this.runGeneration;
     this.cancelling = true;
     const id = this.activeRun.id;
     const res = await cancelProbeRun(id);
+    if (this.destroyed || gen !== this.runGeneration) return;
     this.cancelling = false;
     if (res.ok) {
       this.stopPolling();
-      await this.watchRunInternal(id);
+      await this.watchRunInternal(id, gen);
     }
   }
 

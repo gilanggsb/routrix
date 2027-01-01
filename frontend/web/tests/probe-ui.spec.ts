@@ -1,7 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function mockProbeApis(page: Page) {
+async function mockProbeApis(
+  page: Page,
+  options?: {
+    onPostRun?: (count: number) => 'ok' | 'conflict';
+  }
+) {
   let runStatus: 'running' | 'completed' = 'running';
+  let postCount = 0;
 
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -95,6 +101,14 @@ async function mockProbeApis(page: Page) {
     }
 
     if (pathname === '/api/probe/runs' && req.method() === 'POST') {
+      postCount += 1;
+      const mode = options?.onPostRun?.(postCount) ?? 'ok';
+      if (mode === 'conflict') {
+        return route.fulfill({
+          status: 409,
+          json: { error: 'Another probe is already running.', activeRunId: 'probe-other-1' }
+        });
+      }
       runStatus = 'running';
       return route.fulfill({ status: 202, json: { id: 'probe-e2e-1' } });
     }
@@ -275,6 +289,63 @@ for (const width of [1440, 375]) {
     await expect(page.locator('#probe-custom-model-select')).toBeEnabled();
     await expect(page.locator('#probe-custom-model-select')).toContainText('gpt-4o');
     await expect(loadBtn).toHaveAttribute('aria-label', 'Reload models');
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    expect(overflow).toBe(false);
+  });
+
+  test(`probe result replaces form, Probe Another restores form, Re-run posts again and handles 409 at ${width}px`, async ({
+    page
+  }) => {
+    let postRequests = 0;
+    await page.setViewportSize({ width, height: 900 });
+    await mockProbeApis(page, {
+      onPostRun: (count) => {
+        postRequests = count;
+        return count === 3 ? 'conflict' : 'ok';
+      }
+    });
+
+    await page.goto('/dashboard/probe');
+    await expect(page.getByTestId('probe-setup-card')).toBeVisible();
+
+    // 1st run: form disappears and Verified result is shown
+    await page.getByTestId('probe-start-btn').click();
+    await expect(page.getByText('Verified')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId('probe-setup-card')).toHaveCount(0);
+    expect(postRequests).toBe(1);
+
+    // Re-run sends a second POST and shows Verified again
+    const rerunCompleted = page.waitForResponse(
+      async (res) =>
+        res.url().includes('/api/probe/runs/probe-e2e-1') &&
+        res.request().method() === 'GET' &&
+        (await res.json().catch(() => null))?.status === 'completed'
+    );
+    await page.getByTestId('probe-rerun-btn').click();
+    await expect.poll(() => postRequests).toBe(2);
+    await rerunCompleted;
+    await expect(page.getByText('Verified')).toBeVisible({ timeout: 5000 });
+
+    // 3rd POST (via Re-run) returns 409: keeps old result and shows banner
+    const conflictPost = page.waitForResponse(
+      (res) =>
+        res.url().endsWith('/api/probe/runs') &&
+        res.request().method() === 'POST' &&
+        res.status() === 409
+    );
+    await page.getByTestId('probe-rerun-btn').click();
+    await conflictPost;
+    await expect(page.getByTestId('probe-rerun-error')).toBeVisible();
+    await expect(page.getByText('Verified')).toBeVisible();
+    expect(postRequests).toBe(3);
+
+    // Probe Another brings the form back
+    await page.getByTestId('probe-another-btn').click();
+    await expect(page.getByTestId('probe-setup-card')).toBeVisible();
+    await expect(page.getByTestId('probe-result-card')).toHaveCount(0);
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1

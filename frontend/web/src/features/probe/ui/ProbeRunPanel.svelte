@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AlertTriangle, ChevronDown, CircleX, Play, RefreshCw, X } from '@lucide/svelte';
+  import { AlertTriangle, CircleX, Play, RefreshCw } from '@lucide/svelte';
   import { APP_ROUTES } from '../../../lib/routes';
   import Button from '../../dashboard/components/Button.svelte';
   import SearchableSelect, {
@@ -7,13 +7,11 @@
   } from '../../dashboard/components/SearchableSelect.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
-    formatConfidence,
-    protocolLabel,
-    verdictLabel,
-    verdictTone,
-    type ProbeProtocol
+    type ProbeProtocol,
+    type SampleProgress
   } from '../logic/probe-pure';
   import type { ProbeState } from '../state/probe-state.svelte';
+  import ProbeResultView from './ProbeResultView.svelte';
 
   interface Props {
     state: ProbeState;
@@ -68,17 +66,56 @@
   );
 
   let libraryOptions = $derived<SearchableSelectOption[]>(
-    probe.libraryModels.map((m) => ({
-      value: m.id,
-      label: m.displayName,
-      meta: m.id
-    }))
+    probe.libraryModels.length > 0
+      ? [
+          { value: '', label: "I don't know" },
+          ...probe.libraryModels.map((m) => ({
+            value: m.id,
+            label: m.displayName,
+            meta: m.id
+          }))
+        ]
+      : []
   );
 
   let isRunning = $derived(
     probe.activeRun !== null &&
-      (probe.activeRun.status === 'preparing' || probe.activeRun.status === 'running')
+      (probe.activeRun.status === 'preparing' ||
+        probe.activeRun.status === 'running' ||
+        (probe.activeRun.status === 'cancelled' && probe.activeRun.verdict === null))
   );
+
+  let showResultView = $derived(
+    probe.activeRun !== null && !isRunning && probe.activeRun.verdict !== null
+  );
+
+  let finishedWithoutVerdict = $derived(
+    probe.activeRun !== null && !isRunning && probe.activeRun.verdict === null
+  );
+
+  let setupErrorMsg = $derived(
+    probe.errorMsg ||
+      (finishedWithoutVerdict
+        ? (probe.activeRun?.error || 'The check finished without a verdict. Please try again.')
+        : '')
+  );
+
+  function sampleStatusText(sample: SampleProgress): string {
+    switch (sample.state) {
+      case 'complete':
+        return 'Answered';
+      case 'streaming':
+        return sample.expectedCount > 0
+          ? `Answering, ${sample.parsedCount} of ${sample.expectedCount} numbers`
+          : 'Answering…';
+      case 'waiting':
+        return 'Waiting';
+      case 'queued':
+        return 'Queued';
+      case 'failed':
+        return sample.error ? `Failed: ${sample.error}` : 'Failed';
+    }
+  }
 
   let noProviders = $derived(
     probe.mode === 'provider' && !probe.loading && probe.providerGroups.length === 0
@@ -135,25 +172,18 @@
     return 'Load the models and pick one first.';
   });
 
-  let validSamplesTotal = $derived(
+  let doneSamplesCount = $derived(
     probe.activeRun
-      ? probe.activeRun.rounds.reduce((acc, r) => acc + r.validSamples, 0)
+      ? probe.activeRun.samples.filter(
+          (s) => s.state === 'complete' || s.state === 'failed'
+        ).length
       : 0
   );
-  let totalSamplesTotal = $derived(
-    probe.activeRun
-      ? probe.activeRun.rounds.reduce((acc, r) => acc + r.totalSamples, 0)
-      : 0
-  );
-  let progressPct = $derived.by(() => {
-    if (!probe.activeRun || probe.activeRun.samples.length === 0) return 8;
-    const done = probe.activeRun.samples.filter(
-      (s) => s.state === 'complete' || s.state === 'failed'
-    ).length;
-    return Math.max(12, Math.round((done / probe.activeRun.samples.length) * 100));
-  });
 </script>
 
+{#if showResultView && probe.activeRun}
+  <ProbeResultView state={probe} run={probe.activeRun} />
+{:else}
 <section class="rx-card probe-setup-card" aria-label="Set up the check" data-testid="probe-setup-card">
   {#if probe.conflictRunId}
     <div class="probe-setup-banner">
@@ -168,9 +198,9 @@
         </Button>
       </div>
     </div>
-  {:else if probe.errorMsg}
+  {:else if setupErrorMsg}
     <div class="probe-setup-banner">
-      <StatusBanner errorMsg={probe.errorMsg} />
+      <StatusBanner errorMsg={setupErrorMsg} />
     </div>
   {/if}
 
@@ -418,7 +448,7 @@
                 <SearchableSelect
                   id="probe-claim-select"
                   bind:value={
-                    () => probe.claimOverride || probe.expectedIdentity?.id || '',
+                    () => (probe.claimOverride ? probe.claimOverride : probe.expectedIdentity?.id ?? ''),
                     (val) => {
                       probe.claimOverride = val;
                     }
@@ -494,146 +524,50 @@
   </ol>
 </section>
 
-{#if probe.activeRun}
+{#if isRunning && probe.activeRun}
   {@const run = probe.activeRun}
-  <section class="rx-card probe-result-card" aria-label="Probe result" data-testid="probe-result-card">
-    <div class="probe-card-footer" style="border-top: 0; padding-top: 0;">
+  <section class="rx-card probe-result-card" aria-label="Check in progress" data-testid="probe-result-card">
+    <div class="probe-running-header">
       <div>
-        <strong>{run.target}</strong>
-        <span class="rx-muted"> · {protocolLabel(run.protocol)}</span>
-        {#if run.currentRound > 0}
-          <span class="rx-muted"> · Round {run.currentRound} of 3</span>
-        {/if}
+        <h2>Checking the model</h2>
+        <p class="probe-muted">
+          Round {Math.max(1, run.currentRound)} of up to 3. You can stop at any time.
+        </p>
       </div>
-      {#if isRunning}
-        <Button
-          variant="danger"
-          size="sm"
-          icon={X}
-          loading={probe.cancelling}
-          loadingLabel="Cancelling…"
-          onclick={() => void probe.cancelActiveRun()}
-        >
-          Cancel
-        </Button>
-      {:else}
-        <Button variant="secondary" size="sm" onclick={onopenhistory}>
-          View History
-        </Button>
-      {/if}
+      <Button
+        variant="danger"
+        loading={probe.cancelling || run.status === 'cancelled'}
+        loadingLabel="Stopping…"
+        disabled={run.status === 'cancelled'}
+        onclick={() => void probe.cancelActiveRun()}
+        data-testid="probe-stop-btn"
+      >
+        Stop check
+      </Button>
     </div>
 
-    {#if isRunning}
-      <div class="probe-progress-track">
-        <div class="probe-progress-fill" style={`width: ${progressPct}%;`}></div>
-      </div>
-      <div class="probe-samples-rows" role="status" aria-live="polite">
+    {#if run.samples.length > 0}
+      <progress
+        class="probe-progress"
+        value={doneSamplesCount}
+        max={run.samples.length}
+        aria-label="Answers received"
+      >
+        {doneSamplesCount} of {run.samples.length}
+      </progress>
+      <ul class="probe-qs" role="status" aria-live="polite">
         {#each run.samples as sample (sample.index)}
-          <div class="probe-sample-row">
-            <div style="display: flex; align-items: center; gap: 0.55rem;">
-              {#if sample.state === 'streaming' || sample.state === 'waiting'}
-                <span class="probe-pulse-dot"></span>
-              {/if}
-              <strong>Sample {sample.index + 1}</strong>
-              <span class="rx-badge">{sample.state}</span>
-            </div>
-            <div class="rx-muted">
-              {sample.parsedCount} / {sample.expectedCount} numbers
-              {#if sample.error}
-                <span style="color: var(--rx-danger);"> · {sample.error}</span>
-              {/if}
-            </div>
-          </div>
+          <li>
+            <span>Question {sample.index + 1}</span>
+            <span class="probe-muted">{sampleStatusText(sample)}</span>
+          </li>
         {/each}
-        {#if run.samples.length === 0}
-          <div class="rx-muted">Preparing reference data and challenges…</div>
-        {/if}
-      </div>
-    {:else if run.verdict}
-      {@const v = run.verdict}
-      <div class={`probe-verdict-strip tone-${verdictTone(v.level)}`}>
-        <span class="rx-badge">{run.status}</span>
-        <h3 class="probe-verdict-title">{verdictLabel(v.level)}</h3>
-        <p class="rx-muted" style="margin: 0;">{v.reason}</p>
-      </div>
-
-      <div class="probe-metrics-grid">
-        <div>
-          <span class="probe-metric-label">Claimed</span>
-          <span class="probe-metric-val">{run.claim || '—'}</span>
-        </div>
-        <div>
-          <span class="probe-metric-label">Detected</span>
-          <span class="probe-metric-val">{v.detectedName ?? v.detectedModel ?? '—'}</span>
-        </div>
-        <div>
-          <span class="probe-metric-label">Confidence</span>
-          <span class="probe-metric-val">{formatConfidence(v.confidence)}</span>
-        </div>
-        <div>
-          <span class="probe-metric-label">Rounds &amp; valid</span>
-          <span class="probe-metric-val">
-            {run.rounds.length} ({validSamplesTotal}/{totalSamplesTotal})
-          </span>
-        </div>
-      </div>
-
-      <details class="probe-flat-details">
-        <summary>
-          <span>Per-round top-3 breakdown</span>
-          <ChevronDown size={15} />
-        </summary>
-        <div class="probe-flat-details-body">
-          <div class="probe-round-grid">
-            {#each run.rounds as round (round.round)}
-              <div class="probe-round-col">
-                <div style="display: flex; justify-content: space-between; font-weight: 700; color: #fff;">
-                  <span>Round {round.round}</span>
-                  <span class="rx-muted">{round.validSamples}/{round.totalSamples} valid</span>
-                </div>
-                {#if round.error}
-                  <p class="rx-muted" style="margin: 0;">{round.error}</p>
-                {/if}
-                {#if round.analysis?.results?.length}
-                  {#each round.analysis.results.slice(0, 3) as cand}
-                    <div class="probe-cand-row">
-                      <code style="font-size: 0.8rem;">{cand.model}</code>
-                      <span style="text-align: right; font-weight: 700;">
-                        {formatConfidence(cand.probability)}
-                      </span>
-                      <div class="probe-cand-bar">
-                        <div
-                          class="probe-cand-fill"
-                          style={`width: ${Math.round((cand.probability ?? 0) * 100)}%;`}
-                        ></div>
-                      </div>
-                    </div>
-                  {/each}
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </div>
-      </details>
-
-      <details class="probe-flat-details">
-        <summary>
-          <span>Accuracy basis &amp; limitations</span>
-          <ChevronDown size={15} />
-        </summary>
-        <div class="probe-flat-details-body">
-          <p style="margin: 0;">
-            Thresholds are calibrated from the Dubias 2026-12-30 holdout evaluation (180 groups, 90
-            model identities): single-round confidence &ge; 95% achieved 153/154 accuracy;
-            two-round agreement &ge; 80% achieved 160/167 accuracy.
-          </p>
-          <p style="margin: 0;">
-            Limitations: closed-set scoring applies only to models present in the Dubias reference
-            library; results reflect only the requests sent during the probe; a provider that
-            intentionally detects or spoofs probe prompts can still bypass detection.
-          </p>
-        </div>
-      </details>
+      </ul>
+    {:else}
+      <p class="probe-muted" role="status" aria-live="polite">
+        Preparing reference data and challenges…
+      </p>
     {/if}
   </section>
+{/if}
 {/if}

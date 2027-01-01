@@ -292,12 +292,13 @@ describe('probe-pure and probe settings', () => {
         makeRun('unverifiable', null, { claim: '' }, { detectedModel: 'gpt-4o-mini', detectedName: 'gpt-4o-mini' })
       ),
       {
-        sure: 'No answer to judge',
+        sure: 'No model to compare with',
         behavesLike: 'Not compared',
         sentence:
           "We can't check this model. The model you expected is not in our list of known models. Choose the model it should be in step 2, then check again."
       }
     );
+    assert.equal(describeVerdict(makeRun('unverifiable', 0.71)).sure, 'No model to compare with');
 
     assert.deepEqual(
       describeVerdict(makeRun('failed', null, {}, { detectedModel: null, detectedName: null })),
@@ -357,5 +358,22 @@ describe('probe-pure and probe settings', () => {
     );
     assert.ok(execBlock.includes('this.errorMsg = formatApiError(res);'));
     assert.ok(!execBlock.includes('this.activeRun = null'));
+  });
+
+  it('ProbeState uses runGeneration to ignore stale polls/requests after resetRun and keeps polling cancelled runs until verdict arrives', async () => {
+    const fsSpecifier: string = 'node:fs/promises';
+    const fs = (await import(fsSpecifier)) as {
+      readFile(url: URL, encoding: string): Promise<string>;
+    };
+    const state = await fs.readFile(
+      new URL('../src/features/probe/state/probe-state.svelte.ts', import.meta.url),
+      'utf8'
+    );
+    assert.ok(state.includes('private runGeneration = 0;'));
+    const resetBlock = state.slice(state.indexOf('resetRun(): void'), state.indexOf('async watchRun('));
+    assert.ok(resetBlock.includes('this.runGeneration += 1;'));
+    assert.ok(state.includes('if (this.destroyed || gen !== this.runGeneration) return false;'));
+    assert.ok(state.includes('if (this.destroyed || gen !== this.runGeneration) return;'));
+    assert.ok(state.includes("run.status === 'cancelled' && run.verdict === null"));
   });
 });

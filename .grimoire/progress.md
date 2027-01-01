@@ -3,11 +3,12 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
-## In progress: Redesign tab Run Probe
+## Done: Redesign tab Run Probe
 
-**Started:** 2027-01-01 23:40 (WIB) | **Branch:** `feat/probe-run-redesign`
+**Started:** 2027-01-01 23:40 (WIB) | **Completed:** 2027-01-01 23:59 (WIB) | **Branch:** `feat/probe-run-redesign`
 **Plan:** `.grimoire/plans/20270101-01-probe-run-redesign.md`
-**Next:** T3
+**Summary:** Run Probe jadi form 3 langkah; hasil jadi 2 card (`ProbeResultView.svelte`) dengan kalimat penjelas, Re-run, dan Probe Another. CODER agy.
+**Evidence:** `npm run check` (0 errors), `npm run test:unit` (436 passed), `npm run build` (exit 0), `probe-ui.spec.ts` (6 passed, 1440 dan 375).
 
 ### Decisions
 

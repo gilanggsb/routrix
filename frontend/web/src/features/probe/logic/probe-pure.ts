@@ -244,6 +244,7 @@ export interface VerdictDescription {
 }
 
 function formatSure(level: VerdictLevel, confidence: number | null | undefined): string {
+  if (level === 'unverifiable') return 'No model to compare with';
   if (level === 'inconsistent') return 'Not settled';
   if (confidence === null || confidence === undefined || !Number.isFinite(confidence)) {
     return 'No answer to judge';

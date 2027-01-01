@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Redesign tab Run Probe
@@ -23,7 +23,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 **UI:** form -> Start check -> running (di bawah form) -> hasil (menggantikan form) -> Re-run | Probe Another; mockups: `.grimoire/plans/20270101-01-probe-run-redesign/run-probe.html` (abaikan baris "Mockup only"); 1 card 3 langkah; hasil 2 card (summary + evidence).
 **Security:** API key custom tersimpan di `lastRequest` untuk Re-run: hanya di memory, dihapus saat `resetRun()` dan unmount, covered by T1.
 **Created:** 2027-01-01 23:33 (WIB)
-**Updated:** 2027-01-01 23:48 (WIB)
+**Updated:** 2027-01-01 23:59 (WIB)
 
 ## Tasks
 
@@ -60,7 +60,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Edge cases: tidak ada provider: note + link `/dashboard/providers` (tidak tampil saat masih loading). Library belum siap: tidak ada warning "tidak dikenali".
 - Verify: `cd frontend/web && npm run check && npx playwright test -c tests/probe-playwright.config.ts` -> pass
 
-### [ ] T3. View hasil dan running (CODER: agy)
+### [x] T3. View hasil dan running (CODER: agy)
+
+- Loaded: none (agy coder, reviewer APPROVED setelah 2 fix rounds); skills: none
 
 - Waits on: T1, T2
 - Read first: `grimoire/references/code-rules.md`, `grimoire-ui/SKILL.md`
