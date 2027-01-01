@@ -16,7 +16,22 @@
 
   onMount(() => probe.mount());
 
+  let lastHistoryTab = $state<ProbeTab>('run');
+  let historyTabInitialized = $state(false);
+
   $effect(() => {
+    const tab = activeTab;
+    if (historyTabInitialized && tab !== lastHistoryTab) {
+      lastHistoryTab = tab;
+      if (tab === 'history' && probe.featureEnabled && !probe.clearingHistory) {
+        void probe.loadHistory(true);
+      }
+    }
+  });
+
+  onMount(() => {
+    lastHistoryTab = activeTab;
+    historyTabInitialized = true;
     if (activeTab === 'history' && probe.featureEnabled && !probe.historyPage && !probe.historyLoading) {
       void probe.loadHistory(true);
     }
@@ -26,9 +41,6 @@
     void goto(`${APP_ROUTES.probe}${probeTabQuery(next)}`, {
       replaceState: false
     });
-    if (next === 'history' && probe.featureEnabled) {
-      void probe.loadHistory(true);
-    }
   }
 </script>
 
@@ -83,7 +95,9 @@
         </div>
 
         {#if activeTab === 'run'}
-          <ProbeRunPanel state={probe} onopenhistory={() => switchTab('history')} />
+          <div class="probe-run-content">
+            <ProbeRunPanel state={probe} onopenhistory={() => switchTab('history')} />
+          </div>
         {:else}
           <ProbeHistoryPanel state={probe} />
         {/if}

@@ -73,6 +73,8 @@ export class ProbeState {
   clearingHistory = $state(false);
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private historyRequestId = 0;
+  private historyClearId = 0;
   private destroyed = false;
 
   selectedProviderGroup = $derived(
@@ -306,31 +308,56 @@ export class ProbeState {
 
   async loadHistory(resetPage = false): Promise<void> {
     if (resetPage) this.historyPageNum = 1;
+    const requestId = ++this.historyRequestId;
     this.historyLoading = true;
     this.historyError = '';
-    const res = await fetchProbeHistory(this.historyFilters, this.historyPageNum);
-    this.historyLoading = false;
-    if (!res.ok) {
-      if (res.status === 404) {
-        this.featureEnabled = false;
+    this.historyPage = null;
+    try {
+      const res = await fetchProbeHistory(this.historyFilters, this.historyPageNum);
+      if (requestId !== this.historyRequestId) return;
+      if (!res.ok) {
+        if (res.status === 404) {
+          this.featureEnabled = false;
+          return;
+        }
+        this.historyError = formatApiError(res);
         return;
       }
-      this.historyError = formatApiError(res);
-      return;
+      this.historyPage = res.data;
+    } catch {
+      if (requestId === this.historyRequestId) {
+        this.historyError = 'Unable to load probe history. Please try again.';
+      }
+    } finally {
+      if (requestId === this.historyRequestId) this.historyLoading = false;
     }
-    this.historyPage = res.data;
   }
 
   async confirmClearHistory(): Promise<void> {
+    const clearId = ++this.historyClearId;
+    ++this.historyRequestId;
+    this.historyLoading = false;
+    this.historyPage = null;
+    this.historyError = '';
     this.clearingHistory = true;
-    const res = await clearProbeHistory();
-    this.clearingHistory = false;
-    if (res.ok) {
+    try {
+      const res = await clearProbeHistory();
+      if (clearId !== this.historyClearId) return;
+      if (!res.ok) {
+        this.historyError = formatApiError(res);
+        return;
+      }
       this.clearModalOpen = false;
       this.selectedHistoryRun = null;
+      ++this.historyRequestId;
       await this.loadHistory(true);
-    } else {
-      this.historyError = formatApiError(res);
+    } catch {
+      if (clearId === this.historyClearId) {
+        this.historyPage = null;
+        this.historyError = 'Unable to clear probe history. Please try again.';
+      }
+    } finally {
+      if (clearId === this.historyClearId) this.clearingHistory = false;
     }
   }
 }
