@@ -237,6 +237,96 @@ export function formatConfidence(conf: number | null | undefined): string {
   return `${(conf * 100).toFixed(1)}%`;
 }
 
+export interface VerdictDescription {
+  sure: string;
+  behavesLike: string;
+  sentence: string;
+}
+
+function formatSure(level: VerdictLevel, confidence: number | null | undefined): string {
+  if (level === 'inconsistent') return 'Not settled';
+  if (confidence === null || confidence === undefined || !Number.isFinite(confidence)) {
+    return 'No answer to judge';
+  }
+  const pct = Math.round(confidence * 100);
+  if (confidence >= 0.95) return `Very sure (${pct}%)`;
+  if (confidence >= 0.8) return `Sure (${pct}%)`;
+  return `Not sure (${pct}%)`;
+}
+
+export function describeVerdict(run: ProbeRunSnapshot): VerdictDescription {
+  const verdict = run.verdict;
+  const level: VerdictLevel = verdict?.level ?? 'failed';
+  const sure = formatSure(level, verdict?.confidence);
+  const expected = run.claim.trim() || run.target.trim() || 'the expected model';
+  const detected = verdict?.detectedName?.trim() || verdict?.detectedModel?.trim() || '';
+
+  switch (level) {
+    case 'verified': {
+      const model = detected || expected;
+      return {
+        sure,
+        behavesLike: model,
+        sentence: `This is the model you expected. It behaves like ${model}. Nothing to do.`
+      };
+    }
+    case 'twin_match': {
+      const model = detected || expected;
+      return {
+        sure,
+        behavesLike: model,
+        sentence: `This matches the model you expected. The name you use is an alias or a very close version of ${expected}. Nothing to do.`
+      };
+    }
+    case 'same_family': {
+      const model = detected || 'Unknown';
+      return {
+        sure,
+        behavesLike: model,
+        sentence: `Same family, but not the same model. You expected ${expected}, but it behaves like ${model}. Check once more. If it is the same, ask your provider which version they serve.`
+      };
+    }
+    case 'likely_substituted': {
+      const model = detected || 'Unknown';
+      return {
+        sure,
+        behavesLike: model,
+        sentence: `This is not the model you expected. You expected ${expected}, but it behaves like ${model}. Check once more. If it is the same, ask your provider.`
+      };
+    }
+    case 'inconsistent':
+      return {
+        sure,
+        behavesLike: 'Different models',
+        sentence:
+          'The answers changed between rounds. The provider may be mixing models, or a fallback answered. If you checked a combo, check each provider on its own.'
+      };
+    case 'inconclusive':
+      return {
+        sure,
+        behavesLike: detected ? `Maybe ${detected}` : 'Unknown',
+        sentence: detected
+          ? `Not enough evidence to decide. The closest guess is ${detected}, but we are not sure enough. Check again later.`
+          : 'Not enough evidence to decide. We are not sure enough which model answered. Check again later.'
+      };
+    case 'unverifiable':
+      return {
+        sure,
+        behavesLike: 'Not compared',
+        sentence:
+          "We can't check this model. The model you expected is not in our list of known models. Choose the model it should be in step 2, then check again."
+      };
+    case 'failed':
+    default:
+      return {
+        sure,
+        behavesLike: 'Unknown',
+        sentence:
+          'The check did not finish. The provider did not send any usable answer. Test the connection on the Providers page, then check again.'
+      };
+  }
+}
+
 export function autoMapClaimPreview(rawName: string, library: readonly LibraryModel[]): LibraryModel | null {
   const trimmed = rawName.trim();
   if (!trimmed || library.length === 0) return null;

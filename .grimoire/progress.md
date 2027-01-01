@@ -3,6 +3,17 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## In progress: Redesign tab Run Probe
+
+**Started:** 2027-01-01 23:40 (WIB) | **Branch:** `feat/probe-run-redesign`
+**Plan:** `.grimoire/plans/20270101-01-probe-run-redesign.md`
+**Next:** T2
+
+### Decisions
+
+- Ruling: `unverifiable` menulis "No model to compare with" - ikut mockup yang disetujui - teks saja, murah diubah (2027-01-01)
+- Ruling: T3 memperbaiki race `resetRun()` dari review T1 - Probe Another bisa memunculkan lagi run lama - tambahan kecil di state (2027-01-01)
+
 ## Planned: Probe Model
 
 **Started:** 2026-12-31 14:30 (WIB) | **Branch:** `feat/probe-model`

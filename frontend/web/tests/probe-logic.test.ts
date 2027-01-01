@@ -5,10 +5,13 @@ import { formatUserDateTime } from '../src/lib/datetime.ts';
 import {
   autoMapClaimPreview,
   buildHistoryQueryString,
+  describeVerdict,
   formatConfidence,
   parseProbeTab,
   probeTabQuery,
-  verdictLabel
+  verdictLabel,
+  type ProbeRunSnapshot,
+  type VerdictLevel
 } from '../src/features/probe/logic/probe-pure.ts';
 import {
   buildProbeModelPatch,
@@ -196,5 +199,163 @@ describe('probe-pure and probe settings', () => {
         localDir: ''
       }
     });
+  });
+
+  function makeRun(
+    level: VerdictLevel,
+    confidence: number | null,
+    overrides: Partial<ProbeRunSnapshot> = {},
+    verdictOverrides: Partial<NonNullable<ProbeRunSnapshot['verdict']>> = {}
+  ): ProbeRunSnapshot {
+    return {
+      id: 'run-1',
+      status: 'completed',
+      mode: 'provider',
+      target: 'anthropic/claude-sonnet-4-5-20250929',
+      protocol: 'chat_completions',
+      claim: 'claude-sonnet-4.5',
+      currentRound: 1,
+      samples: [],
+      rounds: [],
+      verdict: {
+        level,
+        confident: (confidence ?? 0) >= 0.8,
+        detectedModel: 'claude-sonnet-4.5',
+        detectedName: 'claude-sonnet-4.5',
+        detectedFamily: 'claude',
+        confidence,
+        reason: 'ok',
+        ...verdictOverrides
+      },
+      referenceVersion: 'v1',
+      startedAt: '2027-01-01T00:00:00Z',
+      finishedAt: '2027-01-01T00:00:10Z',
+      error: null,
+      ...overrides
+    };
+  }
+
+  it('describeVerdict returns behavesLike and sentence for all 8 verdict levels', () => {
+    assert.deepEqual(describeVerdict(makeRun('verified', 0.98)), {
+      sure: 'Very sure (98%)',
+      behavesLike: 'claude-sonnet-4.5',
+      sentence: 'This is the model you expected. It behaves like claude-sonnet-4.5. Nothing to do.'
+    });
+
+    assert.deepEqual(describeVerdict(makeRun('twin_match', 0.97)), {
+      sure: 'Very sure (97%)',
+      behavesLike: 'claude-sonnet-4.5',
+      sentence:
+        'This matches the model you expected. The name you use is an alias or a very close version of claude-sonnet-4.5. Nothing to do.'
+    });
+
+    assert.deepEqual(
+      describeVerdict(
+        makeRun('same_family', 0.96, {}, { detectedModel: 'claude-sonnet-4', detectedName: 'claude-sonnet-4' })
+      ),
+      {
+        sure: 'Very sure (96%)',
+        behavesLike: 'claude-sonnet-4',
+        sentence:
+          'Same family, but not the same model. You expected claude-sonnet-4.5, but it behaves like claude-sonnet-4. Check once more. If it is the same, ask your provider which version they serve.'
+      }
+    );
+
+    assert.deepEqual(
+      describeVerdict(
+        makeRun('likely_substituted', 0.96, {}, { detectedModel: 'gpt-4o-mini', detectedName: 'gpt-4o-mini' })
+      ),
+      {
+        sure: 'Very sure (96%)',
+        behavesLike: 'gpt-4o-mini',
+        sentence:
+          'This is not the model you expected. You expected claude-sonnet-4.5, but it behaves like gpt-4o-mini. Check once more. If it is the same, ask your provider.'
+      }
+    );
+
+    assert.deepEqual(describeVerdict(makeRun('inconsistent', 0.88)), {
+      sure: 'Not settled',
+      behavesLike: 'Different models',
+      sentence:
+        'The answers changed between rounds. The provider may be mixing models, or a fallback answered. If you checked a combo, check each provider on its own.'
+    });
+
+    assert.deepEqual(describeVerdict(makeRun('inconclusive', 0.62)), {
+      sure: 'Not sure (62%)',
+      behavesLike: 'Maybe claude-sonnet-4.5',
+      sentence:
+        'Not enough evidence to decide. The closest guess is claude-sonnet-4.5, but we are not sure enough. Check again later.'
+    });
+
+    assert.deepEqual(
+      describeVerdict(
+        makeRun('unverifiable', null, { claim: '' }, { detectedModel: 'gpt-4o-mini', detectedName: 'gpt-4o-mini' })
+      ),
+      {
+        sure: 'No answer to judge',
+        behavesLike: 'Not compared',
+        sentence:
+          "We can't check this model. The model you expected is not in our list of known models. Choose the model it should be in step 2, then check again."
+      }
+    );
+
+    assert.deepEqual(
+      describeVerdict(makeRun('failed', null, {}, { detectedModel: null, detectedName: null })),
+      {
+        sure: 'No answer to judge',
+        behavesLike: 'Unknown',
+        sentence:
+          'The check did not finish. The provider did not send any usable answer. Test the connection on the Providers page, then check again.'
+      }
+    );
+
+    assert.deepEqual(describeVerdict(makeRun('failed', null, { verdict: null })), {
+      sure: 'No answer to judge',
+      behavesLike: 'Unknown',
+      sentence:
+        'The check did not finish. The provider did not send any usable answer. Test the connection on the Providers page, then check again.'
+    });
+  });
+
+  it('describeVerdict handles confidence boundaries 0.95 and 0.80', () => {
+    assert.equal(describeVerdict(makeRun('verified', 0.95)).sure, 'Very sure (95%)');
+    assert.equal(describeVerdict(makeRun('verified', 0.949)).sure, 'Sure (95%)');
+    assert.equal(describeVerdict(makeRun('verified', 0.94)).sure, 'Sure (94%)');
+    assert.equal(describeVerdict(makeRun('verified', 0.80)).sure, 'Sure (80%)');
+    assert.equal(describeVerdict(makeRun('verified', 0.799)).sure, 'Not sure (80%)');
+    assert.equal(describeVerdict(makeRun('verified', 0.79)).sure, 'Not sure (79%)');
+    assert.equal(describeVerdict(makeRun('verified', null)).sure, 'No answer to judge');
+    assert.equal(describeVerdict(makeRun('inconsistent', 0.99)).sure, 'Not settled');
+  });
+
+  it('ProbeState supports canRerun, rerun, resetRun, and clears lastRequest on View progress and unmount', async () => {
+    const fsSpecifier: string = 'node:fs/promises';
+    const fs = (await import(fsSpecifier)) as {
+      readFile(url: URL, encoding: string): Promise<string>;
+    };
+    const state = await fs.readFile(
+      new URL('../src/features/probe/state/probe-state.svelte.ts', import.meta.url),
+      'utf8'
+    );
+    assert.ok(state.includes('private lastRequest = $state<StartProbePayload | null>(null);'));
+    assert.ok(state.includes('canRerun = $derived.by('));
+    assert.ok(state.includes('async rerun(): Promise<void>'));
+    assert.ok(state.includes('resetRun(): void'));
+    // Unmount and resetRun must clear lastRequest (which may hold custom apiKey)
+    const resetBlock = state.slice(state.indexOf('resetRun(): void'), state.indexOf('async watchRun('));
+    assert.ok(resetBlock.includes('this.lastRequest = null;'));
+    assert.ok(resetBlock.includes('this.activeRun = null;'));
+    const mountBlock = state.slice(state.indexOf('mount(): () => void'), state.indexOf('async loadInitial('));
+    assert.ok(mountBlock.includes('this.lastRequest = null;'));
+    // Opening a run via View progress (watchRun) must clear lastRequest so canRerun is false
+    const watchBlock = state.slice(state.indexOf('async watchRun('), state.indexOf('private async watchRunInternal('));
+    assert.ok(watchBlock.includes('this.lastRequest = null;'));
+    // Error handling in executeProbeRequest keeps existing activeRun untouched and sets errorMsg
+    const execBlock = state.slice(
+      state.indexOf('private async executeProbeRequest('),
+      state.indexOf('resetRun(): void')
+    );
+    assert.ok(execBlock.includes('this.errorMsg = formatApiError(res);'));
+    assert.ok(!execBlock.includes('this.activeRun = null'));
   });
 });

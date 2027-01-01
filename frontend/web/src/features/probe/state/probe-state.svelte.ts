@@ -20,7 +20,8 @@ import {
   fetchProbeLibrary,
   fetchProbeTargets,
   getProbeRun,
-  startProbeRun
+  startProbeRun,
+  type StartProbePayload
 } from '../services/probe-api';
 
 export class ProbeState {
@@ -73,6 +74,7 @@ export class ProbeState {
   clearingHistory = $state(false);
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastRequest = $state<StartProbePayload | null>(null);
   private historyRequestId = 0;
   private historyClearId = 0;
   private destroyed = false;
@@ -128,12 +130,24 @@ export class ProbeState {
     return Boolean(this.customBaseUrl.trim() && this.customApiKey.trim() && this.selectedCustomModel);
   });
 
+  canRerun = $derived.by(() => {
+    if (!this.featureEnabled || this.starting || !this.lastRequest) return false;
+    if (
+      this.activeRun &&
+      (this.activeRun.status === 'preparing' || this.activeRun.status === 'running')
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   mount(): () => void {
     this.destroyed = false;
     void this.loadInitial();
     return () => {
       this.destroyed = true;
       this.stopPolling();
+      this.lastRequest = null;
     };
   }
 
@@ -214,11 +228,7 @@ export class ProbeState {
 
   async startProbe(): Promise<void> {
     if (!this.canStart) return;
-    this.errorMsg = '';
-    this.conflictRunId = '';
-    this.starting = true;
-
-    const res = await startProbeRun({
+    await this.executeProbeRequest({
       mode: this.mode,
       providerId: this.mode === 'provider' ? this.selectedConnectionId : undefined,
       model: this.activeTargetModel,
@@ -227,27 +237,57 @@ export class ProbeState {
       baseUrl: this.mode === 'custom' ? this.customBaseUrl.trim() : undefined,
       apiKey: this.mode === 'custom' ? this.customApiKey.trim() : undefined
     });
+  }
+
+  async rerun(): Promise<void> {
+    if (!this.canRerun || !this.lastRequest) return;
+    await this.executeProbeRequest(this.lastRequest);
+  }
+
+  private async executeProbeRequest(payload: StartProbePayload): Promise<boolean> {
+    this.errorMsg = '';
+    this.conflictRunId = '';
+    this.starting = true;
+
+    const res = await startProbeRun(payload);
     this.starting = false;
 
     if (!res.ok) {
       if (res.status === 404) {
         this.featureEnabled = false;
-        return;
+        return false;
       }
       if (res.status === 409) {
         const body = 'data' in res ? (res.data as { activeRunId?: string } | undefined) : undefined;
         this.conflictRunId = body?.activeRunId ?? '';
         this.errorMsg = 'Another probe is already running.';
-        return;
+        return false;
       }
       this.errorMsg = formatApiError(res);
-      return;
+      return false;
     }
 
-    await this.watchRun(res.data.id);
+    this.lastRequest = payload;
+    await this.watchRunInternal(res.data.id);
+    return true;
+  }
+
+  resetRun(): void {
+    this.stopPolling();
+    this.activeRun = null;
+    this.lastRequest = null;
+    this.errorMsg = '';
+    this.conflictRunId = '';
+    this.starting = false;
+    this.cancelling = false;
   }
 
   async watchRun(id: string): Promise<void> {
+    this.lastRequest = null;
+    await this.watchRunInternal(id);
+  }
+
+  private async watchRunInternal(id: string): Promise<void> {
     this.stopPolling();
     const res = await getProbeRun(id);
     if (!res.ok) {
@@ -302,7 +342,7 @@ export class ProbeState {
     this.cancelling = false;
     if (res.ok) {
       this.stopPolling();
-      await this.watchRun(id);
+      await this.watchRunInternal(id);
     }
   }
 

@@ -11,6 +11,8 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 **Commits:** one per task on this branch (`T<n>: <summary>`), no push
 **Approach:** ubah UI yang ada, pisahkan view hasil ke `ProbeResultView.svelte`. Rejected: wizard Next/Back (kebanyakan klik, field sudah terisi otomatis).
 **Assumptions:**
+- Ruling: hasil `unverifiable` menulis "No model to compare with" (ikut mockup), diterapkan di T3.
+- Ruling: T3 juga memperbaiki `resetRun()` supaya request yang masih jalan tidak memunculkan lagi hasil lama.
 - User menyetujui plan dengan CODER agy (2027-01-01). agy hanya menjalankan `npm run check` dan `npm run test:unit` di foreground; Playwright dijalankan main session sebelum commit (agy pernah gagal di sandbox).
 - Mockup adalah acuan layout dan teks. Komponen tetap pakai `Button` (ada check `check-no-raw-button`) dan `SearchableSelect`.
 - API format tetap 3 tombol (protocol strip) di dalam "Change settings", bukan dropdown.
@@ -21,11 +23,13 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 **UI:** form -> Start check -> running (di bawah form) -> hasil (menggantikan form) -> Re-run | Probe Another; mockups: `.grimoire/plans/20270101-01-probe-run-redesign/run-probe.html` (abaikan baris "Mockup only"); 1 card 3 langkah; hasil 2 card (summary + evidence).
 **Security:** API key custom tersimpan di `lastRequest` untuk Re-run: hanya di memory, dihapus saat `resetRun()` dan unmount, covered by T1.
 **Created:** 2027-01-01 23:33 (WIB)
-**Updated:** 2027-01-01 23:40 (WIB)
+**Updated:** 2027-01-01 23:48 (WIB)
 
 ## Tasks
 
-### [ ] T1. Logika teks hasil, re-run, dan reset (CODER: agy)
+### [x] T1. Logika teks hasil, re-run, dan reset (CODER: agy)
+
+- Loaded: none (agy coder, reviewer APPROVED 0 fix rounds); skills: none
 
 - Waits on: none
 - Read first: `grimoire/references/code-rules.md`, `grimoire/references/self-learn.md` (kalau `.grimoire/learnings.md` ada)
@@ -58,7 +62,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 
 - Waits on: T1, T2
 - Read first: `grimoire/references/code-rules.md`, `grimoire-ui/SKILL.md`
-- Files: `frontend/web/src/features/probe/ui/ProbeResultView.svelte` (new), `ProbeRunPanel.svelte`, `ProbePage.css`, `frontend/web/tests/probe-ui.spec.ts`, `DESIGN.md` (edit)
+- Files: `frontend/web/src/features/probe/ui/ProbeResultView.svelte` (new), `ProbeRunPanel.svelte`, `ProbePage.css`, `frontend/web/tests/probe-ui.spec.ts`, `DESIGN.md`, `probe-pure.ts`, `probe-state.svelte.ts`, `frontend/web/tests/probe-logic.test.ts` (edit)
 - Mockup: sama dengan T2
 - Interface:
   - Card summary: badge `verdictLabel`, `sure`, jumlah round, Checked model, Re-run (kalau `canRerun`), Probe Another, kalimat, 4 kolom.
@@ -67,6 +71,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - Running card pakai kata awam ("Question 1: Answered").
   - `DESIGN.md`: bagian Probe Model diupdate ke layout baru.
 - Test: e2e: setelah run, form hilang, "Verified" tampil, Probe Another mengembalikan form, Re-run mengirim POST kedua.
+- Dari review T1: `sure` untuk `unverifiable` = `No model to compare with`. Klik Probe Another saat Re-run atau poll masih jalan tidak boleh memunculkan lagi run lama (tambah generation counter di state; Probe Another disabled saat `starting`). E2E: Re-run kena 409 -> hasil lama tetap + banner.
 - Edge cases: failed tanpa hasil: "What went wrong" (error sample, fallback `round.error`, lalu `verdict.reason`). Selesai tanpa verdict: form tetap + banner error. Cancelled: meta menulis "Stopped early". Error Re-run: banner di view hasil.
 - Verify: `cd frontend/web && npm run check && npm run test:unit && npx playwright test -c tests/probe-playwright.config.ts` -> pass; screenshot 1440 dan 375
 
