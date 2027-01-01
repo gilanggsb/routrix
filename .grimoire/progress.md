@@ -7,7 +7,7 @@ prune-to: summary
 
 **Started:** 2027-01-01 23:40 (WIB) | **Branch:** `feat/probe-run-redesign`
 **Plan:** `.grimoire/plans/20270101-01-probe-run-redesign.md`
-**Next:** T2
+**Next:** T3
 
 ### Decisions
 

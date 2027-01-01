@@ -63,111 +63,243 @@
   color: var(--rx-text-soft);
 }
 
-/* Mode cards (Layout E) */
-.probe-mode-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
+/* 3-step setup card */
+.probe-setup-card {
+  padding: 0;
+  overflow: visible;
 }
 
-.probe-mode-card {
+.probe-setup-banner {
+  padding: 1.1rem 1.25rem 0;
+}
+
+.probe-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.probe-steps > li {
   display: grid;
-  gap: 0.35rem;
-  text-align: left;
-  padding: 1.1rem 1.15rem;
-  border-radius: 0.85rem;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  column-gap: 0.9rem;
+  padding: 1.4rem 1.25rem;
+}
+
+.probe-steps > li + li {
+  border-top: 1px solid var(--rx-border);
+}
+
+.probe-step-num {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  border: 1px solid var(--rx-accent);
+  color: var(--rx-accent);
+}
+
+.probe-step-num.is-done {
+  background: var(--rx-accent);
+  color: var(--rx-accent-ink);
+}
+
+.probe-step-body {
+  display: grid;
+  gap: 0.9rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.probe-step-body > header {
+  min-height: 2rem;
+  align-content: center;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.probe-step-body > header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--rx-text);
+}
+
+.probe-muted {
+  color: var(--rx-text-muted);
+  font-size: 0.88rem;
+  margin: 0;
+}
+
+.probe-choices {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.probe-choice {
+  position: relative;
+  display: grid;
+  gap: 0.2rem;
+  align-content: start;
+  padding: 0.8rem 0.9rem;
   border: 1px solid var(--rx-border);
-  background: var(--rx-surface);
-  color: var(--rx-text-soft);
-  font: inherit;
+  border-radius: 0.55rem;
+  background: var(--rx-surface-muted);
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.probe-mode-card:hover {
+.probe-choice:hover {
   border-color: var(--rx-border-strong);
-  background: rgba(16, 33, 56, 0.96);
 }
 
-.probe-mode-card.is-active {
-  border-color: rgba(120, 212, 255, 0.55);
-  background: rgba(120, 212, 255, 0.08);
-  box-shadow: inset 0 -3px 0 var(--rx-accent);
-}
-
-.probe-mode-icon {
-  display: inline-flex;
+.probe-choice strong {
+  color: var(--rx-text);
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 2.2rem;
-  height: 2.2rem;
-  border-radius: 0.55rem;
-  background: rgba(120, 212, 255, 0.12);
-  color: var(--rx-accent);
+  gap: 0.45rem;
 }
 
-.probe-mode-title {
-  font-size: 1rem;
-  font-weight: 800;
-  color: #fff;
-}
-
-.probe-mode-desc {
+.probe-choice input {
+  accent-color: var(--rx-accent);
   margin: 0;
-  font-size: 0.82rem;
+}
+
+.probe-choice:has(input:checked) {
+  border-color: var(--rx-accent);
+  background: color-mix(in srgb, var(--rx-accent) 10%, transparent);
+}
+
+.probe-choice:has(input:focus-visible) {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: 2px;
+}
+
+.probe-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.probe-fields-custom {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.probe-hint {
+  font-size: 0.76rem;
   color: var(--rx-text-muted);
-  line-height: 1.4;
+}
+
+.probe-combo {
+  display: flex;
+  gap: 0.4rem;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.probe-combo > .searchable-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.probe-page .probe-load-btn {
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--rx-border-strong);
+  border-radius: 0.5rem;
+  color: var(--rx-accent);
+  background: transparent;
+}
+
+.probe-page .probe-load-btn:hover:not(:disabled) {
+  border-color: var(--rx-accent);
+  background: color-mix(in srgb, var(--rx-accent) 10%, transparent);
+}
+
+.probe-page .probe-load-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.probe-note {
+  border: 1px solid var(--rx-warning);
+  background: var(--rx-warning-bg);
+  border-radius: 0.45rem;
+  padding: 0.65rem 0.8rem;
+  display: flex;
+  gap: 0.6rem;
+  align-items: start;
+  font-size: 0.88rem;
+  color: var(--rx-text);
+}
+
+.probe-note.error {
+  border-color: var(--rx-danger);
+  background: var(--rx-danger-bg);
+}
+
+.probe-note svg {
+  flex: none;
+  margin-top: 0.15rem;
+  color: var(--rx-warning);
+}
+
+.probe-note.error svg {
+  color: var(--rx-danger);
+}
+
+.probe-link {
+  font: inherit;
+  background: none;
+  border: 0;
+  color: var(--rx-accent);
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 0.25rem 0.15rem;
+}
+
+.probe-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  color: var(--rx-text-soft);
+  font-size: 0.9rem;
+}
+
+.probe-compare code {
+  color: var(--rx-text);
+  overflow-wrap: anywhere;
+}
+
+.probe-advanced {
+  border-top: 1px dashed var(--rx-border);
+  padding-top: 0.9rem;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.probe-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
 }
 
 /* Cards */
-.probe-config-card,
 .probe-result-card {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
   min-width: 0;
-}
-
-.probe-card-head {
-  margin-bottom: 0.1rem;
-}
-
-.probe-card-head h2 {
-  margin: 0;
-  font-size: 1.05rem;
-  color: #fff;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.probe-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.1rem 1.25rem;
-  align-items: start;
-}
-
-.probe-form-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.1rem 1.25rem;
-  align-items: start;
-}
-
-.probe-form-grid.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.probe-custom-fetch-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
-.probe-custom-fetch-row .rx-field {
-  flex: 1 1 14rem;
 }
 
 .probe-protocol-strip {
@@ -1007,12 +1139,23 @@
 }
 
 @media (max-width: 860px) {
-  .probe-mode-grid,
-  .probe-form-grid,
-  .probe-form-grid-3,
+  .probe-choices,
+  .probe-fields-custom,
   .probe-protocol-strip,
   .probe-metrics-grid,
   .probe-history-filters {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .probe-steps > li {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.6rem;
+    padding: 1.2rem 1rem;
+  }
+
+  .probe-run-row .rx-btn {
+    width: 100%;
   }
 }

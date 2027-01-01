@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronDown, Cpu, Globe, Play, RefreshCw, Server, X } from '@lucide/svelte';
+  import { AlertTriangle, ChevronDown, CircleX, Play, RefreshCw, X } from '@lucide/svelte';
+  import { APP_ROUTES } from '../../../lib/routes';
   import Button from '../../dashboard/components/Button.svelte';
   import SearchableSelect, {
     type SearchableSelectOption
@@ -79,6 +80,61 @@
       (probe.activeRun.status === 'preparing' || probe.activeRun.status === 'running')
   );
 
+  let noProviders = $derived(
+    probe.mode === 'provider' && !probe.loading && probe.providerGroups.length === 0
+  );
+
+  let hasTargetSelected = $derived.by(() => {
+    if (probe.mode === 'provider') {
+      return Boolean(!noProviders && probe.selectedConnectionId && probe.selectedProviderModel);
+    }
+    if (probe.mode === 'model') {
+      return Boolean(probe.selectedGatewayModel);
+    }
+    return Boolean(
+      probe.customBaseUrl.trim() && probe.customApiKey.trim() && probe.selectedCustomModel
+    );
+  });
+
+  let isUnknownModel = $derived(
+    probe.libraryReady && hasTargetSelected && Boolean(probe.activeTargetModel) && !probe.expectedIdentity
+  );
+
+  let lastAutoUnknownKey = '';
+  $effect(() => {
+    const key = isUnknownModel ? `${probe.mode}:${probe.activeTargetModel}` : '';
+    if (key && key !== lastAutoUnknownKey) {
+      lastAutoUnknownKey = key;
+      probe.manualClaimOpen = true;
+    } else if (!key) {
+      lastAutoUnknownKey = '';
+    }
+  });
+
+  let step2Done = $derived(
+    hasTargetSelected && (!probe.libraryReady || Boolean(probe.expectedIdentity))
+  );
+
+  let step3Done = $derived(probe.activeRun !== null && probe.activeRun.verdict !== null);
+
+  let disabledReason = $derived.by(() => {
+    if (probe.canStart) return '';
+    if (isRunning) return 'A check is already running.';
+    if (probe.starting) return 'Starting check…';
+    if (probe.mode === 'provider') {
+      if (probe.loading) return 'Loading providers…';
+      if (probe.providerGroups.length === 0) return 'Connect a provider first.';
+      return 'Pick a model first.';
+    }
+    if (probe.mode === 'model') {
+      return 'Pick a model or combo first.';
+    }
+    if (!probe.customBaseUrl.trim() || !probe.customApiKey.trim()) {
+      return 'Fill in Base URL and API key, then load models.';
+    }
+    return 'Load the models and pick one first.';
+  });
+
   let validSamplesTotal = $derived(
     probe.activeRun
       ? probe.activeRun.rounds.reduce((acc, r) => acc + r.validSamples, 0)
@@ -98,273 +154,344 @@
   });
 </script>
 
-<div class="probe-mode-grid" role="radiogroup" aria-label="Target mode">
-  <Button
-    unstyled
-    type="button"
-    role="radio"
-    aria-checked={probe.mode === 'provider'}
-    class={`probe-mode-card${probe.mode === 'provider' ? ' is-active' : ''}`}
-    onclick={() => probe.setMode('provider')}
-    data-testid="probe-mode-provider"
-  >
-    <span class="probe-mode-icon"><Server size={18} /></span>
-    <span class="probe-mode-title">Provider</span>
-    <p class="probe-mode-desc">
-      Test one provider directly as <code>prefix/model</code> without combos or fallback.
-    </p>
-  </Button>
-
-  <Button
-    unstyled
-    type="button"
-    role="radio"
-    aria-checked={probe.mode === 'model'}
-    class={`probe-mode-card${probe.mode === 'model' ? ' is-active' : ''}`}
-    onclick={() => probe.setMode('model')}
-    data-testid="probe-mode-model"
-  >
-    <span class="probe-mode-icon"><Cpu size={18} /></span>
-    <span class="probe-mode-title">Model / Combo</span>
-    <p class="probe-mode-desc">
-      Test a gateway model, alias, or combo through normal routing and fallback.
-    </p>
-  </Button>
-
-  <Button
-    unstyled
-    type="button"
-    role="radio"
-    aria-checked={probe.mode === 'custom'}
-    class={`probe-mode-card${probe.mode === 'custom' ? ' is-active' : ''}`}
-    onclick={() => probe.setMode('custom')}
-    data-testid="probe-mode-custom"
-  >
-    <span class="probe-mode-icon"><Globe size={18} /></span>
-    <span class="probe-mode-title">Custom endpoint</span>
-    <p class="probe-mode-desc">
-      Call a public OpenAI/Anthropic base URL directly with a memory-only API key.
-    </p>
-  </Button>
-</div>
-
-<section class="rx-card probe-config-card" aria-label="Probe configuration">
-  <div class="probe-card-head">
-    <h2>
-      <span class="probe-card-step">2</span>
-      <span>Configure target &amp; protocol</span>
-    </h2>
-    <p>Pick the target model, API protocol, and expected identity before running the probe.</p>
-  </div>
-
+<section class="rx-card probe-setup-card" aria-label="Set up the check" data-testid="probe-setup-card">
   {#if probe.conflictRunId}
-    <div class="rx-banner error" role="alert">
-      <span>Another probe run is currently in progress.</span>
-      <Button
-        variant="secondary"
-        size="sm"
-        onclick={() => void probe.watchRun(probe.conflictRunId)}
-      >
-        View progress
-      </Button>
-    </div>
-  {:else if probe.errorMsg}
-    <StatusBanner errorMsg={probe.errorMsg} />
-  {/if}
-
-  {#if probe.mode === 'provider'}
-    <div class="probe-form-grid-3">
-      <div class="rx-field">
-        <label for="probe-provider-select">Provider</label>
-        <SearchableSelect
-          id="probe-provider-select"
-          bind:value={
-            () => probe.selectedProviderGroupId,
-            (id) => probe.selectProviderGroup(id)
-          }
-          options={providerGroupOptions}
-          placeholder="Select provider…"
-          searchPlaceholder="Search providers…"
-          emptyMessage="No providers configured."
-        />
-      </div>
-      <div class="rx-field">
-        <label for="probe-connection-select">Connection</label>
-        <SearchableSelect
-          id="probe-connection-select"
-          bind:value={
-            () => probe.selectedConnectionId,
-            (id) => probe.selectConnection(id)
-          }
-          options={connectionOptions}
-          placeholder="Select connection…"
-          searchPlaceholder="Search connections…"
-          emptyMessage="No connections for this provider."
-        />
-      </div>
-      <div class="rx-field">
-        <label for="probe-provider-model-select">Model</label>
-        <SearchableSelect
-          id="probe-provider-model-select"
-          bind:value={probe.selectedProviderModel}
-          options={providerModelOptions}
-          placeholder="Select provider model…"
-          searchPlaceholder="Search models…"
-          emptyMessage="No models found for this provider."
-        />
-      </div>
-    </div>
-  {:else if probe.mode === 'model'}
-    <div class="probe-form-grid single">
-      <div class="rx-field">
-        <label for="probe-gateway-model-select">Gateway model / alias / combo</label>
-        <SearchableSelect
-          id="probe-gateway-model-select"
-          bind:value={probe.selectedGatewayModel}
-          options={gatewayModelOptions}
-          placeholder="Select model, alias, or combo…"
-          searchPlaceholder="Search models, aliases, or combos…"
-          emptyMessage="No gateway models, aliases, or combos found."
-        />
-      </div>
-    </div>
-  {:else}
-    <div class="probe-custom-fetch-row">
-      <div class="rx-field">
-        <label for="probe-custom-url">Base URL</label>
-        <input
-          id="probe-custom-url"
-          type="url"
-          bind:value={probe.customBaseUrl}
-          placeholder="https://api.example.com/v1"
-        />
-      </div>
-      <div class="rx-field">
-        <label for="probe-custom-key">API Key (memory-only)</label>
-        <input
-          id="probe-custom-key"
-          type="password"
-          autocomplete="off"
-          bind:value={probe.customApiKey}
-          placeholder="sk-..."
-        />
-      </div>
-      <Button
-        variant="secondary"
-        icon={RefreshCw}
-        loading={probe.fetchingCustomModels}
-        loadingLabel="Fetching…"
-        disabled={!probe.customBaseUrl.trim() || !probe.customApiKey.trim()}
-        onclick={() => void probe.loadCustomModels()}
-      >
-        Fetch /models
-      </Button>
-    </div>
-
-    {#if probe.customModelsError}
+    <div class="probe-setup-banner">
       <div class="rx-banner error" role="alert">
-        <span>{probe.customModelsError}</span>
+        <span>Another probe run is currently in progress.</span>
         <Button
           variant="secondary"
           size="sm"
-          onclick={() => void probe.loadCustomModels()}
+          onclick={() => void probe.watchRun(probe.conflictRunId)}
         >
-          Retry
+          View progress
         </Button>
       </div>
-    {/if}
-
-    <div class="probe-form-grid single">
-      <div class="rx-field">
-        <label for="probe-custom-model-select">Model from /models</label>
-        <SearchableSelect
-          id="probe-custom-model-select"
-          bind:value={probe.selectedCustomModel}
-          options={customModelOptions}
-          placeholder={probe.customModels.length ? 'Select model…' : 'Fetch /models first…'}
-          searchPlaceholder="Search fetched models…"
-          emptyMessage="Fetch /models to populate available models."
-          disabled={probe.customModels.length === 0}
-        />
-      </div>
+    </div>
+  {:else if probe.errorMsg}
+    <div class="probe-setup-banner">
+      <StatusBanner errorMsg={probe.errorMsg} />
     </div>
   {/if}
 
-  <div class="rx-field">
-    <span class="probe-claim-label">Protocol</span>
-    <div class="probe-protocol-strip" role="radiogroup" aria-label="Protocol">
-      {#each PROTOCOLS as item}
-        <Button
-          unstyled
-          type="button"
-          role="radio"
-          aria-checked={probe.protocol === item.id}
-          class={`probe-protocol-option${probe.protocol === item.id ? ' is-active' : ''}`}
-          onclick={() => (probe.protocol = item.id)}
-          data-testid={`probe-protocol-${item.id}`}
-        >
-          <span class="probe-protocol-title">{item.title}</span>
-          <span class="probe-protocol-hint">{item.hint}</span>
-        </Button>
-      {/each}
-    </div>
-  </div>
+  <ol class="probe-steps">
+    <li>
+      <span class="probe-step-num is-done" aria-hidden="true">1</span>
+      <div class="probe-step-body">
+        <header>
+          <h2 id="probe-step-1">What do you want to check?</h2>
+        </header>
+        <fieldset class="probe-choices" aria-labelledby="probe-step-1">
+          <label class="probe-choice" data-testid="probe-mode-provider">
+            <strong>
+              <input
+                type="radio"
+                name="probe-mode"
+                value="provider"
+                checked={probe.mode === 'provider'}
+                onchange={() => probe.setMode('provider')}
+              />
+              One provider
+            </strong>
+            <span class="probe-muted">A single connected provider, no fallback.</span>
+          </label>
+          <label class="probe-choice" data-testid="probe-mode-model">
+            <strong>
+              <input
+                type="radio"
+                name="probe-mode"
+                value="model"
+                checked={probe.mode === 'model'}
+                onchange={() => probe.setMode('model')}
+              />
+              Model or combo
+            </strong>
+            <span class="probe-muted">What your apps get through normal routing.</span>
+          </label>
+          <label class="probe-choice" data-testid="probe-mode-custom">
+            <strong>
+              <input
+                type="radio"
+                name="probe-mode"
+                value="custom"
+                checked={probe.mode === 'custom'}
+                onchange={() => probe.setMode('custom')}
+              />
+              Other API
+            </strong>
+            <span class="probe-muted">Any API address, with your own key.</span>
+          </label>
+        </fieldset>
+      </div>
+    </li>
 
-  <div class="probe-claim-row">
-    <div class="probe-claim-info">
-      <span class="probe-claim-label">Expected identity:</span>
-      {#if probe.expectedIdentity}
-        <code>{probe.expectedIdentity.id}</code>
-        {#if probe.expectedIdentity.displayName && probe.expectedIdentity.displayName !== probe.expectedIdentity.id}
-          <span class="rx-muted">({probe.expectedIdentity.displayName})</span>
+    <li>
+      <span class="probe-step-num" class:is-done={step2Done} aria-hidden="true">2</span>
+      <div class="probe-step-body">
+        <header>
+          <h2>Pick the model</h2>
+        </header>
+
+        {#if probe.mode === 'provider'}
+          {#if noProviders}
+            <div class="probe-note" data-testid="probe-no-providers-note">
+              <AlertTriangle size={18} aria-hidden="true" />
+              <div>
+                No provider is connected yet.
+                <a class="probe-link" href={APP_ROUTES.providers}>Connect a provider</a>
+                first, then come back.
+              </div>
+            </div>
+          {:else}
+            <div class="probe-fields">
+              <div class="rx-field">
+                <label for="probe-provider-select">Provider</label>
+                <SearchableSelect
+                  id="probe-provider-select"
+                  bind:value={
+                    () => probe.selectedProviderGroupId,
+                    (id) => probe.selectProviderGroup(id)
+                  }
+                  options={providerGroupOptions}
+                  placeholder="Select provider…"
+                  searchPlaceholder="Search providers…"
+                  emptyMessage="No providers configured."
+                />
+              </div>
+              <div class="rx-field">
+                <label for="probe-connection-select">Account</label>
+                <SearchableSelect
+                  id="probe-connection-select"
+                  bind:value={
+                    () => probe.selectedConnectionId,
+                    (id) => probe.selectConnection(id)
+                  }
+                  options={connectionOptions}
+                  placeholder="Select connection…"
+                  searchPlaceholder="Search connections…"
+                  emptyMessage="No connections for this provider."
+                />
+              </div>
+              <div class="rx-field">
+                <label for="probe-provider-model-select">Model</label>
+                <SearchableSelect
+                  id="probe-provider-model-select"
+                  bind:value={probe.selectedProviderModel}
+                  options={providerModelOptions}
+                  placeholder="Select provider model…"
+                  searchPlaceholder="Search models…"
+                  emptyMessage="No models found for this provider."
+                />
+              </div>
+            </div>
+          {/if}
+        {:else if probe.mode === 'model'}
+          <div class="probe-fields">
+            <div class="rx-field">
+              <label for="probe-gateway-model-select">Model, alias, or combo</label>
+              <SearchableSelect
+                id="probe-gateway-model-select"
+                bind:value={probe.selectedGatewayModel}
+                options={gatewayModelOptions}
+                placeholder="Select model, alias, or combo…"
+                searchPlaceholder="Search models, aliases, or combos…"
+                emptyMessage="No gateway models, aliases, or combos found."
+              />
+            </div>
+          </div>
+        {:else}
+          <div class="probe-fields probe-fields-custom">
+            <div class="rx-field">
+              <label for="probe-custom-url">Base URL</label>
+              <input
+                id="probe-custom-url"
+                type="url"
+                bind:value={probe.customBaseUrl}
+                placeholder="https://api.example.com/v1"
+              />
+            </div>
+            <div class="rx-field">
+              <label for="probe-custom-key">API key</label>
+              <input
+                id="probe-custom-key"
+                type="password"
+                autocomplete="off"
+                bind:value={probe.customApiKey}
+                placeholder="sk-..."
+                aria-describedby="probe-custom-key-hint"
+              />
+              <span class="probe-hint" id="probe-custom-key-hint">
+                Kept in memory only. Never saved.
+              </span>
+            </div>
+            <div class="rx-field">
+              <label for="probe-custom-model-select">Model</label>
+              <div class="probe-combo">
+                <SearchableSelect
+                  id="probe-custom-model-select"
+                  bind:value={probe.selectedCustomModel}
+                  options={customModelOptions}
+                  placeholder={probe.customModels.length ? 'Select model…' : 'No models yet'}
+                  searchPlaceholder="Search fetched models…"
+                  emptyMessage="Load models to populate available models."
+                  disabled={probe.customModels.length === 0}
+                />
+                <Button
+                  iconOnly
+                  icon={RefreshCw}
+                  loading={probe.fetchingCustomModels}
+                  label={probe.customModels.length > 0 ? 'Reload models' : 'Load models'}
+                  class="probe-load-btn"
+                  disabled={!probe.customBaseUrl.trim() || !probe.customApiKey.trim()}
+                  onclick={() => void probe.loadCustomModels()}
+                  data-testid="probe-custom-load-btn"
+                />
+              </div>
+              <span class="probe-hint" id="probe-custom-load-status" role="status">
+                {#if probe.fetchingCustomModels}
+                  Loading models…
+                {:else if probe.customModels.length > 0}
+                  {probe.customModels.length} model{probe.customModels.length === 1 ? '' : 's'} found.
+                {:else if probe.customBaseUrl.trim() && probe.customApiKey.trim()}
+                  Click the icon to load models.
+                {:else}
+                  Fill in Base URL and API key first.
+                {/if}
+              </span>
+            </div>
+          </div>
+
+          {#if probe.customModelsError}
+            <div class="probe-note error" role="alert">
+              <CircleX size={18} aria-hidden="true" />
+              <div>
+                {probe.customModelsError}
+                <Button
+                  unstyled
+                  type="button"
+                  class="probe-link"
+                  onclick={() => void probe.loadCustomModels()}
+                >
+                  Try again
+                </Button>
+              </div>
+            </div>
+          {/if}
         {/if}
-      {:else if probe.activeTargetModel}
-        <span class="rx-muted">Not auto-mapped — select from reference library or leave unmapped</span>
-      {:else}
-        <span class="rx-muted">Select a target model first</span>
-      {/if}
-    </div>
-    <Button
-      variant="secondary"
-      size="sm"
-      disabled={probe.libraryModels.length === 0}
-      onclick={() => (probe.manualClaimOpen = !probe.manualClaimOpen)}
-    >
-      {probe.manualClaimOpen ? 'Done' : 'Change'}
-    </Button>
-  </div>
 
-  {#if probe.manualClaimOpen}
-    <div class="rx-field">
-      <label for="probe-claim-select">Manual expected identity (Dubias reference library)</label>
-      <SearchableSelect
-        id="probe-claim-select"
-        bind:value={probe.claimOverride}
-        options={libraryOptions}
-        placeholder="Search reference model ID…"
-        searchPlaceholder="Search Dubias library…"
-      />
-    </div>
-  {/if}
+        {#if isUnknownModel}
+          <div class="probe-note" data-testid="probe-unknown-model-note">
+            <AlertTriangle size={18} aria-hidden="true" />
+            <div>
+              We do not know this model name. Choose the model it should be below. If you skip this,
+              the result will be "Can't check", and you still pay for the requests.
+            </div>
+          </div>
+        {/if}
 
-  <div class="probe-card-footer">
-    <p class="probe-footer-note">
-      Sends 3–9 requests (up to 3 rounds &times; 3 challenges). Provider &amp; Model modes use a
-      temporary scoped key that is automatically deleted on finish; Custom mode keeps your API key
-      in memory only and never writes it to DB, logs, or history.
-    </p>
-    <Button
-      variant="primary"
-      icon={Play}
-      loading={probe.starting}
-      loadingLabel="Starting…"
-      disabled={!probe.canStart}
-      onclick={() => void probe.startProbe()}
-      data-testid="probe-start-btn"
-    >
-      Start Probe
-    </Button>
-  </div>
+        {#if hasTargetSelected}
+          <div class="probe-compare">
+            <span>
+              {#if probe.expectedIdentity}
+                We will compare it with <code>{probe.expectedIdentity.id}</code>.
+              {:else}
+                No model to compare with yet.
+              {/if}
+            </span>
+            <Button
+              unstyled
+              type="button"
+              class="probe-link"
+              aria-expanded={probe.manualClaimOpen}
+              aria-controls="probe-advanced-settings"
+              onclick={() => (probe.manualClaimOpen = !probe.manualClaimOpen)}
+              data-testid="probe-settings-toggle"
+            >
+              {probe.manualClaimOpen ? 'Hide settings' : 'Change settings'}
+            </Button>
+          </div>
+
+          {#if probe.manualClaimOpen}
+            <div class="probe-advanced" id="probe-advanced-settings" data-testid="probe-advanced-settings">
+              <div class="rx-field">
+                <label for="probe-claim-select">Model it should be</label>
+                <SearchableSelect
+                  id="probe-claim-select"
+                  bind:value={
+                    () => probe.claimOverride || probe.expectedIdentity?.id || '',
+                    (val) => {
+                      probe.claimOverride = val;
+                    }
+                  }
+                  options={libraryOptions}
+                  placeholder={probe.libraryModels.length > 0 ? "I don't know" : 'Reference library not ready'}
+                  searchPlaceholder="Search reference model ID…"
+                  disabled={probe.libraryModels.length === 0}
+                />
+                <span class="probe-hint">
+                  {probe.claimOverride
+                    ? 'Manual override selected.'
+                    : probe.expectedIdentity
+                      ? 'Filled in from the model name.'
+                      : 'Pick the model you expect this endpoint to serve.'}
+                </span>
+              </div>
+
+              <div class="rx-field">
+                <span class="probe-claim-label">API format</span>
+                <div class="probe-protocol-strip" role="radiogroup" aria-label="API format">
+                  {#each PROTOCOLS as item}
+                    <Button
+                      unstyled
+                      type="button"
+                      role="radio"
+                      aria-checked={probe.protocol === item.id}
+                      class={`probe-protocol-option${probe.protocol === item.id ? ' is-active' : ''}`}
+                      onclick={() => (probe.protocol = item.id)}
+                      data-testid={`probe-protocol-${item.id}`}
+                    >
+                      <span class="probe-protocol-title">{item.title}</span>
+                      <span class="probe-protocol-hint">{item.hint}</span>
+                    </Button>
+                  {/each}
+                </div>
+                <span class="probe-hint">Keep the default if you are not sure.</span>
+              </div>
+            </div>
+          {/if}
+        {/if}
+      </div>
+    </li>
+
+    <li>
+      <span class="probe-step-num" class:is-done={step3Done} aria-hidden="true">3</span>
+      <div class="probe-step-body">
+        <header>
+          <h2>Run the check</h2>
+        </header>
+        <p class="probe-muted">
+          We ask the model for random numbers, 3 to 9 times, and compare its habits with known
+          models. This uses tokens, so your provider may charge you.
+        </p>
+        <div class="probe-run-row">
+          <Button
+            variant="primary"
+            icon={Play}
+            loading={probe.starting}
+            loadingLabel="Starting…"
+            disabled={!probe.canStart}
+            onclick={() => void probe.startProbe()}
+            data-testid="probe-start-btn"
+          >
+            Start check
+          </Button>
+          {#if disabledReason}
+            <span class="probe-muted" data-testid="probe-start-reason">{disabledReason}</span>
+          {/if}
+        </div>
+      </div>
+    </li>
+  </ol>
 </section>
 
 {#if probe.activeRun}

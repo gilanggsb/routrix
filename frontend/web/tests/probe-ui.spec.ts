@@ -243,4 +243,42 @@ for (const width of [1440, 375]) {
     );
     expect(overflow).toBe(false);
   });
+
+  test(`probe 3-step form, closed settings, and Other API model loading at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockProbeApis(page);
+
+    await page.goto('/dashboard/probe');
+
+    await expect(page.getByRole('heading', { name: 'What do you want to check?' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pick the model' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Run the check' })).toBeVisible();
+
+    await expect(page.getByTestId('probe-settings-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    await expect(page.getByTestId('probe-advanced-settings')).toHaveCount(0);
+
+    await page.getByTestId('probe-mode-custom').click();
+    const loadBtn = page.getByTestId('probe-custom-load-btn');
+    await expect(loadBtn).toBeDisabled();
+    await expect(page.locator('#probe-custom-model-select')).toBeDisabled();
+
+    await page.locator('#probe-custom-url').fill('https://api.example.com/v1');
+    await page.locator('#probe-custom-key').fill('sk-test-key');
+    await expect(loadBtn).toBeEnabled();
+
+    await loadBtn.click();
+    await expect(page.locator('#probe-custom-model-select')).toBeEnabled();
+    await expect(page.locator('#probe-custom-model-select')).toContainText('gpt-4o');
+    await expect(loadBtn).toHaveAttribute('aria-label', 'Reload models');
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    expect(overflow).toBe(false);
+  });
 }

@@ -42,7 +42,9 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Edge cases: run dibuka lewat "View progress" (bukan dari form ini): `canRerun` false. Re-run kena 409/400: hasil lama tetap, `errorMsg` terisi.
 - Verify: `cd frontend/web && npm run test:unit` -> semua pass
 
-### [ ] T2. Form 3 langkah (CODER: agy)
+### [x] T2. Form 3 langkah (CODER: agy)
+
+- Loaded: none (agy coder, reviewer APPROVED 0 fix rounds); skills: none
 
 - Waits on: none
 - Read first: `grimoire/references/code-rules.md`, `grimoire-ui/SKILL.md`
@@ -71,6 +73,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
   - Running card pakai kata awam ("Question 1: Answered").
   - `DESIGN.md`: bagian Probe Model diupdate ke layout baru.
 - Test: e2e: setelah run, form hilang, "Verified" tampil, Probe Another mengembalikan form, Re-run mengirim POST kedua.
+- Dari review T2: hapus CSS yang tidak terpakai (`.probe-claim-row`, `.probe-claim-info`, `.probe-footer-note`). Select "Model it should be" harus bisa balik ke "I don't know" setelah dipilih manual.
 - Dari review T1: `sure` untuk `unverifiable` = `No model to compare with`. Klik Probe Another saat Re-run atau poll masih jalan tidak boleh memunculkan lagi run lama (tambah generation counter di state; Probe Another disabled saat `starting`). E2E: Re-run kena 409 -> hasil lama tetap + banner.
 - Edge cases: failed tanpa hasil: "What went wrong" (error sample, fallback `round.error`, lalu `verdict.reason`). Selesai tanpa verdict: form tetap + banner error. Cancelled: meta menulis "Stopped early". Error Re-run: banner di view hasil.
 - Verify: `cd frontend/web && npm run check && npm run test:unit && npx playwright test -c tests/probe-playwright.config.ts` -> pass; screenshot 1440 dan 375

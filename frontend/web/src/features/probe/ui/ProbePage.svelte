@@ -50,7 +50,7 @@
 
 <DashboardShell
   title="Probe Model"
-  subtitle="Verify the real model behind a provider, gateway model/combo, or custom endpoint."
+  subtitle="Check that the model you use is really the model it says it is."
 >
   {#snippet children(_session)}
     <div class="probe-page">
