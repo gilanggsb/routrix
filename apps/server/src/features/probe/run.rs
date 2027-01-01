@@ -445,6 +445,72 @@ mod tests {
         (state, db, outbound, dir)
     }
 
+    /// Sends all five numbers plus half a frame, then leaves the socket open.
+    async fn spawn_stalled_upstream() -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 8192];
+                    let _ = socket.read(&mut buf).await;
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"1, 2, 3, 4, 5, \"}}]}\n\ndata: {\"cho";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    std::future::pending::<()>().await;
+                });
+            }
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn sample_completes_once_it_has_enough_numbers() {
+        let (port, server) = spawn_stalled_upstream().await;
+        let (state, db, outbound, dir) = setup_test_state(port).await;
+        let reference = FakeReference { library: vec![] };
+        let targets = [
+            ProbeTarget::Provider {
+                provider_id: "prov-1".to_owned(),
+                prefix: "testprov".to_owned(),
+                model: "gpt-4o".to_owned(),
+            },
+            ProbeTarget::Custom {
+                base_url: format!("http://upstream.example:{port}/v1"),
+                api_key: "sk-custom-stalled".to_owned(),
+                model: "gpt-4o".to_owned(),
+            },
+        ];
+
+        let clock = ManualClock::new(1_798_675_200);
+        for target in &targets {
+            let (_tx, rx) = watch::channel(false);
+            let run = execute_probe_run(
+                &state,
+                &db,
+                &outbound,
+                &reference,
+                target,
+                Protocol::ChatCompletions,
+                None,
+                clock.now(),
+                rx,
+                &|_| {},
+            );
+            let res = tokio::time::timeout(std::time::Duration::from_secs(10), run)
+                .await
+                .unwrap_or_else(|_| panic!("stream left open blocked the run: {target:?}"))
+                .unwrap();
+            let analysis = res.rounds[0].analysis.as_ref().unwrap();
+            assert_eq!(analysis.used_outputs, 3, "{target:?}");
+        }
+
+        server.abort();
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn fetch_custom_models_and_three_paths_by_three_protocols() {
         let (port, _hits, server) = spawn_upstream_mock().await;

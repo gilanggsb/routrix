@@ -465,8 +465,10 @@ async fn send_probe_sample_inner(
                 let mut body = resp.into_body();
                 while let Some(frame) = body.frame().await {
                     let frame = frame.map_err(|e| SendError::Transport(e.to_string()))?;
-                    if let Ok(chunk) = frame.into_data() {
-                        collector.push_sse_chunk(&chunk)?;
+                    if let Ok(chunk) = frame.into_data()
+                        && collector.push_sse_chunk(&chunk)?
+                    {
+                        break;
                     }
                 }
                 collector.finish_sse()?;
@@ -511,7 +513,9 @@ async fn send_probe_sample_inner(
             if is_sse {
                 while let Some(chunk) = stream.rx.recv().await {
                     let bytes = chunk.map_err(map_outbound_send_err)?;
-                    collector.push_sse_chunk(&bytes)?;
+                    if collector.push_sse_chunk(&bytes)? {
+                        break;
+                    }
                 }
                 collector.finish_sse()?;
             } else {
@@ -599,7 +603,9 @@ impl<'a> SampleCollector<'a> {
         }
     }
 
-    fn push_sse_chunk(&mut self, chunk: &Bytes) -> Result<(), SendError> {
+    /// Returns true once the answer holds enough numbers. The analysis reads only the
+    /// first `expected_count`, and some providers keep the stream open long after that.
+    fn push_sse_chunk(&mut self, chunk: &Bytes) -> Result<bool, SendError> {
         let s = String::from_utf8_lossy(chunk);
         self.sse_buf.push_str(&s);
         while let Some(pos) = find_sse_separator(&self.sse_buf) {
@@ -608,8 +614,13 @@ impl<'a> SampleCollector<'a> {
             let remaining = rest[pos.1..].to_owned();
             self.sse_buf = remaining;
             self.process_sse_frame(&frame)?;
+            if self.parsed_count >= self.expected_count {
+                // Half a frame may be left; `finish_sse` must not parse it.
+                self.sse_buf.clear();
+                return Ok(true);
+            }
         }
-        Ok(())
+        Ok(false)
     }
 
     fn finish_sse(&mut self) -> Result<(), SendError> {
@@ -878,4 +889,34 @@ fn extract_responses_output_text(output: &[Value]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(delta: &str) -> Bytes {
+        Bytes::from(format!("data: {{\"choices\":[{{\"delta\":{delta}}}]}}\n\n"))
+    }
+
+    #[test]
+    fn stream_stops_only_when_the_numbers_are_enough() {
+        let mut collector = SampleCollector::new(0, 5, Protocol::ChatCompletions, &|_| {});
+
+        let short = frame(r#"{"content":"1, 2, 3, 4, "}"#);
+        assert!(!collector.push_sse_chunk(&short).unwrap());
+        // The last number has no separator yet, so it may still grow.
+        let growing = frame(r#"{"content":"5"}"#);
+        assert!(!collector.push_sse_chunk(&growing).unwrap());
+        let done = frame(r#"{"content":", "}"#);
+        assert!(collector.push_sse_chunk(&done).unwrap());
+    }
+
+    #[test]
+    fn refusal_before_enough_numbers_still_fails() {
+        let mut collector = SampleCollector::new(0, 5, Protocol::ChatCompletions, &|_| {});
+
+        let refusal = frame(r#"{"refusal":"no"}"#);
+        assert_eq!(collector.push_sse_chunk(&refusal), Err(SendError::Refused));
+    }
 }
