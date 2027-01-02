@@ -1227,13 +1227,13 @@
 .probe-table th:first-child,
 .probe-table td:first-child { width: 19%; }
 .probe-table th:nth-child(2),
-.probe-table td:nth-child(2) { width: 35%; }
+.probe-table td:nth-child(2) { width: auto; }
 .probe-table th:nth-child(3),
 .probe-table td:nth-child(3) { width: 18%; }
 .probe-table th:nth-child(4),
 .probe-table td:nth-child(4) { width: 18%; }
 .probe-table th:last-child,
-.probe-table td:last-child { width: 10%; }
+.probe-table td:last-child { width: 7rem; }
 
 .probe-table th,
 .probe-table td {

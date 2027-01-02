@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-EXPECTED_SHA256="8e451f3bc4b613892b132ce8dfdff5656d198fc3b1dd89de3c6964ab72e3496f"
+EXPECTED_SHA256="b0c1e55c6c35c8679cc2ce88d5804b407b60af3dc7d1fd2934269705dc89eb47"
 TARGET_DIR="${1:-${PROBE_DATA_DIR:-.routrix/probe-reference}}"
 
 sha256_file() {

@@ -54,7 +54,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .routrix/probe-reference
-          key: probe-data-8e451f3bc4b613892b132ce8dfdff5656d198fc3b1dd89de3c6964ab72e3496f
+          key: probe-data-b0c1e55c6c35c8679cc2ce88d5804b407b60af3dc7d1fd2934269705dc89eb47
       - if: matrix.variant == 'default'
         run: ./scripts/ci/fetch-probe-data.sh .routrix/probe-reference
       - if: matrix.variant == 'default'
