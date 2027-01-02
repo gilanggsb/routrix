@@ -12,6 +12,8 @@ pub(super) struct Prepared {
     /// `None` when the rule has no regex (path-only) or the regex does not compile.
     pub regex: Option<Regex>,
     pub filter: Option<Expr>,
+    /// The filter reads the text around a match. Fixed per rule, so it is worked out once.
+    pub needs_fragment: bool,
     pub log_only: bool,
 }
 
@@ -40,6 +42,7 @@ impl Prepared {
         };
         Self {
             regex,
+            needs_fragment: filter.as_ref().is_some_and(Expr::needs_fragment),
             filter,
             log_only,
         }

@@ -1,5 +1,6 @@
 import type {
   PricingSyncFormValues,
+  ProbeModelFormValues,
   SettingsFormValues
 } from './settings-pure';
 import type { MonitoringRetentionValues } from './monitoring-retention-pure';
@@ -46,6 +47,7 @@ export interface SettingsDraftBundle {
   config: SettingsFormValues;
   monitoring: MonitoringRetentionValues;
   pricing: PricingSyncFormValues;
+  probe?: ProbeModelFormValues;
 }
 
 export function computeDirtyTabs(
@@ -62,10 +64,19 @@ export function computeDirtyTabs(
   const pricingDirty =
     draft.pricing.pricingSyncEnabled !== saved.pricing.pricingSyncEnabled ||
     draft.pricing.pricingSyncIntervalHours !== saved.pricing.pricingSyncIntervalHours;
+  const probeDirty = Boolean(
+    saved.probe &&
+      draft.probe &&
+      (draft.probe.enabled !== saved.probe.enabled ||
+        draft.probe.dailyCheck !== saved.probe.dailyCheck ||
+        draft.probe.source !== saved.probe.source ||
+        draft.probe.customSourceUrl !== saved.probe.customSourceUrl ||
+        draft.probe.localDir !== saved.probe.localDir)
+  );
 
   return {
     general: generalDirty,
-    data: monitoringDirty || pricingDirty,
+    data: monitoringDirty || pricingDirty || probeDirty,
     security: false
   };
 }

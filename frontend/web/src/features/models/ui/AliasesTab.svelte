@@ -17,6 +17,7 @@
 
   interface Props {
     entries: ReadonlyArray<AliasEntry>;
+    knownModels?: ReadonlySet<string>;
     loading: boolean;
     ui: ActionState;
     oncreate: () => void;
@@ -28,6 +29,7 @@
 
   let {
     entries,
+    knownModels = new Set<string>(),
     loading,
     ui,
     oncreate,
@@ -126,6 +128,7 @@
       {#each filteredAliases as entry (entry.alias)}
         <AliasRow
           {entry}
+          {knownModels}
           highlighted={highlightedAlias === entry.alias}
           selected={visibleSelectedNames.includes(entry.alias)}
           busy={isAliasRowLocked(ui, entry.alias)}

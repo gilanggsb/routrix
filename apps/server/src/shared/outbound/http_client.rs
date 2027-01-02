@@ -82,6 +82,11 @@ impl OutboundClient {
         let mut headers = request.headers;
         let mut body = request.body;
         let mut redirects_followed = 0usize;
+        let max_redirects = request
+            .max_redirects
+            .map_or(self.config.max_redirects, |limit| {
+                limit.min(self.config.max_redirects)
+            });
         let proxy = request.proxy;
         let private_header_names = request.private_header_names;
 
@@ -96,10 +101,10 @@ impl OutboundClient {
                     tracker.clone(),
                 )
                 .await?;
-            if !is_redirect_status(response.status()) {
+            if !is_redirect_status(response.status()) || request.max_redirects == Some(0) {
                 return Ok((response, conn_handle, target.url.to_string()));
             }
-            if redirects_followed >= self.config.max_redirects {
+            if redirects_followed >= max_redirects {
                 conn_handle.abort_and_wait().await;
                 return Err(OutboundError::UnsafeUrl);
             }

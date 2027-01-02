@@ -152,6 +152,8 @@ export async function mockApi(
       }
     };
     if (url.pathname === '/api/health') return route.fulfill({ status: 204 });
+    // The dashboard shell asks this on every page to show or hide Probe Model.
+    if (url.pathname === '/api/probe/reference') return route.fulfill({ json: { enabled: true } });
     if (!(url.pathname in payloads)) {
       throw new Error(`Unexpected fixture route ${url.pathname}`);
     }

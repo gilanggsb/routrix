@@ -237,6 +237,37 @@ async fn v1_dispatch_route(
     .await
 }
 
+pub(crate) async fn dispatch_v1_in_process(
+    state: &ProductionState,
+    headers: &HeaderMap,
+    client_format: FormatLabel,
+    body: Value,
+    endpoint: &'static str,
+) -> Response {
+    let (db, keys, key_record) = match authenticate_v1_api_key(state, headers).await {
+        Ok(tuple) => tuple,
+        Err(error) => return error.into_response(),
+    };
+    let body_len = serde_json::to_vec(&body).map_or(0, |b| b.len());
+    let ingress = crate::shared::http::monitoring::IngressMetadata::from_headers(
+        headers,
+        body_len,
+        std::time::Instant::now(),
+    );
+    execute_gateway_chat(
+        state,
+        &db,
+        keys.as_ref(),
+        Some(&key_record),
+        client_format,
+        headers,
+        ingress,
+        body,
+        endpoint,
+    )
+    .await
+}
+
 pub(crate) async fn v1_root_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,

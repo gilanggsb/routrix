@@ -16,12 +16,17 @@ import {
   latestStoredTest,
   storedConnectionTests,
   modelCapabilities,
+  modelFamilies,
   runModelTests,
   connectionDraftFromModel,
   deleteConnectionAction,
   deleteEnvVarAction,
   headerRowError,
+  hasExplicitPrefix,
   isSensitiveHeaderName,
+  isValidProviderPrefix,
+  suggestAutoPrefixBase,
+  suggestUniqueAutoPrefix,
   testConnectionDraftAction,
   envInUseMessage,
   envVarNameError,
@@ -29,6 +34,7 @@ import {
   envViewState,
   saveEnvVarAction,
   deleteNodeAction,
+  deleteProviderModelsAction,
   importProviderModelsAction,
   isConnectionLocked,
   isProviderBusy,
@@ -435,8 +441,42 @@ describe('models panel', () => {
   it('needs every picked capability', () => {
     assert.deepEqual(ids({ capabilities: ['vision'] }), ['gpt-4o', 'o3']);
     assert.deepEqual(ids({ capabilities: ['vision', 'reasoning'] }), ['o3']);
-    assert.deepEqual(ids({ capabilities: ['chat'], family: 'Other' }), ['plain']);
+    assert.deepEqual(ids({ capabilities: ['chat'], family: 'Others' }), ['plain']);
     assert.deepEqual(ids({ query: 'GPT' }), ['gpt-4o']);
+  });
+
+  it('orders families as Claude, GPT, Gemini, DeepSeek, GLM, Kimi, Others', () => {
+    const sample = [
+      row('llama-3.3'),
+      row('kimi-k2'),
+      row('glm-4.5'),
+      row('deepseek-r1'),
+      row('gemini-2.5-pro'),
+      row('gpt-5'),
+      row('claude-sonnet-4'),
+      row('no-meta')
+    ];
+    const sampleMeta = {
+      'oa/llama-3.3': meta('Others', ['chat']),
+      'oa/kimi-k2': meta('Kimi', ['chat']),
+      'oa/glm-4.5': meta('GLM', ['chat']),
+      'oa/deepseek-r1': meta('DeepSeek', ['chat']),
+      'oa/gemini-2.5-pro': meta('Gemini', ['chat']),
+      'oa/gpt-5': meta('GPT', ['chat']),
+      'oa/claude-sonnet-4': meta('Claude', ['chat'])
+    };
+    assert.deepEqual(
+      modelFamilies(sample, sampleMeta).map((item) => [item.family, item.count]),
+      [
+        ['Claude', 1],
+        ['GPT', 1],
+        ['Gemini', 1],
+        ['DeepSeek', 1],
+        ['GLM', 1],
+        ['Kimi', 1],
+        ['Others', 2]
+      ]
+    );
   });
 
   it('shows unknown capabilities as chat only', () => {
@@ -508,5 +548,115 @@ describe('provider header facts', () => {
     });
     assert.equal(providerLastTest(latest, now).text, 'Passed · 5 m ago');
     assert.equal(latestStoredTest({ node, connections: [connection('c2', 2)] }), undefined);
+  });
+});
+
+describe('bulk delete provider models', () => {
+  it('returns early without fetch when aliases array is empty', async () => {
+    const ui = createActionState();
+    let called = false;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      called = true;
+      return json({});
+    }) as typeof fetch;
+    try {
+      const ok = await deleteProviderModelsAction(ui, 'openai', [], false, done);
+      assert.equal(ok, false);
+      assert.equal(called, false);
+      assert.deepEqual(ui.pending, []);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('posts to bulk-delete under provider:<id>:delete-models and formats cleanup notice', async () => {
+    const ui = createActionState();
+    const seenPending = new Set<string>();
+    const requests: { url: string; method?: string; body?: unknown }[] = [];
+    let refreshed = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === API_ROUTES.auth.csrf) return json({ csrfToken: 'csrf' });
+      if (url === API_ROUTES.auth.session || url === API_ROUTES.auth.refresh) return json({});
+      for (const key of ui.pending) seenPending.add(key);
+      requests.push({ url, method: init?.method, body: JSON.parse(String(init?.body ?? '{}')) });
+      return json({
+        deleted: ['oa/gpt-4o', 'oa/gpt-4.1'],
+        deletedCount: 2,
+        notFound: [],
+        removedAliases: ['short-gpt'],
+        updatedCombos: ['smart']
+      });
+    }) as typeof fetch;
+    try {
+      const ok = await deleteProviderModelsAction(
+        ui,
+        'openai',
+        ['oa/gpt-4o', 'oa/gpt-4.1'],
+        true,
+        async () => {
+          refreshed += 1;
+        }
+      );
+      assert.equal(ok, true);
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual([...seenPending], ['provider:openai:delete-models']);
+    assert.equal(refreshed, 1);
+    assert.deepEqual(requests, [
+      {
+        url: API_ROUTES.modelAliasBulkDelete,
+        method: 'POST',
+        body: { aliases: ['oa/gpt-4o', 'oa/gpt-4.1'], cleanupReferences: true }
+      }
+    ]);
+    assert.equal(ui.notice, 'Removed 2 models. Cleaned up 1 alias and 1 combo.');
+    assert.deepEqual(ui.pending, []);
+  });
+});
+
+describe('provider auto-prefix helpers', () => {
+  it('matches backend short auto-prefix rules for generic words, distinct words, and fallbacks', () => {
+    for (const [name, expected] of [
+      ['Weize Router', 'weize'],
+      ['Weize Router Premium', 'weize-prem'],
+      ['Weize Router Pro', 'weize-pro'],
+      ['Acme Proxy Fast', 'acme-fast'],
+      ['DeepSeek Cloud', 'deepseek'],
+      ['AI Proxy', 'ai-prox'],
+      ['---', 'node'],
+      ['SuperLongProviderName API', 'superlongpro']
+    ] as const) {
+      assert.equal(suggestAutoPrefixBase(name, 'node'), expected, name);
+    }
+  });
+
+  it('deduplicates case-insensitively and enforces 64-char limit', () => {
+    assert.equal(suggestUniqueAutoPrefix('Weize Router', ['WEIZE', 'weize-2']), 'weize-3');
+    assert.equal(suggestUniqueAutoPrefix('Weize Router Premium', ['weize']), 'weize-prem');
+    const longTaken = 'a'.repeat(64);
+    const deduped = suggestUniqueAutoPrefix(longTaken, [longTaken]);
+    assert.ok(deduped.length <= 64);
+    assert.equal(isValidProviderPrefix(deduped), true);
+  });
+
+  it('validates prefix syntax and detects explicit card prefixes', () => {
+    assert.equal(isValidProviderPrefix('weize-prem'), true);
+    assert.equal(isValidProviderPrefix('a/b'), false);
+    assert.equal(isValidProviderPrefix('-bad'), false);
+    assert.equal(isValidProviderPrefix(''), false);
+    assert.equal(isValidProviderPrefix('a'.repeat(65)), false);
+    assert.equal(hasExplicitPrefix({ prefix: 'weize' }), true);
+    assert.equal(hasExplicitPrefix({ prefix: '   ' }), false);
+  });
+
+  it('includes prefix in connection payload only when enabled and non-empty', () => {
+    const draft = { ...connectionDraftFromModel(null), name: 'Primary', prefix: ' oa ' };
+    assert.equal(buildConnectionPayload(draft, 'sk-1').prefix, 'oa');
+    assert.equal('prefix' in buildConnectionPayload(draft, 'sk-1', { includePrefix: false }), false);
+    assert.equal('prefix' in buildConnectionPayload({ ...draft, prefix: '  ' }, 'sk-1'), false);
   });
 });

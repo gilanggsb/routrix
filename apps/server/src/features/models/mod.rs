@@ -10,7 +10,7 @@ pub(crate) use combo_handlers::{
 };
 pub(crate) use handlers::{
     models_get_route, production_alias_delete_path_route, production_alias_delete_route,
-    production_alias_get_route, production_alias_put_route, v1_models_info_route, v1_models_route,
-    v1beta_models_route,
+    production_alias_get_route, production_alias_put_route, production_aliases_bulk_delete_route,
+    v1_models_info_route, v1_models_route, v1beta_models_route,
 };
 pub(crate) use repo::{insert_combo_row, normalize_9router_combo};

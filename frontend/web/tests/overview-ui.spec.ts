@@ -44,6 +44,7 @@ async function fixture(page: Page, options: Options = {}) {
     const payloads: Record<string, unknown> = {
       '/api/auth/session': options.sessionOrigin ? { authenticated: true, origin: options.sessionOrigin } : {}, '/api/settings/require-login': { requireLogin: false, isDefaultPassword: false },
       '/api/settings': { chatUsageAccess: false },
+      '/api/probe/reference': { enabled: true },
       '/api/providers': { connections: (options.providers ?? connections).map((item, index) => ({ ...item, id: `connection-${index}`, name: `Connection ${index}`, priority: index, data: {} })) }, '/api/provider-nodes': { nodes: options.nodes ?? [] },
       '/api/keys': { apiKeys: options.noKeys ? [] : [{ id: 'fixture' }] }, '/api/models': { aliases: manyAliases }, '/api/combos': { combos: manyCombos },
       '/api/proxy-pools': { proxyPools: [{ id: 'fixture-pool', testStatus: 'timeout' }] },

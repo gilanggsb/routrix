@@ -156,9 +156,25 @@
   gap: 0.35rem;
 }
 
+.models-page .combo-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
 .models-page .combo-row-meta strong {
   color: #fff;
   font-size: 0.96rem;
+}
+
+.models-page .combo-missing-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  color: var(--rx-warning);
+  background: var(--rx-warning-bg);
+  border-color: rgba(246, 200, 107, 0.4);
 }
 
 .models-page .combo-row-models {
@@ -169,6 +185,9 @@
 }
 
 .models-page .combo-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   padding: 0.14rem 0.5rem;
   border-radius: 0.4rem;
   border: 1px solid var(--rx-border);
@@ -176,6 +195,12 @@
   color: var(--rx-text-soft);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.78rem;
+}
+
+.models-page .combo-model-chip.is-missing {
+  border-color: rgba(246, 200, 107, 0.45);
+  background: var(--rx-warning-bg);
+  color: var(--rx-warning);
 }
 
 .models-page .combo-row-right {
@@ -292,6 +317,11 @@
   border-color: var(--rx-accent);
 }
 
+.models-page .combo-draft-row.is-missing {
+  border-color: rgba(246, 200, 107, 0.45);
+  background: rgba(113, 81, 20, 0.16);
+}
+
 .models-page .combo-drag-handle {
   display: inline-flex;
   align-items: center;
@@ -309,14 +339,29 @@
   flex-shrink: 0;
 }
 
-.models-page .combo-draft-model {
+.models-page .combo-draft-model-wrap {
   flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.models-page .combo-draft-model {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #f5f9ff;
   font-size: 0.84rem;
+}
+
+.models-page .inline-missing-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--rx-warning);
 }
 
 .models-page .combo-draft-controls {

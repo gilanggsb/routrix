@@ -16,11 +16,14 @@ import {
 import { computeDirtyTabs, type SettingsTab } from '../logic/settings-tabs';
 import {
   DEFAULT_PRICING_SYNC_VALUES,
+  DEFAULT_PROBE_MODEL_VALUES,
   DEFAULT_SETTINGS_FORM_VALUES,
+  buildProbeModelPatch,
   exportDatabaseAction,
   extractChatPrivacyAccess,
   extractChatUsageAccess,
   extractPricingSyncValues,
+  extractProbeModelValues,
   extractSettingsFormValues,
   importDatabaseAction,
   loadImportJsonFile,
@@ -30,16 +33,21 @@ import {
   saveSettingsFormAction,
   triggerPricingSyncAction,
   type PricingSyncFormValues,
+  type ProbeModelFormValues,
   type SettingsFormValues
 } from '../logic/settings';
+import { dashboardSession } from '../../dashboard/state/dashboard-session.svelte';
 import {
   fetchPricingSyncStatus,
+  fetchProbeReferenceStatus,
   fetchProjectedSettings,
   fetchMonitoringHistoryStatus,
   clearMonitoringHistory,
   patchPrivacyFirewall,
   patchSettings,
+  refreshProbeReference,
   type PricingSyncStatus,
+  type ProbeReferenceStatus,
   type MonitoringHistoryStatus
 } from '../services/settings-api';
 
@@ -55,12 +63,15 @@ export class SettingsState {
   privacyError = $state('');
   pricingSyncForm = $state<PricingSyncFormValues>({ ...DEFAULT_PRICING_SYNC_VALUES });
   pricingSyncStatus = $state<PricingSyncStatus | null>(null);
+  probeModelForm = $state<ProbeModelFormValues>({ ...DEFAULT_PROBE_MODEL_VALUES });
+  probeReferenceStatus = $state<ProbeReferenceStatus | null>(null);
   monitoringStatus = $state<MonitoringHistoryStatus | null>(null);
   monitoringError = $state('');
   settingsJsonText = $state('{}');
   draftConfig = $state<SettingsFormValues>({ ...DEFAULT_SETTINGS_FORM_VALUES });
   draftMonitoring = $state<MonitoringRetentionValues>({ ...DEFAULT_MONITORING_RETENTION });
   draftPricing = $state<PricingSyncFormValues>({ ...DEFAULT_PRICING_SYNC_VALUES });
+  draftProbe = $state<ProbeModelFormValues>({ ...DEFAULT_PROBE_MODEL_VALUES });
   exportedJsonText = $state('');
   importJsonText = $state('');
   exportSummary = $state<Record<string, unknown> | null>(null);
@@ -76,12 +87,14 @@ export class SettingsState {
       {
         config: this.settingsForm,
         monitoring: extractMonitoringRetentionValues(this.monitoringSettings),
-        pricing: this.pricingSyncForm
+        pricing: this.pricingSyncForm,
+        probe: this.probeModelForm
       },
       {
         config: this.draftConfig,
         monitoring: this.draftMonitoring,
-        pricing: this.draftPricing
+        pricing: this.draftPricing,
+        probe: this.draftProbe
       }
     )
   );
@@ -100,7 +113,12 @@ export class SettingsState {
   loadSettings = async (): Promise<void> => {
     this.loading = true;
     this.ui.errorMsg = '';
-    const [res, syncRes, monitoringRes] = await Promise.all([fetchProjectedSettings(), fetchPricingSyncStatus(), fetchMonitoringHistoryStatus()]);
+    const [res, syncRes, monitoringRes, probeRefRes] = await Promise.all([
+      fetchProjectedSettings(),
+      fetchPricingSyncStatus(),
+      fetchMonitoringHistoryStatus(),
+      fetchProbeReferenceStatus()
+    ]);
     this.loading = false;
     this.requireLogin = res.requireLogin;
     this.mitmSudoConfigured = res.mitmSudoConfigured;
@@ -114,17 +132,31 @@ export class SettingsState {
     const wasPricingDirty =
       this.draftPricing.pricingSyncEnabled !== this.pricingSyncForm.pricingSyncEnabled ||
       this.draftPricing.pricingSyncIntervalHours !== this.pricingSyncForm.pricingSyncIntervalHours;
+    const wasProbeDirty =
+      this.draftProbe.enabled !== this.probeModelForm.enabled ||
+      this.draftProbe.dailyCheck !== this.probeModelForm.dailyCheck ||
+      this.draftProbe.source !== this.probeModelForm.source ||
+      this.draftProbe.customSourceUrl !== this.probeModelForm.customSourceUrl ||
+      this.draftProbe.localDir !== this.probeModelForm.localDir;
 
     this.settingsForm = extractSettingsFormValues(res.settingsBody);
     this.monitoringSettings = res.settingsBody;
     this.privacyFirewall = extractPrivacyFirewallConfig(res.settingsBody);
     this.pricingSyncForm = extractPricingSyncValues(res.settingsBody);
+    this.probeModelForm = extractProbeModelValues(res.settingsBody);
     this.settingsJsonText = JSON.stringify(res.settingsBody, null, 2);
 
     if (!wasGeneralDirty) this.draftConfig = { ...this.settingsForm };
     if (!wasMonitoringDirty) this.draftMonitoring = extractMonitoringRetentionValues(res.settingsBody);
     if (!wasPricingDirty) this.draftPricing = { ...this.pricingSyncForm };
+    if (!wasProbeDirty) this.draftProbe = { ...this.probeModelForm };
     if (syncRes.ok) this.pricingSyncStatus = syncRes.data;
+    if (probeRefRes.ok) {
+      this.probeReferenceStatus = probeRefRes.data;
+      dashboardSession.probeEnabled = probeRefRes.data.enabled;
+    } else {
+      dashboardSession.probeEnabled = this.probeModelForm.enabled;
+    }
     if (monitoringRes.ok) {
       this.monitoringStatus = monitoringRes.data;
       this.monitoringError = '';
@@ -224,6 +256,55 @@ export class SettingsState {
     const status = await triggerPricingSyncAction(this.ui, this.loadSettings);
     if (status) {
       this.pricingSyncStatus = status;
+    }
+  };
+
+  saveProbeModel = async (values: ProbeModelFormValues): Promise<boolean> => {
+    const result = await runApiAction(
+      this.ui,
+      'save:probe-model',
+      () => patchSettings(buildProbeModelPatch(values)),
+      {
+        successNotice: 'Saved Probe Model settings.',
+        onSuccess: this.loadSettings
+      }
+    );
+    if (result.ok) {
+      this.draftProbe = { ...this.probeModelForm };
+      dashboardSession.probeEnabled = values.enabled;
+    }
+    return result.ok;
+  };
+
+  resetProbeModelDefaults = async (): Promise<boolean> => {
+    const result = await runApiAction(
+      this.ui,
+      'reset:probe-model',
+      () => patchSettings(buildProbeModelPatch(DEFAULT_PROBE_MODEL_VALUES)),
+      {
+        successNotice: 'Reset Probe Model settings to defaults.',
+        onSuccess: this.loadSettings
+      }
+    );
+    if (result.ok) {
+      this.draftProbe = { ...this.probeModelForm };
+      dashboardSession.probeEnabled = DEFAULT_PROBE_MODEL_VALUES.enabled;
+    }
+    return result.ok;
+  };
+
+  refreshProbeReferenceNow = async (): Promise<void> => {
+    const result = await runApiAction(
+      this.ui,
+      'refresh:probe-ref',
+      () => refreshProbeReference(),
+      {
+        successNotice: 'Probe reference data refreshed.',
+        onSuccess: this.loadSettings
+      }
+    );
+    if (result.ok && result.data) {
+      this.probeReferenceStatus = result.data;
     }
   };
 

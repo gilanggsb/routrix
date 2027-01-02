@@ -1,5 +1,6 @@
-import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
+import type { ComboItem, ProviderConnection, ProviderNode } from '../../../lib/api-client';
 import { createActionState, isPending } from '../../dashboard/logic/action-runner';
+import { fetchModelsAndCombos } from '../../models/services/models-api';
 import {
   addProviderModelAction,
   buildProviderCatalog,
@@ -7,6 +8,7 @@ import {
   deleteConnectionAction,
   deleteNodeAction,
   deleteProviderModelAction,
+  deleteProviderModelsAction,
   deleteEnvVarAction,
   envInUseMessage,
   envVarKey,
@@ -371,6 +373,29 @@ export class ProvidersState {
 
   deleteModel = async (aliasKey: string): Promise<void> => {
     await deleteProviderModelAction(this.ui, aliasKey, this.refreshModels);
+  };
+
+  deleteModels = (
+    providerId: string,
+    aliases: ReadonlyArray<string>,
+    cleanupReferences = false
+  ): Promise<boolean> => {
+    return deleteProviderModelsAction(
+      this.ui,
+      providerId,
+      aliases,
+      cleanupReferences,
+      this.refreshModels
+    );
+  };
+
+  loadModelReferences = async (): Promise<{
+    aliases: Record<string, string>;
+    combos: ComboItem[];
+    error: string;
+  }> => {
+    const result = await fetchModelsAndCombos();
+    return { aliases: result.aliases, combos: result.combos, error: result.error };
   };
 
   fetchImportable = (

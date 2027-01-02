@@ -12,6 +12,7 @@ export const APP_ROUTES = {
   usage: '/dashboard/usage',
   consoleLog: '/dashboard/console-log',
   privacy: '/dashboard/privacy',
+  probe: '/dashboard/probe',
   settings: '/dashboard/settings',
   liveMonitoring: '/dashboard/live-monitoring'
 } as const;
@@ -41,6 +42,7 @@ export const API_ROUTES = {
   keyById: (id: string) => `/api/keys/${encodeURIComponent(id)}`,
   models: '/api/models',
   modelAlias: '/api/models/alias',
+  modelAliasBulkDelete: '/api/models/alias/bulk-delete',
   modelAliasByName: (alias: string) => `/api/models/alias/${encodeURIComponent(alias)}`,
   combos: '/api/combos',
   comboById: (id: string) => `/api/combos/${encodeURIComponent(id)}`,
@@ -69,7 +71,16 @@ export const API_ROUTES = {
   systemUpdateCheck: '/api/system/update/check',
   privacyScan: '/api/privacy/scan',
   privacyFindings: '/api/privacy/findings',
-  privacyRules: '/api/privacy/rules'
+  privacyRules: '/api/privacy/rules',
+  probeCustomModels: '/api/probe/custom/models',
+  probeRuns: '/api/probe/runs',
+  probeRunById: (id: string) => `/api/probe/runs/${encodeURIComponent(id)}`,
+  probeRunSampleById: (id: string, index: number) =>
+    `/api/probe/runs/${encodeURIComponent(id)}/samples/${index}`,
+  probeHistory: '/api/probe/history',
+  probeReference: '/api/probe/reference',
+  probeReferenceRefresh: '/api/probe/reference/refresh',
+  probeLibrary: '/api/probe/library'
 } as const;
 
 export const AUTH_HEADERS = {

@@ -93,3 +93,29 @@ pub(crate) fn format_epoch_utc(secs: u64) -> (String, String) {
     let iso = format!("{date}T{hour:02}:{minute:02}:{second:02}Z");
     (date, iso)
 }
+
+/// Parses `YYYY-MM-DDTHH:MM:SSZ` (or with fractional seconds) into UTC epoch seconds.
+pub(crate) fn parse_epoch_utc(iso: &str) -> Option<u64> {
+    let s = iso.trim().strip_suffix('Z')?;
+    let (date, time) = s.split_once('T')?;
+    let mut d_parts = date.split('-');
+    let year: i64 = d_parts.next()?.parse().ok()?;
+    let month: u64 = d_parts.next()?.parse().ok()?;
+    let day: u64 = d_parts.next()?.parse().ok()?;
+    if d_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let time_no_frac = time.split('.').next().unwrap_or(time);
+    let mut t_parts = time_no_frac.split(':');
+    let hour: u64 = t_parts.next()?.parse().ok()?;
+    let minute: u64 = t_parts.next()?.parse().ok()?;
+    let second: u64 = t_parts.next()?.parse().ok()?;
+    if t_parts.next().is_some() || hour >= 24 || minute >= 60 || second >= 60 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    if days < 0 {
+        return None;
+    }
+    Some((days as u64).saturating_mul(86_400) + hour * 3_600 + minute * 60 + second)
+}

@@ -148,19 +148,34 @@ Fresh data directory. Each row was measured once, so read them as rough values.
   small structs and trims the heap after, so the peak is about 29 MB. See
   [Pricing sync](pricing-sync.md).
 - **Argon2id password hashing.** Each dashboard login, password change or re-auth hashes
-  with about 19 MiB. The server trims the heap after each hash.
+  with about 19 MiB. The server trims the heap after each hash. That alone sometimes left the
+  19 MiB in a pool, so the image also sets `MALLOC_MMAP_THRESHOLD_`; see
+  [Running with Docker: Memory](docker.md#memory).
 - **Privacy catalog and tokenizer.** Regex rules and the token counter load once, on first
-  use (estimated 10-30 MB).
+  use (about 7 MB, measured on 2026-12-30).
 
 "Trim" means `malloc_trim(0)`: glibc gives free pages back to the system. The server trims
-after the pricing sync and after a password hash. It runs only on Linux with glibc; on macOS
-it does nothing.
+after the pricing sync, after a password hash, and when gateway traffic goes quiet. It runs
+only on Linux with glibc; on macOS it does nothing.
+
+The quiet check runs every 30 seconds. It trims once when no provider request has been active
+or started for at least 30 seconds. Under constant traffic it trims about every 10 minutes. The first
+trim, and each later one that frees 1 MiB or more, writes a log line:
+
+```
+[info] memory: heap trim: RSS 61 MiB -> 34 MiB in 3 ms
+```
+
+Measured on 2027-01-01 (arm64 Linux container, fake provider, 3 rounds of 3 waves of 50
+parallel 500 KB requests; the default key limit let 10 per wave through). RSS 75 seconds after
+each round was 37, 35 and 30 MB with the quiet trim, and 37, 78 and 74 MB without it.
 
 ## Settings that change RAM
 
 | Setting | Default | Lower value | Higher value |
 | --- | --- | --- | --- |
 | `MALLOC_ARENA_MAX` (env, Linux) | `2` in the image | `1`: smallest RSS, more lock contention | `4`+: for many cores and very high concurrency, more RSS after bursts |
+| `MALLOC_MMAP_THRESHOLD_` (env, Linux) | `1048576` in the image | `131072`: more system calls, no RSS gain measured | Unset: glibc raises it by itself, and a login can leave about 19 MB behind |
 | Pricing sync interval (Settings, `pricingSyncIntervalHours`) | 24 h | 6-12 h: short peak more often | 168 h: fewer peaks; or turn auto-sync off |
 
 ## How to measure
@@ -223,7 +238,7 @@ Tips:
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
 | RSS stays 50-100 MB above idle after a burst | glibc pools hold freed memory | Check that `MALLOC_ARENA_MAX=2` is set (the image does it; systemd needs it, see [Deploying: Memory](deployment.md#memory)) |
-| RSS stays high long after traffic stopped | glibc keeps freed pages | **Settings -> Server -> Restart server**: same PID, RSS back to the boot value ([details](deployment.md#restart-from-the-dashboard)) |
+| RSS stays high more than a minute after traffic stopped | Memory is still in use, or free pages are too fragmented to return | Look for `heap trim` lines in the server log. To reset it: **Settings -> Server -> Restart server**: same PID, RSS back to the boot value ([details](deployment.md#restart-from-the-dashboard)) |
 | RSS jumps once a day | Pricing catalog sync | Normal: it goes back within seconds. Lower the interval or turn auto-sync off if you need flat RAM |
 | Server killed during a burst (exit 137) | Container memory limit too low | Raise `mem_limit` (large request bodies are held in memory) |
 | RSS on macOS looks very different from Linux | Memory compression; no trim on macOS | Read `footprint`, not RSS |

@@ -114,6 +114,7 @@ Started with none of them, it runs but warns that login and every API route answ
 | | `ROUTRIX_STREAM_MAX_EVENT_BYTES` | `16777216` (16 MiB) | Largest single server-sent event from a provider. |
 | | `ROUTRIX_STREAM_MAX_TOTAL_BYTES` | unlimited | Total size of a response streamed to the client. Non-streaming requests keep their built-in limits. |
 | | `MALLOC_ARENA_MAX` | glibc default (8 per core) | Read by glibc, not by Routrix. `2` is recommended on Linux; see [Memory](#memory). |
+| | `MALLOC_MMAP_THRESHOLD_` | glibc default (dynamic) | Read by glibc, not by Routrix. `1048576` is recommended on Linux; see [Memory](#memory). |
 
 The four `ROUTRIX_STREAM_*` values are whole numbers above zero; an empty value means
 the default.
@@ -249,14 +250,19 @@ does). glibc otherwise keeps up to 8 memory pools per CPU core, and each pool ho
 memory freed after a burst of large requests. In a test with 50 parallel requests of up to
 1 MB, idle RSS stayed at 100–107 MB with the default and returned to 51–53 MB with `2`. The
 reasons, the numbers and how to choose another value are in
-[Running with Docker: Memory](docker.md#memory). With systemd:
+[Running with Docker: Memory](docker.md#memory).
+
+Also set `MALLOC_MMAP_THRESHOLD_=1048576` (with the trailing underscore), as the image does.
+Without it, a dashboard login can leave about 19 MB of freed memory in the process. With
+systemd:
 
 ```ini
 [Service]
 Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_MMAP_THRESHOLD_=1048576
 ```
 
-macOS does not use glibc, so the variable has no effect there.
+macOS does not use glibc, so these variables have no effect there.
 
 How much RAM to give the server and how to measure it:
 [Performance and RAM](performance.md).

@@ -36,7 +36,8 @@ use crate::{
             combos_delete_id_route, combos_get_id_route, combos_get_route, combos_post_route,
             combos_put_id_route, models_get_route, production_alias_delete_path_route,
             production_alias_delete_route, production_alias_get_route, production_alias_put_route,
-            v1_models_info_route, v1_models_route, v1beta_models_route,
+            production_aliases_bulk_delete_route, v1_models_info_route, v1_models_route,
+            v1beta_models_route,
         },
         monitoring::{
             history::{monitoring_history_delete_route, monitoring_history_get_route},
@@ -45,6 +46,16 @@ use crate::{
         privacy::{
             findings_api::privacy_findings_route, handlers::privacy_scan_route,
             rules_api::privacy_rules_route,
+        },
+        probe::{
+            handlers::{
+                probe_custom_models_route, probe_history_delete_route, probe_history_get_route,
+                probe_library_get_route, probe_reference_get_route, probe_reference_refresh_route,
+                probe_run_delete_route, probe_run_get_route, probe_run_sample_get_route,
+                probe_runs_post_route,
+            },
+            scheduler::{ProbeReferenceCoordinator, spawn_probe_reference_scheduler},
+            temp_key::sweep_orphan_probe_keys,
         },
         providers::{
             provider_env_delete_route, provider_env_get_route, provider_env_post_route,
@@ -94,7 +105,7 @@ pub use crate::shared::http::{
     SystemClock, router, strict_reauth_credential,
 };
 
-fn production_router_from_state(state: ProductionState) -> Router {
+pub(crate) fn production_router_from_state(state: ProductionState) -> Router {
     with_http_observability(
         auth_and_core_routes()
             .merge(provider_and_pool_routes())
@@ -128,6 +139,10 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::MODELS_ALIAS, put(production_alias_put_route))
         .route(routes::MODELS_ALIAS, delete(production_alias_delete_route))
         .route(
+            routes::MODELS_ALIAS_BULK_DELETE,
+            post(production_aliases_bulk_delete_route),
+        )
+        .route(
             routes::MODELS_ALIAS_BY_NAME,
             get(production_alias_get_route).delete(production_alias_delete_path_route),
         )
@@ -145,6 +160,26 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::PRIVACY_SCAN, post(privacy_scan_route))
         .route(routes::PRIVACY_FINDINGS, get(privacy_findings_route))
         .route(routes::PRIVACY_RULES, get(privacy_rules_route))
+        .route(routes::PROBE_CUSTOM_MODELS, post(probe_custom_models_route))
+        .route(routes::PROBE_RUNS, post(probe_runs_post_route))
+        .route(
+            routes::PROBE_RUN_BY_ID,
+            get(probe_run_get_route).delete(probe_run_delete_route),
+        )
+        .route(
+            routes::PROBE_RUN_SAMPLE_BY_INDEX,
+            get(probe_run_sample_get_route),
+        )
+        .route(
+            routes::PROBE_HISTORY,
+            get(probe_history_get_route).delete(probe_history_delete_route),
+        )
+        .route(routes::PROBE_REFERENCE, get(probe_reference_get_route))
+        .route(
+            routes::PROBE_REFERENCE_REFRESH,
+            post(probe_reference_refresh_route),
+        )
+        .route(routes::PROBE_LIBRARY, get(probe_library_get_route))
 }
 
 fn provider_and_pool_routes() -> Router<ProductionState> {
@@ -410,6 +445,7 @@ pub fn production_router_with_client_ip_policy_and_connections(
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);
     }
+    crate::features::monitoring::heap_trim::spawn_idle_trim(&state.live_usage);
     production_router_from_state(state)
 }
 
@@ -444,6 +480,22 @@ pub fn production_router_with_outbound(
 
 pub fn spawn_pricing_sync_scheduler(db: Arc<Database>, clock: Arc<dyn Clock>) {
     start_pricing_sync_scheduler(db, clock);
+}
+
+pub fn spawn_probe_background_tasks(db: Arc<Database>, clock: Arc<dyn Clock>) {
+    let db_sweep = Arc::clone(&db);
+    let now_secs = clock.now();
+    tokio::spawn(async move {
+        let _ = sweep_orphan_probe_keys(&db_sweep, now_secs).await;
+    });
+    if let Ok(outbound) = OutboundClient::new(Arc::new(crate::outbound::SystemDnsResolver)) {
+        spawn_probe_reference_scheduler(
+            Arc::new(ProbeReferenceCoordinator::default()),
+            (*db).clone(),
+            outbound,
+            clock,
+        );
+    }
 }
 
 #[cfg(test)]

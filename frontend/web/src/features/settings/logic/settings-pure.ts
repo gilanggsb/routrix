@@ -27,6 +27,62 @@ export const DEFAULT_PRICING_SYNC_VALUES: PricingSyncFormValues = {
   pricingSyncIntervalHours: 24
 };
 
+export type ProbeModelSource = 'ikale' | 'jsdmirror' | 'custom' | 'local';
+
+export interface ProbeModelFormValues {
+  enabled: boolean;
+  dailyCheck: boolean;
+  source: ProbeModelSource;
+  customSourceUrl: string;
+  localDir: string;
+}
+
+export const DEFAULT_PROBE_MODEL_VALUES: ProbeModelFormValues = {
+  enabled: true,
+  dailyCheck: true,
+  source: 'ikale',
+  customSourceUrl: '',
+  localDir: ''
+};
+
+export function extractProbeModelValues(
+  settingsBody: Record<string, unknown>
+): ProbeModelFormValues {
+  const raw = settingsBody.probeModel;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_PROBE_MODEL_VALUES };
+  }
+  const obj = raw as Record<string, unknown>;
+  const sourceRaw = typeof obj.source === 'string' ? obj.source : '';
+  const source: ProbeModelSource =
+    sourceRaw === 'ikale' ||
+    sourceRaw === 'jsdmirror' ||
+    sourceRaw === 'custom' ||
+    sourceRaw === 'local'
+      ? sourceRaw
+      : DEFAULT_PROBE_MODEL_VALUES.source;
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : DEFAULT_PROBE_MODEL_VALUES.enabled,
+    dailyCheck:
+      typeof obj.dailyCheck === 'boolean' ? obj.dailyCheck : DEFAULT_PROBE_MODEL_VALUES.dailyCheck,
+    source,
+    customSourceUrl: typeof obj.customSourceUrl === 'string' ? obj.customSourceUrl : '',
+    localDir: typeof obj.localDir === 'string' ? obj.localDir : ''
+  };
+}
+
+export function buildProbeModelPatch(values: ProbeModelFormValues): Record<string, unknown> {
+  return {
+    probeModel: {
+      enabled: values.enabled,
+      dailyCheck: values.dailyCheck,
+      source: values.source,
+      customSourceUrl: values.customSourceUrl.trim(),
+      localDir: values.localDir.trim()
+    }
+  };
+}
+
 export interface SettingsFormValues {
   fallbackStrategy: DefaultFallbackStrategy;
   upstreamHandshakeTimeoutSecs: UpstreamHandshakeTimeoutSecs;

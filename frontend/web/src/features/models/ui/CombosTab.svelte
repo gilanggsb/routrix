@@ -17,6 +17,7 @@
 
   interface Props {
     combos: ReadonlyArray<ComboItem>;
+    knownModels?: ReadonlySet<string>;
     loading: boolean;
     ui: ActionState;
     oncreate: () => void;
@@ -29,6 +30,7 @@
 
   let {
     combos,
+    knownModels = new Set<string>(),
     loading,
     ui,
     oncreate,
@@ -128,6 +130,7 @@
       {#each filteredCombos as combo (combo.id)}
         <ComboRow
           {combo}
+          {knownModels}
           highlighted={highlightedId === combo.id}
           selected={visibleSelectedIds.includes(combo.id)}
           busy={isComboRowLocked(ui, combo.id)}

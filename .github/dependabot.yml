@@ -2,5 +2,14 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
+    target-branch: development
     schedule:
       interval: weekly
+    # One pull request per run for every minor and patch bump, so a run
+    # doesn't open a pull request per crate. Major bumps still come alone,
+    # since they can break the build and need their own review.
+    groups:
+      cargo-minor-patch:
+        update-types:
+          - minor
+          - patch

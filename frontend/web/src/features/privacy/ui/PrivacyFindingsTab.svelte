@@ -106,7 +106,7 @@
     </div>
   {:else if status !== 'ready'}
     <div class="skel" role="status" aria-busy="true" aria-label="Loading findings">
-      <i style="width: 30%"></i><i style="width: 90%"></i><i style="width: 62%"></i><i style="width: 48%"></i>
+      <i></i><i></i><i></i><i></i>
     </div>
   {:else if empty}
     <div class="empty" role="status">
@@ -283,6 +283,22 @@
     height: 0.85rem;
     border-radius: 0.3rem;
     background: rgba(41, 65, 95, 0.45);
+  }
+
+  .skel i:nth-child(1) {
+    width: 30%;
+  }
+
+  .skel i:nth-child(2) {
+    width: 90%;
+  }
+
+  .skel i:nth-child(3) {
+    width: 62%;
+  }
+
+  .skel i:nth-child(4) {
+    width: 48%;
   }
 
   @media (max-width: 860px) {

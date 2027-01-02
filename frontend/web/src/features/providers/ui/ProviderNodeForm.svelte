@@ -3,13 +3,19 @@
   import Button from '../../dashboard/components/Button.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import type { ReauthStep } from '../logic/providers';
-  import { buildNodePayload, nodeDraftFromModel } from '../logic/providers-pure';
+  import {
+    buildNodePayload,
+    isValidProviderPrefix,
+    nodeDraftFromModel,
+    suggestUniqueAutoPrefix
+  } from '../logic/providers-pure';
   import type { ProviderNodePayload } from '../services/providers-api';
   import ReauthPasswordField from './ReauthPasswordField.svelte';
 
   interface Props {
     editing: ProviderNode | null;
     defaultType?: 'openai-compatible' | 'anthropic-compatible';
+    takenPrefixes?: ReadonlyArray<string>;
     /** The save request runs. Locks the form and the dialog close. */
     saving: boolean;
     errorMsg: string;
@@ -25,6 +31,7 @@
   let {
     editing,
     defaultType = 'openai-compatible',
+    takenPrefixes = [],
     saving,
     errorMsg,
     onsubmitNode,
@@ -44,9 +51,20 @@
   let typeOptions = $derived(
     NODE_TYPES.includes(draft.type) || !draft.type ? NODE_TYPES : [draft.type, ...NODE_TYPES]
   );
+  let autoPrefix = $derived(suggestUniqueAutoPrefix(draft.name, takenPrefixes, 'node'));
+  let editingLegacyWithoutPrefix = $derived(
+    editing !== null &&
+      !(typeof editing.data.prefix === 'string' && editing.data.prefix.trim().length > 0)
+  );
+  let prefixError = $derived(
+    draft.prefix.trim() && !isValidProviderPrefix(draft.prefix)
+      ? 'Use letters, digits, dot, dash or underscore, starting with a letter or digit.'
+      : ''
+  );
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
+    if (prefixError) return;
     const password = reauthPassword;
     reauthPassword = '';
     reauth = await onsubmitNode(buildNodePayload(draft), password);
@@ -70,7 +88,30 @@
     </div>
     <div class="rx-field">
       <label for="node-prefix">Prefix (optional)</label>
-      <input id="node-prefix" type="text" bind:value={draft.prefix} placeholder="weize" />
+      <input
+        id="node-prefix"
+        type="text"
+        class="rx-mono"
+        bind:value={draft.prefix}
+        placeholder={draft.name.trim() ? autoPrefix : 'weize'}
+        aria-invalid={prefixError ? 'true' : 'false'}
+        aria-describedby="node-prefix-hint"
+      />
+      {#if prefixError}
+        <span id="node-prefix-hint" class="rx-field-hint is-error">{prefixError}</span>
+      {:else if !draft.prefix.trim()}
+        <span id="node-prefix-hint" class="rx-field-hint">
+          {#if editingLegacyWithoutPrefix}
+            Leave blank to auto-assign <code class="rx-mono">{autoPrefix}/</code> (saved models will be renamed).
+          {:else}
+            Leave blank to auto-assign <code class="rx-mono">{autoPrefix}/</code>.
+          {/if}
+        </span>
+      {:else}
+        <span id="node-prefix-hint" class="rx-field-hint">
+          Models will route as <code class="rx-mono">{draft.prefix.trim()}/&lt;model&gt;</code>.
+        </span>
+      {/if}
     </div>
   </div>
   <div class="form-group" role="group" aria-labelledby="node-endpoint-title">
@@ -99,7 +140,7 @@
 
   <div class="rx-drawer-footer">
     <Button variant="secondary" disabled={saving} onclick={oncancel}>Cancel</Button>
-    <Button type="submit" loading={saving}>
+    <Button type="submit" loading={saving} disabled={Boolean(prefixError)}>
       {editing ? 'Save Node' : 'Create Node'}
     </Button>
   </div>

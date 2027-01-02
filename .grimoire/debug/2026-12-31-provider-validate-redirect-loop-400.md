@@ -1,0 +1,8 @@
+Signature: POST /api/providers/validate returns 400 "invalid request" on base URL redirect loop
+Symptom: Testing/validating a provider connection with baseUrl https://router.sigitpebriyadi.site/v1 always returns 400 invalid request.
+Reproduce: POST /api/providers/validate with {"baseUrl":"http://wire-ok.example:<port>/loop-v1","apiKey":"..."} where /loop-v1 returns 301 -> /loop-v1/, /loop-v1/ returns 308 -> /loop-v1, and /loop-v1/models returns 200. Run: cargo test -p server --lib provider_nodes_and_validation_enforce_auth_csrf_save_ssrf_and_wire_use_ssrf
+Cause: nginx 301 (/v1 -> /v1/) ping-pongs with upstream 308 (/v1/ -> /v1). OutboundClient followed redirects until max_redirects and returned OutboundError::UnsafeUrl, mapped to 400 invalid request, aborting before the /models fallback in validate_handlers.rs ran.
+Fix: Added OutboundRequest::max_redirects (with_max_redirects) and set max_redirects(0) on the initial bare-URL probe in validate_outbound_endpoint_route when models_fallback_url is Some, so 3xx falls back to /models (which still enforces SSRF and normal redirect limits).
+Same pattern: none found; models_handlers.rs and gateway/executor/candidates.rs do not probe a bare base URL with a /models fallback.
+Evidence: Before fix test panicked at provider_nodes_ssrf_checks.rs:230 (left: 400, right: 200). After fix regression test, shared::outbound::tests (11/11), and api::tests::provider (10/10) pass.
+Files: apps/server/src/shared/outbound/types.rs, apps/server/src/shared/outbound/http_client.rs, apps/server/src/features/usage/catalog_sync.rs, apps/server/src/features/providers/validate_handlers.rs, apps/server/src/api_tests/provider_nodes_ssrf_checks.rs, .grimoire/debug/2026-12-31-provider-validate-redirect-loop-400.md
