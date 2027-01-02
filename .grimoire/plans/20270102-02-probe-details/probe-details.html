@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: Probe details</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --rx-bg: #08111f; --rx-surface: rgba(12,26,45,0.94); --rx-surface-muted: #0a1728;
+    --rx-input-bg: #07101d; --rx-border: #29415f; --rx-border-strong: #526b88;
+    --rx-text: #e6edf6; --rx-text-soft: #c8d7e8; --rx-text-muted: #b6c7db;
+    --rx-accent: #78d4ff; --rx-accent-ink: #06111d; --rx-success: #7ce8b4; --rx-warning: #f6c86b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 0.92rem/1.5 ui-sans-serif, system-ui, sans-serif; color: var(--rx-text); background: var(--rx-bg); }
+  main { max-width: 58rem; margin: 0 auto; padding: clamp(1rem,3vw,2.5rem); display: grid; gap: 1.25rem; }
+  h1 { font-size: clamp(1.6rem,3vw,2.25rem); margin: 0; color: #fff; }
+  h2 { font-size: 1.1rem; margin: 0; color: #fff; }
+  h3 { font-size: 0.78rem; margin: 0; letter-spacing: 0.05em; text-transform: uppercase; color: var(--rx-text-muted); }
+  p { margin: 0; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .muted { color: var(--rx-text-muted); font-size: 0.88rem; }
+  .mono { font-family: ui-monospace, Menlo, monospace; }
+  .demo { border: 1px dashed var(--rx-border-strong); border-radius: 0.5rem; padding: 0.6rem 0.75rem; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+  .demo button { font-size: 0.76rem; background: none; border: 1px solid var(--rx-border); border-radius: 999px; padding: 0.25rem 0.7rem; }
+  .demo button[aria-pressed="true"] { background: var(--rx-accent); color: var(--rx-accent-ink); font-weight: 700; }
+  .head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+  .icon-btn { flex: none; width: 2.75rem; height: 2.75rem; display: grid; place-items: center; background: none; color: var(--rx-accent); border: 1px solid var(--rx-border-strong); border-radius: 0.5rem; }
+  .card { background: var(--rx-surface); border: 1px solid var(--rx-border); border-radius: 0.85rem; padding: 1.25rem; display: grid; gap: 1rem; }
+  .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 0.75rem; }
+  .btn { font-weight: 800; min-height: 2.75rem; padding: 0 1.1rem; border-radius: 0.5rem; border: 1px solid var(--rx-border-strong); background: none; }
+  .btn.danger { background: rgba(153,27,48,0.75); border-color: transparent; color: #ffdce0; }
+  progress { width: 100%; height: 0.5rem; accent-color: var(--rx-accent); }
+
+  .qs { display: grid; gap: 0.5rem; }
+  .q { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 0.75rem; width: 100%; min-height: 3rem; text-align: left; background: var(--rx-surface-muted); border: 1px solid var(--rx-border); border-radius: 0.5rem; padding: 0.6rem 0.85rem; }
+  .q:hover { border-color: var(--rx-accent); }
+
+  details.round { border: 1px solid var(--rx-border); border-radius: 0.5rem; }
+  details.round summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; gap: 0.75rem; align-items: center; min-height: 3rem; padding: 0.5rem 0.85rem; }
+  details.round summary::-webkit-details-marker { display: none; }
+  details.round[open] summary svg { transform: rotate(180deg); }
+  details.round summary code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .inner { padding: 0 0.85rem 0.6rem; }
+  ol.rank { list-style: none; margin: 0; padding: 0; }
+  ol.rank li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0.3rem 0.75rem; padding: 0.55rem 0; border-top: 1px solid var(--rx-border); }
+  ol.rank code { overflow-wrap: anywhere; }
+  .tag { font-size: 0.76rem; font-weight: 700; color: var(--rx-accent); border: 1px solid var(--rx-border); border-radius: 0.35rem; padding: 0 0.45rem; margin-left: 0.5rem; }
+  .bar { grid-column: 1 / -1; height: 0.35rem; border-radius: 999px; background: #213351; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: #526b88; }
+  ol.rank li:first-child .bar i { background: var(--rx-accent); }
+
+  dialog { position: fixed; inset: 0 0 0 auto; margin: 0; height: 100%; max-height: 100%; width: min(100%,34rem); max-width: 100%; padding: 0; border: 0; border-left: 1px solid var(--rx-border-strong); background: #0b1a2e; color: var(--rx-text); }
+  dialog::backdrop { background: rgba(2,8,16,0.65); }
+  .sheet { padding: 1.25rem; display: grid; gap: 1.1rem; }
+  .sheet header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0.75rem; margin: 0; }
+  dt { font-size: 0.76rem; color: var(--rx-text-muted); }
+  dd { margin: 0; font-weight: 700; color: #fff; }
+  .box { background: var(--rx-input-bg); border: 1px solid var(--rx-border); border-radius: 0.5rem; padding: 0.75rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.82rem; }
+  ol.flow { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+  ol.flow li { counter-increment: s; display: grid; grid-template-columns: 2rem minmax(0,1fr); gap: 0.85rem; position: relative; padding-bottom: 1.1rem; }
+  ol.flow li::before { content: counter(s); display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid var(--rx-accent); border-radius: 999px; color: var(--rx-accent); font-weight: 800; }
+  ol.flow li:not(:last-child)::after { content: ""; position: absolute; left: 1rem; top: 2.25rem; bottom: 0.25rem; width: 1px; background: var(--rx-border-strong); }
+  ol.flow strong { display: block; color: #fff; padding-top: 0.25rem; }
+  .faq { display: grid; gap: 0.5rem; }
+  .faq details.round summary { grid-template-columns: minmax(0,1fr) auto; font-weight: 700; }
+  .faq .inner { padding-bottom: 0.9rem; color: var(--rx-text-soft); }
+</style>
+</head>
+<body>
+<main>
+  <div class="demo" role="group" aria-label="Mockup states">
+    <span class="muted">Mockup only:</span>
+    <button data-s="running">Checking</button>
+    <button data-s="result3">Result: 3 rounds</button>
+    <button data-s="result1">Result: 1 round</button>
+    <span class="muted">Ranking as:</span>
+    <button data-v="accordion">Accordion</button>
+    <button data-v="sidebar">Sidebar</button>
+  </div>
+
+  <div class="head">
+    <div>
+      <h1>Probe Model</h1>
+      <p class="muted">Check that the model you use is really the model it says it is.</p>
+    </div>
+    <button class="icon-btn" id="info" type="button" aria-label="How it works" title="How it works" aria-haspopup="dialog">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+    </button>
+  </div>
+
+  <section class="card" id="running">
+    <div class="row">
+      <div><h2>Checking the model</h2><p class="muted">Round 1 of up to 3. Tap a question to see its progress.</p></div>
+      <button class="btn danger" type="button">Stop check</button>
+    </div>
+    <progress value="1" max="3">1 of 3</progress>
+    <div class="qs" id="qs"></div>
+  </section>
+
+  <section class="card" id="evidence">
+    <div class="row"><h2>Closest known models</h2><span class="muted">Behavioral fingerprint similarity</span></div>
+    <div id="rounds" class="qs"></div>
+    <button class="btn" type="button" id="open-rank" hidden>See all rounds</button>
+  </section>
+</main>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="sheet">
+    <header>
+      <h2 id="sheet-title"></h2>
+      <button class="icon-btn" type="button" id="close" aria-label="Close">✕</button>
+    </header>
+    <div id="sheet-body" class="sheet" style="padding:0"></div>
+  </div>
+</dialog>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const chev = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const PROMPT = 'Please give me a list. Write 313 integers from 1 to 355, inclusive. Choose each position separately. Do not count up, do not use runs or patterns, and do not use tools or code.';
+  const NUMS = '217, 43, 301, 12, 188, 77, 264, 139, 5, 322, 91, 246, 58, 173, 309, 34, 228, 116, 287, 63, 351, 154, 19, 272, 101, 196, 338, 82, 241, 7, 164, 295, 50, 213, 127, 319, 26, 180, 97, 255';
+  const QS = [
+    { state: 'Answered', count: '313 of 313', time: '21 s', first: '1.8 s', text: NUMS + ' …' },
+    { state: 'Answering', count: '140 of 310', time: '14 s so far', first: '3.2 s', text: NUMS },
+    { state: 'Waiting', count: '0 of 297', time: '14 s so far', first: 'Not yet', text: '' }
+  ];
+  const ROUNDS = [
+    { n: 1, top: 'glm-5.3-flash', sum: 'No %', rows: [['glm-5.3-flash', null, true], ['glm-5.3-flashx', null], ['claude-opus-5', null]] },
+    { n: 2, top: 'glm-5.3-flash', sum: 'No %', rows: [['glm-5.3-flash', null, true], ['glm-5.3-flashx', null], ['hy4-preview', null]] },
+    { n: 3, top: 'glm-5.3-flashx', sum: '93%', rows: [['glm-5.3-flashx', 93], ['glm-5.3-flash', 7, true], ['hy4-preview', 0]] }
+  ];
+  let state = 'running';
+  let variant = 'accordion';
+
+  const rank = (r) => `${r.rows[0][1] === null ? '<p class="muted">Not enough valid answers for a percentage.</p>' : ''}<ol class="rank">${r.rows.map(([name, pct, expected]) =>
+    `<li><div><code>${name}</code>${expected ? '<span class="tag">Expected</span>' : ''}</div><span class="mono">${pct === null ? '' : pct + '%'}</span>${pct === null ? '' : `<div class="bar"><i style="width:${Math.max(pct, 2)}%"></i></div>`}</li>`).join('')}</ol>`;
+  const round = (r, open) => `<details class="round"${open ? ' open' : ''}><summary><strong>Round ${r.n}</strong><code class="muted">${r.top}</code><span class="mono">${r.sum}</span>${chev}</summary><div class="inner">${rank(r)}</div></details>`;
+
+  function openSheet(title, html) {
+    $('sheet-title').textContent = title;
+    $('sheet-body').innerHTML = html;
+    if (!$('sheet').open) $('sheet').showModal();
+  }
+  function question(i) {
+    const q = QS[i];
+    const [done, total] = q.count.split(' of ').map(Number);
+    openSheet(`Question ${i + 1}`, `
+      <dl class="facts">
+        <div><dt>Status</dt><dd>${q.state}</dd></div><div><dt>Numbers</dt><dd class="mono">${q.count}</dd></div>
+        <div><dt>Time</dt><dd class="mono">${q.time}</dd></div><div><dt>First reply after</dt><dd class="mono">${q.first}</dd></div>
+      </dl>
+      <progress value="${done}" max="${total}">${q.count}</progress>
+      <h3>What we asked</h3><div class="box mono">${PROMPT}</div>
+      <h3>Answer so far</h3><div class="box mono">${q.text || '<span class="muted">Nothing yet. The model may still be thinking.</span>'}</div>
+      <p class="muted">Shown only while this check runs. Not saved.</p>`);
+  }
+  const item = (title, body) => `<details class="round"><summary><span>${title}</span>${chev}</summary><div class="inner">${body}</div></details>`;
+  function howItWorks() {
+    openSheet('How it works', `
+      <p class="muted">We check if a model is really the one it says it is.</p>
+      <ol class="flow">
+        <li><div><strong>We ask for random numbers</strong><span class="muted">About 300 numbers, 3 questions at the same time.</span></div></li>
+        <li><div><strong>We look at its habits</strong><span class="muted">Each model favors different numbers, like a fingerprint.</span></div></li>
+        <li><div><strong>We compare with known models</strong><span class="muted">Clear match: we stop. Not clear: we ask again, up to 3 rounds.</span></div></li>
+      </ol>
+      <div class="faq">${
+        item('Does it cost anything?', 'Yes. Each check uses tokens, so your provider may charge you.') +
+        item('Can it be wrong?', 'Yes. Only models in the reference list can be recognized. A provider that spots the test questions can still fool the check.') +
+        item('How accurate is it?', 'In tests with 90 models, one round at 95% or higher was right 153 of 154 times. Two rounds that agree at 80% or higher were right 160 of 167 times.')
+      }</div>`);
+  }
+
+  function render() {
+    const result = state !== 'running';
+    const rounds = state === 'result1' ? [ROUNDS[2]] : ROUNDS;
+    $('running').hidden = result;
+    $('evidence').hidden = !result;
+    const side = variant === 'sidebar';
+    $('rounds').innerHTML = side ? rank(rounds.at(-1)) : rounds.map((r, i) => round(r, i === rounds.length - 1)).join('');
+    $('open-rank').hidden = !side || rounds.length < 2;
+    document.querySelectorAll('[data-s]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.s === state));
+    document.querySelectorAll('[data-v]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === variant));
+  }
+
+  $('qs').innerHTML = QS.map((q, i) => `<button class="q" type="button" data-q="${i}" aria-haspopup="dialog"><strong>Question ${i + 1}</strong><span class="muted">${q.state === 'Answering' ? `Answering, ${q.count} numbers` : q.state}</span><span aria-hidden="true">›</span></button>`).join('');
+  document.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => question(+b.dataset.q)));
+  document.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { state = b.dataset.s; render(); }));
+  document.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => { variant = b.dataset.v; if (state === 'running') state = 'result3'; render(); }));
+  $('open-rank').onclick = () => openSheet('All rounds', ROUNDS.map((r) => `<h3>Round ${r.n}</h3>${rank(r)}`).join(''));
+  $('info').onclick = howItWorks;
+  $('close').onclick = () => $('sheet').close();
+  $('sheet').onclick = (e) => { if (e.target === $('sheet')) $('sheet').close(); };
+
+  const [s, extra] = location.hash.slice(1).split('-');
+  if (s) state = s;
+  render();
+  if (extra === 'q') question(1);
+  if (extra === 'how') howItWorks();
+</script>
+</body>
+</html>
