@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Pencil, Tag, Trash2 } from '@lucide/svelte';
+  import { AlertTriangle, Pencil, Tag, Trash2 } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import CopyButton from '../../dashboard/components/CopyButton.svelte';
-  import type { AliasEntry } from '../logic/models-pure';
+  import { isModelMissing, type AliasEntry } from '../logic/models-pure';
 
   interface Props {
     entry: AliasEntry;
+    knownModels?: ReadonlySet<string>;
     selected?: boolean;
     busy?: boolean;
     /** This row's own delete (or save) runs. Shows a spinner on Delete. */
@@ -18,6 +19,7 @@
 
   let {
     entry,
+    knownModels = new Set<string>(),
     selected = false,
     busy = false,
     deleting = false,
@@ -26,6 +28,8 @@
     ondelete,
     highlighted = false
   }: Props = $props();
+
+  let missingTarget = $derived(isModelMissing(entry.target, knownModels));
 </script>
 
 <div class="combo-row-card rx-card" id={`alias-${entry.alias}`} class:models-target-highlight={highlighted} data-alias-row={entry.alias}>
@@ -41,10 +45,29 @@
       <Tag size={17} />
     </span>
     <div class="combo-row-meta">
-      <strong>{entry.alias}</strong>
+      <div class="combo-row-title">
+        <strong>{entry.alias}</strong>
+        {#if missingTarget}
+          <span
+            class="rx-badge combo-missing-badge"
+            role="note"
+            title="Target model is not in registered models"
+          >
+            <AlertTriangle size={12} aria-hidden="true" />
+            <span>Missing target</span>
+          </span>
+        {/if}
+      </div>
       <div class="combo-row-models">
         <span class="rx-muted">→</span>
-        <code class="combo-model-chip">{entry.target}</code>
+        <code
+          class="combo-model-chip"
+          class:is-missing={missingTarget}
+          title={missingTarget ? 'Not in registered models' : entry.target}
+        >
+          {#if missingTarget}<AlertTriangle size={12} aria-hidden="true" />{/if}
+          <span>{entry.target}</span>
+        </code>
       </div>
     </div>
   </div>

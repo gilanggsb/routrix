@@ -18,14 +18,61 @@ use crate::shared::{
 };
 
 const SCOPE: &str = "provider_prefixes";
+const GENERIC_PREFIX_WORDS: &[&str] = &[
+    "router",
+    "api",
+    "proxy",
+    "gateway",
+    "cloud",
+    "ai",
+    "node",
+    "provider",
+    "compatible",
+    "service",
+    "server",
+];
 
 /// `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
-fn is_valid_prefix(prefix: &str) -> bool {
+pub(crate) fn is_valid_prefix(prefix: &str) -> bool {
     prefix.len() <= 64
         && prefix.starts_with(|c: char| c.is_ascii_alphanumeric())
         && prefix
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Builds a short, readable prefix from a display name by dropping generic words.
+pub(crate) fn suggest_auto_prefix_base(name: &str, fallback: &str) -> String {
+    let tokens: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let filtered: Vec<&str> = tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|token| !GENERIC_PREFIX_WORDS.contains(token))
+        .collect();
+    let kept: Vec<&str> = if filtered.is_empty() {
+        tokens.iter().map(String::as_str).collect()
+    } else {
+        filtered
+    };
+    let candidate = match kept.as_slice() {
+        [] => fallback.to_ascii_lowercase(),
+        [single] => single.chars().take(12).collect(),
+        [first, .., last] => {
+            let head: String = first.chars().take(10).collect();
+            let tail: String = last.chars().take(4).collect();
+            format!("{head}-{tail}")
+        }
+    };
+    let trimmed = candidate.trim_matches(['.', '_', '-']);
+    if is_valid_prefix(trimmed) {
+        trimmed.to_owned()
+    } else {
+        fallback.to_ascii_lowercase()
+    }
 }
 
 fn text(value: &Value) -> Option<&str> {
@@ -105,9 +152,33 @@ impl Database {
             .unwrap_or_else(|| provider.to_owned()))
     }
 
+    /// Finds a unique short auto-prefix derived from `name` that does not collide with other providers.
+    pub(crate) async fn unique_auto_prefix(
+        &self,
+        owner: &str,
+        name: &str,
+        fallback: &str,
+    ) -> Result<String, DbError> {
+        let base = suggest_auto_prefix_base(name, fallback);
+        if !self.prefix_taken(owner, &base).await? {
+            return Ok(base);
+        }
+        for index in 2u32.. {
+            let suffix = format!("-{index}");
+            let max_head = 64usize.saturating_sub(suffix.len());
+            let head: String = base.chars().take(max_head).collect();
+            let clean_head = head.trim_end_matches(['.', '_', '-']);
+            let candidate = format!("{clean_head}{suffix}");
+            if is_valid_prefix(&candidate) && !self.prefix_taken(owner, &candidate).await? {
+                return Ok(candidate);
+            }
+        }
+        unreachable!()
+    }
+
     /// Stores the prefix of `provider` and renames its saved models in one
     /// transaction. `false` means a new name is taken and nothing was written.
-    async fn change_provider_prefix(
+    pub(crate) async fn change_provider_prefix(
         &self,
         provider: &str,
         old: &str,
@@ -290,6 +361,14 @@ pub(crate) fn prefix_conflict() -> Response {
         .into_response()
 }
 
+pub(crate) fn prefix_already_has_connections() -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "error": "Prefix can only be changed on the provider page when connections already exist." })),
+    )
+        .into_response()
+}
+
 pub(crate) async fn provider_prefix_put_route(
     State(state): State<ProductionState>,
     headers: HeaderMap,
@@ -346,4 +425,25 @@ pub(crate) async fn provider_prefix_put_route(
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::suggest_auto_prefix_base;
+
+    #[test]
+    fn auto_prefix_drops_generic_words_and_shortens_distinct_words() {
+        for (name, expected) in [
+            ("Weize Router", "weize"),
+            ("Weize Router Premium", "weize-prem"),
+            ("Weize Router Pro", "weize-pro"),
+            ("Acme Proxy Fast", "acme-fast"),
+            ("DeepSeek Cloud", "deepseek"),
+            ("AI Proxy", "ai-prox"),
+            ("---", "node"),
+            ("SuperLongProviderName API", "superlongpro"),
+        ] {
+            assert_eq!(suggest_auto_prefix_base(name, "node"), expected, "{name}");
+        }
+    }
 }

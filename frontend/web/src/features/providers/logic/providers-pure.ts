@@ -13,6 +13,7 @@ export interface ConnectionDraft {
   provider: string;
   authType: string;
   name: string;
+  prefix: string;
   baseUrl: string;
   proxyUrl: string;
   apiKey: string;
@@ -99,6 +100,7 @@ export function connectionDraftFromModel(
       provider,
       authType: 'apikey',
       name: '',
+      prefix: '',
       baseUrl: defaults?.baseUrl?.trim() || matchedDef?.defaultBaseUrl || 'https://api.openai.com/v1',
       proxyUrl: '',
       apiKey: '',
@@ -112,6 +114,7 @@ export function connectionDraftFromModel(
     provider: editing.provider,
     authType: editing.authType,
     name: editing.name,
+    prefix: '',
     baseUrl: typeof editing.data.baseUrl === 'string' ? editing.data.baseUrl : '',
     proxyUrl: typeof editing.data.proxyUrl === 'string' ? editing.data.proxyUrl : '',
     apiKey: '',
@@ -212,7 +215,8 @@ export function headerRowError(rows: ReadonlyArray<HeaderRow>, index: number): s
 /** Build trimmed API payload for provider connection create/update, passing captured secret explicitly. */
 export function buildConnectionPayload(
   draft: ConnectionDraft,
-  secretApiKey: string
+  secretApiKey: string,
+  options?: { includePrefix?: boolean }
 ): ProviderConnectionPayload {
   const data: Record<string, unknown> = { baseUrl: draft.baseUrl.trim() };
   const proxyUrl = draft.proxyUrl.trim();
@@ -222,6 +226,9 @@ export function buildConnectionPayload(
   const headers = buildHeaders(draft.headers);
   if (headers.length) data.headers = headers;
 
+  const includePrefix = options?.includePrefix ?? true;
+  const prefix = includePrefix ? draft.prefix.trim() : '';
+
   return {
     id: draft.id.trim(),
     provider: draft.provider.trim(),
@@ -229,6 +236,7 @@ export function buildConnectionPayload(
     name: draft.name.trim(),
     priority: Number(draft.priority) || 1,
     isActive: draft.isActive,
+    ...(prefix ? { prefix } : {}),
     data
   };
 }
@@ -502,6 +510,79 @@ export function filterProviderCards(
       (conn) => conn.name.toLowerCase().includes(needle) || conn.id.toLowerCase().includes(needle)
     );
   });
+}
+
+const PROVIDER_PREFIX_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const GENERIC_PREFIX_WORDS = new Set([
+  'router',
+  'api',
+  'proxy',
+  'gateway',
+  'cloud',
+  'ai',
+  'node',
+  'provider',
+  'compatible',
+  'service',
+  'server'
+]);
+
+/** True when `prefix` matches the server's allowed model prefix syntax. */
+export function isValidProviderPrefix(prefix: string): boolean {
+  return PROVIDER_PREFIX_REGEX.test(prefix.trim());
+}
+
+/** True when a provider card already has an explicit stored prefix rather than falling back to its ID. */
+export function hasExplicitPrefix(card: Pick<ProviderCardItem, 'prefix'>): boolean {
+  return card.prefix.trim().length > 0;
+}
+
+/** Build a short, readable prefix from a display name by skipping generic words (mirrors server). */
+export function suggestAutoPrefixBase(name: string, fallback = 'node'): string {
+  const tokens = name
+    .split(/[^A-Za-z0-9]+/)
+    .filter((part) => part.length > 0)
+    .map((part) => part.toLowerCase());
+  const filtered = tokens.filter((token) => !GENERIC_PREFIX_WORDS.has(token));
+  const kept = filtered.length > 0 ? filtered : tokens;
+
+  let candidate: string;
+  if (kept.length === 0) {
+    candidate = fallback.toLowerCase();
+  } else if (kept.length === 1) {
+    candidate = kept[0].slice(0, 12);
+  } else {
+    candidate = `${kept[0].slice(0, 10)}-${kept[kept.length - 1].slice(0, 4)}`;
+  }
+
+  const trimmed = candidate.replace(/^[._-]+|[._-]+$/g, '');
+  return isValidProviderPrefix(trimmed) ? trimmed : fallback.toLowerCase();
+}
+
+/** Build a short auto-prefix that does not collide case-insensitively with `takenPrefixes`. */
+export function suggestUniqueAutoPrefix(
+  name: string,
+  takenPrefixes: Iterable<string>,
+  fallback = 'node'
+): string {
+  const taken = new Set<string>();
+  for (const item of takenPrefixes) {
+    const clean = item.trim().toLowerCase();
+    if (clean) taken.add(clean);
+  }
+  const base = suggestAutoPrefixBase(name, fallback);
+  if (!taken.has(base.toLowerCase())) return base;
+
+  for (let index = 2; index < 10_000; index += 1) {
+    const suffix = `-${index}`;
+    const maxHead = Math.max(1, 64 - suffix.length);
+    const cleanHead = base.slice(0, maxHead).replace(/[._-]+$/g, '');
+    const candidate = `${cleanHead}${suffix}`;
+    if (isValidProviderPrefix(candidate) && !taken.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return base;
 }
 
 /** Resolve routing prefix for a provider card (node/connection prefix or fallback provider ID). */
@@ -887,6 +968,22 @@ export interface ModelFilter {
   capabilities: ReadonlyArray<string>;
 }
 
+const MODEL_FAMILY_ORDER: ReadonlyArray<string> = [
+  'Claude',
+  'GPT',
+  'Gemini',
+  'DeepSeek',
+  'GLM',
+  'Kimi',
+  'Others'
+];
+
+function modelFamilyRank(family: string): number {
+  if (family === 'Others') return MODEL_FAMILY_ORDER.length;
+  const index = MODEL_FAMILY_ORDER.indexOf(family);
+  return index >= 0 ? index : MODEL_FAMILY_ORDER.length - 1;
+}
+
 export function filterModelRows(
   rows: ReadonlyArray<ProviderModelRow>,
   meta: ModelMetaMap,
@@ -895,30 +992,26 @@ export function filterModelRows(
   const needle = filter.query.trim().toLowerCase();
   return rows.filter((row) => {
     const item = meta[row.fullModel];
-    if (filter.family && (item?.family ?? 'Other') !== filter.family) return false;
+    if (filter.family && (item?.family ?? 'Others') !== filter.family) return false;
     const owned: string[] = modelCapabilities(item?.capabilities).map((cap) => cap.id);
     if (!filter.capabilities.every((cap) => owned.includes(cap))) return false;
     return !needle || row.fullModel.toLowerCase().includes(needle);
   });
 }
 
-/** Families of the rows with their sizes, by name, "Other" last. */
+/** Families of the rows with their sizes in fixed display order, "Others" last. */
 export function modelFamilies(
   rows: ReadonlyArray<ProviderModelRow>,
   meta: ModelMetaMap
 ): Array<{ family: string; count: number }> {
   const counts = new Map<string, number>();
   for (const row of rows) {
-    const family = meta[row.fullModel]?.family ?? 'Other';
+    const family = meta[row.fullModel]?.family ?? 'Others';
     counts.set(family, (counts.get(family) ?? 0) + 1);
   }
   return [...counts]
     .map(([family, count]) => ({ family, count }))
-    .sort(
-      (a, b) =>
-        Number(a.family === 'Other') - Number(b.family === 'Other') ||
-        a.family.localeCompare(b.family)
-    );
+    .sort((a, b) => modelFamilyRank(a.family) - modelFamilyRank(b.family) || a.family.localeCompare(b.family));
 }
 
 export function lastTestStatus(

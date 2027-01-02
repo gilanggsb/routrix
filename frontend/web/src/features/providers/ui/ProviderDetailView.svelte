@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Activity, ChevronLeft, Pencil, Plus, RefreshCw, Server, Trash2 } from '@lucide/svelte';
-  import type { ProviderConnection, ProviderNode } from '../../../lib/api-client';
+  import type { ComboItem, ProviderConnection, ProviderNode } from '../../../lib/api-client';
   import {
     connectionStatus,
     displayBaseUrl,
@@ -51,6 +51,12 @@
     ondeleteNode: (id: string) => void;
     onaddModel: (modelInput: string) => Promise<boolean>;
     ondeleteModel: (aliasKey: string) => void;
+    ondeleteModels: (aliases: string[], cleanupReferences: boolean) => Promise<boolean>;
+    onloadModelReferences: () => Promise<{
+      aliases: Record<string, string>;
+      combos: ComboItem[];
+      error: string;
+    }>;
     modelMeta: ModelMetaMap;
     onfetchModels: (connectionId: string) => Promise<{ items: ImportableModel[]; total: number } | null>;
     onimportModels: (items: ImportableModel[]) => Promise<void>;
@@ -80,6 +86,8 @@
     ondeleteNode,
     onaddModel,
     ondeleteModel,
+    ondeleteModels,
+    onloadModelReferences,
     modelMeta,
     onfetchModels,
     onimportModels,
@@ -314,6 +322,8 @@
       {ui}
       {onaddModel}
       {ondeleteModel}
+      {ondeleteModels}
+      {onloadModelReferences}
       {onfetchModels}
       {onimportModels}
       {ontestModel}

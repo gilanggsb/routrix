@@ -81,21 +81,26 @@ async fn validate_outbound_endpoint_route(
             }
         };
         let target_url = target.url.to_string();
+        let fallback_models_url = models_fallback_url(&target_url);
+        let mut initial_request = OutboundRequest::get(target_url.clone())
+            .with_headers(extra_headers.clone())
+            .with_custom_headers(custom.clone());
+        // When a `/models` fallback exists, inspect the bare URL without following
+        // redirects so a `301 /v1 -> /v1/` + `308 /v1/ -> /v1` loop falls back cleanly
+        // instead of hitting max_redirects -> 400.
+        if fallback_models_url.is_some() {
+            initial_request = initial_request.with_max_redirects(0);
+        }
         let mut response = state
             .outbound
-            .execute_pinned(
-                target,
-                OutboundRequest::get(target_url.clone())
-                    .with_headers(extra_headers.clone())
-                    .with_custom_headers(custom.clone()),
-            )
+            .execute_pinned(target, initial_request)
             .await
             .map_err(map_outbound_error)?;
         let mut fallback_base_status = None;
         // Many OpenAI-compatible bases answer 403/405/3xx on the bare URL
         // (e.g. nginx forbids `/v1/`), so any non-success falls back to `/models`.
         if !response.status.is_success()
-            && let Some(models_url) = models_fallback_url(&target_url)
+            && let Some(models_url) = fallback_models_url
         {
             fallback_base_status = Some(response.status.as_u16());
             let models_target = state

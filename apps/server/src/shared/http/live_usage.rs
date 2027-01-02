@@ -79,6 +79,12 @@ impl UsageLiveTracker {
         }
     }
 
+    /// Upstream attempts started so far, and how many of them still run.
+    pub(crate) fn activity(&self) -> (u64, usize) {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (guard.next_id, guard.active.len())
+    }
+
     pub(crate) fn snapshot_fields(&self) -> (Vec<Value>, Option<String>, Option<String>) {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let active = guard

@@ -35,6 +35,27 @@ prune-to: summary
 **Plan:** `.grimoire/plans/20261231-01-probe-model.md`
 **Next:** T1 setelah Gilang menyetujui plan dan mekanisme testing
 
+## Done: Trim heap saat gateway idle
+
+**Started:** 2027-01-01 05:55 (WIB) | **Completed:** 2027-01-01 06:25 (WIB) | **Branch:** `perf/idle-heap-trim`
+**Plan:** `.grimoire/plans/20270101-01-idle-heap-trim.md`
+**Summary:** Added a background task (`features/monitoring/heap_trim.rs`) that runs `malloc_trim` after 30 s without provider requests, or about every 10 minutes under constant traffic, and logs RSS before/after. Docs updated.
+**Evidence:** `cargo fmt --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` 0 failed. Linux container with a fake provider: RSS 75 s after the third burst 30 MB with trim, 74 MB without. Not yet confirmed on the VPS.
+
+## Done: Auto-prefix singkat untuk Provider Node & Add Connection
+
+**Started:** 2026-12-31 10:35 (WIB) | **Completed:** 2026-12-31 10:50 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Plan:** `.grimoire/plans/20261231-02-auto-provider-prefix.md`
+**Summary:** Added identical short auto-prefix generators in Rust (`prefix.rs`) and TypeScript (`providers-pure.ts`) that drop generic words (`router`, `api`, `proxy`, `gateway`, `cloud`, `ai`, `node`, `provider`, `compatible`, `service`, `server`), shorten multi-word names (`Weize Router` → `weize`, `Weize Router Premium` → `weize-prem`), and deduplicate case-insensitively with `-2`/`-3`; auto-assigned unique prefixes on `POST/PUT /api/provider-nodes` when blank and added atomic first-connection `prefix` support + legacy UUID node auto-assign on `POST /api/providers`; added live auto-prefix preview and inline validation to `ProviderNodeForm` and editable pre-filled first-connection `Model prefix` (read-only on 2nd+ connection/edit) to `ProviderConnectionForm`, plus `DESIGN.md` and E2E updates.
+**Evidence:** `cargo fmt --check` (0 diffs), `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` (0 warnings), `cargo test -p server --lib --offline --locked auto_prefix` (1 passed), `cargo test -p server --lib --offline --locked model_meta` (8 passed), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run test:unit` (432 passed), `npm --prefix frontend/web run build` (exit 0), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e:dashboard` (11 passed).
+
+## Done: Bulk delete model, cleanup referensi, warning, & family group
+
+**Started:** 2026-12-31 09:26 (WIB) | **Completed:** 2026-12-31 10:05 (WIB) | **Branch:** `feat/provider-models-bulk-delete`
+**Plan:** `.grimoire/plans/20261231-01-provider-models-bulk-delete.md`
+**Summary:** Grouped model families dynamically as `Claude, GPT, Gemini, DeepSeek, GLM, Kimi, Others` (T1); added atomic SQLite `delete_aliases_bulk` + `POST /api/models/alias/bulk-delete` with optional cycle-safe alias/combo cleanup (T2); added frontend bulk-delete API client, action, state, and reference/missing-model helpers (T3); implemented click-to-select bulk delete, 2-line ellipsis test status layout, fixed-width actions, sticky `.models-foot`, and confirmation `ModalDialog` with default-unchecked cleanup option in `ModelsPanel` (T4); added compact `--rx-warning` missing-model badges and non-blocking inline warnings in Combo/Alias rows and modals (T5); updated `DESIGN.md` and removed temporary mockup.
+**Evidence:** `cargo fmt --check` (0 diffs), `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` (0 warnings), `cargo test --workspace --offline --locked` (1063 lib + 28 main + 18 integration passed, 0 failed), `npm --prefix frontend/web run check` (0 errors, 0 warnings), `npm --prefix frontend/web run test:unit` (428 passed), `npm --prefix frontend/web run build` (exit 0), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e:dashboard` (10 passed), `ROUTRIX_E2E_PORT=20327 npm --prefix frontend/web run test:e2e -- tests/models-missing-warning.spec.ts` (2 passed).
+
 ## Done: Settings General — Chat Permissions & Gateway Defaults
 
 **Started:** 2026-12-30 15:00 (WIB) | **Completed:** 2026-12-30 15:21 (WIB) | **Branch:** `feat/settings-general-defaults`
@@ -48,13 +69,6 @@ prune-to: summary
 **Plan:** `.grimoire/plans/20261230-03-settings-revamp-and-success-toast.md`
 **Summary:** Revamped `/dashboard/settings` into a 3-tab Precision Rows layout (`General`, `Data & Sync`, `Security & System`) with zero bento boxes, uniform `14rem` right-aligned controls, padded `<select>` chevrons, `UpdateCard` in `Security & System`, `Advanced JSON` in a side drawer, unified `ModalDialog` confirmations for `Off`/`Clear`/`Import`/`Restart`, unsaved draft preservation, and skeleton loading; added shared `SuccessToast` (auto-dismiss 4.5s + `X`) across all dashboard pages and updated `DESIGN.md`.
 **Evidence:** `npm run check` (0 errors, 0 warnings), `npm run test:unit` (423 passed), `npm run build` (exit 0), `success-toast.spec.ts` (1 passed), `settings-revamp-ui.spec.ts` (2 passed at 375px & 1440px).
-
-## In progress: Check for updates dan Update now
-
-**Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`
-**Plan:** `.grimoire/plans/20261229-03-in-app-update.md`
-**Next:** T6 uji nyata (update dan rollback di deployment kedua), setelah merge dan dua release bertanda tangan
-**Evidence (2026-12-30):** `make test-rust` exit 0, `make test-unit` 431 passed, `make test-e2e` exit 0 di port 20327, `scripts/tests/*.sh` lulus di macOS. Belum terbukti: systemd, helper di Linux, signing di CI.
 
 ## Done: CI PR lebih cepat
 
@@ -189,7 +203,24 @@ Not measured yet: PR wall time on GitHub. Measure 3 PR runs after the merge to `
 **Summary:** Fixed regression from `1da5a66` where `tokio::time::timeout(4s, &mut server)` wrapped the entire server lifetime, `shutdown_deadline` started at boot, and monitoring SSE streams were not cancelled on shutdown. Now `main.rs` starts the 5s drain timeout and 6s persistence-shutdown deadline only after `shutdown_signal()` fires, and signals `MonitoringTracker::signal_shutdown()` (`watch::Receiver<bool>`) to close `sse_coalesced_response` immediately. Rebuilt `target/debug/server` for `make dev`.
 **Evidence:** Red-first `production_launcher_stays_alive_past_drain_timeout_and_accepts_login` failed with `Connection refused` after 5.2s; intermediate run exposed `sigint`/`sigterm` >5s without SSE cancel; final `cargo fmt --check`, `cargo build -p server`, `monitoring_restart` (11/11), default workspace (406/406), and `e2e-fixture` workspace (407/407) all passed.
 
-Latest plan: .grimoire/plans/20261220-02-live-monitoring-persistence-cleanup.md (done)
+Latest plan: .grimoire/plans/20261231-03-console-log-diagnostics.md (active)
+
+## Active: Console Log pagination and Playground diagnostics
+
+**Started:** 2026-12-31  (WIB)
+**Goal:** Preserve Console Log investigation context and enable bounded, read-only Playground diagnostics.
+**Plan:** .grimoire/plans/20261231-03-console-log-diagnostics.md
+**Next:** T2. Paginate Console Log and reuse its details drawer
+
+## Parked: Check for updates dan Update now
+
+**Started:** 2026-12-29 21:59 (WIB) | **Branch:** `feat/in-app-update`
+**Plan:** `.grimoire/plans/20261229-03-in-app-update.md`
+**Next:** T6 uji nyata (update dan rollback di deployment kedua), setelah merge dan dua release bertanda tangan
+**Status:** Parked by user approval on 2026-12-31; remains in progress, not done or abandoned.
+**Evidence (2026-12-30):** `make test-rust` exit 0, `make test-unit` 431 passed, `make test-e2e` exit 0 di port 20327, `scripts/tests/*.sh` lulus di macOS. Belum terbukti: systemd, helper di Linux, signing di CI.
+
+## Done: Live Monitoring Dashboard
 
 ## Done: Live Monitoring Dashboard — Persistence & Cleanup (Phase 1)
 

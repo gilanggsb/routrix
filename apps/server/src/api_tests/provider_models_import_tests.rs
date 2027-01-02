@@ -247,8 +247,8 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
         body_openai_base,
         json!({
             "models": [
-                { "id": "gpt-4o", "capabilities": ["chat", "vision"], "family": "GPT-4o" },
-                { "id": "gpt-4o-mini", "capabilities": ["chat", "vision"], "family": "GPT-4o" }
+                { "id": "gpt-4o", "capabilities": ["chat", "vision"], "family": "GPT" },
+                { "id": "gpt-4o-mini", "capabilities": ["chat", "vision"], "family": "GPT" }
             ]
         })
     );
@@ -288,8 +288,8 @@ async fn provider_models_import_enforces_auth_ssrf_and_parses_upstream_models() 
         body_openai_models,
         json!({
             "models": [
-                { "id": "gpt-4o", "capabilities": ["chat", "vision"], "family": "GPT-4o" },
-                { "id": "gpt-4o-mini", "capabilities": ["chat", "vision"], "family": "GPT-4o" }
+                { "id": "gpt-4o", "capabilities": ["chat", "vision"], "family": "GPT" },
+                { "id": "gpt-4o-mini", "capabilities": ["chat", "vision"], "family": "GPT" }
             ]
         })
     );

@@ -36,7 +36,8 @@ use crate::{
             combos_delete_id_route, combos_get_id_route, combos_get_route, combos_post_route,
             combos_put_id_route, models_get_route, production_alias_delete_path_route,
             production_alias_delete_route, production_alias_get_route, production_alias_put_route,
-            v1_models_info_route, v1_models_route, v1beta_models_route,
+            production_aliases_bulk_delete_route, v1_models_info_route, v1_models_route,
+            v1beta_models_route,
         },
         monitoring::{
             history::{monitoring_history_delete_route, monitoring_history_get_route},
@@ -137,6 +138,10 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(routes::MODELS, put(production_alias_put_route))
         .route(routes::MODELS_ALIAS, put(production_alias_put_route))
         .route(routes::MODELS_ALIAS, delete(production_alias_delete_route))
+        .route(
+            routes::MODELS_ALIAS_BULK_DELETE,
+            post(production_aliases_bulk_delete_route),
+        )
         .route(
             routes::MODELS_ALIAS_BY_NAME,
             get(production_alias_get_route).delete(production_alias_delete_path_route),
@@ -440,6 +445,7 @@ pub fn production_router_with_client_ip_policy_and_connections(
     if let Some(path) = auth_config_path {
         state = state.with_auth_config_path(path);
     }
+    crate::features::monitoring::heap_trim::spawn_idle_trim(&state.live_usage);
     production_router_from_state(state)
 }
 
