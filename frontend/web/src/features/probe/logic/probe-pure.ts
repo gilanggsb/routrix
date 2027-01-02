@@ -289,7 +289,20 @@ function formatSure(level: VerdictLevel, confidence: number | null | undefined):
   return `Not sure (${pct}%)`;
 }
 
+/** A stopped check that judged nothing must not read as a provider failure. */
+export function isStoppedWithoutResult(run: ProbeRunSnapshot): boolean {
+  return run.status === 'cancelled' && (run.verdict?.level ?? 'failed') === 'failed';
+}
+
 export function describeVerdict(run: ProbeRunSnapshot): VerdictDescription {
+  if (isStoppedWithoutResult(run)) {
+    return {
+      sure: 'No result',
+      behavesLike: 'Not checked',
+      sentence:
+        'This check was stopped before it could judge the model. Check again when you are ready.'
+    };
+  }
   const verdict = run.verdict;
   const level: VerdictLevel = verdict?.level ?? 'failed';
   const sure = formatSure(level, verdict?.confidence);

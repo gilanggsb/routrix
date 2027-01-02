@@ -716,3 +716,68 @@ test('the question drawer gives up after repeated detail errors', async ({ page 
   expect(afterGivingUp).toBe(5);
   await expect(page.getByTestId('probe-sample-drawer')).toContainText('open the question to try again');
 });
+
+test('a stopped check reads as stopped, not as a provider failure', async ({ page }) => {
+  await mockProbeApis(page);
+  await page.route('**/api/probe/runs/probe-e2e-1', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      json: {
+        id: 'probe-e2e-1',
+        status: 'cancelled',
+        mode: 'provider',
+        target: 'openai/gpt-4o',
+        protocol: 'chat_completions',
+        claim: 'gpt-4o',
+        currentRound: 1,
+        samples: [],
+        rounds: [],
+        verdict: {
+          level: 'failed',
+          confident: false,
+          detectedModel: null,
+          detectedName: null,
+          detectedFamily: null,
+          confidence: null,
+          reason: 'All probe rounds failed or returned unscorable replies.'
+        },
+        referenceVersion: '8e451f3b',
+        startedAt: '2026-12-31T00:00:00Z',
+        finishedAt: '2026-12-31T00:00:10Z',
+        error: null
+      }
+    });
+  });
+
+  await page.goto('/dashboard/probe');
+  await expect(page.getByTestId('probe-start-btn')).toBeEnabled();
+  await page.getByTestId('probe-start-btn').click();
+
+  const card = page.getByTestId('probe-result-card');
+  await expect(card.locator('.probe-verdict-badge')).toHaveText('Stopped');
+  await expect(card).toContainText('This check was stopped before it could judge the model.');
+  await expect(card).not.toContainText('Failed');
+  await expect(card).not.toContainText('What went wrong');
+});
+
+test('history columns do not run into each other at 375px', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await mockProbeApis(page);
+  await page.goto('/dashboard/probe');
+  await expect(page.getByTestId('probe-start-btn')).toBeEnabled();
+  await page.getByTestId('probe-tab-history').click();
+  await expect(page.locator('.probe-table tbody tr')).toHaveCount(1);
+
+  const spilling = await page
+    .locator('.probe-table td')
+    .evaluateAll((cells) =>
+      cells.filter((cell) => cell.scrollWidth > cell.clientWidth + 1).map((cell) => cell.textContent)
+    );
+  expect(spilling).toEqual([]);
+
+  const pageOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1
+  );
+  expect(pageOverflow).toBe(false);
+});
+

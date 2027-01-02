@@ -235,6 +235,20 @@ describe('probe-pure and probe settings', () => {
     };
   }
 
+  it('describeVerdict does not blame the provider for a stopped check', () => {
+    assert.deepEqual(describeVerdict(makeRun('failed', null, { status: 'cancelled' })), {
+      sure: 'No result',
+      behavesLike: 'Not checked',
+      sentence:
+        'This check was stopped before it could judge the model. Check again when you are ready.'
+    });
+    // A stopped check that already judged something keeps its verdict.
+    assert.equal(
+      describeVerdict(makeRun('verified', 0.98, { status: 'cancelled' })).sure,
+      'Very sure (98%)'
+    );
+  });
+
   it('describeVerdict returns behavesLike and sentence for all 8 verdict levels', () => {
     assert.deepEqual(describeVerdict(makeRun('verified', 0.98)), {
       sure: 'Very sure (98%)',

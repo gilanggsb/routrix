@@ -13,6 +13,7 @@
   import {
     PROBE_ACCURACY_SUMMARY,
     describeVerdict,
+    isStoppedWithoutResult,
     protocolLabel,
     verdictLabel,
     verdictTone,
@@ -45,8 +46,9 @@
   }
 
   let v = $derived(run.verdict!);
-  let tone = $derived(verdictTone(v.level));
-  let BadgeIcon = $derived(verdictIcon(v.level));
+  let stopped = $derived(isStoppedWithoutResult(run));
+  let tone = $derived(stopped ? 'muted' : verdictTone(v.level));
+  let BadgeIcon = $derived(stopped ? CircleHelp : verdictIcon(v.level));
   let desc = $derived(describeVerdict(run));
 
   let roundCount = $derived(
@@ -70,6 +72,7 @@
       .filter((r) => Boolean(r.error))
       .map((r) => ({ label: `Round ${r.round}`, message: r.error! }));
     if (roundErrs.length > 0) return roundErrs;
+    if (stopped) return [];
 
     return [
       {
@@ -115,11 +118,11 @@
         <div class="probe-result-meta">
           <span class={`probe-verdict-badge tone-${tone}`}>
             <BadgeIcon size={16} aria-hidden="true" />
-            <span>{verdictLabel(v.level)}</span>
+            <span>{stopped ? 'Stopped' : verdictLabel(v.level)}</span>
           </span>
           <strong>{desc.sure}</strong>
           <span class="probe-muted">
-            {#if run.status === 'cancelled'}Stopped early · {/if}{roundCount} of up to 3 rounds ({validText} valid)
+            {#if run.status === 'cancelled' && !stopped}Stopped early · {/if}{roundCount} of up to 3 rounds ({validText} valid)
           </span>
         </div>
         <p class="probe-result-label">Checked model</p>
@@ -224,7 +227,7 @@
           </details>
         {/each}
       </div>
-    {:else}
+    {:else if errorItems.length > 0}
       <h2>What went wrong</h2>
       <ul class="probe-errs">
         {#each errorItems as item}
