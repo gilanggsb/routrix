@@ -17,7 +17,6 @@
   display: grid;
   gap: 1.25rem;
   width: 100%;
-  max-width: 1080px;
   min-width: 0;
 }
 
