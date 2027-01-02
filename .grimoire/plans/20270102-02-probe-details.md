@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Detail Probe Model
@@ -10,12 +10,12 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 **Branch:** feat/probe-details (dari `fix/probe-stream-stuck`)
 **Commits:** satu per task (`T<n>: <summary>`), tanpa push atau merge
 **Approach:** accordion per round untuk ranking; drawer `ModalDialog` untuk detail question dan How it works. Ditolak: ranking di sidebar, How it works sebagai accordion di halaman.
-**Assumptions:** detail question hanya untuk round yang sedang jalan, di memory, tidak masuk database; teks jawaban disimpan maksimal 32 KB; "How accurate is this?" di card hasil tetap ada; teks UI bahasa Inggris.
+**Assumptions:** detail question hanya untuk round terakhir tiap run, di memory (disimpan sampai 20 run selesai, supaya drawer tetap bisa baca setelah run selesai), tidak masuk database; teks jawaban disimpan maksimal 32 KB; "How accurate is this?" di card hasil tetap ada; teks UI bahasa Inggris.
 **Out of scope:** detail question setelah run selesai atau di History; polling berhenti diam-diam saat satu GET gagal.
 **Mockup:** `.grimoire/plans/20270102-02-probe-details/probe-details.html` (ranking = accordion; abaikan tombol mockup)
 **Security:** route baru mengembalikan output provider. Tanpa login: 401 (T3). API key ikut bocor: detail tidak boleh berisi header atau key (T3). Memory membengkak: batas 32 KB (T3). XSS: teks dirender sebagai teks biasa (T4).
 **Created:** 2027-01-02 07:51 WIB
-**Updated:** 2027-01-02 07:51 WIB
+**Updated:** 2027-01-02 WIB
 
 ## Tasks
 
@@ -52,7 +52,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Edge cases: belum ada balasan: `text` kosong, `firstReplyMs` null. Sampel selesai atau gagal: `elapsedMs` berhenti. Round baru: detail lama diganti.
 - Verify: `cargo test -p server probe` lolos
 
-### [ ] T4. Klik question membuka sidebar detail
+### [x] T4. Klik question membuka sidebar detail
 
 - Waits on: T3
 - Read first: grimoire/references/code-rules.md, grimoire-ui/references/rules.md, grimoire-perf/references/general.md (timer)

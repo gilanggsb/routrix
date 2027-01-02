@@ -3,6 +3,13 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Detail Probe Model
+
+**Completed:** 2027-01-02 (WIB) | **Branch:** `feat/probe-details`
+**Plan:** `.grimoire/plans/20270102-02-probe-details.md`
+**Summary:** Ranking jadi accordion per round, drawer How it works, dan drawer detail per question (`GET /api/probe/runs/{id}/samples/{index}`). CODER agy.
+**Evidence:** `cargo test -p server` (1083 passed lib, 3 ignored), `npm run check` (0 errors), `npm run test:unit` (436 passed), `npm run build`, probe Playwright (11 passed). Belum dites ke backend asli.
+
 ## Done: Probe run macet di "Checking the model"
 
 **Started:** 2027-01-02 06:25 (WIB) | **Completed:** 2027-01-02 06:50 (WIB) | **Branch:** `fix/probe-stream-stuck`
