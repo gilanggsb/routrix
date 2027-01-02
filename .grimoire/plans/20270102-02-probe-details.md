@@ -19,7 +19,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 
 ## Tasks
 
-### [ ] T1. Closest known models jadi accordion per round
+### [x] T1. Closest known models jadi accordion per round
 
 - Waits on: none
 - Read first: grimoire/references/code-rules.md, grimoire-ui/references/rules.md

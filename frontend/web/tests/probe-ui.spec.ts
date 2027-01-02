@@ -393,8 +393,111 @@ test('probe result shows no percentage for a round without a probability', async
   await page.getByTestId('probe-start-btn').click();
 
   const result = page.getByTestId('probe-result-card');
+  const round1 = result.getByTestId('probe-round-1');
+  await expect(round1).toHaveAttribute('open', '');
+  await expect(round1.locator('summary')).toContainText('Round 1');
+  await expect(round1.locator('summary')).toContainText('gpt-4o');
+  await expect(round1.locator('summary')).toContainText('No %');
   await expect(result.getByRole('listitem').filter({ hasText: 'gpt-4o' })).toBeVisible();
   await expect(result.getByText('Not enough valid answers in this round')).toBeVisible();
   await expect(result.locator('.probe-rank-pct')).toHaveCount(0);
   await expect(result.locator('.probe-rank-bar')).toHaveCount(0);
+});
+
+test('probe result shows accordion per round with only the last round open', async ({ page }) => {
+  await mockProbeApis(page);
+  await page.route('**/api/probe/runs/probe-e2e-1', (route) =>
+    route.fulfill({
+      json: {
+        id: 'probe-e2e-1',
+        status: 'completed',
+        mode: 'provider',
+        target: 'openai/gpt-4o',
+        protocol: 'chat_completions',
+        claim: 'glm-5.3-flash',
+        currentRound: 3,
+        samples: [],
+        rounds: [
+          {
+            round: 1,
+            validSamples: 2,
+            totalSamples: 3,
+            error: null,
+            analysis: {
+              decision: 'partial',
+              prediction: 'glm-5.3-flash',
+              probability: null,
+              results: [
+                { model: 'glm-5.3-flash', score: 1.0, probability: null },
+                { model: 'glm-5.3-flashx', score: 0.8, probability: null }
+              ]
+            }
+          },
+          {
+            round: 2,
+            validSamples: 2,
+            totalSamples: 3,
+            error: null,
+            analysis: {
+              decision: 'partial',
+              prediction: 'glm-5.3-flash',
+              probability: null,
+              results: [
+                { model: 'glm-5.3-flash', score: 1.0, probability: null },
+                { model: 'glm-5.3-flashx', score: 0.85, probability: null }
+              ]
+            }
+          },
+          {
+            round: 3,
+            validSamples: 3,
+            totalSamples: 3,
+            error: null,
+            analysis: {
+              decision: 'scored',
+              prediction: 'glm-5.3-flashx',
+              probability: 0.93,
+              results: [
+                { model: 'glm-5.3-flashx', score: 1.0, probability: 0.93 },
+                { model: 'glm-5.3-flash', score: 0.4, probability: 0.07 }
+              ]
+            }
+          }
+        ],
+        verdict: {
+          level: 'likely_substituted',
+          confident: true,
+          detectedModel: 'glm-5.3-flashx',
+          reason: 'Detected model differs from claim.'
+        },
+        startedAt: '2026-12-31T00:00:00Z',
+        finishedAt: '2026-12-31T00:00:09Z',
+        error: null
+      }
+    })
+  );
+
+  await page.goto('/dashboard/probe');
+  await page.getByTestId('probe-start-btn').click();
+
+  const result = page.getByTestId('probe-result-card');
+  const round1 = result.getByTestId('probe-round-1');
+  const round2 = result.getByTestId('probe-round-2');
+  const round3 = result.getByTestId('probe-round-3');
+
+  await expect(round1).not.toHaveAttribute('open', '');
+  await expect(round2).not.toHaveAttribute('open', '');
+  await expect(round3).toHaveAttribute('open', '');
+
+  await expect(round1.locator('summary')).toContainText('Round 1');
+  await expect(round1.locator('summary')).toContainText('glm-5.3-flash');
+  await expect(round1.locator('summary')).toContainText('No %');
+
+  await expect(round3.locator('summary')).toContainText('Round 3');
+  await expect(round3.locator('summary')).toContainText('glm-5.3-flashx');
+  await expect(round3.locator('summary')).toContainText('93%');
+
+  await round1.locator('summary').click();
+  await expect(round1).toHaveAttribute('open', '');
+  await expect(round1.getByText('Not enough valid answers in this round')).toBeVisible();
 });

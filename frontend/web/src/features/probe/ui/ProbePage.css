@@ -741,11 +741,71 @@
   color: var(--rx-text-muted);
 }
 
-.probe-round-heading {
-  margin: 0.25rem 0 -0.25rem;
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: var(--rx-text-muted);
+.probe-rounds {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.probe-round {
+  border: 1px solid var(--rx-border);
+  border-radius: 0.5rem;
+}
+
+.probe-round summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0.5rem 0.85rem;
+}
+
+.probe-round summary::-webkit-details-marker {
+  font-size: 0;
+}
+
+.probe-round summary:focus-visible {
+  outline: 2px solid var(--rx-accent);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+.probe-round summary code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.probe-round-chev {
+  transition: transform 150ms ease;
+}
+
+.probe-round[open] .probe-round-chev {
+  transform: rotate(180deg);
+}
+
+.probe-round-body {
+  padding: 0 0.85rem 0.75rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.probe-round-body .probe-rank-list {
+  gap: 0;
+}
+
+.probe-round-body .probe-rank-list li {
+  border: 0;
+  border-top: 1px solid var(--rx-border);
+  border-radius: 0;
+  padding: 0.6rem 0;
+  gap: 0.35rem 0.75rem;
+}
+
+.probe-round-body .probe-rank-list li:first-child {
+  border-color: var(--rx-border);
 }
 
 .probe-rank-list,

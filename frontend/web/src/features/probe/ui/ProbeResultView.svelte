@@ -178,36 +178,51 @@
         <span class="probe-muted">Behavioral fingerprint similarity</span>
       </div>
 
-      {#each roundsWithResults as round (round.round)}
-        {#if roundsWithResults.length > 1}
-          <h3 class="probe-round-heading">Round {round.round}</h3>
-        {/if}
-        {@const ranked = round.analysis?.results.slice(0, 3) ?? []}
-        {#if ranked.every((c) => candPct(c.probability) === null)}
-          <p class="probe-muted">
-            Not enough valid answers in this round for a percentage. The order is only a rough hint.
-          </p>
-        {/if}
-        <ol class="probe-rank-list">
-          {#each ranked as cand (cand.model)}
-            {@const pct = candPct(cand.probability)}
-            <li>
-              <div class="probe-rank-name">
-                <code>{cand.model}</code>
-                {#if isExpectedCandidate(cand.model)}
-                  <span class="probe-expected-tag">Expected</span>
-                {/if}
-              </div>
-              {#if pct !== null}
-                <span class="probe-rank-pct mono">{pct}%</span>
-                <div class="probe-rank-bar">
-                  <i style={`width: ${Math.max(pct, 2)}%;`}></i>
-                </div>
+      <div class="probe-rounds">
+        {#each roundsWithResults as round, idx (round.round)}
+          {@const ranked = round.analysis?.results.slice(0, 3) ?? []}
+          {@const top = ranked[0]}
+          {@const topPct = top ? candPct(top.probability) : null}
+          <details
+            class="probe-round"
+            open={idx === roundsWithResults.length - 1}
+            data-testid={`probe-round-${round.round}`}
+          >
+            <summary>
+              <strong>Round {round.round}</strong>
+              <code class="probe-muted">{top?.model ?? ''}</code>
+              <span class="mono">{topPct !== null ? `${topPct}%` : 'No %'}</span>
+              <ChevronDown size={16} class="probe-round-chev" aria-hidden="true" />
+            </summary>
+            <div class="probe-round-body">
+              {#if ranked.every((c) => candPct(c.probability) === null)}
+                <p class="probe-muted">
+                  Not enough valid answers in this round for a percentage. The order is only a rough hint.
+                </p>
               {/if}
-            </li>
-          {/each}
-        </ol>
-      {/each}
+              <ol class="probe-rank-list">
+                {#each ranked as cand (cand.model)}
+                  {@const pct = candPct(cand.probability)}
+                  <li>
+                    <div class="probe-rank-name">
+                      <code>{cand.model}</code>
+                      {#if isExpectedCandidate(cand.model)}
+                        <span class="probe-expected-tag">Expected</span>
+                      {/if}
+                    </div>
+                    {#if pct !== null}
+                      <span class="probe-rank-pct mono">{pct}%</span>
+                      <div class="probe-rank-bar">
+                        <i style={`width: ${Math.max(pct, 2)}%;`}></i>
+                      </div>
+                    {/if}
+                  </li>
+                {/each}
+              </ol>
+            </div>
+          </details>
+        {/each}
+      </div>
     {:else}
       <h2>What went wrong</h2>
       <ul class="probe-errs">
