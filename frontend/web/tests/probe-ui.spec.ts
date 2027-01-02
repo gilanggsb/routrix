@@ -667,3 +667,52 @@ test('closing the question detail drawer stops detail requests', async ({ page }
   await page.waitForTimeout(1300);
   expect(sampleRequests).toBe(countAtClose);
 });
+
+test('the question drawer gives up after repeated detail errors', async ({ page }) => {
+  await mockProbeApis(page);
+  let sampleRequests = 0;
+
+  await page.route('**/api/probe/runs/probe-e2e-1', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      json: {
+        id: 'probe-e2e-1',
+        status: 'running',
+        mode: 'provider',
+        target: 'openai/gpt-4o',
+        protocol: 'chat_completions',
+        claim: 'gpt-4o',
+        currentRound: 1,
+        samples: [
+          { index: 0, state: 'complete', parsedCount: 300, expectedCount: 300, error: null },
+          { index: 1, state: 'streaming', parsedCount: 140, expectedCount: 300, error: null },
+          { index: 2, state: 'waiting', parsedCount: 0, expectedCount: 300, error: null }
+        ],
+        rounds: [],
+        verdict: null,
+        referenceVersion: '8e451f3b',
+        startedAt: '2026-12-31T00:00:00Z',
+        finishedAt: null,
+        error: null
+      }
+    });
+  });
+
+  await page.route('**/api/probe/runs/probe-e2e-1/samples/1', async (route) => {
+    sampleRequests += 1;
+    return route.fulfill({ status: 500, json: { error: 'boom' } });
+  });
+
+  await page.goto('/dashboard/probe');
+  await expect(page.getByTestId('probe-start-btn')).toBeEnabled();
+  await page.getByTestId('probe-start-btn').click();
+  await page.getByTestId('probe-sample-btn-1').click();
+
+  await page.waitForTimeout(11_000);
+  const afterGivingUp = sampleRequests;
+  await page.waitForTimeout(3_000);
+
+  expect(sampleRequests).toBe(afterGivingUp);
+  expect(afterGivingUp).toBe(5);
+  await expect(page.getByTestId('probe-sample-drawer')).toContainText('open the question to try again');
+});

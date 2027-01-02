@@ -20,6 +20,9 @@ use super::reference::ProbeChallenge;
 
 pub const SAMPLE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const MAX_SAMPLE_DETAIL_TEXT_BYTES: usize = 32 * 1024;
+/// A streamed reply is re-parsed on every chunk, so it needs a limit. A full reply is
+/// about 2 KB.
+const MAX_SAMPLE_REPLY_BYTES: usize = 64 * 1024;
 const MODELS_FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_MODELS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_JSON_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -631,6 +634,8 @@ struct SampleCollector<'a> {
     protocol: Protocol,
     started_at: tokio::time::Instant,
     first_reply_ms: Option<u64>,
+    /// Set when the reply hit `MAX_SAMPLE_REPLY_BYTES`.
+    reply_full: bool,
     on_progress: &'a (dyn Fn(SampleProgress, SampleDetailUpdate) + Send + Sync),
     sse_buf: String,
     raw_text: String,
@@ -653,6 +658,7 @@ impl<'a> SampleCollector<'a> {
             protocol,
             started_at,
             first_reply_ms: None,
+            reply_full: false,
             on_progress,
             sse_buf: String::new(),
             raw_text: String::new(),
@@ -662,8 +668,9 @@ impl<'a> SampleCollector<'a> {
         }
     }
 
-    /// Returns true once the answer holds enough numbers. The analysis reads only the
-    /// first `expected_count`, and some providers keep the stream open long after that.
+    /// Returns true once reading can stop: the answer holds enough numbers, or it is full.
+    /// The analysis reads only the first `expected_count` numbers, and some providers keep
+    /// the stream open long after that.
     fn push_sse_chunk(&mut self, chunk: &Bytes) -> Result<bool, SendError> {
         let s = String::from_utf8_lossy(chunk);
         self.sse_buf.push_str(&s);
@@ -673,11 +680,14 @@ impl<'a> SampleCollector<'a> {
             let remaining = rest[pos.1..].to_owned();
             self.sse_buf = remaining;
             self.process_sse_frame(&frame)?;
-            if self.parsed_count >= self.expected_count {
+            if self.reply_full || self.parsed_count >= self.expected_count {
                 // Half a frame may be left; `finish_sse` must not parse it.
                 self.sse_buf.clear();
                 return Ok(true);
             }
+        }
+        if self.sse_buf.len() > MAX_JSON_RESPONSE_BYTES {
+            return Err(SendError::InvalidResponse("response too large".to_owned()));
         }
         Ok(false)
     }
@@ -873,10 +883,24 @@ impl<'a> SampleCollector<'a> {
     }
 
     fn append_text(&mut self, part: &str) {
+        if self.reply_full {
+            return;
+        }
         if !part.is_empty() && self.first_reply_ms.is_none() {
             self.first_reply_ms = Some(self.started_at.elapsed().as_millis() as u64);
         }
-        self.raw_text.push_str(part);
+        let room = MAX_SAMPLE_REPLY_BYTES.saturating_sub(self.raw_text.len());
+        let (kept, cut) = truncate_utf8_bytes(part, room);
+        self.raw_text.push_str(kept);
+        if cut {
+            // The cut may split a number, and a shorter number is a wrong value.
+            let end = self
+                .raw_text
+                .trim_end_matches(|c: char| c.is_ascii_digit())
+                .len();
+            self.raw_text.truncate(end);
+            self.reply_full = true;
+        }
         self.update_count(false);
     }
 
@@ -991,6 +1015,62 @@ mod tests {
         assert!(!collector.push_sse_chunk(&growing).unwrap());
         let done = frame(r#"{"content":", "}"#);
         assert!(collector.push_sse_chunk(&done).unwrap());
+    }
+
+    #[test]
+    fn endless_prose_reply_stops_at_the_cap() {
+        let mut collector = SampleCollector::new(
+            0,
+            300,
+            Protocol::ChatCompletions,
+            tokio::time::Instant::now(),
+            &|_, _| {},
+        );
+
+        let prose = frame(&format!(r#"{{"content":"{}"}}"#, "item 12, ".repeat(1000)));
+        let stopped = (0..20).any(|_| collector.push_sse_chunk(&prose).unwrap());
+
+        assert!(stopped, "the stream was still open after 180 KB");
+        collector.finish_sse().unwrap();
+        assert!(collector.into_outcome().text.len() <= MAX_SAMPLE_REPLY_BYTES);
+    }
+
+    #[test]
+    fn the_cap_does_not_leave_half_a_number() {
+        let mut collector = SampleCollector::new(
+            0,
+            300,
+            Protocol::ChatCompletions,
+            tokio::time::Instant::now(),
+            &|_, _| {},
+        );
+
+        // The cap falls after the "35" of "355".
+        let text = format!("{} 355", "x".repeat(MAX_SAMPLE_REPLY_BYTES - 3));
+        let big = frame(&format!(r#"{{"content":"{text}"}}"#));
+        assert!(collector.push_sse_chunk(&big).unwrap());
+
+        collector.finish_sse().unwrap();
+        assert!(collector.into_outcome().text.ends_with("x "));
+    }
+
+    #[test]
+    fn a_frame_that_never_ends_is_rejected() {
+        let mut collector = SampleCollector::new(
+            0,
+            300,
+            Protocol::ChatCompletions,
+            tokio::time::Instant::now(),
+            &|_, _| {},
+        );
+
+        let piece = Bytes::from("x".repeat(1024 * 1024));
+        assert!(!collector.push_sse_chunk(&piece).unwrap());
+        assert!(!collector.push_sse_chunk(&piece).unwrap());
+        assert!(matches!(
+            collector.push_sse_chunk(&piece),
+            Err(SendError::InvalidResponse(_))
+        ));
     }
 
     #[test]

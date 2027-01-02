@@ -27,6 +27,10 @@ import {
   type StartProbePayload
 } from '../services/probe-api';
 
+const SAMPLE_POLL_MS = 600;
+// Retries wait 0.6, 1.2, 2.4 and 4.8 s. The first fetch can fail before the round starts.
+const SAMPLE_MAX_FAILURES = 5;
+
 export class ProbeState {
   loading = $state(true);
   featureEnabled = $state(true);
@@ -91,6 +95,7 @@ export class ProbeState {
   private runGeneration = 0;
   private sampleGeneration = 0;
   private sampleInFlight = false;
+  private sampleFailures = 0;
   private historyRequestId = 0;
   private historyClearId = 0;
   private destroyed = false;
@@ -399,6 +404,7 @@ export class ProbeState {
     this.sampleGeneration += 1;
     this.stopSamplePolling();
     this.sampleInFlight = false;
+    this.sampleFailures = 0;
     this.sampleDrawerOpen = true;
     this.sampleDrawerRunId = runId;
     this.sampleDrawerIndex = index;
@@ -441,9 +447,16 @@ export class ProbeState {
       this.sampleDetail = res.data;
       this.sampleDetailError = '';
       this.sampleDetailLoading = false;
+      this.sampleFailures = 0;
     } else {
-      this.sampleDetailError = formatApiError(res);
+      this.sampleFailures += 1;
       this.sampleDetailLoading = false;
+      const message = formatApiError(res);
+      if (res.status === 401 || this.sampleFailures >= SAMPLE_MAX_FAILURES) {
+        this.sampleDetailError = `${message.replace(/\.$/, '')}. Close this panel and open the question to try again.`;
+        return;
+      }
+      this.sampleDetailError = message;
     }
 
     const isFinishedNow =
@@ -458,10 +471,11 @@ export class ProbeState {
   private scheduleSamplePoll(runId: string, index: number, gen: number): void {
     this.stopSamplePolling();
     if (this.destroyed || !this.sampleDrawerOpen || gen !== this.sampleGeneration) return;
+    const delay = SAMPLE_POLL_MS * 2 ** Math.max(0, this.sampleFailures - 1);
     this.samplePollTimer = setTimeout(() => {
       this.samplePollTimer = null;
       void this.fetchSampleDetailOnce(runId, index, gen);
-    }, 600);
+    }, delay);
   }
 
   private stopSamplePolling(): void {
