@@ -26,6 +26,37 @@ export interface SampleProgress {
   error: string | null;
 }
 
+export interface ProbeSampleDetail {
+  round: number;
+  index: number;
+  prompt: string;
+  text: string;
+  textTruncated: boolean;
+  elapsedMs: number;
+  firstReplyMs: number | null;
+}
+
+export function sampleDrawerStatusText(state: SampleState): string {
+  switch (state) {
+    case 'queued':
+      return 'Queued';
+    case 'waiting':
+      return 'Waiting';
+    case 'streaming':
+      return 'Answering';
+    case 'complete':
+      return 'Answered';
+    case 'failed':
+      return 'Failed';
+  }
+}
+
+export function formatSampleDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+  const secs = Math.max(0, ms) / 1000;
+  return secs < 10 ? `${secs.toFixed(1)} s` : `${Math.round(secs)} s`;
+}
+
 export interface ProbeCandidate {
   model: string;
   displayName: string;

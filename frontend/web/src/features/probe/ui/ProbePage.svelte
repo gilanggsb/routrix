@@ -12,6 +12,7 @@
   import ProbeHistoryPanel from './ProbeHistoryPanel.svelte';
   import ProbeHowItWorks from './ProbeHowItWorks.svelte';
   import ProbeRunPanel from './ProbeRunPanel.svelte';
+  import ProbeSampleDrawer from './ProbeSampleDrawer.svelte';
   import './ProbePage.css';
 
   const probe = new ProbeState();
@@ -131,3 +132,5 @@
 >
   <ProbeHowItWorks />
 </ModalDialog>
+
+<ProbeSampleDrawer state={probe} />

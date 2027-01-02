@@ -74,6 +74,8 @@ export const API_ROUTES = {
   probeCustomModels: '/api/probe/custom/models',
   probeRuns: '/api/probe/runs',
   probeRunById: (id: string) => `/api/probe/runs/${encodeURIComponent(id)}`,
+  probeRunSampleById: (id: string, index: number) =>
+    `/api/probe/runs/${encodeURIComponent(id)}/samples/${index}`,
   probeHistory: '/api/probe/history',
   probeReference: '/api/probe/reference',
   probeReferenceRefresh: '/api/probe/reference/refresh',

@@ -15,6 +15,7 @@ import {
   type ProbeMode,
   type ProbeProtocol,
   type ProbeRunSnapshot,
+  type ProbeSampleDetail,
   type ProviderConnectionOption,
   type ProviderGroupOption
 } from '../logic/probe-pure';
@@ -50,6 +51,15 @@ export async function startProbeRun(
 
 export async function getProbeRun(id: string): Promise<ApiCallResult<ProbeRunSnapshot>> {
   return apiRequest<ProbeRunSnapshot>(API_ROUTES.probeRunById(id), { method: 'GET' });
+}
+
+export async function getProbeSampleDetail(
+  id: string,
+  index: number
+): Promise<ApiCallResult<ProbeSampleDetail>> {
+  return apiRequest<ProbeSampleDetail>(API_ROUTES.probeRunSampleById(id, index), {
+    method: 'GET'
+  });
 }
 
 export async function cancelProbeRun(

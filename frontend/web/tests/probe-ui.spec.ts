@@ -536,3 +536,134 @@ test('how it works info button opens drawer with 3 steps, Esc closes it, and no 
   );
   expect(overflowAfterClose).toBe(false);
 });
+
+test('clicking Question 2 shows its prompt and answer, and keeps drawer open after run finishes', async ({
+  page
+}) => {
+  await mockProbeApis(page);
+  let holdRunning = true;
+
+  await page.route('**/api/probe/runs/probe-e2e-1', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    if (holdRunning) {
+      return route.fulfill({
+        json: {
+          id: 'probe-e2e-1',
+          status: 'running',
+          mode: 'provider',
+          target: 'openai/gpt-4o',
+          protocol: 'chat_completions',
+          claim: 'gpt-4o',
+          currentRound: 1,
+          samples: [
+            { index: 0, state: 'complete', parsedCount: 300, expectedCount: 300, error: null },
+            { index: 1, state: 'streaming', parsedCount: 140, expectedCount: 300, error: null },
+            { index: 2, state: 'waiting', parsedCount: 0, expectedCount: 300, error: null }
+          ],
+          rounds: [],
+          verdict: null,
+          referenceVersion: '8e451f3b',
+          startedAt: '2026-12-31T00:00:00Z',
+          finishedAt: null,
+          error: null
+        }
+      });
+    }
+    return route.fallback();
+  });
+
+  await page.route('**/api/probe/runs/probe-e2e-1/samples/1', async (route) => {
+    return route.fulfill({
+      json: {
+        round: 1,
+        index: 1,
+        prompt: 'Write 300 random integers from 1 to 350.',
+        text: '42, 17, 299, 88',
+        textTruncated: false,
+        elapsedMs: 4200,
+        firstReplyMs: 1800
+      }
+    });
+  });
+
+  await page.goto('/dashboard/probe');
+  await expect(page.getByTestId('probe-start-btn')).toBeEnabled();
+  await page.getByTestId('probe-start-btn').click();
+
+  const q2Btn = page.getByTestId('probe-sample-btn-1');
+  await expect(q2Btn).toBeVisible();
+  await q2Btn.click();
+
+  const dialog = page.getByRole('dialog', { name: 'Question 2 · Round 1' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId('probe-sample-prompt')).toContainText(
+    'Write 300 random integers from 1 to 350.'
+  );
+  await expect(dialog.getByTestId('probe-sample-answer')).toContainText('42, 17, 299, 88');
+
+  // Finish the run and verify the drawer stays open with finished notice.
+  holdRunning = false;
+  await expect(page.getByTestId('probe-sample-finished')).toContainText('This check has finished');
+});
+
+test('closing the question detail drawer stops detail requests', async ({ page }) => {
+  await mockProbeApis(page);
+  let sampleRequests = 0;
+
+  await page.route('**/api/probe/runs/probe-e2e-1', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      json: {
+        id: 'probe-e2e-1',
+        status: 'running',
+        mode: 'provider',
+        target: 'openai/gpt-4o',
+        protocol: 'chat_completions',
+        claim: 'gpt-4o',
+        currentRound: 1,
+        samples: [
+          { index: 0, state: 'complete', parsedCount: 300, expectedCount: 300, error: null },
+          { index: 1, state: 'streaming', parsedCount: 140, expectedCount: 300, error: null },
+          { index: 2, state: 'waiting', parsedCount: 0, expectedCount: 300, error: null }
+        ],
+        rounds: [],
+        verdict: null,
+        referenceVersion: '8e451f3b',
+        startedAt: '2026-12-31T00:00:00Z',
+        finishedAt: null,
+        error: null
+      }
+    });
+  });
+
+  await page.route('**/api/probe/runs/probe-e2e-1/samples/1', async (route) => {
+    sampleRequests += 1;
+    return route.fulfill({
+      json: {
+        round: 1,
+        index: 1,
+        prompt: 'Write 300 random integers from 1 to 350.',
+        text: '42, 17',
+        textTruncated: false,
+        elapsedMs: 2500,
+        firstReplyMs: 1200
+      }
+    });
+  });
+
+  await page.goto('/dashboard/probe');
+  await expect(page.getByTestId('probe-start-btn')).toBeEnabled();
+  await page.getByTestId('probe-start-btn').click();
+
+  await page.getByTestId('probe-sample-btn-1').click();
+  const dialog = page.getByRole('dialog', { name: 'Question 2 · Round 1' });
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => sampleRequests).toBeGreaterThanOrEqual(1);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  const countAtClose = sampleRequests;
+  await page.waitForTimeout(1300);
+  expect(sampleRequests).toBe(countAtClose);
+});

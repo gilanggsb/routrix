@@ -10,7 +10,9 @@ import {
   type ProbeProtocol,
   type ProbeRunRecord,
   type ProbeRunSnapshot,
-  type ProviderGroupOption
+  type ProbeSampleDetail,
+  type ProviderGroupOption,
+  type SampleProgress
 } from '../logic/probe-pure';
 import {
   cancelProbeRun,
@@ -20,6 +22,7 @@ import {
   fetchProbeLibrary,
   fetchProbeTargets,
   getProbeRun,
+  getProbeSampleDetail,
   startProbeRun,
   type StartProbePayload
 } from '../services/probe-api';
@@ -57,6 +60,15 @@ export class ProbeState {
   errorMsg = $state('');
   conflictRunId = $state('');
 
+  // Sample detail drawer state (kept in ProbeState so it survives running card unmount)
+  sampleDrawerOpen = $state(false);
+  sampleDrawerRunId = $state<string | null>(null);
+  sampleDrawerIndex = $state<number | null>(null);
+  sampleDetail = $state<ProbeSampleDetail | null>(null);
+  sampleDetailLoading = $state(false);
+  sampleDetailError = $state('');
+  sampleLastProgress = $state<SampleProgress | null>(null);
+
   // History state
   historyPage = $state<ProbeHistoryPage | null>(null);
   historyLoading = $state(false);
@@ -74,8 +86,11 @@ export class ProbeState {
   clearingHistory = $state(false);
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private samplePollTimer: ReturnType<typeof setTimeout> | null = null;
   private lastRequest = $state<StartProbePayload | null>(null);
   private runGeneration = 0;
+  private sampleGeneration = 0;
+  private sampleInFlight = false;
   private historyRequestId = 0;
   private historyClearId = 0;
   private destroyed = false;
@@ -123,6 +138,21 @@ export class ProbeState {
     );
   }
 
+  sampleRunFinished = $derived(
+    this.activeRun !== null &&
+      this.sampleDrawerRunId === this.activeRun.id &&
+      !this.isRunInFlight(this.activeRun)
+  );
+
+  activeSampleProgress = $derived.by(() => {
+    if (this.sampleDrawerIndex === null) return null;
+    if (this.activeRun && this.activeRun.id === this.sampleDrawerRunId) {
+      const live = this.activeRun.samples.find((s) => s.index === this.sampleDrawerIndex);
+      if (live) return live;
+    }
+    return this.sampleLastProgress;
+  });
+
   canStart = $derived.by(() => {
     if (!this.featureEnabled || this.starting) return false;
     if (this.isRunInFlight(this.activeRun)) {
@@ -152,6 +182,7 @@ export class ProbeState {
       this.destroyed = true;
       this.runGeneration += 1;
       this.stopPolling();
+      this.closeSampleDrawer();
       this.lastRequest = null;
     };
   }
@@ -251,6 +282,7 @@ export class ProbeState {
 
   private async executeProbeRequest(payload: StartProbePayload): Promise<boolean> {
     const gen = this.runGeneration;
+    this.closeSampleDrawer();
     this.errorMsg = '';
     this.conflictRunId = '';
     this.starting = true;
@@ -285,6 +317,7 @@ export class ProbeState {
   resetRun(): void {
     this.runGeneration += 1;
     this.stopPolling();
+    this.closeSampleDrawer();
     this.activeRun = null;
     this.lastRequest = null;
     this.errorMsg = '';
@@ -295,8 +328,19 @@ export class ProbeState {
 
   async watchRun(id: string): Promise<void> {
     const gen = ++this.runGeneration;
+    this.closeSampleDrawer();
     this.lastRequest = null;
     await this.watchRunInternal(id, gen);
+  }
+
+  private syncSampleLastProgress(run: ProbeRunSnapshot): void {
+    if (!this.sampleDrawerOpen || this.sampleDrawerRunId !== run.id || this.sampleDrawerIndex === null) {
+      return;
+    }
+    const sample = run.samples.find((s) => s.index === this.sampleDrawerIndex);
+    if (sample) {
+      this.sampleLastProgress = sample;
+    }
   }
 
   private async watchRunInternal(id: string, gen: number): Promise<void> {
@@ -308,6 +352,7 @@ export class ProbeState {
       return;
     }
     this.activeRun = res.data;
+    this.syncSampleLastProgress(res.data);
     if (this.isRunInFlight(res.data)) {
       this.schedulePoll(id, gen);
     } else if (res.data.status === 'completed') {
@@ -331,6 +376,7 @@ export class ProbeState {
       if (this.destroyed || gen !== this.runGeneration) return;
       if (res.ok) {
         this.activeRun = res.data;
+        this.syncSampleLastProgress(res.data);
         if (this.isRunInFlight(res.data)) {
           this.schedulePoll(id, gen);
         } else if (res.data.status === 'completed') {
@@ -344,6 +390,84 @@ export class ProbeState {
     if (this.pollTimer !== null) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
+    }
+  }
+
+  openSampleDrawer(index: number): void {
+    if (!this.activeRun) return;
+    const runId = this.activeRun.id;
+    this.sampleGeneration += 1;
+    this.stopSamplePolling();
+    this.sampleInFlight = false;
+    this.sampleDrawerOpen = true;
+    this.sampleDrawerRunId = runId;
+    this.sampleDrawerIndex = index;
+    this.sampleDetail = null;
+    this.sampleDetailError = '';
+    this.sampleDetailLoading = true;
+    this.sampleLastProgress = this.activeRun.samples.find((s) => s.index === index) ?? null;
+    void this.fetchSampleDetailOnce(runId, index, this.sampleGeneration);
+  }
+
+  closeSampleDrawer(): void {
+    this.sampleDrawerOpen = false;
+    this.sampleGeneration += 1;
+    this.stopSamplePolling();
+    this.sampleInFlight = false;
+    this.sampleDetailLoading = false;
+    this.sampleDetailError = '';
+  }
+
+  private async fetchSampleDetailOnce(runId: string, index: number, gen: number): Promise<void> {
+    if (this.destroyed || !this.sampleDrawerOpen || gen !== this.sampleGeneration) return;
+    if (this.sampleDrawerRunId !== runId || this.sampleDrawerIndex !== index) return;
+    if (this.sampleInFlight) return;
+
+    const wasFinishedAtStart =
+      this.activeRun?.id === runId && !this.isRunInFlight(this.activeRun);
+
+    this.sampleInFlight = true;
+    let res: Awaited<ReturnType<typeof getProbeSampleDetail>>;
+    try {
+      res = await getProbeSampleDetail(runId, index);
+    } finally {
+      this.sampleInFlight = false;
+    }
+
+    if (this.destroyed || !this.sampleDrawerOpen || gen !== this.sampleGeneration) return;
+    if (this.sampleDrawerRunId !== runId || this.sampleDrawerIndex !== index) return;
+
+    if (res.ok) {
+      this.sampleDetail = res.data;
+      this.sampleDetailError = '';
+      this.sampleDetailLoading = false;
+    } else {
+      this.sampleDetailError = formatApiError(res);
+      this.sampleDetailLoading = false;
+    }
+
+    const isFinishedNow =
+      this.activeRun?.id === runId && !this.isRunInFlight(this.activeRun);
+    if (isFinishedNow && wasFinishedAtStart && (res.ok || res.status === 404)) {
+      return;
+    }
+
+    this.scheduleSamplePoll(runId, index, gen);
+  }
+
+  private scheduleSamplePoll(runId: string, index: number, gen: number): void {
+    this.stopSamplePolling();
+    if (this.destroyed || !this.sampleDrawerOpen || gen !== this.sampleGeneration) return;
+    this.samplePollTimer = setTimeout(() => {
+      this.samplePollTimer = null;
+      void this.fetchSampleDetailOnce(runId, index, gen);
+    }, 600);
+  }
+
+  private stopSamplePolling(): void {
+    if (this.samplePollTimer !== null) {
+      clearTimeout(this.samplePollTimer);
+      this.samplePollTimer = null;
     }
   }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AlertTriangle, CircleX, Play, RefreshCw } from '@lucide/svelte';
+  import { AlertTriangle, ChevronRight, CircleX, Play, RefreshCw } from '@lucide/svelte';
   import { APP_ROUTES } from '../../../lib/routes';
   import Button from '../../dashboard/components/Button.svelte';
   import SearchableSelect, {
@@ -558,8 +558,18 @@
       <ul class="probe-qs" role="status" aria-live="polite">
         {#each run.samples as sample (sample.index)}
           <li>
-            <span>Question {sample.index + 1}</span>
-            <span class="probe-muted">{sampleStatusText(sample)}</span>
+            <Button
+              unstyled
+              type="button"
+              class="probe-q-btn"
+              aria-haspopup="dialog"
+              onclick={() => probe.openSampleDrawer(sample.index)}
+              data-testid={`probe-sample-btn-${sample.index}`}
+            >
+              <strong>Question {sample.index + 1}</strong>
+              <span class="probe-muted">{sampleStatusText(sample)}</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </Button>
           </li>
         {/each}
       </ul>
