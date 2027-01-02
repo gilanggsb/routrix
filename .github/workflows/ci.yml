@@ -51,6 +51,16 @@ jobs:
       - if: matrix.variant == 'default'
         run: cargo fmt --check
       - if: matrix.variant == 'default'
+        uses: actions/cache@v4
+        with:
+          path: .routrix/probe-reference
+          key: probe-data-b0c1e55c6c35c8679cc2ce88d5804b407b60af3dc7d1fd2934269705dc89eb47
+      - if: matrix.variant == 'default'
+        run: ./scripts/ci/fetch-probe-data.sh .routrix/probe-reference
+      - if: matrix.variant == 'default'
+        env:
+          ROUTRIX_PROBE_DATA_DIR: ${{ github.workspace }}/.routrix/probe-reference
+          ROUTRIX_PROBE_ACCURACY_REQUIRED: "1"
         run: cargo test --workspace --locked
       - if: matrix.variant == 'e2e-fixture'
         run: cargo test --workspace --features server/e2e-fixture --locked

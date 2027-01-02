@@ -3,6 +3,38 @@ git: true
 max-completed: 5
 prune-to: summary
 -->
+## Done: Detail Probe Model
+
+**Completed:** 2027-01-02 (WIB) | **Branch:** `feat/probe-details`
+**Plan:** `.grimoire/plans/20270102-02-probe-details.md`
+**Summary:** Ranking jadi accordion per round, drawer How it works, dan drawer detail per question (`GET /api/probe/runs/{id}/samples/{index}`). CODER agy.
+**Evidence:** `cargo test -p server` (1083 passed lib, 3 ignored), `npm run check` (0 errors), `npm run test:unit` (436 passed), `npm run build`, probe Playwright (11 passed). Belum dites ke backend asli.
+
+## Done: Probe run macet di "Checking the model"
+
+**Started:** 2027-01-02 06:25 (WIB) | **Completed:** 2027-01-02 06:50 (WIB) | **Branch:** `fix/probe-stream-stuck`
+**Plan:** `.grimoire/plans/20270102-01-probe-stream-stuck.md`
+**Summary:** Sampel selesai begitu angka cukup, tidak menunggu stream ditutup; round tanpa probability tidak lagi tampil `0%`.
+**Evidence:** `cargo test -p server` (semua lolos, 3 ignored), `npm run check` (0 errors), `npm run test:unit` (436 passed), `npm run build`, probe Playwright (7 passed).
+
+## Done: Redesign tab Run Probe
+
+**Started:** 2027-01-01 23:40 (WIB) | **Completed:** 2027-01-01 23:59 (WIB) | **Branch:** `feat/probe-run-redesign`
+**Plan:** `.grimoire/plans/20270101-01-probe-run-redesign.md`
+**Summary:** Run Probe jadi form 3 langkah; hasil jadi 2 card (`ProbeResultView.svelte`) dengan kalimat penjelas, Re-run, dan Probe Another. CODER agy.
+**Evidence:** `npm run check` (0 errors), `npm run test:unit` (436 passed), `npm run build` (exit 0), `probe-ui.spec.ts` (6 passed, 1440 dan 375).
+
+### Decisions
+
+- Ruling: `unverifiable` menulis "No model to compare with" - ikut mockup yang disetujui - teks saja, murah diubah (2027-01-01)
+- Ruling: T3 memperbaiki race `resetRun()` dari review T1 - Probe Another bisa memunculkan lagi run lama - tambahan kecil di state (2027-01-01)
+
+## Planned: Probe Model
+
+**Started:** 2026-12-31 14:30 (WIB) | **Branch:** `feat/probe-model`
+**Plan:** `.grimoire/plans/20261231-01-probe-model.md`
+**Next:** T1 setelah Gilang menyetujui plan dan mekanisme testing
+
 ## Done: Trim heap saat gateway idle
 
 **Started:** 2027-01-01 05:55 (WIB) | **Completed:** 2027-01-01 06:25 (WIB) | **Branch:** `perf/idle-heap-trim`

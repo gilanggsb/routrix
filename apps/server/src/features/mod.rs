@@ -5,6 +5,7 @@ pub mod keys;
 pub mod models;
 pub mod monitoring;
 pub mod privacy;
+pub mod probe;
 pub mod providers;
 pub mod proxy_pools;
 pub mod settings;

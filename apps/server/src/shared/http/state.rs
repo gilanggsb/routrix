@@ -14,6 +14,7 @@ use crate::{
         keys::limiter::{Limiter, MemoryLimiter},
         monitoring::{HealthProbe, persistence::PersistenceCoordinator},
         privacy::ner_cleanup,
+        probe::{handlers::ProbeRunManager, scheduler::ProbeReferenceCoordinator},
         system::{UpdateChecker, Updater},
         usage::PricingSyncCoordinator,
         usage::chat_approval::UsedApprovals,
@@ -98,6 +99,8 @@ pub(crate) struct ProductionState {
     pub(crate) monitoring_health_probe: Arc<HealthProbe>,
     pub(crate) monitoring_persistence: Option<Arc<dyn PersistenceCoordinator>>,
     pub(crate) pricing_sync: Arc<PricingSyncCoordinator>,
+    pub(crate) probe_ref: Arc<ProbeReferenceCoordinator>,
+    pub(crate) probe_runs: Arc<ProbeRunManager>,
     /// Latest release lookup behind the Settings "Updates" card.
     pub(crate) update_check: Arc<UpdateChecker>,
     /// The host update helper behind "Update now".
@@ -475,6 +478,8 @@ fn production_state_with_outbound_and_limiter_and_monitoring(
         monitoring_health_probe,
         monitoring_persistence: None,
         pricing_sync: Arc::new(PricingSyncCoordinator::default()),
+        probe_ref: Arc::new(ProbeReferenceCoordinator::default()),
+        probe_runs: Arc::new(ProbeRunManager::default()),
         update_check: Arc::default(),
         updater: Arc::default(),
         trust_cf_connecting_ip: false,

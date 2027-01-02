@@ -31,7 +31,7 @@ use serde_json::json;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub(crate) use clock::{
-    format_epoch_utc, seconds_until_next_utc_day, seconds_until_next_utc_month,
+    format_epoch_utc, parse_epoch_utc, seconds_until_next_utc_day, seconds_until_next_utc_month,
 };
 pub(crate) use extractors::{
     gateway_body_bytes, gateway_request_json, headers_to_json, map_db_error, map_outbound_error,

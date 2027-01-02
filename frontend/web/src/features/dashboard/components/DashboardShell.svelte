@@ -14,6 +14,7 @@
   import {
     Activity,
     Cpu,
+    FlaskConical,
     Globe,
     KeyRound,
     LayoutDashboard,
@@ -47,6 +48,7 @@
     privacy: ShieldAlert,
     'console-log': SquareTerminal,
     'live-monitoring': Radar,
+    probe: FlaskConical,
     settings: Settings,
     chat: MessageSquare
   };
@@ -56,6 +58,9 @@
   let mobileNavOpen = $state(false);
   let drawerHiddenOnMobile = $derived.by(
     () => isMobile && (!mobileNavOpen || dashboardSession.mustChangePassword)
+  );
+  let visibleNavItems = $derived(
+    DASHBOARD_NAV_ITEMS.filter((item) => item.iconKey !== 'probe' || dashboardSession.probeEnabled)
   );
 
   onMount(() => {
@@ -210,7 +215,7 @@
 
     {#if !dashboardSession.mustChangePassword}
       <nav class="rx-nav" aria-label="Dashboard navigation">
-        {#each DASHBOARD_NAV_ITEMS as item}
+        {#each visibleNavItems as item}
           {@const Icon = NAV_ICONS[item.iconKey]}
           <a
             href={item.href}

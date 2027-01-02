@@ -19,6 +19,7 @@
   import SettingsConfigCard from './SettingsConfigCard.svelte';
   import ChatPermissionsSection from './ChatPermissionsSection.svelte';
   import PricingSyncCard from './PricingSyncCard.svelte';
+  import ProbeModelCard from './ProbeModelCard.svelte';
   import DatabaseRecoveryCard from './DatabaseRecoveryCard.svelte';
   import MonitoringRetentionCard from './MonitoringRetentionCard.svelte';
   import UpdateCard from './UpdateCard.svelte';
@@ -164,6 +165,15 @@
         onsave={state.savePricingSync}
         onreset={state.resetPricingSyncDefaults}
         onsync={state.syncPricingNow}
+      />
+      <ProbeModelCard
+        bind:draft={state.draftProbe}
+        status={state.probeReferenceStatus}
+        ui={state.ui}
+        {exclusive}
+        onsave={state.saveProbeModel}
+        onreset={state.resetProbeModelDefaults}
+        onrefresh={state.refreshProbeReferenceNow}
       />
     </div>
   {:else}

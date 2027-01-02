@@ -58,6 +58,25 @@ export async function triggerPricingSync(): Promise<ApiCallResult<PricingSyncSta
   return apiRequest<PricingSyncStatus>(API_ROUTES.pricingSync, { method: 'POST' });
 }
 
+export interface ProbeReferenceStatus {
+  enabled: boolean;
+  dailyCheck: boolean;
+  source: 'ikale' | 'jsdmirror' | 'custom' | 'local';
+  version: string | null;
+  builtAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  running: boolean;
+}
+
+export async function fetchProbeReferenceStatus(): Promise<ApiCallResult<ProbeReferenceStatus>> {
+  return apiRequest<ProbeReferenceStatus>(API_ROUTES.probeReference, { method: 'GET' });
+}
+
+export async function refreshProbeReference(): Promise<ApiCallResult<ProbeReferenceStatus>> {
+  return apiRequest<ProbeReferenceStatus>(API_ROUTES.probeReferenceRefresh, { method: 'POST' });
+}
+
 export interface MonitoringHistoryStatus {
   storedRequests: number;
   capacity: number;

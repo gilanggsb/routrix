@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: Run Probe in 3 steps</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --rx-bg: #08111f; --rx-surface: rgba(12,26,45,0.94); --rx-surface-muted: #0a1728;
+    --rx-input-bg: #07101d; --rx-border: #29415f; --rx-border-strong: #526b88;
+    --rx-text: #e6edf6; --rx-text-soft: #c8d7e8; --rx-text-muted: #b6c7db;
+    --rx-accent: #78d4ff; --rx-accent-ink: #06111d;
+    --rx-warning: #f6c86b; --rx-warning-bg: rgba(113,81,20,0.26);
+    --rx-danger: #ff8f9c; --rx-danger-bg: rgba(127,29,46,0.28);
+    --rx-success: #7ce8b4; --rx-success-bg: rgba(16,85,57,0.28);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 0.92rem/1.5 ui-sans-serif, system-ui, sans-serif; color: var(--rx-text);
+    background: radial-gradient(circle at 0 0, rgba(58,135,173,0.24), transparent 28rem), var(--rx-bg); min-height: 100vh; }
+  main { max-width: 58rem; margin: 0 auto; padding: clamp(1rem,3vw,2.5rem); display: grid; gap: 1.25rem; }
+  h1 { font-size: clamp(1.6rem,3vw,2.25rem); color: #fff; margin: 0; }
+  h2 { font-size: 1.1rem; color: #fff; margin: 0; }
+  p { margin: 0; }
+  .muted { color: var(--rx-text-muted); font-size: 0.88rem; }
+  :focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
+
+  /* mockup-only state switcher */
+  .demo { border: 1px dashed var(--rx-border-strong); border-radius: 0.5rem; padding: 0.6rem 0.75rem; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+  .demo span { font-size: 0.76rem; color: var(--rx-text-muted); margin-right: 0.25rem; }
+  .demo button { font: inherit; font-size: 0.76rem; background: none; color: var(--rx-text-soft); border: 1px solid var(--rx-border); border-radius: 999px; padding: 0.25rem 0.7rem; cursor: pointer; }
+  .demo button[aria-pressed="true"] { background: var(--rx-accent); color: var(--rx-accent-ink); border-color: var(--rx-accent); font-weight: 700; }
+
+  .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--rx-border); }
+  .tabs a { color: var(--rx-text-muted); text-decoration: none; font-weight: 700; padding: 0.65rem 0.9rem; border-bottom: 2px solid transparent; }
+  .tabs a[aria-current] { color: #fff; border-color: var(--rx-accent); }
+
+  .card { background: var(--rx-surface); border: 1px solid var(--rx-border); border-radius: 0.85rem; box-shadow: 0 1rem 3rem rgba(0,0,0,0.25); }
+
+  ol.steps { list-style: none; margin: 0; padding: 0; }
+  ol.steps > li { display: grid; grid-template-columns: 2rem minmax(0,1fr); column-gap: 0.9rem; padding: 1.4rem 1.25rem; }
+  ol.steps > li + li { border-top: 1px solid var(--rx-border); }
+  .num { width: 2rem; height: 2rem; border-radius: 999px; display: grid; place-items: center; font-weight: 800; border: 1px solid var(--rx-accent); color: var(--rx-accent); }
+  .num.done { background: var(--rx-accent); color: var(--rx-accent-ink); }
+  .body { display: grid; gap: 0.9rem; align-content: start; min-width: 0; }
+  .body > header { min-height: 2rem; align-content: center; display: grid; gap: 0.15rem; }
+
+  .choices { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 0.6rem; }
+  .choice { position: relative; display: grid; gap: 0.2rem; align-content: start; padding: 0.8rem 0.9rem; border: 1px solid var(--rx-border); border-radius: 0.55rem; background: var(--rx-surface-muted); cursor: pointer; }
+  .choice strong { color: #fff; display: flex; align-items: center; gap: 0.45rem; }
+  .choice input { accent-color: var(--rx-accent); margin: 0; }
+  .choice:has(input:checked) { border-color: var(--rx-accent); background: rgba(120,212,255,0.1); }
+  .choice:has(input:focus-visible) { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
+
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem,1fr)); gap: 0.75rem; }
+  .field { display: grid; gap: 0.35rem; align-content: start; min-width: 0; }
+  .field label { font-size: 0.85rem; font-weight: 700; }
+  .hint { font-size: 0.76rem; color: var(--rx-text-muted); }
+  select, input[type=url], input[type=password] { font: inherit; width: 100%; min-height: 2.75rem; background: var(--rx-input-bg); color: #f5f9ff; border: 1px solid var(--rx-border-strong); border-radius: 0.5rem; padding: 0 0.75rem; }
+  select:disabled { opacity: 0.55; }
+
+  .btn { font: inherit; font-weight: 800; min-height: 2.75rem; padding: 0 1.1rem; border-radius: 0.5rem; border: 1px solid transparent; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; cursor: pointer; }
+  .btn.primary { background: var(--rx-accent); color: var(--rx-accent-ink); }
+  .btn.secondary { background: none; color: var(--rx-text); border-color: var(--rx-border-strong); }
+  .btn.danger { background: rgba(153,27,48,0.75); color: #ffdce0; }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .link { font: inherit; background: none; border: 0; color: var(--rx-accent); font-weight: 700; cursor: pointer; text-decoration: underline; padding: 0.5rem 0.25rem; }
+
+  .compare { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; color: var(--rx-text-soft); }
+  .compare code { color: #fff; overflow-wrap: anywhere; }
+  .advanced { border-top: 1px dashed var(--rx-border); padding-top: 0.9rem; }
+  .note { border: 1px solid var(--rx-warning); background: var(--rx-warning-bg); border-radius: 0.45rem; padding: 0.65rem 0.8rem; display: flex; gap: 0.6rem; align-items: start; }
+  .note.error { border-color: var(--rx-danger); background: var(--rx-danger-bg); }
+  .note svg { flex: none; margin-top: 0.15rem; }
+
+  .run { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; }
+
+  .result { padding: 1.25rem; display: grid; gap: 1rem; scroll-margin-top: 1rem; }
+  .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
+  progress { width: 100%; height: 0.5rem; accent-color: var(--rx-accent); }
+  ul.qs { list-style: none; margin: 0; padding: 0; }
+  ul.qs li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0; border-top: 1px solid var(--rx-border); }
+  .verdict { border-radius: 0.55rem; padding: 1rem 1.1rem; display: flex; gap: 0.8rem; align-items: start; border: 1px solid; }
+  .verdict svg { flex: none; margin-top: 0.2rem; }
+  .verdict h3 { margin: 0 0 0.3rem; font-size: 1.25rem; color: #fff; overflow-wrap: anywhere; }
+  .verdict.ok { border-color: var(--rx-success); background: var(--rx-success-bg); }
+  .verdict.ok svg { color: var(--rx-success); }
+  .verdict.bad { border-color: var(--rx-danger); background: var(--rx-danger-bg); }
+  .verdict.bad svg { color: var(--rx-danger); }
+  .verdict.warn { border-color: var(--rx-warning); background: var(--rx-warning-bg); }
+  .verdict.warn svg { color: var(--rx-warning); }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem,1fr)); gap: 0.75rem; margin: 0.9rem 0 0; }
+  dt { font-size: 0.76rem; color: var(--rx-text-muted); }
+  dd { margin: 0; font-weight: 700; color: #fff; overflow-wrap: anywhere; }
+  details summary { cursor: pointer; font-weight: 700; padding: 0.5rem 0; }
+
+  .combo { display: flex; gap: 0.4rem; }
+  .combo select { flex: 1; min-width: 0; }
+  .icon-btn { flex: none; width: 2.75rem; height: 2.75rem; display: grid; place-items: center; background: none; color: var(--rx-accent); border: 1px solid var(--rx-border-strong); border-radius: 0.5rem; cursor: pointer; }
+  .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .icon-btn.busy svg { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .icon-btn.busy svg { animation: none; } }
+  .ok-c { color: var(--rx-success); } .bad-c { color: var(--rx-danger); } .warn-c { color: var(--rx-warning); } .muted-c { color: var(--rx-text-muted); }
+  .more h4 { margin: 0.75rem 0 0.5rem; font-size: 0.85rem; color: var(--rx-text-muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+  /* result, following the reference screenshot */
+  #result { display: grid; gap: 1.4rem; scroll-margin-top: 1rem; }
+  .result h2 { font-size: 1.25rem; }
+  .summary.ok-b { border-color: rgba(124,232,180,0.4); }
+  .summary.bad-b { border-color: rgba(255,143,156,0.5); }
+  .summary.warn-b { border-color: rgba(246,200,107,0.5); }
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 1rem; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+  .badge { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 800; font-size: 0.85rem; border-radius: 0.35rem; padding: 0.25rem 0.6rem; }
+  .badge.ok-c { background: var(--rx-success-bg); } .badge.bad-c { background: var(--rx-danger-bg); }
+  .badge.warn-c { background: var(--rx-warning-bg); } .badge.muted-c { background: var(--rx-input-bg); }
+  .label { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--rx-text-muted); }
+  .model { font: 700 1.1rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; overflow-wrap: anywhere; }
+  .summary dl { margin: 0; border-top: 1px solid var(--rx-border); padding-top: 1.1rem; grid-template-columns: repeat(auto-fit, minmax(11rem,1fr)); }
+  .summary dt { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+  .summary dd { font-weight: 400; margin-top: 0.3rem; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  ol.rank, ul.errs { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.85rem; }
+  ol.rank li { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 0.6rem 0.75rem; border: 1px solid var(--rx-border); border-radius: 0.5rem; padding: 0.85rem; }
+  ol.rank li:first-child { border-color: var(--rx-border-strong); }
+  ol.rank code { overflow-wrap: anywhere; color: var(--rx-text-soft); }
+  ol.rank li:first-child code { color: #fff; }
+  ol.rank li:first-child .pct { color: var(--rx-accent); }
+  .bar { grid-column: 1 / -1; height: 0.5rem; border-radius: 999px; background: #213351; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 999px; background: #526b88; }
+  ol.rank li:first-child .bar i { background: var(--rx-accent); }
+  .tag { font-size: 0.8rem; font-weight: 700; color: var(--rx-accent); border: 1px solid var(--rx-border); border-radius: 0.35rem; padding: 0.15rem 0.55rem; margin-left: 0.6rem; }
+  .round { margin: 0.25rem 0 -0.25rem; font-size: 0.85rem; color: var(--rx-text-muted); }
+  ul.errs li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; border: 1px solid var(--rx-border); border-radius: 0.5rem; padding: 0.85rem; }
+  .accuracy { border: 1px solid var(--rx-border); border-radius: 0.5rem; padding: 0 0.9rem; }
+  .accuracy summary { display: flex; align-items: center; gap: 0.6rem; list-style: none; min-height: 3.1rem; }
+  .accuracy summary::-webkit-details-marker { display: none; }
+  .accuracy summary svg:last-child { margin-left: auto; }
+  .accuracy[open] summary svg:last-child { transform: rotate(180deg); }
+  .accuracy p { padding-bottom: 0.9rem; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) {
+    .choices { grid-template-columns: 1fr; }
+    ol.steps > li { grid-template-columns: minmax(0,1fr); row-gap: 0.6rem; padding: 1.2rem 1rem; }
+    .run .btn { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-eq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 9h14M5 15h14"/></symbol>
+  <symbol id="i-neq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 9h14M5 15h14M16 5 8 19"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.4M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+</svg>
+
+<main>
+  <div class="demo" role="group" aria-label="Mockup states">
+    <span>Mockup only, pick a state:</span>
+    <button data-s="ready">Ready</button>
+    <button data-s="unknown">Model not recognized</button>
+    <button data-s="empty">No provider yet</button>
+    <button data-s="custom">Other API</button>
+    <button data-s="custom-loaded">Other API: loaded</button>
+    <button data-s="custom-error">Other API: error</button>
+    <button data-s="running">Running</button>
+    <button data-s="verified">Result: match</button>
+    <button data-s="twin">Result: alias match</button>
+    <button data-s="family">Result: same family</button>
+    <button data-s="swapped">Result: swapped</button>
+    <button data-s="inconsistent">Result: mixed</button>
+    <button data-s="inconclusive">Result: not sure</button>
+    <button data-s="unverifiable">Result: can't check</button>
+    <button data-s="failed">Result: failed</button>
+    <button id="sentence">Plain sentence: off</button>
+  </div>
+
+  <div>
+    <h1>Probe Model</h1>
+    <p class="muted">Check that the model you use is really the model it says it is.</p>
+  </div>
+
+  <nav class="tabs" aria-label="Probe sections">
+    <a href="#ready" aria-current="page">Run Probe</a>
+    <a href="#ready">History</a>
+  </nav>
+
+  <section class="card" id="setup" aria-label="Set up the check">
+    <ol class="steps">
+      <li>
+        <span class="num done" aria-hidden="true">1</span>
+        <div class="body">
+          <header><h2 id="s1">What do you want to check?</h2></header>
+          <fieldset class="choices" aria-labelledby="s1">
+            <label class="choice"><strong><input type="radio" name="mode" value="provider" checked>One provider</strong><span class="muted">A single connected provider, no fallback.</span></label>
+            <label class="choice"><strong><input type="radio" name="mode" value="model">Model or combo</strong><span class="muted">What your apps get through normal routing.</span></label>
+            <label class="choice"><strong><input type="radio" name="mode" value="custom">Other API</strong><span class="muted">Any API address, with your own key.</span></label>
+          </fieldset>
+        </div>
+      </li>
+
+      <li>
+        <span class="num done" id="n2" aria-hidden="true">2</span>
+        <div class="body">
+          <header><h2>Pick the model</h2></header>
+
+          <div class="note" id="empty" hidden>
+            <svg width="18" height="18"><use href="#i-alert"/></svg>
+            <div>No provider is connected yet. <a class="link" href="#empty">Connect a provider</a> first, then come back.</div>
+          </div>
+
+          <div class="fields" data-mode="provider">
+            <div class="field"><label for="p">Provider</label><select id="p"><option>Anthropic</option><option>OpenRouter</option></select></div>
+            <div class="field"><label for="c">Account</label><select id="c"><option>Personal key (anthropic)</option></select></div>
+            <div class="field"><label for="m">Model</label><select id="m"><option>claude-sonnet-4-5-20250929</option><option>vendor/extremely-long-experimental-model-name-with-suffix-preview-0925</option></select></div>
+          </div>
+
+          <div class="fields" data-mode="model" hidden>
+            <div class="field"><label for="g">Model, alias, or combo</label><select id="g"><option>smart-combo (3 models)</option></select></div>
+          </div>
+
+          <div class="fields" data-mode="custom" hidden>
+            <div class="field"><label for="u">API address</label><input id="u" type="url" placeholder="https://api.example.com/v1"></div>
+            <div class="field"><label for="k">API key</label><input id="k" type="password" autocomplete="off" placeholder="sk-..." aria-describedby="kh"><span class="hint" id="kh">Kept in memory only. Never saved.</span></div>
+            <div class="field"><label for="cm">Model</label>
+              <div class="combo"><select id="cm" disabled aria-describedby="load-status"></select><button class="icon-btn" type="button" id="load"><svg width="18" height="18" aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
+              <span class="hint" id="load-status" role="status"></span></div>
+          </div>
+
+          <div class="note error" id="fetch-error" role="alert" hidden>
+            <svg width="18" height="18"><use href="#i-x"/></svg>
+            <div>Could not load the model list. The key was rejected (401). Check the key, then <button class="link" type="button">try again</button>.</div>
+          </div>
+
+          <div class="note" id="unknown" hidden>
+            <svg width="18" height="18"><use href="#i-alert"/></svg>
+            <div>We do not know this model name. Choose the model it should be below. If you skip this, the result will be "Can't check", and you still pay for the requests.</div>
+          </div>
+
+          <div class="compare" id="compare">
+            <span id="compare-text">We will compare it with <code>claude-sonnet-4.5</code>.</span>
+            <button class="link" type="button" id="toggle" aria-expanded="false" aria-controls="adv">Change settings</button>
+          </div>
+
+          <div class="fields advanced" id="adv" hidden>
+            <div class="field"><label for="e">Model it should be</label><select id="e" aria-describedby="eh"><option>claude-sonnet-4.5</option><option value="">I don't know</option></select><span class="hint" id="eh">Filled in from the model name.</span></div>
+            <div class="field"><label for="pr">API format</label><select id="pr" aria-describedby="ph"><option>Chat Completions (most common)</option><option>Responses (like Codex)</option><option>Messages (like Claude Code)</option></select><span class="hint" id="ph">Keep the default if you are not sure.</span></div>
+          </div>
+        </div>
+      </li>
+
+      <li>
+        <span class="num" id="n3" aria-hidden="true">3</span>
+        <div class="body">
+          <header><h2>Run the check</h2></header>
+          <p class="muted">We ask the model for random numbers, 3 to 9 times, and compare its habits with known models. This uses tokens, so your provider may charge you.</p>
+          <div class="run">
+            <button class="btn primary" type="button" id="start">Start check</button>
+            <span class="muted" id="why" hidden></span>
+          </div>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="card result" id="running" aria-label="Check in progress" hidden>
+    <div class="row">
+      <div><h2>Checking the model</h2><p class="muted">Round 1 of up to 3. You can stop at any time.</p></div>
+      <button class="btn danger" type="button">Stop check</button>
+    </div>
+    <progress value="1" max="3" aria-label="Answers received">1 of 3</progress>
+    <ul class="qs" role="status" aria-live="polite">
+      <li><span>Question 1</span><span class="muted">Answered</span></li>
+      <li><span>Question 2</span><span class="muted">Answering, 140 of 310 numbers</span></li>
+      <li><span>Question 3</span><span class="muted">Waiting</span></li>
+    </ul>
+  </section>
+
+  <div id="result" aria-label="Result" hidden></div>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const results = ['verified', 'twin', 'family', 'swapped', 'inconsistent', 'inconclusive', 'unverifiable', 'failed'];
+  let state = 'ready';
+
+  const DATA = {
+    verified: { tone: 'ok-c', icon: 'i-check', title: 'This is the model you expected', seen: 'claude-sonnet-4.5', sure: 'Very sure (98%)', valid: '3 of 3',
+      text: 'It behaves like claude-sonnet-4.5.', next: 'Nothing to do.',
+      rank: [['claude-sonnet-4.5', 98, 'Expected'], ['claude-sonnet-4', 1, ''], ['claude-opus-4.1', 1, '']] },
+    swapped: { tone: 'bad-c', icon: 'i-alert', title: 'This is not the model you expected', seen: 'gpt-4o-mini', sure: 'Very sure (96%)', valid: '3 of 3',
+      text: 'You expected claude-sonnet-4.5, but it behaves like gpt-4o-mini.', next: 'Check once more. If it is the same, ask your provider.',
+      rank: [['gpt-4o-mini', 96, 'Closest'], ['gpt-4.1-mini', 2, ''], ['claude-sonnet-4.5', 1, 'Expected']] },
+    twin: { tone: 'ok-c', icon: 'i-check', title: 'This matches the model you expected', seen: 'claude-sonnet-4.5', sure: 'Very sure (97%)', valid: '3 of 3',
+      text: 'The name you use is an alias or a very close version of claude-sonnet-4.5.', next: 'Nothing to do.',
+      rank: [['claude-sonnet-4.5', 97, 'Expected'], ['claude-sonnet-4', 2, ''], ['claude-opus-4.1', 1, '']] },
+    family: { tone: 'warn-c', icon: 'i-alert', title: 'Same family, but not the same model', seen: 'claude-sonnet-4', sure: 'Very sure (96%)', valid: '3 of 3',
+      text: 'You expected claude-sonnet-4.5, but it behaves like claude-sonnet-4.', next: 'Check once more. If it is the same, ask your provider which version they serve.',
+      rank: [['claude-sonnet-4', 96, 'Closest'], ['claude-sonnet-4.5', 3, 'Expected'], ['claude-opus-4.1', 1, '']] },
+    inconsistent: { tone: 'warn-c', icon: 'i-alert', title: 'The answers changed between rounds', seen: 'Different models', sure: 'Not settled', valid: '6 of 6', count: '2 of up to 3',
+      text: 'The provider may be mixing models, or a fallback answered.', next: 'If you checked a combo, check each provider on its own.',
+      rounds: [[['claude-sonnet-4.5', 88, 'Expected'], ['claude-sonnet-4', 9, ''], ['claude-opus-4.1', 2, '']], [['gpt-4o-mini', 91, 'Closest'], ['gpt-4.1-mini', 6, ''], ['claude-sonnet-4.5', 1, 'Expected']]] },
+    inconclusive: { tone: 'warn-c', icon: 'i-help', title: 'Not enough evidence to decide', seen: 'Maybe claude-sonnet-4.5', sure: 'Not sure (62%)', valid: '8 of 9', count: '3 of up to 3',
+      text: 'The closest guess is claude-sonnet-4.5, but we are not sure enough.', next: 'Check again later.',
+      rounds: [[['claude-sonnet-4.5', 55, 'Expected'], ['claude-sonnet-4', 30, ''], ['claude-opus-4.1', 8, '']], [['claude-sonnet-4.5', 62, 'Expected'], ['claude-sonnet-4', 24, ''], ['claude-opus-4.1', 7, '']], [['claude-sonnet-4', 48, ''], ['claude-sonnet-4.5', 41, 'Expected'], ['claude-opus-4.1', 6, '']]] },
+    unverifiable: { tone: 'muted-c', icon: 'i-help', title: "We can't check this model", expected: 'Not set', seen: 'Not compared', sure: 'No model to compare with', valid: '3 of 3',
+      text: 'The model you expected is not in our list of known models.', next: 'Choose the model it should be in step 2, then check again.',
+      rank: [['gpt-4o-mini', 71, 'Closest'], ['gpt-4.1-mini', 14, ''], ['gpt-4o', 6, '']] },
+    failed: { tone: 'warn-c', icon: 'i-x', title: 'The check did not finish', seen: 'Unknown', sure: 'No answer to judge', valid: '0 of 3',
+      text: 'The provider did not send any usable answer.', next: 'Test the connection on the Providers page, then check again.', rank: null }
+  };
+  const icon = (id, size, cls = '') => `<svg width="${size}" height="${size}" class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+  const LABEL = { verified: 'Verified', twin: 'Twin Match', family: 'Same Family', swapped: 'Likely Substituted', inconsistent: 'Inconsistent', inconclusive: 'Inconclusive', unverifiable: 'Unverifiable', failed: 'Failed' };
+  let plain = false;
+  const rankList = (rank) => `<ol class="rank">${rank.map(([name, pct, tag]) =>
+    `<li><div><code>${name}</code>${tag === 'Expected' ? '<span class="tag">Expected</span>' : ''}</div><span class="pct mono">${pct}%</span><div class="bar"><i style="width:${Math.max(pct, 2)}%"></i></div></li>`).join('')}</ol>`;
+  const column = (k, v, cls = '') => `<div><dt>${k}</dt><dd class="${cls}">${v}</dd></div>`;
+
+  function resultHtml(key) {
+    const d = DATA[key];
+    const border = d.tone === 'muted-c' ? '' : d.tone.replace('-c', '-b');
+    const ranks = d.rounds
+      ? d.rounds.map((rank, i) => `<h3 class="round">Round ${i + 1}</h3>${rankList(rank)}`).join('')
+      : d.rank && rankList(d.rank);
+    const evidence = ranks
+      ? `<div class="top"><h2>Closest known models</h2><span class="muted">Behavioral fingerprint similarity</span></div>${ranks}`
+      : `<h2>What went wrong</h2><ul class="errs">${[1, 2, 3].map((n) => `<li><span>Question ${n}</span><span class="muted">Provider returned 429, too many requests</span></li>`).join('')}</ul>`;
+    return `<section class="card result summary ${border}" aria-label="Summary">
+        <div class="top">
+          <div>
+            <div class="meta"><span class="badge ${d.tone}">${icon(d.icon, 16)}${LABEL[key]}</span><strong>${d.sure}</strong><span class="muted">${d.count ?? '1 of up to 3'} rounds (${d.valid} valid)</span></div>
+            <p class="label" style="margin-top:0.6rem">Checked model</p>
+            <p class="model">anthropic/claude-sonnet-4-5-20250929</p>
+          </div>
+          <div class="actions"><button class="btn secondary" type="button" data-act="again">${icon('i-refresh', 16)}Re-run</button><button class="btn primary" type="button" data-act="back">Probe Another</button></div>
+        </div>
+        ${plain ? `<p>${d.title}. ${d.text} ${d.next}</p>` : ''}
+        <dl>${column('Expected', d.expected ?? 'claude-sonnet-4.5', 'mono')}${column('Behaves like', d.seen, 'mono ' + d.tone)}${column('API format', 'Chat Completions')}${column('Valid answers', d.valid, 'mono')}</dl>
+      </section>
+      <section class="card result" aria-label="Evidence">
+        ${evidence}
+        <details class="accuracy"><summary>${icon('i-info', 16)}How accurate is this?${icon('i-chev', 16)}</summary>
+          <p class="muted">In tests with 90 models, one round at 95% or higher was right 153 of 154 times. Two rounds that agree at 80% or higher were right 160 of 167 times. Only models in the reference list can be recognized. A provider that spots these test questions can still fool the check.</p>
+        </details>
+      </section>`;
+  }
+
+  function setMode(mode) {
+    document.querySelector(`input[value="${mode}"]`).checked = true;
+    document.querySelectorAll('[data-mode]').forEach((el) => (el.hidden = el.dataset.mode !== mode));
+  }
+  function openAdvanced(open) {
+    $('adv').hidden = !open;
+    $('toggle').setAttribute('aria-expanded', open);
+    $('toggle').textContent = open ? 'Hide settings' : 'Change settings';
+  }
+  function syncLoad(loaded) {
+    const ready = $('u').value.trim() && $('k').value.trim();
+    const label = loaded ? 'Reload models' : 'Load models';
+    $('load').disabled = !ready;
+    $('load').classList.remove('busy');
+    $('load').title = label;
+    $('load').setAttribute('aria-label', label);
+    $('cm').disabled = !loaded;
+    $('cm').innerHTML = loaded ? '<option>claude-sonnet-4.5</option><option>gpt-4o-mini</option>' : '<option>No models yet</option>';
+    $('load-status').textContent = loaded ? '2 models found.' : ready ? 'Click the icon to load models.' : 'Fill in address and key first.';
+  }
+  function show(next, scroll) {
+    state = next;
+    const custom = state.startsWith('custom');
+    const loaded = state === 'custom-loaded';
+    const done = results.includes(state);
+    const blocked = state === 'empty' || (custom && !loaded);
+    setMode(custom ? 'custom' : 'provider');
+    $('empty').hidden = state !== 'empty';
+    if (state === 'empty') document.querySelector('[data-mode="provider"]').hidden = true;
+    $('u').value = loaded || state === 'custom-error' ? 'https://api.example.com/v1' : '';
+    $('k').value = loaded || state === 'custom-error' ? 'sk-demo-key' : '';
+    syncLoad(loaded);
+    $('fetch-error').hidden = state !== 'custom-error';
+    $('unknown').hidden = state !== 'unknown';
+    $('compare').hidden = blocked;
+    $('e').value = state === 'unknown' ? '' : 'claude-sonnet-4.5';
+    $('compare-text').innerHTML = state === 'unknown' ? 'No model to compare with yet.' : 'We will compare it with <code>claude-sonnet-4.5</code>.';
+    openAdvanced(state === 'unknown');
+    $('start').disabled = blocked || state === 'running';
+    $('why').hidden = !$('start').disabled;
+    $('why').textContent = state === 'empty' ? 'Connect a provider first.' : custom ? 'Load the models and pick one first.' : 'A check is already running.';
+    $('n2').classList.toggle('done', !blocked && state !== 'unknown');
+    $('n3').classList.toggle('done', done);
+    $('running').hidden = state !== 'running';
+
+    $('setup').hidden = done;
+    $('result').hidden = !done;
+    $('result').innerHTML = done ? resultHtml(state) : '';
+
+    document.querySelectorAll('[data-act="again"]').forEach((b) => (b.onclick = () => show('running', true)));
+    document.querySelectorAll('[data-act="back"]').forEach((b) => (b.onclick = () => show('ready', true)));
+    document.querySelectorAll('.demo [data-s]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.s === state));
+    const target = done ? 'result' : state === 'running' ? 'running' : null;
+    if (scroll && target) $(target).scrollIntoView({ block: 'start' });
+  }
+
+  document.querySelectorAll('.demo [data-s]').forEach((b) => (b.onclick = () => show(b.dataset.s, true)));
+  $('sentence').onclick = () => { plain = !plain; $('sentence').textContent = `Plain sentence: ${plain ? 'on' : 'off'}`; $('sentence').setAttribute('aria-pressed', plain); show(results.includes(state) ? state : 'swapped', true); };
+  document.querySelectorAll('input[name="mode"]').forEach((r) => (r.onchange = () => { show(r.value === 'custom' ? 'custom' : 'ready'); setMode(r.value); }));
+  $('u').oninput = $('k').oninput = () => syncLoad(false);
+  $('load').onclick = () => { $('load').disabled = true; $('load').classList.add('busy'); $('load-status').textContent = 'Loading models…'; setTimeout(() => show('custom-loaded'), 900); };
+  $('toggle').onclick = () => openAdvanced($('adv').hidden);
+  $('start').onclick = () => show('running', true);
+  show(location.hash.slice(1) || 'ready', false);
+</script>
+</body>
+</html>
