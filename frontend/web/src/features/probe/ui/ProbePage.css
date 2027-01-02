@@ -1315,3 +1315,92 @@
     width: 100%;
   }
 }
+
+/* How it works button and drawer */
+.rx-icon-btn.probe-info-btn {
+  width: 2.75rem;
+  height: 2.75rem;
+  color: var(--rx-accent);
+  border-color: var(--rx-border-strong);
+  border-radius: 0.5rem;
+}
+
+.rx-icon-btn.probe-info-btn:hover {
+  color: var(--rx-accent);
+  border-color: var(--rx-accent);
+  background: color-mix(in srgb, var(--rx-accent) 10%, transparent);
+}
+
+.probe-how {
+  display: grid;
+  gap: 1.1rem;
+  padding-bottom: 1.25rem;
+  min-width: 0;
+}
+
+.probe-how-flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: probe-how-step;
+}
+
+.probe-how-flow li {
+  counter-increment: probe-how-step;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: 0.85rem;
+  position: relative;
+  padding-bottom: 1.1rem;
+}
+
+.probe-how-flow li:last-child {
+  padding-bottom: 0;
+}
+
+.probe-how-flow li::before {
+  content: counter(probe-how-step);
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--rx-accent);
+  border-radius: 999px;
+  color: var(--rx-accent);
+  font-weight: 800;
+}
+
+.probe-how-flow li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 1rem;
+  top: 2.25rem;
+  bottom: 0.25rem;
+  width: 1px;
+  background: var(--rx-border-strong);
+}
+
+.probe-how-flow strong {
+  display: block;
+  color: #fff;
+  padding-top: 0.25rem;
+}
+
+.probe-how-faq {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.probe-how-faq .probe-round summary {
+  grid-template-columns: minmax(0, 1fr) auto;
+  font-weight: 700;
+}
+
+.probe-how-faq-body {
+  padding: 0 0.85rem 0.9rem;
+  color: var(--rx-text-soft);
+}
+
+.probe-how-faq-body p {
+  margin: 0;
+}

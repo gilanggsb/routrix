@@ -2,17 +2,21 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import { Info } from '@lucide/svelte';
   import Button from '../../dashboard/components/Button.svelte';
   import DashboardShell from '../../dashboard/components/DashboardShell.svelte';
+  import ModalDialog from '../../dashboard/components/ModalDialog.svelte';
   import { APP_ROUTES } from '../../../lib/routes';
   import { parseProbeTab, probeTabQuery, type ProbeTab } from '../logic/probe-pure';
   import { ProbeState } from '../state/probe-state.svelte';
   import ProbeHistoryPanel from './ProbeHistoryPanel.svelte';
+  import ProbeHowItWorks from './ProbeHowItWorks.svelte';
   import ProbeRunPanel from './ProbeRunPanel.svelte';
   import './ProbePage.css';
 
   const probe = new ProbeState();
   let activeTab = $derived(parseProbeTab(page.url.search));
+  let howItWorksOpen = $state(false);
 
   onMount(() => probe.mount());
 
@@ -52,6 +56,19 @@
   title="Probe Model"
   subtitle="Check that the model you use is really the model it says it is."
 >
+  {#snippet headerActions()}
+    <Button
+      icon={Info}
+      iconOnly
+      label="How it works"
+      aria-haspopup="dialog"
+      aria-expanded={howItWorksOpen}
+      class="probe-info-btn"
+      onclick={() => (howItWorksOpen = true)}
+      data-testid="probe-how-it-works-btn"
+    />
+  {/snippet}
+
   {#snippet children(_session)}
     <div class="probe-page">
       {#if !probe.featureEnabled}
@@ -105,3 +122,12 @@
     </div>
   {/snippet}
 </DashboardShell>
+
+<ModalDialog
+  open={howItWorksOpen}
+  title="How it works"
+  placement="drawer"
+  onclose={() => (howItWorksOpen = false)}
+>
+  <ProbeHowItWorks />
+</ModalDialog>

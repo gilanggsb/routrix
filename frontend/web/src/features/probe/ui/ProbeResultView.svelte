@@ -11,6 +11,7 @@
   import Button from '../../dashboard/components/Button.svelte';
   import StatusBanner from '../../dashboard/ui/StatusBanner.svelte';
   import {
+    PROBE_ACCURACY_SUMMARY,
     describeVerdict,
     protocolLabel,
     verdictLabel,
@@ -242,9 +243,8 @@
         <ChevronDown size={16} class="probe-accuracy-chev" aria-hidden="true" />
       </summary>
       <p class="probe-muted">
-        In tests with 90 models, one round at 95% or higher was right 153 of 154 times. Two rounds
-        that agree at 80% or higher were right 160 of 167 times. Only models in the reference list
-        can be recognized. A provider that spots these test questions can still fool the check.
+        {PROBE_ACCURACY_SUMMARY} Only models in the reference list can be recognized. A provider
+        that spots these test questions can still fool the check.
       </p>
     </details>
   </section>

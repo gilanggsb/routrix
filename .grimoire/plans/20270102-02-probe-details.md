@@ -30,7 +30,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Edge cases: 1 round: tetap accordion, terbuka. Tanpa hasil: "What went wrong" tidak berubah.
 - Verify: `npm run check`, Playwright probe lolos
 
-### [ ] T2. Icon info membuka sidebar How it works
+### [x] T2. Icon info membuka sidebar How it works
 
 - Waits on: none
 - Read first: grimoire/references/code-rules.md, grimoire-ui/references/rules.md

@@ -1,3 +1,6 @@
+export const PROBE_ACCURACY_SUMMARY =
+  'In tests with 90 models, one round at 95% or higher was right 153 of 154 times. Two rounds that agree at 80% or higher were right 160 of 167 times.';
+
 export type ProbeMode = 'provider' | 'model' | 'custom';
 export type ProbeProtocol = 'chat_completions' | 'responses' | 'messages';
 export type ProbeTab = 'run' | 'history';

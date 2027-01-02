@@ -501,3 +501,38 @@ test('probe result shows accordion per round with only the last round open', asy
   await expect(round1).toHaveAttribute('open', '');
   await expect(round1.getByText('Not enough valid answers in this round')).toBeVisible();
 });
+
+test('how it works info button opens drawer with 3 steps, Esc closes it, and no overflow at 375px', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await mockProbeApis(page);
+
+  await page.goto('/dashboard/probe');
+
+  // The header renders before hydration; wait until the page answers clicks.
+  await expect(page.getByTestId('probe-start-btn')).toBeEnabled();
+
+  const infoBtn = page.getByRole('button', { name: 'How it works' });
+  await infoBtn.click();
+
+  const dialog = page.getByRole('dialog', { name: 'How it works' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('We ask for random numbers')).toBeVisible();
+  await expect(dialog.getByText('We look at its habits')).toBeVisible();
+  await expect(dialog.getByText('We compare with known models')).toBeVisible();
+  await expect(dialog.locator('details')).toHaveCount(3);
+
+  const overflowWhileOpen = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1
+  );
+  expect(overflowWhileOpen).toBe(false);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  const overflowAfterClose = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1
+  );
+  expect(overflowAfterClose).toBe(false);
+});
