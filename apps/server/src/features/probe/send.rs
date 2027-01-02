@@ -19,6 +19,7 @@ use crate::{
 use super::reference::ProbeChallenge;
 
 pub const SAMPLE_TIMEOUT: Duration = Duration::from_secs(120);
+pub const MAX_SAMPLE_DETAIL_TEXT_BYTES: usize = 32 * 1024;
 const MODELS_FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_MODELS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_JSON_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -203,6 +204,25 @@ pub struct SampleProgress {
 }
 
 #[derive(Debug, Clone)]
+pub struct SampleDetailUpdate {
+    pub text: String,
+    pub text_truncated: bool,
+    pub first_reply_ms: Option<u64>,
+    pub elapsed_ms: u64,
+}
+
+pub(crate) fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> (&str, bool) {
+    if s.len() <= max_bytes {
+        return (s, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&s[..end], true)
+}
+
+#[derive(Debug, Clone)]
 pub struct SampleOutcome {
     pub index: usize,
     pub state: SampleState,
@@ -318,15 +338,24 @@ pub(crate) async fn send_probe_sample(
     gateway_key: Option<&str>,
     index: usize,
     challenge: &ProbeChallenge,
-    on_progress: impl Fn(SampleProgress) + Send + Sync,
+    on_progress: impl Fn(SampleProgress, SampleDetailUpdate) + Send + Sync,
 ) -> SampleOutcome {
-    on_progress(SampleProgress {
-        index,
-        state: SampleState::Waiting,
-        parsed_count: 0,
-        expected_count: challenge.expected_count,
-        error: None,
-    });
+    let started_at = tokio::time::Instant::now();
+    on_progress(
+        SampleProgress {
+            index,
+            state: SampleState::Waiting,
+            parsed_count: 0,
+            expected_count: challenge.expected_count,
+            error: None,
+        },
+        SampleDetailUpdate {
+            text: String::new(),
+            text_truncated: false,
+            first_reply_ms: None,
+            elapsed_ms: 0,
+        },
+    );
 
     let fut = send_probe_sample_inner(
         state,
@@ -336,6 +365,7 @@ pub(crate) async fn send_probe_sample(
         gateway_key,
         index,
         challenge,
+        started_at,
         &on_progress,
     );
 
@@ -343,13 +373,22 @@ pub(crate) async fn send_probe_sample(
         Ok(Ok(outcome)) => outcome,
         Ok(Err(err)) => {
             let msg = err.to_string();
-            on_progress(SampleProgress {
-                index,
-                state: SampleState::Failed,
-                parsed_count: 0,
-                expected_count: challenge.expected_count,
-                error: Some(msg.clone()),
-            });
+            let elapsed_ms = started_at.elapsed().as_millis() as u64;
+            on_progress(
+                SampleProgress {
+                    index,
+                    state: SampleState::Failed,
+                    parsed_count: 0,
+                    expected_count: challenge.expected_count,
+                    error: Some(msg.clone()),
+                },
+                SampleDetailUpdate {
+                    text: String::new(),
+                    text_truncated: false,
+                    first_reply_ms: None,
+                    elapsed_ms,
+                },
+            );
             SampleOutcome {
                 index,
                 state: SampleState::Failed,
@@ -361,13 +400,22 @@ pub(crate) async fn send_probe_sample(
         }
         Err(_) => {
             let msg = SendError::Timeout.to_string();
-            on_progress(SampleProgress {
-                index,
-                state: SampleState::Failed,
-                parsed_count: 0,
-                expected_count: challenge.expected_count,
-                error: Some(msg.clone()),
-            });
+            let elapsed_ms = started_at.elapsed().as_millis() as u64;
+            on_progress(
+                SampleProgress {
+                    index,
+                    state: SampleState::Failed,
+                    parsed_count: 0,
+                    expected_count: challenge.expected_count,
+                    error: Some(msg.clone()),
+                },
+                SampleDetailUpdate {
+                    text: String::new(),
+                    text_truncated: false,
+                    first_reply_ms: None,
+                    elapsed_ms,
+                },
+            );
             SampleOutcome {
                 index,
                 state: SampleState::Failed,
@@ -389,7 +437,8 @@ async fn send_probe_sample_inner(
     gateway_key: Option<&str>,
     index: usize,
     challenge: &ProbeChallenge,
-    on_progress: &(dyn Fn(SampleProgress) + Send + Sync),
+    started_at: tokio::time::Instant,
+    on_progress: &(dyn Fn(SampleProgress, SampleDetailUpdate) + Send + Sync),
 ) -> Result<SampleOutcome, SendError> {
     let (base_url, api_key, model) = match target {
         ProbeTarget::Provider { prefix, model, .. } => (
@@ -424,8 +473,13 @@ async fn send_probe_sample_inner(
     let built = lmfpd::build_request(&cfg, &challenge.prompt)
         .map_err(|e| SendError::InvalidTarget(e.to_string()))?;
 
-    let mut collector =
-        SampleCollector::new(index, challenge.expected_count, protocol, on_progress);
+    let mut collector = SampleCollector::new(
+        index,
+        challenge.expected_count,
+        protocol,
+        started_at,
+        on_progress,
+    );
 
     match target {
         ProbeTarget::Provider { .. } | ProbeTarget::Model { .. } => {
@@ -575,7 +629,9 @@ struct SampleCollector<'a> {
     index: usize,
     expected_count: u64,
     protocol: Protocol,
-    on_progress: &'a (dyn Fn(SampleProgress) + Send + Sync),
+    started_at: tokio::time::Instant,
+    first_reply_ms: Option<u64>,
+    on_progress: &'a (dyn Fn(SampleProgress, SampleDetailUpdate) + Send + Sync),
     sse_buf: String,
     raw_text: String,
     parsed_count: u64,
@@ -588,12 +644,15 @@ impl<'a> SampleCollector<'a> {
         index: usize,
         expected_count: u64,
         protocol: Protocol,
-        on_progress: &'a (dyn Fn(SampleProgress) + Send + Sync),
+        started_at: tokio::time::Instant,
+        on_progress: &'a (dyn Fn(SampleProgress, SampleDetailUpdate) + Send + Sync),
     ) -> Self {
         Self {
             index,
             expected_count,
             protocol,
+            started_at,
+            first_reply_ms: None,
             on_progress,
             sse_buf: String::new(),
             raw_text: String::new(),
@@ -805,12 +864,18 @@ impl<'a> SampleCollector<'a> {
                 "empty model response".to_owned(),
             ));
         }
+        if self.first_reply_ms.is_none() {
+            self.first_reply_ms = Some(self.started_at.elapsed().as_millis() as u64);
+        }
         self.raw_text = text;
         self.update_count(true);
         Ok(())
     }
 
     fn append_text(&mut self, part: &str) {
+        if !part.is_empty() && self.first_reply_ms.is_none() {
+            self.first_reply_ms = Some(self.started_at.elapsed().as_millis() as u64);
+        }
         self.raw_text.push_str(part);
         self.update_count(false);
     }
@@ -823,17 +888,27 @@ impl<'a> SampleCollector<'a> {
         };
         let parsed = lmfpd::parse_numbers(slice).len() as u64;
         self.parsed_count = parsed.min(self.expected_count);
-        (self.on_progress)(SampleProgress {
-            index: self.index,
-            state: if final_chunk {
-                SampleState::Complete
-            } else {
-                SampleState::Streaming
+        let (detail_text, text_truncated) =
+            truncate_utf8_bytes(&self.raw_text, MAX_SAMPLE_DETAIL_TEXT_BYTES);
+        (self.on_progress)(
+            SampleProgress {
+                index: self.index,
+                state: if final_chunk {
+                    SampleState::Complete
+                } else {
+                    SampleState::Streaming
+                },
+                parsed_count: self.parsed_count,
+                expected_count: self.expected_count,
+                error: None,
             },
-            parsed_count: self.parsed_count,
-            expected_count: self.expected_count,
-            error: None,
-        });
+            SampleDetailUpdate {
+                text: detail_text.to_owned(),
+                text_truncated,
+                first_reply_ms: self.first_reply_ms,
+                elapsed_ms: self.started_at.elapsed().as_millis() as u64,
+            },
+        );
     }
 
     fn into_outcome(self) -> SampleOutcome {
@@ -901,7 +976,13 @@ mod tests {
 
     #[test]
     fn stream_stops_only_when_the_numbers_are_enough() {
-        let mut collector = SampleCollector::new(0, 5, Protocol::ChatCompletions, &|_| {});
+        let mut collector = SampleCollector::new(
+            0,
+            5,
+            Protocol::ChatCompletions,
+            tokio::time::Instant::now(),
+            &|_, _| {},
+        );
 
         let short = frame(r#"{"content":"1, 2, 3, 4, "}"#);
         assert!(!collector.push_sse_chunk(&short).unwrap());
@@ -914,9 +995,59 @@ mod tests {
 
     #[test]
     fn refusal_before_enough_numbers_still_fails() {
-        let mut collector = SampleCollector::new(0, 5, Protocol::ChatCompletions, &|_| {});
+        let mut collector = SampleCollector::new(
+            0,
+            5,
+            Protocol::ChatCompletions,
+            tokio::time::Instant::now(),
+            &|_, _| {},
+        );
 
         let refusal = frame(r#"{"refusal":"no"}"#);
         assert_eq!(collector.push_sse_chunk(&refusal), Err(SendError::Refused));
+    }
+
+    #[test]
+    fn detail_text_caps_at_32kb_on_char_boundary_while_counting_all_numbers() {
+        use std::sync::{Arc, Mutex};
+
+        // 4-byte emoji placed so it straddles the 32 KB boundary.
+        let prefix = "a".repeat(MAX_SAMPLE_DETAIL_TEXT_BYTES - 2);
+        let multi = "😀"; // 4 bytes
+        let combined = format!("{prefix}{multi} tail");
+        let (cut, truncated) = truncate_utf8_bytes(&combined, MAX_SAMPLE_DETAIL_TEXT_BYTES);
+        assert!(truncated);
+        assert_eq!(cut.len(), MAX_SAMPLE_DETAIL_TEXT_BYTES - 2);
+        assert!(std::str::from_utf8(cut.as_bytes()).is_ok());
+
+        // Collector keeps full raw_text for number parsing even past 32 KB.
+        let last_detail: Arc<Mutex<Option<SampleDetailUpdate>>> = Arc::new(Mutex::new(None));
+        let last_detail_cb = Arc::clone(&last_detail);
+        let on_progress = move |_, detail| {
+            *last_detail_cb.lock().unwrap() = Some(detail);
+        };
+        let mut collector = SampleCollector::new(
+            0,
+            3,
+            Protocol::ChatCompletions,
+            tokio::time::Instant::now(),
+            &on_progress,
+        );
+
+        let big_pad = "x".repeat(MAX_SAMPLE_DETAIL_TEXT_BYTES + 100);
+        let c1 = frame(&format!(r#"{{"content":"{big_pad}"}}"#));
+        assert!(!collector.push_sse_chunk(&c1).unwrap());
+        let c2 = frame(r#"{"content":" 10, 20, 30, "}"#);
+        assert!(collector.push_sse_chunk(&c2).unwrap());
+        collector.finish_sse().unwrap();
+
+        let detail = last_detail.lock().unwrap().clone().unwrap();
+        assert!(detail.text_truncated);
+        assert_eq!(detail.text.len(), MAX_SAMPLE_DETAIL_TEXT_BYTES);
+        assert!(detail.first_reply_ms.is_some());
+
+        let outcome = collector.into_outcome();
+        assert_eq!(outcome.parsed_count, 3);
+        assert!(outcome.text.len() > MAX_SAMPLE_DETAIL_TEXT_BYTES);
     }
 }

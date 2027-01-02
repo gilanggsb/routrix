@@ -41,7 +41,7 @@ _Run or resume: load the grimoire-plan skill, read its `references/plan-execute.
 - Edge cases: 375 px: tidak ada scroll horizontal.
 - Verify: `npm run check`, Playwright probe lolos
 
-### [ ] T3. Backend: endpoint detail per question
+### [x] T3. Backend: endpoint detail per question
 
 - Waits on: none
 - Read first: grimoire/references/code-rules.md

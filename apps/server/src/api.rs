@@ -50,7 +50,8 @@ use crate::{
             handlers::{
                 probe_custom_models_route, probe_history_delete_route, probe_history_get_route,
                 probe_library_get_route, probe_reference_get_route, probe_reference_refresh_route,
-                probe_run_delete_route, probe_run_get_route, probe_runs_post_route,
+                probe_run_delete_route, probe_run_get_route, probe_run_sample_get_route,
+                probe_runs_post_route,
             },
             scheduler::{ProbeReferenceCoordinator, spawn_probe_reference_scheduler},
             temp_key::sweep_orphan_probe_keys,
@@ -103,7 +104,7 @@ pub use crate::shared::http::{
     SystemClock, router, strict_reauth_credential,
 };
 
-fn production_router_from_state(state: ProductionState) -> Router {
+pub(crate) fn production_router_from_state(state: ProductionState) -> Router {
     with_http_observability(
         auth_and_core_routes()
             .merge(provider_and_pool_routes())
@@ -159,6 +160,10 @@ fn auth_and_core_routes() -> Router<ProductionState> {
         .route(
             routes::PROBE_RUN_BY_ID,
             get(probe_run_get_route).delete(probe_run_delete_route),
+        )
+        .route(
+            routes::PROBE_RUN_SAMPLE_BY_INDEX,
+            get(probe_run_sample_get_route),
         )
         .route(
             routes::PROBE_HISTORY,

@@ -25,7 +25,7 @@ use super::{
     reference::{ProbeReference, dubias::DubiasReference},
     run::{ProbeRunEvent, execute_probe_run},
     scheduler::ProbeReferenceCoordinator,
-    send::{ProbeTarget, Protocol, SampleProgress, SendError, fetch_custom_models},
+    send::{ProbeTarget, Protocol, SampleProgress, SampleState, SendError, fetch_custom_models},
     settings::{extract_probe_model_settings, resolve_reference_source},
     verdict::{RoundOutcome, VerdictLevel, VerdictResult},
 };
@@ -61,23 +61,98 @@ pub struct ProbeRunSnapshot {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SampleDetail {
+    pub round: usize,
+    pub index: usize,
+    pub prompt: String,
+    pub text: String,
+    pub text_truncated: bool,
+    pub elapsed_ms: u64,
+    pub first_reply_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SampleDetailState {
+    round: usize,
+    index: usize,
+    prompt: String,
+    text: String,
+    text_truncated: bool,
+    started_at: Option<tokio::time::Instant>,
+    first_reply_ms: Option<u64>,
+    finished_elapsed_ms: Option<u64>,
+}
+
+impl SampleDetailState {
+    fn new(round: usize, index: usize, prompt: String) -> Self {
+        Self {
+            round,
+            index,
+            prompt,
+            text: String::new(),
+            text_truncated: false,
+            started_at: None,
+            first_reply_ms: None,
+            finished_elapsed_ms: None,
+        }
+    }
+
+    fn freeze_elapsed(&mut self) {
+        if self.finished_elapsed_ms.is_none() {
+            self.finished_elapsed_ms = Some(
+                self.started_at
+                    .map(|t| t.elapsed().as_millis() as u64)
+                    .unwrap_or(0),
+            );
+        }
+    }
+
+    fn to_response(&self) -> SampleDetail {
+        let elapsed_ms = match (self.finished_elapsed_ms, self.started_at) {
+            (Some(ms), _) => ms,
+            (None, Some(started)) => started.elapsed().as_millis() as u64,
+            (None, None) => 0,
+        };
+        SampleDetail {
+            round: self.round,
+            index: self.index,
+            prompt: self.prompt.clone(),
+            text: self.text.clone(),
+            text_truncated: self.text_truncated,
+            elapsed_ms,
+            first_reply_ms: self.first_reply_ms,
+        }
+    }
+}
+
 struct ActiveRun {
     id: String,
     cancel_tx: watch::Sender<bool>,
     snapshot: Arc<RwLock<ProbeRunSnapshot>>,
+    sample_details: Arc<RwLock<Vec<SampleDetailState>>>,
+}
+
+struct RecentRun {
+    snapshot: ProbeRunSnapshot,
+    sample_details: Vec<SampleDetailState>,
 }
 
 #[derive(Default)]
 pub(crate) struct ProbeRunManager {
     active: Mutex<Option<ActiveRun>>,
-    recent: Mutex<VecDeque<ProbeRunSnapshot>>,
+    recent: Mutex<VecDeque<RecentRun>>,
 }
 
+pub(crate) type StartedProbeRun = (
+    watch::Receiver<bool>,
+    Arc<RwLock<ProbeRunSnapshot>>,
+    Arc<RwLock<Vec<SampleDetailState>>>,
+);
+
 impl ProbeRunManager {
-    fn try_start(
-        &self,
-        initial: ProbeRunSnapshot,
-    ) -> Result<(watch::Receiver<bool>, Arc<RwLock<ProbeRunSnapshot>>), String> {
+    pub(crate) fn try_start(&self, initial: ProbeRunSnapshot) -> Result<StartedProbeRun, String> {
         let mut guard = self.active.lock().unwrap();
         if let Some(existing) = guard.as_ref() {
             let status = existing.snapshot.read().unwrap().status;
@@ -88,24 +163,36 @@ impl ProbeRunManager {
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let id = initial.id.clone();
         let snapshot = Arc::new(RwLock::new(initial));
+        let sample_details = Arc::new(RwLock::new(Vec::new()));
         *guard = Some(ActiveRun {
             id,
             cancel_tx,
             snapshot: Arc::clone(&snapshot),
+            sample_details: Arc::clone(&sample_details),
         });
-        Ok((cancel_rx, snapshot))
+        Ok((cancel_rx, snapshot, sample_details))
     }
 
-    fn finish(&self, id: &str, final_snapshot: ProbeRunSnapshot) {
+    pub(crate) fn finish(&self, id: &str, final_snapshot: ProbeRunSnapshot) {
         let mut active_guard = self.active.lock().unwrap();
-        if active_guard.as_ref().is_some_and(|a| a.id == id) {
-            *active_guard = None;
-        }
+        let final_details = if active_guard.as_ref().is_some_and(|a| a.id == id) {
+            let active = active_guard.take().unwrap();
+            let mut details = active.sample_details.write().unwrap();
+            for d in details.iter_mut() {
+                d.freeze_elapsed();
+            }
+            details.clone()
+        } else {
+            Vec::new()
+        };
         drop(active_guard);
 
         let mut recent = self.recent.lock().unwrap();
-        recent.retain(|s| s.id != id);
-        recent.push_front(final_snapshot);
+        recent.retain(|r| r.snapshot.id != id);
+        recent.push_front(RecentRun {
+            snapshot: final_snapshot,
+            sample_details: final_details,
+        });
         while recent.len() > MAX_RECENT_RUNS {
             recent.pop_back();
         }
@@ -121,8 +208,28 @@ impl ProbeRunManager {
             .lock()
             .unwrap()
             .iter()
-            .find(|s| s.id == id)
-            .cloned()
+            .find(|r| r.snapshot.id == id)
+            .map(|r| r.snapshot.clone())
+    }
+
+    pub fn get_sample_detail(&self, id: &str, index: usize) -> Option<SampleDetail> {
+        if let Some(active) = self.active.lock().unwrap().as_ref()
+            && active.id == id
+        {
+            return active
+                .sample_details
+                .read()
+                .unwrap()
+                .get(index)
+                .map(SampleDetailState::to_response);
+        }
+        self.recent
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.snapshot.id == id)
+            .and_then(|r| r.sample_details.get(index))
+            .map(SampleDetailState::to_response)
     }
 
     pub fn cancel(&self, id: &str) -> bool {
@@ -136,6 +243,11 @@ impl ProbeRunManager {
         let _ = active.cancel_tx.send(true);
         let mut snap = active.snapshot.write().unwrap();
         snap.status = RunStatus::Cancelled;
+        drop(snap);
+        let mut details = active.sample_details.write().unwrap();
+        for d in details.iter_mut() {
+            d.freeze_elapsed();
+        }
         true
     }
 }
@@ -266,8 +378,8 @@ pub(crate) async fn probe_runs_post_route(
         error: None,
     };
 
-    let (cancel_rx, snapshot) = match state.probe_runs.try_start(initial) {
-        Ok(pair) => pair,
+    let (cancel_rx, snapshot, sample_details) = match state.probe_runs.try_start(initial) {
+        Ok(triple) => triple,
         Err(active_id) => {
             return (
                 StatusCode::CONFLICT,
@@ -303,6 +415,7 @@ pub(crate) async fn probe_runs_post_route(
             claim_override,
             cancel_rx,
             snapshot,
+            sample_details,
         )
         .await;
     });
@@ -383,6 +496,7 @@ async fn run_probe_background(
     claim_override: Option<String>,
     cancel_rx: watch::Receiver<bool>,
     snapshot: Arc<RwLock<ProbeRunSnapshot>>,
+    sample_details: Arc<RwLock<Vec<SampleDetailState>>>,
 ) {
     let settings = db.get_settings_projected().await.unwrap_or(Value::Null);
     let cfg = extract_probe_model_settings(&settings);
@@ -433,6 +547,7 @@ async fn run_probe_background(
     }
 
     let snap_for_cb = Arc::clone(&snapshot);
+    let details_for_cb = Arc::clone(&sample_details);
     let run_res = execute_probe_run(
         &state,
         &db,
@@ -443,27 +558,7 @@ async fn run_probe_background(
         claim.as_ref(),
         state.clock.now(),
         cancel_rx,
-        &move |event| {
-            let mut guard = snap_for_cb.write().unwrap();
-            match event {
-                ProbeRunEvent::RoundStarted { round, samples } => {
-                    guard.current_round = round;
-                    guard.samples = samples;
-                }
-                ProbeRunEvent::SampleUpdated { round, sample } => {
-                    if guard.current_round == round {
-                        if let Some(slot) = guard.samples.get_mut(sample.index) {
-                            *slot = sample;
-                        } else {
-                            guard.samples.push(sample);
-                        }
-                    }
-                }
-                ProbeRunEvent::RoundCompleted { outcome, .. } => {
-                    guard.rounds.push(outcome);
-                }
-            }
-        },
+        &move |event| apply_probe_run_event(&snap_for_cb, &details_for_cb, event),
     )
     .await;
 
@@ -523,6 +618,71 @@ async fn run_probe_background(
     state.probe_runs.finish(&run_id, final_snap);
 }
 
+pub(crate) fn apply_probe_run_event(
+    snapshot: &RwLock<ProbeRunSnapshot>,
+    sample_details: &RwLock<Vec<SampleDetailState>>,
+    event: ProbeRunEvent,
+) {
+    match event {
+        ProbeRunEvent::RoundStarted {
+            round,
+            samples,
+            prompts,
+        } => {
+            {
+                let mut guard = snapshot.write().unwrap();
+                guard.current_round = round;
+                guard.samples = samples;
+            }
+            let mut details = sample_details.write().unwrap();
+            *details = prompts
+                .into_iter()
+                .enumerate()
+                .map(|(index, prompt)| SampleDetailState::new(round, index, prompt))
+                .collect();
+        }
+        ProbeRunEvent::SampleUpdated {
+            round,
+            sample,
+            detail,
+        } => {
+            let is_current = {
+                let mut guard = snapshot.write().unwrap();
+                if guard.current_round == round {
+                    if let Some(slot) = guard.samples.get_mut(sample.index) {
+                        *slot = sample.clone();
+                    } else {
+                        guard.samples.push(sample.clone());
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if is_current {
+                let mut details = sample_details.write().unwrap();
+                if let Some(slot) = details.get_mut(sample.index) {
+                    if slot.started_at.is_none() {
+                        slot.started_at = Some(tokio::time::Instant::now());
+                    }
+                    if sample.state != SampleState::Failed {
+                        slot.text = detail.text;
+                        slot.text_truncated = detail.text_truncated;
+                        slot.first_reply_ms = detail.first_reply_ms;
+                    }
+                    if matches!(sample.state, SampleState::Complete | SampleState::Failed) {
+                        slot.finished_elapsed_ms = Some(detail.elapsed_ms);
+                    }
+                }
+            }
+        }
+        ProbeRunEvent::RoundCompleted { outcome, .. } => {
+            let mut guard = snapshot.write().unwrap();
+            guard.rounds.push(outcome);
+        }
+    }
+}
+
 fn build_sanitized_rounds_json(rounds: &[RoundOutcome]) -> Value {
     let items: Vec<Value> = rounds
         .iter()
@@ -570,6 +730,23 @@ pub(crate) async fn probe_run_get_route(
     }
     match state.probe_runs.get(&id) {
         Some(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub(crate) async fn probe_run_sample_get_route(
+    State(state): State<ProductionState>,
+    headers: HeaderMap,
+    Path((id, index)): Path<(String, usize)>,
+) -> Response {
+    if let Err(error) = authenticate_production(&state, &headers) {
+        return clear_cookie_on_denied(&state, &headers, error);
+    }
+    if let Err(resp) = ensure_probe_enabled(&state).await {
+        return resp;
+    }
+    match state.probe_runs.get_sample_detail(&id, index) {
+        Some(detail) => (StatusCode::OK, Json(detail)).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -743,4 +920,233 @@ fn generate_run_id() -> Result<String, ApiError> {
         let _ = write!(&mut out, "{b:02x}");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_snapshot(id: &str) -> ProbeRunSnapshot {
+        ProbeRunSnapshot {
+            id: id.to_owned(),
+            status: RunStatus::Running,
+            mode: "custom".to_owned(),
+            target: "custom.example (gpt-4o)".to_owned(),
+            protocol: Protocol::ChatCompletions,
+            claim: "gpt-4o".to_owned(),
+            current_round: 0,
+            samples: Vec::new(),
+            rounds: Vec::new(),
+            verdict: None,
+            reference_version: None,
+            started_at: "2027-01-02T00:00:00Z".to_owned(),
+            finished_at: None,
+            error: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn sample_detail_tracks_waiting_complete_failed_and_round_replacement() {
+        use super::super::send::SampleDetailUpdate;
+
+        let manager = ProbeRunManager::default();
+        let (_cancel_rx, snap, details) = manager.try_start(empty_snapshot("run-1")).unwrap();
+
+        let make_progress = |index, state, parsed_count, error: Option<&str>| SampleProgress {
+            index,
+            state,
+            parsed_count,
+            expected_count: 5,
+            error: error.map(str::to_owned),
+        };
+
+        // Round 1 starts with 3 samples, no reply yet.
+        apply_probe_run_event(
+            &snap,
+            &details,
+            ProbeRunEvent::RoundStarted {
+                round: 1,
+                samples: vec![
+                    make_progress(0, SampleState::Queued, 0, None),
+                    make_progress(1, SampleState::Queued, 0, None),
+                    make_progress(2, SampleState::Queued, 0, None),
+                ],
+                prompts: vec![
+                    "prompt-r1-0".to_owned(),
+                    "prompt-r1-1".to_owned(),
+                    "prompt-r1-2".to_owned(),
+                ],
+            },
+        );
+
+        apply_probe_run_event(
+            &snap,
+            &details,
+            ProbeRunEvent::SampleUpdated {
+                round: 1,
+                sample: make_progress(0, SampleState::Waiting, 0, None),
+                detail: SampleDetailUpdate {
+                    text: String::new(),
+                    text_truncated: false,
+                    first_reply_ms: None,
+                    elapsed_ms: 0,
+                },
+            },
+        );
+
+        let waiting = manager.get_sample_detail("run-1", 0).unwrap();
+        assert_eq!(waiting.round, 1);
+        assert_eq!(waiting.index, 0);
+        assert_eq!(waiting.prompt, "prompt-r1-0");
+        assert_eq!(waiting.text, "");
+        assert!(!waiting.text_truncated);
+        assert_eq!(waiting.first_reply_ms, None);
+
+        // Sample 0 streams then completes with frozen elapsedMs.
+        apply_probe_run_event(
+            &snap,
+            &details,
+            ProbeRunEvent::SampleUpdated {
+                round: 1,
+                sample: make_progress(0, SampleState::Complete, 3, None),
+                detail: SampleDetailUpdate {
+                    text: "1, 2, 3".to_owned(),
+                    text_truncated: false,
+                    first_reply_ms: Some(12),
+                    elapsed_ms: 42,
+                },
+            },
+        );
+
+        // Sample 1 streams partial text, then fails (keeps partial text and freezes elapsedMs).
+        apply_probe_run_event(
+            &snap,
+            &details,
+            ProbeRunEvent::SampleUpdated {
+                round: 1,
+                sample: make_progress(1, SampleState::Streaming, 1, None),
+                detail: SampleDetailUpdate {
+                    text: "1, ".to_owned(),
+                    text_truncated: false,
+                    first_reply_ms: Some(8),
+                    elapsed_ms: 10,
+                },
+            },
+        );
+        apply_probe_run_event(
+            &snap,
+            &details,
+            ProbeRunEvent::SampleUpdated {
+                round: 1,
+                sample: make_progress(1, SampleState::Failed, 1, Some("upstream closed")),
+                detail: SampleDetailUpdate {
+                    text: String::new(),
+                    text_truncated: false,
+                    first_reply_ms: None,
+                    elapsed_ms: 15,
+                },
+            },
+        );
+
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let completed = manager.get_sample_detail("run-1", 0).unwrap();
+        assert_eq!(completed.elapsed_ms, 42);
+        assert_eq!(completed.first_reply_ms, Some(12));
+        assert_eq!(completed.text, "1, 2, 3");
+
+        let failed = manager.get_sample_detail("run-1", 1).unwrap();
+        assert_eq!(failed.elapsed_ms, 15);
+        assert_eq!(failed.first_reply_ms, Some(8));
+        assert_eq!(failed.text, "1, ");
+
+        // Out-of-bounds index -> None (404).
+        assert!(manager.get_sample_detail("run-1", 3).is_none());
+        assert!(manager.get_sample_detail("missing-run", 0).is_none());
+
+        // Round 2 replaces round 1 details.
+        apply_probe_run_event(
+            &snap,
+            &details,
+            ProbeRunEvent::RoundStarted {
+                round: 2,
+                samples: vec![make_progress(0, SampleState::Queued, 0, None)],
+                prompts: vec!["prompt-r2-0".to_owned()],
+            },
+        );
+        let round2 = manager.get_sample_detail("run-1", 0).unwrap();
+        assert_eq!(round2.round, 2);
+        assert_eq!(round2.prompt, "prompt-r2-0");
+        assert_eq!(round2.text, "");
+        assert_eq!(round2.first_reply_ms, None);
+    }
+
+    #[test]
+    fn snapshot_and_detail_json_shapes_exclude_secrets_and_headers() {
+        use super::super::send::SampleDetailUpdate;
+
+        let manager = ProbeRunManager::default();
+        let (_cancel_rx, snap_arc, details) =
+            manager.try_start(empty_snapshot("run-shape")).unwrap();
+
+        apply_probe_run_event(
+            &snap_arc,
+            &details,
+            ProbeRunEvent::RoundStarted {
+                round: 1,
+                samples: vec![SampleProgress {
+                    index: 0,
+                    state: SampleState::Queued,
+                    parsed_count: 0,
+                    expected_count: 5,
+                    error: None,
+                }],
+                prompts: vec!["Output 5 numbers".to_owned()],
+            },
+        );
+        apply_probe_run_event(
+            &snap_arc,
+            &details,
+            ProbeRunEvent::SampleUpdated {
+                round: 1,
+                sample: SampleProgress {
+                    index: 0,
+                    state: SampleState::Complete,
+                    parsed_count: 5,
+                    expected_count: 5,
+                    error: None,
+                },
+                detail: SampleDetailUpdate {
+                    text: "1, 2, 3, 4, 5".to_owned(),
+                    text_truncated: false,
+                    first_reply_ms: Some(10),
+                    elapsed_ms: 25,
+                },
+            },
+        );
+
+        // Snapshot JSON must keep the exact existing shape (no answer text or prompt).
+        let snap_val = serde_json::to_value(manager.get("run-shape").unwrap()).unwrap();
+        let sample_obj = snap_val["samples"][0].as_object().unwrap();
+        assert!(!sample_obj.contains_key("text"));
+        assert!(!sample_obj.contains_key("prompt"));
+        assert!(!sample_obj.contains_key("textTruncated"));
+        assert!(!sample_obj.contains_key("firstReplyMs"));
+        assert!(!sample_obj.contains_key("elapsedMs"));
+
+        // Detail JSON must contain only the expected fields and no API key or header keys.
+        let detail_val =
+            serde_json::to_value(manager.get_sample_detail("run-shape", 0).unwrap()).unwrap();
+        let detail_obj = detail_val.as_object().unwrap();
+        assert_eq!(detail_obj.len(), 7);
+        assert_eq!(detail_obj["round"], 1);
+        assert_eq!(detail_obj["index"], 0);
+        assert_eq!(detail_obj["prompt"], "Output 5 numbers");
+        assert_eq!(detail_obj["text"], "1, 2, 3, 4, 5");
+        assert_eq!(detail_obj["textTruncated"], false);
+        assert_eq!(detail_obj["elapsedMs"], 25);
+        assert_eq!(detail_obj["firstReplyMs"], 10);
+        assert!(!detail_obj.contains_key("headers"));
+        assert!(!detail_obj.contains_key("apiKey"));
+        assert!(!detail_obj.contains_key("authorization"));
+    }
 }

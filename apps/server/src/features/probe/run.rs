@@ -9,7 +9,10 @@ use crate::shared::{
 use super::{
     claim::ClaimMapping,
     reference::{ProbeChallenge, ProbeOutput, ProbeReference},
-    send::{ProbeTarget, Protocol, SampleOutcome, SampleProgress, SampleState, send_probe_sample},
+    send::{
+        ProbeTarget, Protocol, SampleDetailUpdate, SampleOutcome, SampleProgress, SampleState,
+        send_probe_sample,
+    },
     temp_key::TempProbeKey,
     verdict::{MAX_PROBE_ROUNDS, RoundOutcome, VerdictResult, should_stop_after_round, verdict},
 };
@@ -21,10 +24,12 @@ pub enum ProbeRunEvent {
     RoundStarted {
         round: usize,
         samples: Vec<SampleProgress>,
+        prompts: Vec<String>,
     },
     SampleUpdated {
         round: usize,
         sample: SampleProgress,
+        detail: SampleDetailUpdate,
     },
     RoundCompleted {
         round: usize,
@@ -137,9 +142,11 @@ async fn run_rounds_loop(
                 error: None,
             })
             .collect();
+        let prompts: Vec<String> = challenges.iter().map(|c| c.prompt.clone()).collect();
         on_event(ProbeRunEvent::RoundStarted {
             round: round_idx,
             samples: initial_samples,
+            prompts,
         });
 
         let sample_futures = challenges.iter().enumerate().map(|(idx, challenge)| {
@@ -151,10 +158,11 @@ async fn run_rounds_loop(
                 gateway_key,
                 idx,
                 challenge,
-                move |sample: SampleProgress| {
+                move |sample: SampleProgress, detail: SampleDetailUpdate| {
                     on_event(ProbeRunEvent::SampleUpdated {
                         round: round_idx,
                         sample,
+                        detail,
                     });
                 },
             )
@@ -583,7 +591,18 @@ mod tests {
                     Some(&claim),
                     clock.now(),
                     rx,
-                    &|_| {},
+                    &|event| match event {
+                        ProbeRunEvent::RoundStarted { prompts, .. } => {
+                            for p in prompts {
+                                assert!(!p.contains(custom_secret));
+                            }
+                        }
+                        ProbeRunEvent::SampleUpdated { detail, .. } => {
+                            assert!(!detail.text.contains(custom_secret));
+                            assert!(!detail.text.contains("Bearer "));
+                        }
+                        ProbeRunEvent::RoundCompleted { .. } => {}
+                    },
                 )
                 .await
                 .unwrap();

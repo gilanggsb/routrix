@@ -1,14 +1,36 @@
-use std::fs;
+use std::{fs, net::SocketAddr, sync::Arc};
 
-use axum::http::{Method, StatusCode};
-use serde_json::{Map, json};
+use axum::{
+    extract::connect_info::MockConnectInfo,
+    http::{Method, StatusCode},
+};
+use http_body_util::BodyExt;
+use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
-use crate::features::probe::history::ProbeRunRecord;
+use crate::{
+    api::production_router_from_state,
+    auth::CookieTransport,
+    db::Database,
+    features::probe::{
+        handlers::{ProbeRunSnapshot, RunStatus, apply_probe_run_event},
+        history::ProbeRunRecord,
+        reference::{
+            ProbeAnalysis, ProbeCandidate, ProbeChallenge, ProbeDecision, ProbeOutput,
+            ProbeReference, ReferenceError,
+        },
+        run::execute_probe_run,
+        send::{ProbeTarget, Protocol},
+    },
+    keys::{ExternalKeyProvider, InMemoryKeyProvider},
+    outbound::{OutboundClient, OutboundClientConfig, StaticDnsResolver},
+    shared::http::{Clock, ManualClock, production_state_with_outbound},
+};
 
 use super::helpers::{
-    PASSWORD, authed_request, cookie_from, csrf_for, localhost_entry, login, production_request,
-    response_json, setup_outbound_db_router_with_session, spawn_http_script_server,
+    PASSWORD, auth_config, authed_request, cookie_from, csrf_for, localhost_entry, login,
+    production_request, response_json, setup_outbound_db_router_with_session,
+    spawn_http_script_server, temp_test_dir,
 };
 
 #[tokio::test]
@@ -191,6 +213,276 @@ async fn probe_api_enforces_auth_csrf_feature_gate_and_history_pagination() {
     assert_eq!(cleared.status(), StatusCode::OK);
     let cleared_json = response_json(cleared).await;
     assert_eq!(cleared_json["deleted"], 12);
+
+    upstream.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn probe_sample_detail_route_enforces_auth_and_404() {
+    let (root, db, _keys, _clock, router) = setup_outbound_db_router_with_session(
+        "probe-detail-api",
+        9,
+        1_798_675_200,
+        900,
+        "127.0.0.1:4301",
+        vec![],
+        vec![],
+    )
+    .await;
+
+    // 1. Unauthenticated -> 401
+    let unauth = router
+        .clone()
+        .oneshot(production_request(
+            Method::GET,
+            "/api/probe/runs/probe-missing/samples/0",
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let cookie = cookie_from(&login(&router, PASSWORD).await);
+    let csrf = csrf_for(&router, &cookie).await;
+
+    // 2. Missing run -> 404
+    let missing_run = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/probe/runs/probe-missing/samples/0",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(missing_run.status(), StatusCode::NOT_FOUND);
+
+    // 3. Feature disabled -> 404
+    let disable_patch = Map::from_iter([(
+        "probeModel".to_owned(),
+        json!({ "enabled": false, "dailyCheck": false, "source": "ikale" }),
+    )]);
+    db.patch_settings(&disable_patch).await.unwrap();
+
+    let disabled = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/probe/runs/probe-missing/samples/0",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(disabled.status(), StatusCode::NOT_FOUND);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+struct MockProbeRef;
+
+impl ProbeReference for MockProbeRef {
+    fn version(&self) -> &str {
+        "test-v1"
+    }
+
+    fn library(&self) -> &[crate::features::probe::reference::LibraryModel] {
+        &[]
+    }
+
+    fn challenges(&self, n: usize) -> Result<Vec<ProbeChallenge>, ReferenceError> {
+        Ok((0..n)
+            .map(|i| ProbeChallenge {
+                id: format!("c-{i}"),
+                prompt: format!("Output 5 numbers for sample {i}"),
+                expected_count: 5,
+            })
+            .collect())
+    }
+
+    fn analyze(
+        &self,
+        outputs: &[ProbeOutput],
+        _strict: bool,
+    ) -> Result<ProbeAnalysis, ReferenceError> {
+        Ok(ProbeAnalysis {
+            decision: ProbeDecision::Scored,
+            prediction: "gpt-4o".to_owned(),
+            prediction_name: "GPT-4o".to_owned(),
+            family_prediction: "gpt-4".to_owned(),
+            family_prediction_name: "GPT-4".to_owned(),
+            probability: Some(0.99),
+            results: vec![ProbeCandidate {
+                model: "gpt-4o".to_owned(),
+                display_name: "GPT-4o".to_owned(),
+                family: "gpt-4".to_owned(),
+                family_name: "GPT-4".to_owned(),
+                score: 1.0,
+                probability: Some(0.99),
+            }],
+            used_outputs: outputs.len(),
+            error: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn probe_sample_detail_route_returns_200_with_camel_case_fields_and_no_api_key() {
+    let secret_key = "sk-secret-probe-detail-key";
+    let sse_body = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"1, 2, 3, \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"4, 5, \"}}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let sse_resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        sse_body.len(),
+        sse_body
+    );
+    let (port, _hits, upstream) =
+        spawn_http_script_server(vec![sse_resp.clone(), sse_resp.clone(), sse_resp]).await;
+
+    let root = temp_test_dir("probe-detail-200");
+    let db = Arc::new(Database::open(&root).await.unwrap());
+    let keys: Arc<dyn ExternalKeyProvider> =
+        Arc::new(InMemoryKeyProvider::single(1, [11; 32]).unwrap());
+    db.migrate(keys.as_ref()).await.unwrap();
+    let resolver = Arc::new(StaticDnsResolver::new(vec![(
+        "custom.example".to_owned(),
+        vec![localhost_entry("custom.example").1],
+    )]));
+    let outbound = Arc::new(OutboundClient::for_test_loopback_ports(
+        resolver,
+        OutboundClientConfig::default(),
+        vec![port],
+    ));
+    let clock = Arc::new(ManualClock::new(1_798_675_200));
+    let state = production_state_with_outbound(
+        Some(auth_config(CookieTransport::LoopbackHttp)),
+        Some(db.clone()),
+        Some(keys),
+        outbound.clone(),
+        clock.clone(),
+    );
+    let router = production_router_from_state(state.clone()).layer(MockConnectInfo(
+        "127.0.0.1:4302".parse::<SocketAddr>().unwrap(),
+    ));
+
+    let cookie = cookie_from(&login(&router, PASSWORD).await);
+    let csrf = csrf_for(&router, &cookie).await;
+
+    let run_id = "probe-live-200";
+    let initial = ProbeRunSnapshot {
+        id: run_id.to_owned(),
+        status: RunStatus::Running,
+        mode: "custom".to_owned(),
+        target: "custom.example (gpt-4o)".to_owned(),
+        protocol: Protocol::ChatCompletions,
+        claim: "gpt-4o".to_owned(),
+        current_round: 0,
+        samples: Vec::new(),
+        rounds: Vec::new(),
+        verdict: None,
+        reference_version: Some("test-v1".to_owned()),
+        started_at: "2027-01-02T00:00:00Z".to_owned(),
+        finished_at: None,
+        error: None,
+    };
+    let (cancel_rx, snap_arc, details_arc) = state.probe_runs.try_start(initial).unwrap();
+
+    let target = ProbeTarget::Custom {
+        base_url: format!("http://custom.example:{port}/v1"),
+        api_key: secret_key.to_owned(),
+        model: "gpt-4o".to_owned(),
+    };
+    let reference = MockProbeRef;
+    let res = execute_probe_run(
+        &state,
+        &db,
+        &outbound,
+        &reference,
+        &target,
+        Protocol::ChatCompletions,
+        None,
+        clock.now(),
+        cancel_rx,
+        &|event| apply_probe_run_event(&snap_arc, &details_arc, event),
+    )
+    .await
+    .unwrap();
+
+    let mut final_snap = snap_arc.read().unwrap().clone();
+    final_snap.status = RunStatus::Completed;
+    final_snap.verdict = Some(res.verdict);
+    state.probe_runs.finish(run_id, final_snap);
+
+    // 1. Logged-in GET /api/probe/runs/{id}/samples/0 -> 200 with camelCase fields and no API key.
+    let detail_res = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/probe/runs/probe-live-200/samples/0",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(detail_res.status(), StatusCode::OK);
+    let body_bytes = detail_res.into_body().collect().await.unwrap().to_bytes();
+    let body_str = String::from_utf8(body_bytes.to_vec()).unwrap();
+    assert!(!body_str.contains(secret_key));
+    assert!(!body_str.contains("Bearer "));
+
+    let detail_json: Value = serde_json::from_str(&body_str).unwrap();
+    let detail_obj = detail_json.as_object().unwrap();
+    assert_eq!(detail_obj.len(), 7);
+    assert_eq!(detail_json["round"], 1);
+    assert_eq!(detail_json["index"], 0);
+    assert_eq!(detail_json["prompt"], "Output 5 numbers for sample 0");
+    assert_eq!(detail_json["text"], "1, 2, 3, 4, 5, ");
+    assert_eq!(detail_json["textTruncated"], false);
+    assert!(detail_json["elapsedMs"].is_u64());
+    assert!(detail_json["firstReplyMs"].is_u64());
+
+    // 2. Out-of-bounds index on existing run -> 404.
+    let missing_idx = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/probe/runs/probe-live-200/samples/99",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(missing_idx.status(), StatusCode::NOT_FOUND);
+
+    // 3. Snapshot shape remains unchanged (no answer text or detail fields in samples).
+    let snap_res = router
+        .clone()
+        .oneshot(authed_request(
+            Method::GET,
+            "/api/probe/runs/probe-live-200",
+            &cookie,
+            &csrf,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(snap_res.status(), StatusCode::OK);
+    let snap_json = response_json(snap_res).await;
+    let sample_obj = snap_json["samples"][0].as_object().unwrap();
+    assert!(!sample_obj.contains_key("text"));
+    assert!(!sample_obj.contains_key("prompt"));
+    assert!(!sample_obj.contains_key("textTruncated"));
+    assert!(!sample_obj.contains_key("firstReplyMs"));
+    assert!(!sample_obj.contains_key("elapsedMs"));
 
     upstream.abort();
     let _ = fs::remove_dir_all(&root);
